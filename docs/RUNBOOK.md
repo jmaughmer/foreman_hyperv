@@ -207,11 +207,15 @@ endpoint is not a license to create and not a license to delete.
 
 Those bullets are about addressing; the TRANSPORT they validate is a posture,
 and the two families the matrix validated are not equal postures. Over
-HTTP + Negotiate the WinRM password/NTLM hash rides a plaintext channel, and
-the listener is configured to accept unencrypted payloads (`AllowUnencrypted`
-enabled — which is what lab prep configures); whether a given client seals
-payloads on top of that is not recorded here, and the posture should be
-designed as if it does not. And `hyperv_ssl_verify` has no certificate to
+HTTP + Negotiate the NTLM handshake rides an unencrypted channel (exposed to
+relay and offline cracking of the challenge-response), while `ruby-winrm`
+seals the SOAP payloads themselves; the listener no longer needs
+`AllowUnencrypted` for that (lab prep sets it only with `-AllowUnencrypted`
+since 2026-11-28, fix N7). The sealing is read from the gem's source and was
+measured on 2026-11-28 against `AllowUnencrypted=false` — sealed payloads ran
+cmdlets over HTTP + Negotiate — so payloads are not readable; what rides
+unsealed on plain HTTP is the NTLM handshake itself, which is why the https
+family stays the production answer. And `hyperv_ssl_verify` has no certificate to
 consult. That is a lab VLAN posture, not a production one. The production
 posture is the https family — a certificate-verifiable hostname, an explicit
 `hyperv_ca_trust_path`, verification left on. The verify-off checkbox is a

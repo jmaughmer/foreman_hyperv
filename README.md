@@ -32,15 +32,26 @@ semodule -i foreman_winrm.pp
 The compute resource authenticates over WinRM, so on every host that should be
 managed:
 
-* `winrm quickconfig`, and over plain HTTP also
-  `winrm set winrm/config/service '@{AllowUnencrypted="true"}'`
+* `winrm quickconfig`. Prefer HTTPS (TCP 5986) with a real certificate where a
+  CA exists. Over plain HTTP, `AllowUnencrypted` **should not be required**:
+  `ruby-winrm`'s `:negotiate` / `:kerberos` transports seal the SOAP payload
+  themselves, and only Basic auth needs
+  `winrm set winrm/config/service '@{AllowUnencrypted="true"}'`. That is read
+  from the gem's source and was **measured** on 2026-11-28 against a host with
+  `AllowUnencrypted=false`: HTTP + Negotiate ran cmdlets with sealed payloads
+  (evidence in the sandbox `docs/wan-measurements-2026-11-28.md`). Enable it
+  only if HTTP + Negotiate fails without it. (It was previously
+  documented as mandatory, a lab posture that had never been tested off;
+  changed 2026-11-28, fix N7.)
 * an inbound firewall rule for TCP 5985 (5986 for HTTPS), ideally scoped to the
   Foreman server's address
 * a service account in the local *Administrators* group. *Hyper-V
   Administrators* plus *Remote Management Users* is not enough: a WinRM logon
   is a network logon and Hyper-V rejects its un-elevated token with an
-  "authorization policy" error on every cmdlet. Local (non-domain) accounts
-  also need `LocalAccountTokenFilterPolicy=1`. Both are covered in the
+  "authorization policy" error on every cmdlet. **LOCAL (non-domain) accounts
+  over NTLM additionally need `LocalAccountTokenFilterPolicy=1`** — a deliberate
+  UAC relaxation, not a default; domain accounts under Kerberos avoid it. Both
+  are covered in the
   [`fog-hyperv` documentation](https://github.com/ananace/fog-hyperv#troubleshooting)
 
 ## Testing/Installing
