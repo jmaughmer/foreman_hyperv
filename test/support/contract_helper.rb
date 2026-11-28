@@ -1,0 +1,63 @@
+# frozen_string_literal: true
+
+# Contract-verified test doubles (fix S11). Ad-hoc Struct/stub doubles drifted
+# from the real Fog::Hyperv::Compute::Real and Host::Managed classes — that
+# drift directly caused PLG-24/-25/-27/-37/-40/-61 (private endpoint_cluster)
+# and FOG-22. The interface list lives in
+# ../hyperv-sandbox/docs/contracts/fog-foreman-interface.md and must be updated
+# FIRST when either repo changes a public seam method.
+module ContractHelper
+  # Every stubbed method must exist AND be public on the real class — a double
+  # that quietly calls a private method is how the endpoint_cluster 500 escaped
+  # 6 green Bootdisk PRs.
+  def verify_public_contract!(real_class, *methods)
+    methods.each do |m|
+      assert real_class.public_method_defined?(m),
+             "Contract drift: #{real_class}##{m} is missing or not public"
+    end
+  end
+
+  def verify_class_contract!(klass, *methods)
+    methods.each do |m|
+      assert klass.respond_to?(m),
+             "Contract drift: #{klass}.#{m} is missing or not public"
+    end
+  end
+
+  # The fog client surface the plugin consumes today (keep in sync with the
+  # contract document; extend both together, never one).
+  # Two names this list once carried are NOT fog client methods and came out
+  # the day verify_fog_double! first ran (dead letters cannot fail):
+  # create_vm is Foreman's ComputeResource contract, which the plugin
+  # implements on top of the `servers` collection and the Server model;
+  # switch_hosts is the plugin's own API route and JSON field, backed by
+  # switch_hosts_map reading `switches`.
+  FOG_CLIENT_CONTRACT = %i[
+    servers clusters cluster_nodes cluster_virtual_machine_roles
+    hosts switches local_host_names supports_clusters?
+    run_cmd run_wql get_vm_dvd_drive add_vm_dvd_drive set_vm_dvd_drive
+    eject_vm_dvd_drive get_vm_boot_order set_vm_boot_order vhds
+    fetch_url_to_path remove_file set_cluster_virtual_machine_role_owner_nodes
+    set_cluster_virtual_machine_role_auto_failback remove_cluster_virtual_machine_role
+  ].freeze
+
+  def verify_fog_double!(double)
+    # The provider's service class is Fog::Hyperv::Compute (the constant
+    # Fog::Compute::Hyperv::Real this line first named does not exist — a dead
+    # letter helper could hide even its own NameError until a test called it).
+    # And the collection readers (servers, clusters, …) are only materialized
+    # onto Real when fog-core AWAKENS the service — the first client built.
+    # The double shadows a live client, so verify the awakened shape: one
+    # throwaway construction, whose connect builds the WinRM object without
+    # dialing anything until a command runs.
+    unless Fog::Hyperv::Compute::Real.public_method_defined?(:servers)
+      Fog::Hyperv::Compute.new(hyperv_endpoint: 'http://contract.invalid:5985/wsman',
+                               hyperv_username: 'contract', hyperv_password: 'contract')
+    end
+    verify_public_contract!(Fog::Hyperv::Compute::Real, *FOG_CLIENT_CONTRACT)
+    FOG_CLIENT_CONTRACT.each do |m|
+      assert double.respond_to?(m), "fog double is missing ##{m}"
+    end
+    double
+  end
+end
