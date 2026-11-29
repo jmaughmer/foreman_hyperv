@@ -2,29 +2,24 @@
 
 require 'test_helper'
 
-# PLG-44 (review F12): one probe flap must not poison the cluster cache.
+# One probe flap must not poison the cluster cache.
 #
-# fog's Real#supports_clusters? rescues every transport error into false, so
-# one WinRM flap used to memoize the stand-alone answer for the whole
-# instance (cluster_endpoint?), which built the cache object with core's
-# 180-minute default while _clusters folded the same flap into [] — and core's
-# ComputeResourceCache#cache WRITES whatever the block answers. Measured live
-# on this lab with the base gem (evidence plg44-spike1): the simulated flap
-# wrote [] under the clusters key with expires_in 180.minutes. Placement,
-# storage attribution (delete), and the bootdisk CSV roots all read that
-# listing, so one flap refused them for up to three hours.
+# The cluster-membership probe is tri-state: a confident true/false is the
+# host's answer, while a nil means a transport flap or other indeterminate
+# read. A flap used to fold into false, memoize the stand-alone answer for
+# the whole instance, and write [] under the clusters key at core's 180-minute
+# default; placement, storage attribution, and the bootdisk CSV roots all read
+# that listing, so one flap refused them for hours.
 #
-# The fix is PLG-35's own doctrine moved to the two poison doors: a single no
-# is re-asked ONCE across the shared flap pause before it becomes an answer;
-# the listing gate rides that confirmed answer instead of probing fresh (so
-# listing and lifetime can no longer disagree inside one instance); and a
-# listing read that raises through its retry answers nil, which #clusters
-# turns into a raise through core's cache — core's unconditional write never
-# runs, nothing poisoned is stored, and the next request reads the truth.
-# (Base's fold [] was truthy in Ruby, so core SERVED it for the whole TTL.)
-# What may still cache: a real listing, an honest empty, and the [] of a
-# CONFIRMED stand-alone verdict. A gate memo that came from a RAISE keeps
-# the established fold but is no verdict (round 39): it answers the
+# The fix removes the stand-alone re-probe sleep from the gate: fog's client
+# memo already owns the confident answers (true and permanent refusal), so a
+# nil is a could-not-answer — it caches nothing, reports false for this
+# request, marks the failed read so the listing answers nil, and the next
+# request re-asks. No 2-second flap pause sits on the critical path. The
+# listing read keeps its own retry (a raise answers nil, which keeps a fold
+# out of the cache); what may still cache is a real listing, an honest empty,
+# and the [] of a CONFIRMED stand-alone verdict. A gate memo that came from a
+# RAISE keeps the established fold but is no verdict: it answers the
 # failed-read nil and caches nothing either.
 class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   CR_URL = 'http://hv-node1.lab.example:5985/wsman'
@@ -37,11 +32,11 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   end
 
   # A fog whose cluster probe answers from a scripted list (the last answer
-  # repeats). A flap IS this shape from the plugin's seat: fog swallows the
-  # transport error into false, so only the SEQUENCE tells a hiccup from a
-  # stand-alone host — a flap's second ask says yes, a stand-alone host
-  # never does. The clusters listing counts its asks and raises a scripted
-  # number of times before answering.
+  # repeats). A flap IS this shape from the plugin's seat: the tri-state fog
+  # probe answers nil when the link refuses, so only the SEQUENCE tells a
+  # hiccup from a stand-alone host — a flap's next ask says yes, a
+  # stand-alone host answers false every time. The clusters listing counts
+  # its asks and raises a scripted number of times before answering.
   class FlapFog
     attr_reader :probe_calls, :listing_calls
 
@@ -98,8 +93,9 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   def build_cr(fog)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
-    # The re-ask waits out the flap pause; the suite pins the CALLS and
-    # never runs the clock (the same seam PLG-35 set).
+    # The listing-read retry still waits out the flap pause; the suite pins
+    # the CALLS and never runs the clock. The membership gate no longer uses
+    # it at all.
     cr.stubs(:flap_pause)
     cr
   end
@@ -123,6 +119,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
 
   def cleanup_cache(cr)
     Rails.cache.delete(clusters_key(cr))
+    Rails.cache.delete("#{cr.send(:cluster_verdict_cache).send(:cache_key)}hyperv_cluster_verdict")
     Rails.cache.delete("compute_resource_#{cr.id}-cache_scope_key")
   end
 
@@ -152,27 +149,52 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
     writes.select { |(key, _value, _ttl)| key.include?('clusters') }
   end
 
-  # ---- the gate: a single no is re-asked, a verdict still ends the question
+  # ---- the gate: a nil is indeterminate, a confident answer ends the question
 
-  def test_one_flapped_no_is_re_asked_once_before_it_becomes_the_answer
-    fog = FlapFog.new(probe_answers: [false, true])
+  def test_one_flapped_nil_is_reported_false_and_never_becomes_a_cached_verdict
+    fog = FlapFog.new(probe_answers: [nil])
     cr = build_cr(fog)
-    cr.expects(:flap_pause).once
+    cr.expects(:flap_pause).never
 
-    assert_equal true, cr.send(:cluster_endpoint?),
-                 'a no is a could-be-a-flap, not a verdict (PLG-35 doctrine at the gate)'
-    assert_equal 2, fog.probe_calls, 'exactly one re-ask across the pause; a yes ends the question'
+    assert_equal false, cr.send(:cluster_endpoint?),
+                 'a nil is a could-not-answer reported false for this request, not a verdict'
+    assert_equal 1, fog.probe_calls, 'no re-probe sleep, no second ask on this request'
+    assert_equal true, cr.instance_variable_get(:@cluster_probe_raised),
+                 'the nil marks the failed read so the listing never folds to a verdict'
   end
 
-  def test_two_consistent_nos_are_the_verdict_and_there_is_no_third_ask
-    fog = FlapFog.new(probe_answers: [false, false])
+  def test_a_flapped_nil_caches_nothing_and_the_next_request_re_asks
+    fog = FlapFog.new(probe_answers: [nil, true], clusters: [ClusterDouble.new('lab-cluster')])
+    cr = build_persisted_cr(fog)
+    cleanup_cache(cr)
+
+    begin
+      first = nil
+      writes = watch_writes { first = cr.send(:cluster_endpoint?) }
+
+      assert_equal false, first
+      assert_empty cluster_writes(writes), 'a nil is never stored — an unreadable endpoint is no verdict'
+
+      # A fresh instance (the next request) reads past the stale nothing and
+      # learns the truth from the cleared link.
+      fresh = build_persisted_cr(fog)
+      assert_equal true, fresh.send(:cluster_endpoint?),
+                   'the nil left nothing behind: the next request reads the truth'
+    ensure
+      cleanup_cache(cr)
+    end
+  end
+
+  def test_a_confirmed_no_is_the_verdict_with_no_sleep_and_no_re_ask
+    fog = FlapFog.new(probe_answers: [false])
     cr = build_cr(fog)
+    cr.expects(:flap_pause).never
 
     assert_equal false, cr.send(:cluster_endpoint?)
-    assert_equal 2, fog.probe_calls, 'two consistent asks are the verdict — the doctrine must not spin'
+    assert_equal 1, fog.probe_calls, 'the confident no is accepted at once — the stand-alone path pays no pause'
   end
 
-  def test_a_yes_pays_the_doctrine_nothing
+  def test_a_yes_pays_the_gate_nothing
     fog = FlapFog.new(probe_answers: [true])
     cr = build_cr(fog)
     cr.expects(:flap_pause).never
@@ -189,14 +211,19 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
                  'a fog that cannot answer this question cannot flap — no dial, no re-ask'
   end
 
-  def test_the_flapped_gate_that_re_asks_yes_builds_the_cluster_lifetime_and_lists
-    fog = FlapFog.new(probe_answers: [false, true], clusters: [ClusterDouble.new('lab-cluster')])
-    cr = build_cr(fog)
+  def test_a_nil_then_yes_endpoint_builds_the_cluster_lifetime_and_lists_on_the_re_ask
+    # The flapped request reports false; the link clears and a fresh request
+    # re-asks, learns yes, and gets the cluster lifetime and the listing.
+    fog = FlapFog.new(probe_answers: [nil, true], clusters: [ClusterDouble.new('lab-cluster')])
 
-    listed = cr.clusters
+    flapped = build_cr(fog)
+    assert_equal false, flapped.send(:cluster_endpoint?), 'the nil reports false for its own request'
 
-    assert_equal 5.minutes, cr.send(:cache).cache_duration,
-                 'the flapped no must not pick core 180.minutes (live spike: [] written at 180)'
+    cleared = build_cr(fog)
+    listed = cleared.clusters
+
+    assert_equal 5.minutes, cleared.send(:cache).cache_duration,
+                 'the cleared-link yes must not pick core 180.minutes'
     assert_equal ['lab-cluster'], listed.pluck(:name),
                  'the cluster the re-ask confirmed keeps its listing'
   end
@@ -265,8 +292,9 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   # ---- what may still cache: verdicts and honest answers
 
   def test_a_confirmed_standalone_verdict_still_caches_the_empty
-    fog = FlapFog.new(probe_answers: [false, false])
+    fog = FlapFog.new(probe_answers: [false])
     cr = build_persisted_cr(fog)
+    cr.expects(:flap_pause).never
     cleanup_cache(cr)
 
     begin
@@ -274,9 +302,10 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
       writes = watch_writes { listed = cr.clusters }
 
       assert_equal [], listed
+      assert_equal 1, fog.probe_calls, 'the confident no is accepted at once — no pause, no re-ask'
       cached = cluster_writes(writes)
       assert_equal 1, cached.size,
-                   'the F12 fix must not become a no-caching-ever: a CONFIRMED verdict caches'
+                   'the tri-state fix must not become a no-caching-ever: a CONFIRMED verdict caches'
       assert_equal [], cached.first[1]
       assert_equal 180.minutes, cached.first[2], 'a stand-alone endpoint keeps core 180.minutes'
     ensure
@@ -318,16 +347,15 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
     end
   end
 
-  # ---- the raise door (round 39, F1): fog outside its own contract ----
+  # ---- the raise door: fog outside its own contract ----
 
   def test_a_gate_memo_from_a_raising_probe_folds_but_caches_nothing
-    # supports_clusters? RAISING is fog outside its swallow-everything
-    # contract. The gate keeps the established fold (the warn, the false
-    # memo, no re-ask — a raise short-circuits the doctrine's second ask),
-    # but the fold is a could-not-answer, not a verdict: the listing
-    # answers the failed-read nil, so the store gets neither the fold's []
-    # nor a stand-alone 180.minutes over it. Base cached [] here for three
-    # hours — the same F12 exposure through the raise door.
+    # supports_clusters? RAISING is fog outside its tri-state contract. The
+    # gate keeps the established fold (the warn, the false memo, no re-ask —
+    # a raise short-circuits the gate), but the fold is a could-not-answer,
+    # not a verdict: the listing answers the failed-read nil, so the store
+    # gets neither the fold's [] nor a stand-alone 180.minutes over it. Base
+    # cached [] here for three hours — the same poison through the raise door.
     fog = FlapFog.new(probe_answers: [], probe_raise_times: 10)
     cr = build_persisted_cr(fog)
     cr.expects(:flap_pause).never
@@ -339,7 +367,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
 
       assert_equal [], listed, 'the page still gets the degraded empty it gets today'
       assert_equal false, cr.send(:cluster_endpoint?), 'the established fold: the false memo stands'
-      assert_equal 1, fog.probe_calls, 'the raise short-circuits before the doctrine asks again'
+      assert_equal 1, fog.probe_calls, 'the raise short-circuits the gate'
       assert_empty cluster_writes(writes),
                    'a raise-fold caches NOTHING (base wrote its [] at 180.minutes here)'
     ensure

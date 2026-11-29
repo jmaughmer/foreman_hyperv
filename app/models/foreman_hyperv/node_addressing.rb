@@ -180,10 +180,10 @@ module ForemanHyperv
     # client is per-connection scratch, so a second thread mid-read must NOT
     # share the client — it gets its own, with trust, opt-out and waits
     # identical by construction (both from fog_client_options). Never cached;
-    # the caller owns it. Composing it DOES note the endpoint's self-reported
-    # names — the identity it reports is the endpoint's either way.
+    # the caller owns it. Composition reads nothing on top of what the hop asks:
+    # no identity read rides the construction of a hop client.
     def fresh_endpoint_client
-      note_endpoint_self_names(Fog::Compute.new(fog_client_options(url)))
+      Fog::Compute.new(fog_client_options(url))
     end
 
     # -- the address the cluster gives its own nodes ---------------------
@@ -343,33 +343,29 @@ module ForemanHyperv
       end
     end
 
-    # Keep the self-reported names an ENDPOINT fog client carries. Written where
-    # the endpoint itself is dialled, never by per-node clients, whose
-    # self-report names that NODE. Forcing the resource's own client inside a
-    # listing would add a fifth serial dial to a request already running four.
-    def note_endpoint_self_names(fog_client)
-      names = fog_client.local_host_names
-      @endpoint_self_names = names.dup.freeze if names.present?
-      fog_client
-    end
-
     # Whether the role's owner is the node this endpoint itself serves — the
     # ONE rule behind the bootdisk ride, the owner-node read and the listing's
-    # skip. Matched case-insensitively against the names the endpoint REPORTED
-    # for itself at connect (the only ones that survive an IP or CNAME URL) and
-    # the URL host and its first label. A first-label collision answers TRUE;
-    # the safety is downstream: GUIDs are unique and a wrong node answers
-    # NotFound, folding the owner read to nil. A miss, never a wrong machine.
+    # skip. Matched case-insensitively against the URL host and its first
+    # label FIRST (free — no dial), and only when that misses against the
+    # names the endpoint REPORTED for itself at connect: the only ones that
+    # survive an IP or CNAME URL, read lazily on the endpoint client and
+    # memoized per instance, never dialed for on composition. A first-label
+    # collision answers TRUE; the safety is downstream: GUIDs are unique and a
+    # wrong node answers NotFound, folding the owner read to nil. A miss,
+    # never a wrong machine.
     def endpoint_serves_node?(node_name)
       return false if node_name.blank?
 
       asked = node_name.to_s.strip.downcase
-      return true if @endpoint_self_names&.include?(asked)
-
       endpoint = endpoint_host_name
-      return false if endpoint.nil?
+      return true if endpoint && (asked == endpoint || asked == endpoint.split('.').first)
 
-      asked == endpoint || asked == endpoint.split('.').first
+      @endpoint_self_names ||= begin
+        # Old fog carries no self-report vocabulary: degrade to the URL rule, never raise.
+        reported = client.respond_to?(:local_host_names) ? client.local_host_names : nil
+        Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?).freeze
+      end
+      @endpoint_self_names.include?(asked)
     end
   end
 end

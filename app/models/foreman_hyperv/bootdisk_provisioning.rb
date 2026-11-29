@@ -152,14 +152,18 @@ module ForemanHyperv
       Rails.cache.delete(ticket_key)
       # split, not File.basename: the target is a Windows path and Foreman
       # runs on Linux, where basename never sees the backslash.
-      iso_attach(ticket[:target].to_s.split('\\').last.to_s, vm_id, storage_id: ticket[:root])
+      disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
+      raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
+      server = attach_bootdisk_iso(disk_name, vm_id, storage_id: ticket[:root])
       # Read the power key AFTER the pull: a power step that landed while
       # the bytes moved wrote the key rather than the already-stale ticket
       # copy this task read at entry. The ticket check keeps any ride that
       # still carries the mark on its ticket.
       power_requested = Rails.cache.read(bootdisk_power_key(vm_id)) || ticket[:power]
       Rails.cache.delete(bootdisk_power_key(vm_id))
-      find_vm_by_uuid(vm_id)&.start if power_requested
+      # The attach already read this machine through the holding node: a
+      # second read here would ask the endpoint for a VM it may not see.
+      server&.start if power_requested
       true
     end
 
@@ -201,19 +205,7 @@ module ForemanHyperv
         return true
       end
 
-      server = bootdisk_ride_check!(vm_id)
-      roots = storage_roots
-      root = if storage_id.blank?
-               bootdisk_placement_root!(server, 'iso_attach', 'attached', roots)
-             else
-               bootdisk_storage_root!(storage_id, 'iso_attach', 'attached', roots)
-             end
-      node = reading_node(server)
-      node_client = bootdisk_node_client(server)
-
-      node_client.attach_vm_boot_dvd(vm_id: vm_id, path: bootdisk_host_path(root, disk_name),
-                                     secure_boot_template: bootdisk_secure_boot_template(server),
-                                     computer_name: node)
+      attach_bootdisk_iso(disk_name, vm_id, storage_id: storage_id)
       true
     end
 
@@ -314,6 +306,28 @@ module ForemanHyperv
     end
 
     private
+
+    # The attach's machine-facing half, shared by iso_attach and the pull
+    # task: read and gate the machine, resolve the root the HOST reported,
+    # then mount the ISO and move the DVD first through the holding node's
+    # client. Answers the read server so a caller that needs the machine
+    # afterwards (the task's deferred power-on) never re-reads it.
+    def attach_bootdisk_iso(disk_name, vm_id, storage_id:)
+      server = bootdisk_ride_check!(vm_id)
+      roots = storage_roots
+      root = if storage_id.blank?
+               bootdisk_placement_root!(server, 'iso_attach', 'attached', roots)
+             else
+               bootdisk_storage_root!(storage_id, 'iso_attach', 'attached', roots)
+             end
+      node = reading_node(server)
+      node_client = bootdisk_node_client(server)
+
+      node_client.attach_vm_boot_dvd(vm_id: vm_id, path: bootdisk_host_path(root, disk_name),
+                                     secure_boot_template: bootdisk_secure_boot_template(server),
+                                     computer_name: node)
+      server
+    end
 
     # The ride's machine gate, shared by iso_upload and iso_attach: fog's
     # OWN state read decides power (measured: Set-VMDvdDrive refuses a

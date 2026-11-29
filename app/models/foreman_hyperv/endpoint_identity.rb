@@ -416,10 +416,14 @@ module ForemanHyperv
 
     # Whether the endpoint answers as a cluster — the ONE answer deciding the
     # TTL and shape of its cluster listings. Asked once per instance; the
-    # PROBED verdict is cached for one TTL (cached_cluster_verdict). Measured:
-    # fog's Real#supports_clusters? folds EVERY transport error into false, so
-    # a single no is not a verdict — a miss re-asks once after the flap pause,
-    # a raised hop is not a no, and only an answered verdict is ever stored.
+    # PROBED verdict is cached for one TTL (cached_cluster_verdict). Fog's
+    # Real#supports_clusters? is tri-state: a confident true/false is the
+    # host's answer and is cached as-is, while a nil means a transport flap
+    # or other indeterminate read. A nil never caches, is reported false for
+    # this request, and sets the raised-flag so the listing answers the
+    # failed-read nil instead of letting a fold pose as a stand-alone
+    # verdict; the next request re-asks. No re-probe pause sits on the
+    # critical path — the fog client memo already owns the confident answers.
     def cluster_endpoint?
       return @cluster_endpoint if instance_variable_defined?(:@cluster_endpoint)
 
@@ -434,12 +438,18 @@ module ForemanHyperv
       # could-not-answer, not a no, so this thread asks the endpoint itself
       # (consumed_endpoint_probe) rather than folding to stand-alone.
       probe = consumed_endpoint_probe
-      # Fog answers this question with a strict boolean (live or pipelined),
-      # so no normalization sits between the answer and the memo.
       answer = probe.nil? ? cluster_probe? : probe
-      verdict = answer || cluster_membership_reprobed?
-      cache_cluster_verdict(verdict)
-      @cluster_endpoint = verdict
+
+      if answer.nil?
+        # A could-not-answer is not a verdict: cache nothing, report false
+        # for this request, and mark the failed read so the listing never
+        # serves a fold as a stand-alone answer.
+        @cluster_probe_raised = true
+        @cluster_endpoint = false
+      else
+        cache_cluster_verdict(answer)
+        @cluster_endpoint = answer
+      end
     rescue StandardError => e
       # A probe that RAISES on this thread is fog outside its swallow-everything
       # contract: the established words, the established false. The memo records
@@ -497,17 +507,9 @@ module ForemanHyperv
     end
 
     # The endpoint's own answer, live: the probe fog answers by querying
-    # the host over the wire.
+    # the host over the wire. Tri-state — true/false is the host's confident
+    # answer, nil is a transport flap or other indeterminate read.
     def cluster_probe?
-      client.supports_clusters?
-    end
-
-    # The one re-ask a single no must pass through before it becomes this
-    # instance's answer. The pause comes FIRST so the two asks cannot land
-    # back-to-back inside one failure window; a re-ask that RAISES rides the
-    # outer rescue.
-    def cluster_membership_reprobed?
-      flap_pause
       client.supports_clusters?
     end
   end

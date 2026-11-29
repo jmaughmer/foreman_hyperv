@@ -386,14 +386,17 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
 
   # --- retry shape ------------------------------------------------------------
 
-  def test_three_attempts_wait_the_reviewed_interval_between_them
+  def test_three_attempts_wait_the_reviewed_delays_between_them
     fog = FogDouble.new
     fog.role_values = []
     cr, _fog, _vm, _log = build_cr(fog: fog)
 
     # Exactly two waits for three attempts: none before the first read and
-    # none after the last one condemns the create.
-    cr.stubs(:sleep).with(ForemanHyperv::Hyperv::ROLE_READBACK_INTERVAL).times(2)
+    # none after the last one condemns the create. The delays escalate
+    # (short first, then longer) in that order.
+    waits = sequence('waits')
+    cr.expects(:sleep).with(5).in_sequence(waits)
+    cr.expects(:sleep).with(25).in_sequence(waits)
 
     assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
   end

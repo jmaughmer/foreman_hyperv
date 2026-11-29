@@ -442,15 +442,13 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
   # ---- 5: the unbounded pop has a bounded reason (review observation 3) ----
 
-  # A fog client for the composition pin. It answers the ONE call
-  # fresh_endpoint_client's naming step makes (note_endpoint_self_names reads
-  # local_host_names when the client answers it) and nothing else — the nodes
-  # and rows hops run into NoMethodError on this double (exactly right: this
-  # test is about the WIRE each hop client was composed with), the probe hop
-  # answers false through its own respond_to?(:supports_clusters?) guard and
-  # the role lane never starts without a block — and the futures answer
-  # (complete or fail_with) either way, so no consumer can block while mocha
-  # verifies the compositions.
+  # A fog client for the composition pin. It answers nothing the hops need —
+  # the nodes and rows hops run into NoMethodError on this double (exactly
+  # right: this test is about the WIRE each hop client was composed with), the
+  # probe hop answers false through its own respond_to?(:supports_clusters?)
+  # guard and the role lane never starts without a block — and the futures
+  # answer (complete or fail_with) either way, so no consumer can block while
+  # mocha verifies the compositions.
   class PipelineHopClient
     def local_host_names
       []
@@ -496,6 +494,54 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       assert_equal ForemanHyperv::Hyperv::WINRM_RECEIVE_TIMEOUT, options[:hyperv_receive_timeout],
                    "pipeline hop #{hop + 1} was composed without hyperv_receive_timeout"
     end
+  end
+
+  # W1: composing a client reads NOTHING beyond the wire options. The
+  # endpoint's self-reported names used to be pulled eagerly on every
+  # composition — three extra discovery dials per page before the first hop
+  # even started. They are read lazily now, by the one consumer that asks
+  # (Hyperv#endpoint_serves_node?) and only after the free URL rule missed.
+  class NameReadRecorder
+    attr_reader :calls
+
+    def initialize(calls)
+      @calls = calls
+    end
+
+    def local_host_names
+      @calls << Thread.current.object_id
+      []
+    end
+  end
+
+  def test_composing_a_client_reads_no_self_reported_names
+    calls = Queue.new
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    Fog::Compute.expects(:new).twice.returns(NameReadRecorder.new(calls))
+
+    assert_equal 0, calls.size, 'fresh_endpoint_client must not read the endpoint names'
+    assert_equal 0, calls.size, 'the resource client must not read the endpoint names either'
+  end
+
+  def test_the_listing_pipeline_makes_no_name_reads_on_the_request_thread
+    request_thread_id = Thread.current.object_id
+    calls = Queue.new
+    clients = 3.times.map { NameReadRecorder.new(calls) }
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(:fresh_endpoint_client).returns(*clients)
+
+    pipeline = ForemanHyperv::ListingPipeline.start(cr)
+    assert_not_nil pipeline, 'the pin needs the pipeline to exist at all'
+    pipeline.take_probe
+
+    on_request_thread = 0
+    on_request_thread += 1 while (call = begin
+      Timeout.timeout(0.2) { calls.pop(true) }
+    rescue ThreadError, Timeout::Error
+      nil
+    end) && (on_request_thread += (call == request_thread_id ? 1 : 0)) == on_request_thread
+    assert_equal 0, on_request_thread,
+                 'no hop composition may read the endpoint names on the thread serving the page'
   end
 
   def test_every_hop_client_closes_on_its_own_thread_including_discarded_and_failing_hops

@@ -38,6 +38,14 @@ class SwitchHostsProviderGuardTest < ActiveSupport::TestCase
     controller
   end
 
+  def test_the_action_module_is_included_on_the_core_controller
+    skip 'the API controller is not loaded' unless defined?(Api::V2::ComputeResourcesController)
+
+    assert_includes Api::V2::ComputeResourcesController.ancestors,
+                    ForemanHyperv::SwitchHostsAction,
+                    'the engine must include the action module onto core\'s controller'
+  end
+
   def test_a_resource_of_another_provider_is_answered_unprocessable
     other = stub('vmware-cr', name: 'other-cr')
     other.stubs(:is_a?).with(ForemanHyperv::Hyperv).returns(false)

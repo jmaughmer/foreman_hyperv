@@ -171,10 +171,11 @@ module ForemanHyperv
       attrs[:hyperv_cache_ttl_seconds] = value.empty? ? nil : value.to_i
     end
 
+    # Composition only: building the client never dials for the endpoint's
+    # self-reported names. The identity read is lazy, taken by the one consumer
+    # that needs it (see NodeAddressing#endpoint_serves_node?).
     def client
-      @client ||= ForemanHyperv::ClientRegistry.track(
-        note_endpoint_self_names(Fog::Compute.new(fog_client_options(url)))
-      )
+      @client ||= ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(url)))
     end
 
     # The one place a fog client's wire options are composed: endpoint client,

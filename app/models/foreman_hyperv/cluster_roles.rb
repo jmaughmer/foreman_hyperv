@@ -22,9 +22,11 @@ module ForemanHyperv
     # reply), so the only proof is a post-write read of the role keyed on the
     # machine's id — any node's cluster service replies for the whole cluster.
     # Absent after these attempts is indeterminate; indeterminate means touch
-    # nothing. This is the wait between attempts.
+    # nothing. ROLE_READBACK_DELAYS are the waits BETWEEN attempts (short first,
+    # then longer), so a fast commit is caught cheaply and a slow one still gets
+    # its chance; an attempt index past the list reuses the last delay.
     ROLE_READBACK_ATTEMPTS = 3
-    ROLE_READBACK_INTERVAL = 30
+    ROLE_READBACK_DELAYS = [5, 25].freeze
 
     # Both templates take their values as Foreman::Exception params, sprinted
     # once at render: a percent sign in a value can never break the render, and
@@ -182,8 +184,9 @@ module ForemanHyperv
       ROLE_READBACK_ATTEMPTS.times do |attempt|
         if attempt.positive?
           # The per-attempt cap is the WinRM operation timeout; this is the gap
-          # between attempts, so a slow-but-committing Add is still caught.
-          sleep ROLE_READBACK_INTERVAL
+          # between attempts (escalating, then holding at the last value), so a
+          # slow-but-committing Add is still caught.
+          sleep(ROLE_READBACK_DELAYS[attempt - 1] || ROLE_READBACK_DELAYS.last)
         end
 
         found, readback_error = readback_finds_role?(vm)
