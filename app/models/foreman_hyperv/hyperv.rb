@@ -502,7 +502,7 @@ module ForemanHyperv
         remove_cluster_role(vm) if role_added
         vm.stop
         vm.hard_drives.each { |hdd| hdd.destroy(underlying: false) }
-        vm.destroy(rollback_folder_delete?(vm))
+        vm.destroy(underlying: rollback_folder_delete?(vm))
       end
 
       raise
@@ -692,7 +692,7 @@ module ForemanHyperv
       # stops the destroy here — the machine and every file are still there.
       remove_cluster_role(vm) if role_answer
       drive_deletes.each { |hdd, delete_file| hdd.destroy(underlying: delete_file) }
-      vm.destroy(folder_delete)
+      vm.destroy(underlying: folder_delete)
       true
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       # if the VM does not exists, we don't really care.
