@@ -38,10 +38,8 @@ module ForemanHyperv
     # The checkpoint pre-flight: one read, fixed verdict words. -ErrorAction
     # Stop inside the try means a failing read lands in the catch and answers
     # UNKNOWN — the fail-open silence of SilentlyContinue would answer ABSENT
-    # with a machine whose snapshots were never counted. The machine is looked
-    # up by GUID first: this cmdlet's parameter set carries no VMId on the
-    # measured SKUs, and its parameter-binding fault arrives as a successful
-    # command whose catch answers UNKNOWN for every machine.
+    # with a machine whose snapshots were never counted.
+    # Get-VMSnapshot has no -VMId parameter, so resolve the VM by GUID first.
     CHECKPOINT_PREFLIGHT_SCRIPT = 'try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; ' \
                                   '$hvSnaps = @(Get-VMSnapshot -VM $hvVm -ErrorAction Stop); ' \
                                   "if ($hvSnaps.Count -gt 0) { \"PRESENT:$($hvSnaps.Count)\" } else { 'ABSENT' } } " \
@@ -91,7 +89,10 @@ module ForemanHyperv
     # when BOTH the string rule below and the wire pre-flight say so — kept
     # apart so the rollback decision and the pre-flight gate read the same
     # rule, and a refused path never reaches the pre-flight script at all.
-    def folder_deletion_path(vm)
+    # One decision per destroy: `roots` lets the caller compute the roots once
+    # and hand them to every attribution in the walk, instead of re-reading
+    # the endpoint's roots and shared volumes per disk.
+    def folder_deletion_path(vm, roots: nil)
       name = vm.name.to_s
       path = normalize_windows_path(vm.path)
       return nil if name.empty? || path.empty?
@@ -112,7 +113,7 @@ module ForemanHyperv
       parent = normalize_windows_path(path.split('\\')[0..-2]&.join('\\'))
       return nil if parent.empty?
 
-      roots = storage_roots
+      roots = storage_roots if roots.nil?
       return nil if roots.empty?
 
       roots.any? { |root| parent.casecmp(root).zero? } ? path : nil
@@ -237,14 +238,18 @@ module ForemanHyperv
     # disks were the orphans this rule exists to prevent). No traversal or
     # short-name segment in any arm. A destroy whose disk cannot be proven
     # unshared detaches and leaves the file: an orphan is recoverable.
-    def drive_deletion_allowed?(vm, hdd)
+    # `roots` and `machine_folder` are the per-destroy decision seam: a caller
+    # walking every drive computes both once and hands them to each check, so
+    # the endpoint's roots and folder attribution are read once per destroy
+    # rather than once per disk.
+    def drive_deletion_allowed?(vm, hdd, roots: nil, machine_folder: :unset)
       path = normalize_windows_path(hdd.path)
       return false if path.empty?
       return false if path.split('\\').any? { |segment| segment == '..' || segment.match?(/~\d+\z/) }
 
       parent = normalize_windows_path(path.split('\\')[0..-2]&.join('\\'))
-      machine_folder = folder_deletion_path(vm)
-      roots = storage_roots
+      roots = storage_roots if roots.nil?
+      machine_folder = folder_deletion_path(vm, roots: roots) if machine_folder == :unset
       return false if roots.empty?
 
       attributable = parent.casecmp(machine_folder.to_s).zero? ||

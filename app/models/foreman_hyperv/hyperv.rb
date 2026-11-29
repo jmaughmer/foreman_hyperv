@@ -660,7 +660,11 @@ module ForemanHyperv
           false
         end
 
-      machine_folder = folder_deletion_path(vm)
+      # The roots and the machine-folder attribution are the destroy's
+      # per-decision reads: computed once here and handed to every drive
+      # check below, not re-read per disk.
+      roots = storage_roots
+      machine_folder = folder_deletion_path(vm, roots: roots)
       # The chain question runs while everything is intact: fog's wire guard
       # refuses a parent under children too, but only half a teardown in.
       case checkpoint_verdict(vm)
@@ -671,7 +675,7 @@ module ForemanHyperv
       folder_delete = !machine_folder.nil? && folder_preflight(vm, machine_folder) == :ok
       drive_deletes = []
       vm.hard_drives.each do |hdd|
-        delete_file = drive_deletion_allowed?(vm, hdd)
+        delete_file = drive_deletion_allowed?(vm, hdd, roots: roots, machine_folder: machine_folder)
         if !delete_file && file_lives_in?(hdd, machine_folder)
           # The folder delete recurses. A file this destroy refused to delete
           # must not be taken by the recursion it inherits — that is the same
