@@ -76,6 +76,25 @@ module ForemanHyperv
          'cannot be checked cannot be safely left behind. Nothing was stopped ' \
          'and nothing was deleted; the reads are made again on the next attempt.')
 
+    # N5 (review P3): a checkpoint leaves a differencing disk (.avhdx) naming
+    # its parent (.vhdx), and deleting the parent under that chain orphans
+    # every child — the same silent wrong-thing fog's wire-time chain guard
+    # refuses, discovered here BEFORE anything is mutated instead of half a
+    # teardown in. Deciding the chain (merge or remove the checkpoints) is the
+    # operator's call; the destroy that guessed at it deleted files children
+    # still reference. An unreadable chain reads is refused with it: a read
+    # that did not answer is not a license to delete.
+    DESTROY_CHECKPOINTED_REFUSAL =
+      N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
+         'refused: the machine has checkpoints, and deleting its disks would ' \
+         'orphan the differencing disks that name them. Merge or remove the ' \
+         'checkpoints first. Nothing was stopped, detached or deleted.')
+    DESTROY_CHECKPOINT_UNKNOWN_REFUSAL =
+      N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
+         'refused: the checkpoint read did not answer, and a chain that ' \
+         'cannot be seen cannot be proven absent. Nothing was stopped, ' \
+         'detached or deleted; the read is made again on the next attempt.')
+
     # F2's guard: a node-identity name is quoted into the remote guard script
     # only in this shape — a host or node name, nothing a shell or PowerShell
     # reads as special. A name outside it is refused before anything is sent:
@@ -135,6 +154,14 @@ module ForemanHyperv
         else { 'NAMES:' + ((Get-ChildItem -LiteralPath $p -Force -Recurse | ForEach-Object { $_.Name }) -join ';') }
       }
     SCRIPT
+
+    # The checkpoint pre-flight (N5): one read, fixed verdict words. -ErrorAction
+    # Stop inside the try means a failing read lands in the catch and answers
+    # UNKNOWN — the fail-open silence of SilentlyContinue would answer ABSENT
+    # with a machine whose snapshots were never counted.
+    CHECKPOINT_PREFLIGHT_SCRIPT = 'try { $hvSnaps = @(Get-VMSnapshot -VMId %<id>s -ErrorAction Stop); ' \
+                                  "if ($hvSnaps.Count -gt 0) { \"PRESENT:$($hvSnaps.Count)\" } else { 'ABSENT' } } " \
+                                  "catch { 'UNKNOWN' }"
 
     # PLG-21a: a fog write over WinRM is INDETERMINATE once the request has been
     # sent — the measured behaviour at the pinned fog is a successful
@@ -1639,6 +1666,14 @@ module ForemanHyperv
         end
 
       machine_folder = folder_deletion_path(vm)
+      # N5: the chain question is asked while everything is still intact —
+      # fog's wire guard refuses a parent under children too, but it does that
+      # half a teardown in, after other drives may already have gone.
+      case checkpoint_verdict(vm)
+      when :absent then nil
+      when :present then raise ForemanHyperv::OperationRefused, DESTROY_CHECKPOINTED_REFUSAL
+      else raise ForemanHyperv::OperationRefused, DESTROY_CHECKPOINT_UNKNOWN_REFUSAL
+      end
       folder_delete = !machine_folder.nil? && folder_preflight(vm, machine_folder) == :ok
       drive_deletes = []
       vm.hard_drives.each do |hdd|
@@ -2204,45 +2239,10 @@ module ForemanHyperv
     end
 
     # The folder a machine's config lives in, deleted with the machine, only
-    # when BOTH answers say so — and any answer that cannot be had says keep:
-    #
-    # 1. the string rule: the folder's own name is the machine's name (exact,
-    #    case-insensitively) and it sits directly under one of the roots the
-    #    hypervisor itself named (the two roots and the shared volumes), with
-    #    that root spelled out in full — no 8.3 short-name root (a `PROGRA~1`
-    #    segment could alias any long name, and attribution against an alias
-    #    is not attribution) and no name shape a filesystem read could not
-    #    tie back (`\ / : * ? " < > |`, a `..` segment, a trailing `.` or
-    #    space, control or non-printing characters — all keep the folder);
-    # 2. the wire preflight (measured exists shape, §45.4; folder-level
-    #    collision itself NOT separately measured — stated): the folder is
-    #    there, is not a reparse point (a junction's contents live wherever
-    #    the junction points, and recursing through one deletes someone
-    #    else's tree), is not hidden (a hidden folder wearing the machine's
-    #    name is not provably the machine's), and its contents carry this
-    #    machine's config — every `*.vmcx`/`*.vmrs` in it named for this
-    #    machine, and at least one `.vmcx` present.
-    #
-    # @return [Boolean] delete the folder with the machine (fog's destroy(true))
-    def destroy_folder?(vm)
-      folder = folder_deletion_path(vm)
-      return false unless folder
-
-      case folder_preflight(vm, folder)
-      when :ok
-        true
-      when :absent
-        logger.info "The config folder #{folder} of #{vm.name} is already gone; nothing to delete with it"
-        false
-      else
-        false
-      end
-    end
-
-    # The string rule alone, without the wire read: the folder path if the
-    # name and root attribution hold, nil if not. Kept apart from destroy_folder?
-    # so the create-rollback decision and the pre-flight gate read the same rule,
-    # and so a path the rule refuses never reaches the pre-flight script at all.
+    # when BOTH answers say so — the string rule below and the wire pre-flight.
+    # Kept apart from it so the create-rollback decision and the pre-flight
+    # gate read the same rule, and so a path the rule refuses never reaches
+    # the pre-flight script at all.
     def folder_deletion_path(vm)
       name = vm.name.to_s
       path = normalize_windows_path(vm.path)
@@ -2303,6 +2303,31 @@ module ForemanHyperv
     rescue StandardError => e
       logger.warn "The config-folder pre-flight for #{folder} did not answer (#{e.class}); the folder stays"
       :keep
+    end
+
+    # The chain question of the destroy pre-flight (N5): does this machine
+    # carry checkpoints — or can the read not be asked at all? Only :absent
+    # licenses the destroy; :present says why, and :unknown (no service to
+    # ask, a raising read, an answer that is not a verdict word) refuses
+    # because a chain that cannot be seen cannot be proven absent. The read
+    # rides the machine's own node-scoped service, exactly like the folder
+    # pre-flight beside it.
+    # @return [Symbol] :absent, :present, or :unknown
+    def checkpoint_verdict(vm)
+      service = vm.service
+      return :unknown if service.nil?
+
+      answer = begin
+        script = format(CHECKPOINT_PREFLIGHT_SCRIPT, id: Fog::Hyperv::Utils::PsQuote.quote(vm.id.to_s))
+        service.run_cmd(script, _skip_json: true)&.stdout.to_s.strip
+      rescue StandardError => e
+        logger.warn "The checkpoint pre-flight read failed for #{vm.name}: #{e.class}"
+        nil
+      end
+      return :absent if answer == 'ABSENT'
+      return :present if answer.to_s.start_with?('PRESENT:')
+
+      :unknown
     end
 
     def keep_folder(folder, reason)
@@ -2378,16 +2403,27 @@ module ForemanHyperv
     # --- PLG-22: the drive rule (call-site path check) ----------------------------
 
     # A disk file is deleted (not just detached) only when its path is
-    # attributable to this machine the same way the folder is: its parent
-    # folder is this machine's folder or one of the roots the hypervisor
-    # named, no traversal or short-name segment, and no fog error along the
-    # way. The fog model's own sharing check rides the delete itself
-    # (destroy(underlying: true) refuses a drive whose persistent-reservations
-    # state is not proven absent — SharedDiskDeleteRefused), and this plugin
-    # reads that same property before the wire so a destroy whose disk cannot
-    # be proven unshared detaches and leaves the file rather than failing
-    # half-torn-down: an orphaned file is recoverable, a wrongly deleted one
-    # is not.
+    # attributable to this machine the same way the folder is. Attribution
+    # answers to four layouts, and nothing else (N5, review P3):
+    #
+    #   * parent IS the attributed machine folder — the one layout the config
+    #     and its disks share when the hypervisor puts them together;
+    #   * parent is INSIDE the attributed machine folder at any depth — the
+    #     default `Virtual Hard Disks\` subfolder lives here, and a folder
+    #     delete that recursed was already taking these files anyway;
+    #   * parent is directly one of the roots the hypervisor named;
+    #   * parent is a folder NAMED FOR THE MACHINE directly under such a
+    #     root — the stand-alone default `<virtual_hard_disk_path>\<name>\`,
+    #     which is neither the config folder nor a root child, and whose
+    #     refused disks were the N5 orphans.
+    #
+    # No traversal or short-name segment anywhere, in any arm. The fog model's
+    # own sharing check rides the delete itself (destroy(underlying: true)
+    # refuses a drive whose persistent-reservations state is not proven absent
+    # — SharedDiskDeleteRefused), and this plugin reads that same property
+    # before the wire so a destroy whose disk cannot be proven unshared
+    # detaches and leaves the file rather than failing half-torn-down: an
+    # orphaned file is recoverable, a wrongly deleted one is not.
     # @return [Boolean] delete the file with the detach
     def drive_deletion_allowed?(vm, hdd)
       path = normalize_windows_path(hdd.path)
@@ -2399,7 +2435,10 @@ module ForemanHyperv
       roots = storage_roots
       return false if roots.empty?
 
-      attributable = parent.casecmp(machine_folder.to_s).zero? || roots.any? { |root| parent.casecmp(root).zero? }
+      attributable = parent.casecmp(machine_folder.to_s).zero? ||
+                     roots.any? { |root| parent.casecmp(root).zero? } ||
+                     folder_holds?(machine_folder, parent) ||
+                     machine_named_folder?(vm, parent, roots)
       return false unless attributable
 
       if hdd.respond_to?(:support_persistent_reservations) && hdd.support_persistent_reservations != false
@@ -2408,6 +2447,36 @@ module ForemanHyperv
         return false
       end
       true
+    end
+
+    # Any directory strictly inside another, at whatever depth — the same
+    # containment by path level file_lives_in? runs, for the parent folders
+    # of a disk rather than the file: "C:\VMs\vm1\Virtual Hard Disks" is
+    # inside "C:\VMs\vm1", a sibling "C:\VMs\vm1-backup" spelled alike is not.
+    def folder_holds?(folder, candidate)
+      folder = normalize_windows_path(folder.to_s)
+      candidate = normalize_windows_path(candidate.to_s)
+      return false if folder.empty? || candidate.empty?
+
+      candidate.downcase.start_with?("#{folder.downcase}\\")
+    end
+
+    # A folder carrying the machine's own name, directly under one of the
+    # roots the hypervisor named: the stand-alone default disk layout
+    # (<hard-disk root>\<vm-name>\Disk.vhdx), whose disks are neither in the
+    # config folder nor directly under a root — the shape whose refused
+    # deletes were the N5 orphans.
+    def machine_named_folder?(vm, parent, roots)
+      name = vm.name.to_s
+      return false if name.empty?
+
+      segments = parent.split('\\')
+      return false if segments.size < 2
+
+      return false unless segments.pop.casecmp(name).zero?
+
+      grandparent = normalize_windows_path(segments.join('\\'))
+      roots.any? { |root| grandparent.casecmp(root).zero? }
     end
 
     # Where a machine (or a disk of one) is asked to go, checked against what
@@ -3568,18 +3637,6 @@ module ForemanHyperv
       [{ 'DvdDrive' => dvd_id }, *classes.uniq.reject { |klass| klass == 'DvdDrive' }]
     end
 
-    # iso_upload/iso_attach storage scope: the storage_id arrives from the
-    # build form, and it is honoured ONLY where it names a path the host
-    # itself reported (a reported CSV mount path, a reported config/disk
-    # root) — case and separator spelling are folded for the comparison, and
-    # the ANSWER is the host's own spelling, so what travels to fog is what
-    # the host would print. Anything else is nil: a path nobody reported has
-    # no business receiving the ISO.
-    def reported_root(storage_id)
-      wanted = normalize_windows_path(storage_id).downcase
-      storage_roots.detect { |root| normalize_windows_path(root).downcase == wanted }
-    end
-
     # PLG-36: the edit form's Preferred owners list, applied by save_vm.
     # The silences and the one early refusal:
     #   * a fog that cannot write owners refuses a key that did arrive (the
@@ -3987,13 +4044,6 @@ module ForemanHyperv
     # uncached, the identity it reports is the endpoint's either way.
     def fresh_endpoint_client
       note_endpoint_self_names(Fog::Compute.new(fog_client_options(url)))
-    end
-
-    # PLG-33b: the same independence for a node-routed dial (the pipeline's
-    # speculative node-list read routes exactly like client_for_node but owns
-    # its own connection). Uncached by the same rule.
-    def fresh_node_client(node_name)
-      Fog::Compute.new(fog_client_options(node_endpoint(node_name)))
     end
 
     # --- PLG-5b: the address the cluster gives its own nodes ---------------------

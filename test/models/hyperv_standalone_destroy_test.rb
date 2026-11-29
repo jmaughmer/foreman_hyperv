@@ -149,12 +149,30 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
   end
 
+  # fog's node-scoped service: the destroy-side reads (the N5 checkpoint
+  # pre-flight) ride on it. The default answer is ABSENT — a machine with no
+  # chain; tests that mean a chain overwrite snapshot_out or make
+  # snapshot_error raise.
+  class ServiceDouble
+    attr_accessor :snapshot_out, :snapshot_error
+
+    def initialize
+      @snapshot_out = ShellOut.new('ABSENT', '', 0)
+    end
+
+    def run_cmd(_script, _skip_json: false)
+      raise @snapshot_error if @snapshot_error
+
+      @snapshot_out
+    end
+  end
+
   # The machine fog's servers.get hands back, with every lifecycle step and
   # every destroy-side argument recorded — including the underlying flags the
   # gate must never set true and the role flag the belt reads.
   class VmDouble
     attr_accessor :id, :name, :computer_name, :path, :clustered, :is_clustered
-    attr_reader :calls
+    attr_reader :calls, :service
 
     def initialize
       @id = VM_GUID
@@ -165,6 +183,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @is_clustered = true
       @calls = []
       @hard_drives = [HddDouble.new('disk-1'), HddDouble.new('disk-2')]
+      @service = ServiceDouble.new
     end
 
     # The drive doubles without the call-recording side effect, for tests
@@ -174,7 +193,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
 
     def service
-      nil
+      @service
     end
 
     def clustered?
@@ -272,6 +291,32 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   end
 
   # --- the gate's reading order ----------------------------------------------------
+
+  # N5: the chain question is asked while the machine is intact. The fog-side
+  # chain guard refuses the same delete at wire time, but half a teardown in —
+  # these pin that this destroy never starts one.
+  def test_a_machine_with_checkpoints_is_refused_before_anything_moves
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    vm.service.snapshot_out = ShellOut.new('PRESENT:2', '', 0)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
+
+    assert_includes error.message, 'checkpoints'
+    assert_equal [], vm.calls, 'the refusal stops the destroy before stop, detach, or delete'
+  end
+
+  def test_an_unanswered_checkpoint_read_refuses_the_destroy_too
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    vm.service.snapshot_error = SocketError.new('winrm went away')
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
+
+    assert_includes error.message, 'checkpoint read did not answer',
+                    'a chain that cannot be seen cannot be proven absent'
+    assert_equal [], vm.calls
+  end
 
   def test_a_machine_that_reports_a_cluster_role_is_un_clustered_before_it_is_deleted
     fog = allow_standalone(GateFog.new)
