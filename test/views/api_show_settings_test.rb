@@ -44,8 +44,12 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
   end
 
   def rendered
+    # The real consumer chain: core's show extends main, and main renders the
+    # provider partial with the resource as its object. Rendering the provider
+    # partial alone would not prove the chain — RABL takes the object from the
+    # parent there, never from the file name.
     body = ApplicationController.render(
-      template: 'api/v2/compute_resources/hyperv',
+      template: 'api/v2/compute_resources/show',
       formats: [:json],
       assigns: { compute_resource: build_cr }
     )
@@ -70,7 +74,7 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
 
   def test_the_key_passphrase_never_leaves_the_host
     body = ApplicationController.render(
-      template: 'api/v2/compute_resources/hyperv',
+      template: 'api/v2/compute_resources/show',
       formats: [:json],
       assigns: { compute_resource: build_cr }
     )
