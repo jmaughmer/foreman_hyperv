@@ -10,86 +10,17 @@ module ForemanHyperv
   class Hyperv < ::ComputeResource
     include ComputeResourceCaching
 
-    # The enablement condition, quoted verbatim from the reviewed plan at every
-    # site that refuses one of these operations, so the operator who reads the
-    # flash sees the same contract the reviewers did: the refusal lifts by a
-    # merged PR once named lab rows have landed, never by configuration.
-    # Each is one run of adjacent string literals joined by explicit line
-    # continuations: a multiline literal list ending in `+ CONST` silently
-    # drops its leading fragments on the parser this plugin is built with
-    # (measured on Ruby 3.0.7), and a refusal whose sentence arrives truncated
-    # quotes the reviewed plan wrongly. No shared REFUSAL_SENTENCE either, so
-    # no literal-plus-constant concatenation anywhere here.
-    # PLG-15b opened the create path for stand-alone machines only; a create
-    # that asks for a cluster is still refused exactly as PLG-15 refused it,
-    # and the cluster path lifts with PLG-15c — by a merged PR, with the same
-    # enablement contract quoted, never by configuration.
-    CLUSTER_CREATE_REFUSAL = 'Creating a virtual machine in a cluster is refused in every Hyper-V ' \
-                             'compute resource in this plugin version; the cluster create path lifts ' \
-                             'with PLG-15c by a merged PR, never by configuration. All disk removals ' \
-                             'and VM destroys on cluster compute resources are refused in code until ' \
-                             'FOG-10, PLG-15b and PLG-21b have merged and (m) and its (k″) rows have ' \
-                             'landed; removal based solely on an absent role additionally requires a ' \
-                             'named method that proves node-set completeness; enablement is a code ' \
-                             'PR, not a configuration.'
-
-    # PLG-15b's stand-alone gate refuses on every unknown, so the message says
-    # what the gate asks and what an unknown costs; it is not a lock to be
-    # configured away — the reads are made again on every create.
-    STANDALONE_CREATE_REFUSAL = 'Creating a virtual machine on this Hyper-V compute resource is ' \
-                                'refused: the endpoint did not read as a stand-alone Hyper-V host on ' \
-                                'this attempt — the cluster membership read, the cluster-service ' \
-                                'registry marker, or the cluster database file marker did not answer ' \
-                                'as not found. Nothing was asked of the host and nothing was created. ' \
-                                'A host that reads as clustered, or that cannot be read at all, stays ' \
-                                'refused; this lifts by a merged PR, never by configuration.'
-
     # PLG-30: the two shapes of "you asked for failback where failback cannot
     # land". Automatic failback is a property of a cluster ROLE — a stand-alone
     # machine, or a cluster create that opted out of the role (ha_enabled=0),
     # has no object to set it on — and this plugin refuses the contradiction
     # before the wire rather than silently dropping the checkbox an operator
-    # just ticked. The fog-side refusal is the same rule aimed at the partner:
-    # a fog that never promised the failback contract does not receive a
-    # setting it cannot keep.
+    # just ticked.
     FAILBACK_NO_ROLE_REFUSAL = 'Automatic failback was asked for a machine that will not carry a ' \
                                'cluster role: failback is a property of the role, so there is nothing ' \
                                'to set it on. Choose a cluster (and keep the machine clustered), or ' \
                                'uncheck failback. Nothing was asked of the host and nothing was ' \
                                'created.'
-    FAILBACK_FOG_REFUSAL = 'Setting automatic failback needs a fog-hyperv that answers the cluster ' \
-                           'role failback contract; this one does not, and a setting the operator ' \
-                           'asked for is not silently dropped. Nothing was asked of the host and ' \
-                           'nothing was created.'
-
-    # PLG-15c opened the destroy path for machines on endpoints PROVEN
-    # stand-alone (standalone_destroy_state below). Everything the definition
-    # calls a cluster compute resource stays refused — a clustered reading, a
-    # sticky sighting, a configured marker that answered present, a machine
-    # reporting a cluster role — and it hears the enablement contract as
-    # written. The until-clause has landed; §4(22) says it is necessary, not
-    # sufficient, and the remaining lifting is the enablement PR's, never a
-    # setting's.
-    DESTROY_REFUSAL = 'Destroying a virtual machine on this Hyper-V compute resource is refused: the ' \
-                      'endpoint was not proven a stand-alone Hyper-V host — a cluster membership ' \
-                      'reading, a stored cluster sighting, a configured-cluster marker, or the ' \
-                      'machine’s own cluster role answered instead. All disk removals and VM destroys ' \
-                      'on cluster compute resources are refused in code until FOG-10, PLG-15b and ' \
-                      'PLG-21b have merged and (m) and its (k″) rows have landed; removal based solely ' \
-                      'on an absent role additionally requires a named method that proves node-set ' \
-                      'completeness; enablement is a code PR, not a configuration. Nothing was stopped ' \
-                      'and nothing was deleted.'
-
-    # The destroy gate refuses on every unknown, as its sister create gate
-    # does, and the message says what the gate asks and what an unknown costs.
-    STANDALONE_DESTROY_REFUSAL = 'Destroying a virtual machine on this Hyper-V compute resource is ' \
-                                 'refused: the endpoint did not read as a stand-alone Hyper-V host on ' \
-                                 'this attempt — the cluster membership read, the cluster-service ' \
-                                 'state read, the cluster-service registry marker, or the cluster ' \
-                                 'database file marker did not answer as expected. Nothing was ' \
-                                 'stopped and nothing was deleted. A host that reads as clustered, or ' \
-                                 'that cannot be read at all, stays refused; this lifts by a merged ' \
-                                 'PR, never by configuration.'
 
     # The destroy-side self rung: the same N6 refusal the create path answers
     # with, worded for a machine that already exists. Per-node addressing is
@@ -99,49 +30,6 @@ module ForemanHyperv
                                 'resource’s own endpoint is refused until per-node addressing lands: ' \
                                 'the name the endpoint gives itself did not match the machine’s ' \
                                 'computer name. Nothing was stopped and nothing was deleted.'
-
-    DISK_REFUSAL = 'Removing disks from a virtual machine is refused in every Hyper-V compute resource ' \
-                   'in this plugin version. All disk removals and VM destroys on cluster compute ' \
-                   'resources are refused in code until FOG-10, PLG-15b and PLG-21b have merged and ' \
-                   '(m) and its (k″) rows have landed; removal based solely on an absent role ' \
-                   'additionally requires a named method that proves node-set completeness; ' \
-                   'enablement is a code PR, not a configuration.'
-
-    # PLG-22: the enablement set. Everything this PR unlocks stands on six
-    # behaviours of the fog it is built against — the tri-state cluster reads,
-    # the exact-host connection gate (FOG-11), the literal-path destructive
-    # calls (FOG-14), the stdout hygiene contract (FOG-15), the input
-    # hardening (FOG-9) and the cluster capacity projection (FOG-8) — and the
-    # runtime check asks the installed fog for ALL of them STATICALLY: the
-    # constant list AND the per-behaviour predicate every client of that build
-    # PROVIDES. PLG-38 (review F3): the check never CALLS a predicate. A
-    # predicate's ANSWER is not always a build property — supports_clusters?
-    # answers cluster membership by querying root/mscluster over the wire, so
-    # it answers false on every stand-alone host and on any transport flap.
-    # Calling it made stand-alone hosts permanently pre-enablement and flapped
-    # cluster hosts out of the enablement. Existence is the build property:
-    # a pre-era client does not define the fingerprint at all. For
-    # tri_state_cluster the fingerprint is the one the constant carries (a
-    # pre-era fog DOES define supports_clusters? — it is the old boolean WQL
-    # read), so list membership is what refuses it; the respond_to? half is
-    # vacuously true there and kept for the shape of the check.
-    # A fog missing any one is the pre-enablement era again, and every
-    # operation this PR unlocks refuses exactly as it refused before. The
-    # constant did not ship whole — it landed with the tri-state entry alone
-    # and grew one entry per behaviour, so it is not FOG-9's; the gate trusts
-    # each entry for the rule behind it (R13): input_hardening's builder
-    # validator and connection gate are ONE pure function in fog, so there is
-    # nothing there for a second list to re-prove.
-    # (PLG-5b grew the set with FOG-8's sixth: the capacity read PLG-14 puts
-    # in front of placement stands or falls on that projection.)
-    ENABLEMENT_CAPABILITIES = {
-      tri_state_cluster: :supports_clusters?,
-      exact_host_connection: :supports_exact_host_connections?,
-      literal_path_destructive: :supports_literal_path_destructive?,
-      stdout_json_hygiene: :supports_stdout_json_hygiene?,
-      input_hardening: :supports_input_hardening?,
-      cluster_capacity_projection: :supports_cluster_capacity_projection?
-    }.freeze
 
     # The WinRM waits every client this resource composes insists on (PLG-16,
     # evidence §37.6): fog sends operation_timeout/receive_timeout ONLY when
@@ -154,15 +42,6 @@ module ForemanHyperv
     # and the reads' own validation refuses it rather than trusting it.
     WINRM_OPERATION_TIMEOUT = 90
     WINRM_RECEIVE_TIMEOUT = 120
-
-    # The capability-era refusal: the plugin build is enabled, the installed
-    # fog is not. Names the missing behaviours so the operator knows what to
-    # upgrade, and quotes no remote text.
-    FOG_CAPABILITY_REFUSAL = 'This operation is refused: the fog-hyperv this plugin runs against does ' \
-                             'not provide every behaviour the enablement depends on (missing: ' \
-                             '%<missing>s). Nothing was stopped, deleted or created. Upgrade ' \
-                             'fog-hyperv to the build the plugin declares, or use a plugin version ' \
-                             'whose refusals match the fog you have.'
 
     # The enablement era still refuses a destroy whose classification reads did
     # not answer: indeterminate is not a decision enablement can spend. The
@@ -571,10 +450,7 @@ module ForemanHyperv
     # validates on EVERY managed save including /unattended/built: a dynamic
     # word would strand in-flight hosts the moment an operator flipped its
     # source, and an endpoint read would join that every-save hot path (plan
-    # round 7, blocking A). The old-fog case needs no gate here: the iso_*
-    # quartet below refuses the ride at build time with
-    # BOOTDISK_CAPABILITY_REFUSAL — loud and actionable at the build, never a
-    # validation that flaps. The precedent is foreman_bootdisk's own proxmox
+    # round 7, blocking A). The precedent is foreman_bootdisk's own proxmox
     # ext, verbatim: `def capabilities; super + [:bootdisk]; end`.
     def capabilities
       %i[build bootdisk]
@@ -897,24 +773,6 @@ module ForemanHyperv
     # remove_file answering absence as false so a repeated cleanup is an
     # answer, not a failure.
     #
-    # The gates (the fork's rule: capabilities, never versions): the pull
-    # requires the enablement era AND :file_pull/fetch_url_to_path; attach
-    # requires the era and its five drive/order requests; the scoped delete
-    # checks the era AND :contained_file_removal/remove_file too, but every
-    # refusal there is a LOGGED SKIP, never a raise (round-17 finding 3) —
-    # cleanup rides destroy and must never fail a build. The
-    # two bootdisk words sit on the plugin's opt-in side (the enablement
-    # entries are predicate-paired and fog pairs no predicate with these;
-    # see the pin in HypervEnablementTest).
-
-    BOOTDISK_CAPABILITY_REFUSAL = 'This bootdisk operation is refused: the fog-hyperv this plugin runs ' \
-                                  'against does not carry the %<capability>s behaviour (no %<request>s). ' \
-                                  'Nothing was transferred, attached, detached or deleted. Upgrade ' \
-                                  'fog-hyperv to the build the bootdisk flow declares.'
-
-    BOOTDISK_REQUEST_REFUSAL = 'This bootdisk operation is refused: the fog-hyperv this plugin runs ' \
-                               'against cannot send %<requests>s. Nothing was changed on the machine.'
-
     BOOTDISK_POWER_REFUSAL = 'The boot disk cannot be attached while the machine is %<state>s: ' \
                              'setting a DVD image and moving the boot order both require the ' \
                              'machine powered off (measured). Nothing was changed.'
@@ -990,8 +848,6 @@ module ForemanHyperv
       # nothing. (Round 23, F4: the earlier "every gate before any WinRM"
       # wording overstated the measured order, and the ensure_roots note
       # below keeps the honest version.)
-      refuse_without_enablement!
-      require_bootdisk_pull!
       bootdisk_ride_check!(vm_id)
       root = bootdisk_storage_root!(storage_id, 'iso_upload', 'transferred', storage_roots)
       # The shelf must exist before anything stages onto it. The settings are
@@ -1046,9 +902,6 @@ module ForemanHyperv
       raise ArgumentError, 'iso_attach requires a virtual machine id' if vm_id.blank?
       raise ArgumentError, 'iso_attach requires a storage id' if storage_id.blank?
 
-      refuse_without_enablement!
-      require_fog_requests!(:get_vm_dvd_drive, :add_vm_dvd_drive, :set_vm_dvd_drive,
-                            :get_vm_boot_order, :set_vm_boot_order)
       server = bootdisk_ride_check!(vm_id)
       root = bootdisk_storage_root!(storage_id, 'iso_attach', 'attached', storage_roots)
       node = reading_node(server)
@@ -1094,8 +947,6 @@ module ForemanHyperv
       raise ArgumentError, 'iso_detach requires a virtual machine id' if vm_id.blank?
 
       begin
-        refuse_without_enablement!
-        require_fog_requests!(:get_vm_dvd_drive, :eject_vm_dvd_drive)
         server = find_vm_by_uuid(vm_id)
         node = reading_node(server)
         node_client = server.respond_to?(:service) ? server.service : nil
@@ -1143,13 +994,6 @@ module ForemanHyperv
       raise ArgumentError, 'iso_delete requires a virtual machine id' if vm_id.blank?
 
       begin
-        refuse_without_enablement!
-        require_fog_requests!(:remove_file)
-        unless bootdisk_contained_file_removal_supported?
-          logger.warn "Hyperv #{name}: bootdisk iso_delete: this fog partner cannot scope a delete, " \
-                      'the transferred file is left in place and the build proceeds'
-          return true
-        end
         roots = storage_roots
         if roots.blank?
           logger.warn "Hyperv #{name}: bootdisk iso_delete: #{BOOTDISK_NO_ROOTS_WARNING}"
@@ -1227,17 +1071,6 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
-      # PLG-15b opened creates for stand-alone machines; PLG-22 enables the
-      # cluster create path — with the era rule the destroy path uses too:
-      # a fog that does not provide the six behaviours gets the pre-enablement
-      # refusals verbatim (the cluster ask refused before any read of the
-      # endpoint, the stand-alone gate refusing on every unknown), and only
-      # the enablement's partner fog runs the unlocked path below.
-      unless enablement_supported?
-        raise ForemanHyperv::OperationRefused, CLUSTER_CREATE_REFUSAL if attr[:cluster_name].present?
-        raise ForemanHyperv::OperationRefused, STANDALONE_CREATE_REFUSAL unless create_allowed?
-      end
-
       attr = vm_instance_defaults.merge(attr)
       attr.delete :computer_name if attr[:computer_name].blank?
       start = Foreman::Cast.to_bool(attr.delete(:start))
@@ -1260,27 +1093,12 @@ module ForemanHyperv
       validate_interfaces(attr)
       validate_volumes(attr)
 
-      # PLG-30: the failback checkbox is decided before the machine exists. A
-      # setting the cluster cannot hold — asked for with no cluster, with the
-      # role explicitly opted out, or against a fog that never promised the
-      # failback contract — hears a named refusal now, on a create that has
-      # touched nothing, rather than watching the plugin quietly build a
-      # machine that never got the HA setting it was ordered with.
       auto_failback = Foreman::Cast.to_bool(attr[:auto_failback])
       if auto_failback && (attr[:cluster_name].blank? || !clusterize?(attr))
         raise ForemanHyperv::OperationRefused, FAILBACK_NO_ROLE_REFUSAL
       end
-      raise ForemanHyperv::OperationRefused, FAILBACK_FOG_REFUSAL if auto_failback && !cluster_failback_supported?
-
-      # The enabled era's membership rule: every placement string the form
-      # carries (computer_name, cluster_name, per-volume datastore) must be a
-      # member of what the hypervisor itself reports — the character allowlist
-      # ran first (validate_hash! above), the membership reads are unfiltered,
-      # and a read that does not answer refuses the create. The pre-enablement
-      # era needs none of this on the create path: its gate already refused
-      # anything the endpoint read as clustered, and the self-rung check below
-      # decides its one allowed target.
-      validate_placement!(attr) if enablement_supported?
+      # The placement reads: a string the hypervisor does not report refuses.
+      validate_placement!(attr)
 
       # logger.debug "Creating VM with arguments; #{attr}"
       cluster = cluster_named(attr[:cluster_name])
@@ -1308,13 +1126,11 @@ module ForemanHyperv
       # rule), with that identity spliced into the model's computer name
       # (N4). A named node neither overridden nor discoverable is per-node
       # addressing with nothing to dial, and the refusal names it — the same
-      # fail-closed the reads use. In the pre-enablement era the named target
-      # had nowhere to go anyway, and the self-rung check below answers
-      # exactly as it did before.
+      # fail-closed the reads use.
       build_client = client
       computer = attr[:computer_name].presence
       routed_via_node = false
-      if enablement_supported? && computer && !self_rung_name?(computer)
+      if computer && !self_rung_name?(computer)
         override = node_override(computer)
         computer = override.split(':', 2).first if override
         computer = discover_node_address(computer) if override.nil?
@@ -1483,14 +1299,11 @@ module ForemanHyperv
         # pre-flight below), and it decides it only with the survivor rule:
         # any disk file still living inside the folder keeps the folder,
         # because the folder delete recurses and a silent attach-disk loss is
-        # exactly what the rule exists to stop. The pre-enablement era keeps
-        # the literal false it shipped with. remove_cluster_role is live now:
-        # the enabled cluster create path reaches this rollback with a role
-        # the strand provably added.
+        # exactly what the rule exists to stop.
         remove_cluster_role(vm) if role_added
         vm.stop
         vm.hard_drives.each { |hdd| hdd.destroy(underlying: false) }
-        vm.destroy(enablement_supported? && rollback_folder_delete?(vm))
+        vm.destroy(rollback_folder_delete?(vm))
       end
 
       raise
@@ -1500,11 +1313,6 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
-      # Disk removals are refused everywhere this version runs, checked on the
-      # submitted form before anything is fetched: the fog call that answers
-      # hard_drives.get(id) interpolates the id, and the destroy behind it is
-      # the Remove-Item path the wildcard campaign measured.
-      refuse_disk_removal!(attr)
       # Placement strings the edit form round-trips (computer_name, cluster_name
       # and per-volume datastore) must still be members of what the hypervisor
       # reports, character allowlist first, membership read unfiltered.
@@ -1600,27 +1408,6 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       vm = find_vm_by_uuid(uuid)
       return true if vm.nil?
-
-      unless enablement_supported?
-        # The pre-enablement gate, verbatim: a fog that does not provide the
-        # six behaviours gets the refusals this plugin shipped with, word for
-        # word — enablement is a property of the fog+plugin pair, and the
-        # plugin does not run a decision its partner cannot keep.
-        case standalone_destroy_state(vm)
-        when :standalone
-          nil
-        when :clustered
-          raise ForemanHyperv::OperationRefused, DESTROY_REFUSAL
-        when :not_self
-          raise ForemanHyperv::OperationRefused, DESTROY_SELF_RUNG_REFUSAL
-        else
-          raise ForemanHyperv::OperationRefused, STANDALONE_DESTROY_REFUSAL
-        end
-        vm.stop turn_off: true
-        vm.hard_drives.each { |hdd| hdd.destroy(underlying: false) }
-        vm.destroy(false)
-        return true
-      end
 
       # The enabled era. The classification reads are still made — they record
       # sightings and they still refuse an unknown — but a clustered answer is
@@ -1877,18 +1664,12 @@ module ForemanHyperv
       return Registration.new(state: :unknown) if vm.id.blank?
 
       roles = cluster_role_index
-      return Registration.new(state: :unknown) if roles.nil? || roles == :unsupported
+      return Registration.new(state: :unknown) if roles.nil?
       return Registration.new(state: :standalone_no_cluster, owner_node: reading_node(vm)) if roles == :not_a_cluster
 
       role = roles[vm.id.to_s.downcase] || roles["#{ROLE_NAME_PREFIX}#{vm.name}"]
       if role
-        # PLG-30: the failback word is asked of the role only when the fog
-        # answers the failback contract AND this role model actually carries
-        # the field; either absence answers nil, which the label renders as
-        # silence — never as off. This stays a display join: nothing on the
-        # destructive side reads it.
-        reported = cluster_failback_supported? && role.respond_to?(:auto_failback)
-        failback = reported ? role.auto_failback : nil
+        failback = role.auto_failback
         return Registration.new(state: :clustered, owner_node: role.owner_node,
                                 cluster_name: endpoint_cluster&.name, auto_failback: failback)
       end
@@ -1941,7 +1722,6 @@ module ForemanHyperv
 
       def auto_failback_label
         return nil unless found?
-        return nil if auto_failback_type == :unreported
 
         case auto_failback_type
         when nil then 'Unknown'
@@ -1957,7 +1737,6 @@ module ForemanHyperv
 
       def failback_window_label
         return nil unless found?
-        return nil if failback_window_start == :unreported
 
         if failback_window_start.nil? || failback_window_end.nil?
           'Unknown'
@@ -1978,11 +1757,8 @@ module ForemanHyperv
       # restricted list — any node may own" answer; and nil means this
       # group's owner read FAILED, which is Unknown — never "Any node",
       # because a read that failed cannot claim what the cluster prefers.
-      # :unreported is the fourth state, the plugin's own: a fog without
-      # the contract, and the row prints nothing (the PLG-30 silence rule).
       def preferred_owners_label
         return nil unless found?
-        return nil if preferred_node_names == :unreported
 
         case preferred_node_names
         when nil then 'Unknown'
@@ -1996,32 +1772,24 @@ module ForemanHyperv
     # compute resource as receiver, exactly like vm_registration. The lookups
     # and the index states are the Registration column's own: a machine with
     # no id, a machine the index does not carry, and a cluster that could not
-    # answer (nil, :unsupported, :not_a_cluster) all answer :not_found, which
-    # renders the section as silence. The failback trio and PLG-31b's owner
-    # list are each gated on their fog contract; priority predates both
-    # contracts and shows regardless.
+    # answer (nil, :not_a_cluster) all answer :not_found, which renders the
+    # section as silence.
     def cluster_ha_settings(vm)
       return HASettings.new(state: :not_found) if vm.id.blank?
 
       roles = cluster_role_index
-      return HASettings.new(state: :not_found) if roles.nil? || roles == :unsupported || roles == :not_a_cluster
+      return HASettings.new(state: :not_found) if roles.nil? || roles == :not_a_cluster
 
       role = roles[vm.id.to_s.downcase] || roles["#{ROLE_NAME_PREFIX}#{vm.name}"]
       return HASettings.new(state: :not_found) unless role
 
-      attrs = role.respond_to?(:attributes) ? role.attributes : {}
-      reported = cluster_failback_supported? && role.respond_to?(:auto_failback_type)
-      # The owner list is a FIELD of the role read, not a request of its
-      # own, so the second half of its gate is the role in hand: a fog whose
-      # constant says yes but whose model cannot answer preferred_node_names
-      # is a mismatched partner, and the row answers with silence.
-      owner_reported = cluster_owner_nodes_supported? && role.respond_to?(:preferred_node_names)
+      attrs = role.attributes
       HASettings.new(state: :found,
                      priority: attrs[:priority],
-                     auto_failback_type: reported ? attrs[:auto_failback_type] : :unreported,
-                     failback_window_start: reported ? attrs[:failback_window_start] : :unreported,
-                     failback_window_end: reported ? attrs[:failback_window_end] : :unreported,
-                     preferred_node_names: owner_reported ? attrs[:preferred_node_names] : :unreported)
+                     auto_failback_type: attrs[:auto_failback_type],
+                     failback_window_start: attrs[:failback_window_start],
+                     failback_window_end: attrs[:failback_window_end],
+                     preferred_node_names: attrs[:preferred_node_names])
     end
 
     # PLG-36: set the machine's preferred owners — the nodes the cluster may
@@ -2094,7 +1862,7 @@ module ForemanHyperv
     # fresh read, so both sides must be canonical without the cluster having
     # preserved anything (§76 measured it does not).
     def cluster_preferred_owners_for(vm)
-      return nil unless cluster_endpoint? && cluster_owner_nodes_write_supported?
+      return nil unless cluster_endpoint?
 
       ha = cluster_ha_settings(vm)
       return nil unless ha.found?
@@ -2213,108 +1981,6 @@ module ForemanHyperv
     end
 
     private
-
-    # PLG-15's refusal switchboard, opened one path at a time by reviewed PRs.
-    # PLG-15b opens creates for stand-alone machines only; PLG-15c opens
-    # destroys for stand-alone machines only (standalone_destroy_state below);
-    # disk removals stay refused everywhere and every cluster path stays
-    # locked behind the canonical enablement sentence the refusal messages
-    # quote — those lifts belong to the enablement PR. Lifting a guard is a
-    # merged PR whose gate those messages name, never a setting. They read as
-    # predicates rather than bare raises so the code below each guard stays
-    # live for the reader: it is the path that runs the day a guard flips,
-    # not dead text.
-    #
-    # The stand-alone create gate (PLG-15b): arm (a) must answer not-clustered
-    # on the endpoint, and BOTH configured markers must answer the not-found
-    # exception — not-found-only, B2, concordant or not. Every unknown refuses:
-    # a clustered reading, an unreadable classifier, a present marker, a
-    # denied read, an unparsable token. The gate makes its reads again on
-    # every create; there is nothing to configure.
-    def create_allowed?
-      case cluster_membership_state
-      when :not_clustered
-        nil
-      when :clustered
-        logger.warn 'Refusing to create a virtual machine: the endpoint answered a cluster membership row'
-        return false
-      else
-        logger.warn 'Refusing to create a virtual machine: the cluster membership read did not answer'
-        return false
-      end
-
-      MARKER_READS.each_key do |marker|
-        state = marker_state(marker)
-        next if state == :absent
-
-        logger.warn "Refusing to create a virtual machine: the #{marker} marker read answered #{state}"
-        return false
-      end
-      true
-    end
-
-    def disk_removal_allowed?
-      enablement_supported?
-    end
-
-    # --- PLG-22: the enablement and its runtime check ---------------------------
-
-    # Every behaviour the enablement stands on, checked against the fog
-    # actually installed: the CAPABILITIES constant AND the fingerprint method
-    # every client of that build provides (a fog that has the list but not the
-    # fingerprints, or the fingerprints but not the list, is not this build's
-    # partner). A fog too old to even define CAPABILITIES answers "everything
-    # missing" — the pre-enablement era, refusing exactly what it refused
-    # before enablement. The whole check is a local constant read and six
-    # respond_to? calls on the client object, and NO predicate is ever
-    # called (PLG-38, review F3): calling supports_clusters? put a live WQL
-    # query of root/mscluster into every gated operation, which answered
-    # false on every stand-alone host — permanently pre-enablement, bootdisk
-    # and disk removal unreachable — and dropped clustered hosts out of the
-    # enablement on any transport flap. Existence is the build property; the
-    # answer of one fingerprint is endpoint state, and endpoint state is not
-    # an era — none of the six is worth asking.
-    # @return [Boolean] does the installed fog carry the enablement's list
-    #   and do its clients provide all six fingerprints?
-    def enablement_supported?
-      missing_enablement_capabilities.empty?
-    end
-
-    # The capabilities the installed fog does NOT carry, in the order of the
-    # frozen list — empty means enablement stands. A capability is missing
-    # when the constant omits it or the installed client does not respond to
-    # its fingerprint; nothing is called, so a predicate that would raise
-    # (a flapping cluster probe) cannot drop the enablement.
-    # @return [Array<Symbol>] the missing behaviour names, for the refusal
-    def missing_enablement_capabilities
-      list = Fog::Hyperv.const_defined?(:CAPABILITIES) ? Fog::Hyperv::CAPABILITIES : []
-      client = client()
-      ENABLEMENT_CAPABILITIES.select do |capability, predicate|
-        list.exclude?(capability) || !client_provides?(client, predicate)
-      end.keys
-    rescue StandardError
-      # Fail closed, and say why: without this line the operator sees only
-      # the era refusal ("upgrade fog-hyperv") when the real fact is that no
-      # client could be inspected at all. No exception text is quoted.
-      logger.warn 'The enablement era check could not inspect the fog client; every behaviour counts as missing.'
-      ENABLEMENT_CAPABILITIES.keys
-    end
-
-    # Does the installed client PROVIDE the fingerprint — without asking it
-    # anything. respond_to? on any object (a nil client included) is local.
-    def client_provides?(client, predicate)
-      client.respond_to?(predicate)
-    end
-
-    # The refusal every unlocked operation answers with when the fog is not
-    # the enablement's partner — one message, naming what is missing, quoting
-    # no remote text (the names are this file's constants).
-    def refuse_without_enablement!
-      missing = missing_enablement_capabilities
-      return if missing.empty?
-
-      raise ForemanHyperv::OperationRefused, format(FOG_CAPABILITY_REFUSAL, missing: missing.join(', '))
-    end
 
     # --- PLG-22: the two-root folder rule ---------------------------------------
 
@@ -2701,18 +2367,6 @@ module ForemanHyperv
               'Refusing to choose a placement target while the hypervisor could not report its own nodes'
       end
       names.compact.map { |host| host.to_s.downcase }
-    end
-
-    # Disk removals are refused on every Hyper-V compute resource, checked on
-    # the submitted hash so the refusal lands before any lookup — and carrying
-    # the canonical enablement sentence in the message.
-    def refuse_disk_removal!(attr)
-      return if disk_removal_allowed?
-
-      volumes = nested_attributes_for(:volumes, attr[:volumes_attributes])
-      return if volumes.none? { |vol| vol[:_delete].to_s == '1' }
-
-      raise ForemanHyperv::OperationRefused, DISK_REFUSAL
     end
 
     # --- PLG-15b: the stand-alone create gate -----------------------------------
@@ -3439,9 +3093,6 @@ module ForemanHyperv
     # not. The tri-state is untouched — a read that raises through the
     # retry is still nil, "could not answer".
     def build_cluster_role_index
-      return :unsupported unless client.respond_to?(:cluster_virtual_machine_roles) &&
-                                 client.respond_to?(:supports_clusters?)
-
       # PLG-33c: a listing in flight started this read the moment its probe
       # answered CLUSTER. That YES is the membership answer — PLG-35's
       # confirmation exists for a flapped NO, and a flapped no never started
@@ -3698,98 +3349,6 @@ module ForemanHyperv
       attr[:ha_enabled].to_s != '0'
     end
 
-    # PLG-30: does the installed fog provide the cluster role failback
-    # contract? The same two-part shape the enablement check uses (and PLG-38
-    # made static across the board): the capability constant (a fog too old to
-    # define it answers "nothing") and a vocabulary probe on the client itself
-    # (a fog with the list but not the request is not this build's partner,
-    # and vice versa) — a respond_to?, never a call. This gates the
-    # failback write and the failback word in the Registration column; it
-    # deliberately does NOT join the enablement six — enablement is the era
-    # partnership every unlocked operation runs on, and failback is one
-    # opt-in setting riding on top of it.
-    def cluster_failback_supported?
-      list = Fog::Hyperv.const_defined?(:CAPABILITIES) ? Fog::Hyperv::CAPABILITIES : []
-      list.include?(:cluster_role_failback) &&
-        client.respond_to?(:set_cluster_virtual_machine_role_auto_failback)
-    rescue StandardError
-      false
-    end
-
-    # PLG-31b: does the installed fog carry the cluster owner-node READ —
-    # each role answering preferred_node_names? The capability constant is
-    # the whole client-side question here: unlike failback's write there is
-    # no request method to probe, because the owner list is a FIELD of the
-    # role read the plugin already performs, not an extra shell. The other
-    # half of the check lives where the roles are — cluster_ha_settings only
-    # speaks owners when the role in hand responds to preferred_node_names,
-    # which catches the mismatched partner a constant alone would bless.
-    # A raise is an unanswered question, same rule as every gate beside it.
-    def cluster_owner_nodes_supported?
-      list = Fog::Hyperv.const_defined?(:CAPABILITIES) ? Fog::Hyperv::CAPABILITIES : []
-      list.include?(:cluster_role_owner_nodes)
-    rescue StandardError
-      false
-    end
-
-    # PLG-36: the write gate. Unlike the read's field, the write IS a request
-    # with a client method, so this gate probes both halves the fork's gating
-    # rule asks for — the constant (a partner that never promised the contract
-    # must not be blessed by a method name alone) AND the client method (a
-    # constant alone would bless a mismatched partner whose client cannot send
-    # the request). A raise is an unanswered question: closed.
-    def cluster_owner_nodes_write_supported?
-      list = Fog::Hyperv.const_defined?(:CAPABILITIES) ? Fog::Hyperv::CAPABILITIES : []
-      list.include?(:cluster_role_owner_nodes_write) &&
-        client.respond_to?(:set_cluster_virtual_machine_role_owner_nodes)
-    rescue StandardError
-      false
-    end
-
-    # bootdisk PR-2: the pull gate — constant AND request method, exactly the
-    # cluster-role rule. :file_pull sits on the plugin's opt-in side and is
-    # deliberately NOT an enablement entry: the enablement map pairs each word
-    # with a supports_*? predicate, fog defines no predicate for the bootdisk
-    # pair, and a predicate-less entry on the enablement side would answer
-    # "missing" against the deployed fog and refuse every unlocked operation.
-    def bootdisk_file_pull_supported?
-      list = Fog::Hyperv.const_defined?(:CAPABILITIES) ? Fog::Hyperv::CAPABILITIES : []
-      list.include?(:file_pull) && client.respond_to?(:fetch_url_to_path)
-    rescue StandardError
-      false
-    end
-
-    # bootdisk PR-2: the scoped-delete gate, same rule and same reasons.
-    def bootdisk_contained_file_removal_supported?
-      list = Fog::Hyperv.const_defined?(:CAPABILITIES) ? Fog::Hyperv::CAPABILITIES : []
-      list.include?(:contained_file_removal) && client.respond_to?(:remove_file)
-    rescue StandardError
-      false
-    end
-
-    # bootdisk PR-2: the operations fog grew for the bootdisk ride requests
-    # with no capability word of their own (the eject, the DVD reads/writes,
-    # the boot-order pair); the constant cannot bless a partner whose client
-    # cannot send them, so the methods are probed directly. A fog that cannot
-    # answer the probe gets a refusal naming what it lacks.
-    def require_fog_requests!(*requests)
-      missing = requests.reject { |request| client.respond_to?(request) }
-      return if missing.empty?
-
-      raise ForemanHyperv::OperationRefused, format(BOOTDISK_REQUEST_REFUSAL, requests: missing.join(', '))
-    end
-
-    # bootdisk PR-2: the era gate plus the pull gate, in that order — the era
-    # first because the pull rides the same hardened transport every unlocked
-    # operation rides, and an era mismatch is the older, larger fact.
-    def require_bootdisk_pull!
-      refuse_without_enablement!
-      return if bootdisk_file_pull_supported?
-
-      raise ForemanHyperv::OperationRefused,
-            format(BOOTDISK_CAPABILITY_REFUSAL, capability: :file_pull, request: 'fetch_url_to_path')
-    end
-
     # The ride's machine gates, shared by iso_upload and iso_attach, reading
     # fog's OWN shapes (round 17, finding 4): server.state is the hypervenum
     # (:Off/:Running/...), server.generation is :BIOS/:UEFI, and
@@ -3921,18 +3480,12 @@ module ForemanHyperv
     #   * a selection EQUAL to the cluster's answer spends no write — names
     #     compared case-insensitively because the cluster is measured (§76)
     #     not to preserve the case it was handed; a current state that is
-    #     unknown (nil) or unreported cannot disprove change, so the write is
+    #     unknown (nil) cannot disprove change, so the write is
     #     attempted and fog's own read-back decides whether it landed.
     # The write itself carries every remaining decision (membership,
     # canonicalisation, the cluster's refusals) — see
     # set_cluster_vm_preferred_owners.
     def apply_preferred_owners(vm, submitted)
-      unless cluster_owner_nodes_write_supported?
-        raise ForemanHyperv::OperationRefused,
-              'this fog build cannot write cluster preferred owners; the compute resource refuses ' \
-              'the setting rather than dropping it'
-      end
-
       ha = cluster_ha_settings(vm)
       return unless ha.found?
 
@@ -4104,8 +3657,6 @@ module ForemanHyperv
     # element is fog's own removal script, whose readback (the measured
     # ClusterObjectNotFound miss) is the proof the removal happened — the plugin
     # duplicates nothing of that contract, it only composes the guard in front.
-    # An older fog without the script utility or the cmdlist API keeps the plain
-    # request call, unguarded, exactly as before enablement.
     def remove_cluster_role(vm)
       node = ((vm.respond_to?(:owner_node) && vm.owner_node.presence) || vm.computer_name).to_s.strip
       service = vm.service || client
@@ -4119,19 +3670,12 @@ module ForemanHyperv
       guard = guarded_role_guard(node)
 
       begin
-        if guard
-          script = Fog::Hyperv::Utils::ClusterRole.build_removal_script(vm.id)
-          out = service.run_cmdlist([[guard, {}], [script, {}]], target_computer: node, skip_json: true)
-          # fog's own removal contract, kept at the call site that composes it:
-          # the script prints nothing on any path, so a body is not an answer
-          # this plugin knows.
-          unless out.stdout.to_s.strip.empty?
-            logger.warn 'The clustered role removal answered with a result body; it emits none'
-            raise Foreman::Exception,
-                  'Refusing to delete a clustered virtual machine while its role removal did not answer cleanly'
-          end
-        elsif client.respond_to?(:remove_cluster_virtual_machine_role)
-          client.remove_cluster_virtual_machine_role(id: vm.id, computer_name: node)
+        script = Fog::Hyperv::Utils::ClusterRole.build_removal_script(vm.id)
+        out = service.run_cmdlist([[guard, {}], [script, {}]], target_computer: node, skip_json: true)
+        unless out.stdout.to_s.strip.empty?
+          logger.warn 'The clustered role removal answered with a result body; it emits none'
+          raise Foreman::Exception,
+                'Refusing to delete a clustered virtual machine while its role removal did not answer cleanly'
         end
       rescue StandardError => e
         # A fog failure's own text can carry the remote command line, including
@@ -4153,9 +3697,6 @@ module ForemanHyperv
     # that is honestly the machine's own). PowerShell's -notin is
     # case-insensitive; no case folding rides the wire beyond these terms.
     def guarded_role_guard(node)
-      return nil unless enablement_supported?
-      return nil unless client.respond_to?(:run_cmdlist) && cluster_role_script_available?
-
       identity = node_override(node).to_s.split(':', 2).first.to_s
       candidates = [node, identity.split('.').first].reject { |c| c.to_s.empty? }
       candidates.each do |candidate|
@@ -4168,16 +3709,6 @@ module ForemanHyperv
       terms = candidates.flat_map { |c| [c, c[0, NETBIOS_MAX_LENGTH]] }.map(&:downcase).uniq
       quoted = terms.map { |term| "'#{term.gsub("'", "''")}'" }.join(', ')
       %(if ($env:COMPUTERNAME -notin @(#{quoted})) { throw "foreman_hyperv node identity mismatch: $env:COMPUTERNAME" })
-    end
-
-    # The utility ships with the fog the enablement names; an older fog raises
-    # LoadError or simply lacks the builder, and both answer "no guard for you"
-    # — the legacy request path runs instead, unguarded, as it did before.
-    def cluster_role_script_available?
-      require 'fog/hyperv/utils/cluster_role'
-      Fog::Hyperv::Utils::ClusterRole.respond_to?(:build_removal_script)
-    rescue LoadError, NameError
-      false
     end
 
     # The machine as the node that owns it right now sees it, or nil when no cluster
@@ -4803,9 +4334,7 @@ module ForemanHyperv
       # PLG-22: every requested disk removal is DECIDED before any of them is
       # executed — an explicit removal that cannot prove its file safe refuses
       # the whole edit up front, rather than deleting two disks and refusing
-      # on the third. A _delete reaching here already passed the capability
-      # gate (refuse_disk_removal! runs on the submitted hash before anything
-      # is fetched); the call-site rule below is the attribution half.
+      # on the third. The call-site rule below is the attribution half.
       deletions = volumes.filter_map do |volume|
         next unless volume[:id].present? && volume[:_delete] == '1'
 
