@@ -31,44 +31,42 @@ module ForemanHyperv
 
           settings do
             category(:hyperv, N_('Hyper-V')) do
-              # bootdisk PR-3: the two roots the pull endpoint rides (plan v10
-              # Decision 2). DEFAULT BLANK — an unset pair is the documented
-              # dormant state the store refuses with (iso_* steps answer
-              # before writing a byte), so enabling the shelf is a deliberate
-              # operator act: set both roots AND install the shipped Apache
-              # snippet (config/apache/foreman-bootdisk-pull.conf; the
-              # installer purges the drop-in dirs — measured 2026-11-24 — so
-              # the copy is an explicit act, re-applied after every installer
-              # run). Nothing reads these at boot: the store resolves them
-              # per operation, so a fresh install boots and migrates before
-              # any of this exists (the PLG-34 initializer lesson). Named
-              # hyperv_bootdisk_*, not bootdisk_*: settings share ONE flat
-              # namespace, foreman_bootdisk already owns bootdisk_* (24.1.0
-              # registers bootdisk_ipxe_dir through bootdisk_allowed_types —
-              # measured), a future upstream collision would crash boot on a
-              # duplicate registration, and the plugin's own convention is the
-              # hyperv_ prefix (every setting this plugin registers carries it).
+              # Boot-disk transfer settings. DEFAULT BLANK — an unset trio is
+              # the documented dormant state. BootdiskPullsController answers
+              # /bootdisk-pull/<nonce>.iso on every distribution and under
+              # enforcing SELinux; nothing reads these at boot (the
+              # initializer lesson). Named hyperv_bootdisk_*: foreman_bootdisk
+              # already owns bootdisk_* in settings' ONE flat namespace.
               setting(:hyperv_bootdisk_pull_root,
                       type: :string,
                       default: '',
                       full_name: N_('Hyper-V boot disk pull root'),
-                      description: N_('Directory Apache serves at /bootdisk-pull for Hyper-V hosts ' \
-                                      'to pull generated boot disk ISOs over HTTP (created 0711, ' \
-                                      'owner foreman, when missing). Must match the Alias target of ' \
-                                      'the foreman-bootdisk-pull.conf snippet — iso_upload checks the ' \
-                                      'installed drop-in against this value and refuses before ' \
-                                      'staging on a mismatch — and the installer removes that ' \
-                                      'drop-in, so re-copy it after every installer run. Blank keeps ' \
-                                      'boot disk transfers dormant: iso_upload refuses before ' \
-                                      'staging.'))
+                      description: N_('Directory Hyper-V hosts pull generated boot disk ISOs ' \
+                                      'from, served by the plugin at /bootdisk-pull/<nonce>.iso ' \
+                                      '(created 0711, owner foreman, when missing). On split-' \
+                                      'container or multi-node Foreman this directory must be on ' \
+                                      'storage every web process can read. Blank keeps boot disk ' \
+                                      'transfers dormant: iso_upload refuses before staging.'))
               setting(:hyperv_bootdisk_staging_root,
                       type: :string,
                       default: '',
                       full_name: N_('Hyper-V boot disk staging root'),
                       description: N_('Private directory beside the pull root holding in-flight ' \
                                       'copies and sidecars (created 0700, owner foreman, when ' \
-                                      'missing; never served by Apache). Blank keeps boot disk ' \
-                                      'transfers dormant: iso_upload refuses before staging.'))
+                                      'missing; never served). Blank keeps boot disk transfers ' \
+                                      'dormant: iso_upload refuses before staging.'))
+              setting(:hyperv_bootdisk_pull_base_url,
+                      type: :string,
+                      default: '',
+                      full_name: N_('Hyper-V boot disk pull base URL'),
+                      description: N_('Base URL Hyper-V hosts use to reach the boot disk pull ' \
+                                      'endpoint (for example https://foreman.example.com). Blank ' \
+                                      '(the default) derives the URL from the unattended URL; ' \
+                                      'set it when hosts reach Foreman on a different host or ' \
+                                      'port than provisioning uses. iso_upload probes the URL ' \
+                                      'for TCP reachability before staging; the node\'s own pull ' \
+                                      'is the end-to-end proof. Blank with a blank unattended ' \
+                                      'URL keeps transfers dormant.'))
             end
           end
         end

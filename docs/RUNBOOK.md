@@ -6,8 +6,8 @@ configuration. This file covers the places where the contract still leaves a
 manual path for an operator: reading and clearing the sightings ledger,
 resolving a stranded cluster-role write, an endpoint whose reads can never
 answer, per-node addressing, storage and disk-file refusals, a fog that
-is not the plugin's partner, and the boot disk: its drop-in, its janitor,
-and the opt-in and the ride that turn them on (§§8–11); and what changes
+is not the plugin's partner, and the boot disk: its transfer settings, its
+janitor, and the opt-in and the ride that turn them on (§§8–11); and what changes
 when the endpoint is far from Foreman, which transport is a posture rather
 than a setting, and which Windows Server builds this plugin's behavior was
 actually measured on (§4, §§12–13).
@@ -24,7 +24,7 @@ until then.
 The constants, scripts and commands quoted below live in
 `app/models/foreman_hyperv/hyperv.rb` (and, on the fog side, in the
 `fog-hyperv` build the enablement names). Nothing here is a knob — the one
-exception is the two boot disk settings of §10, a designed opt-in whose off
+exception is the boot disk settings of §10, a designed opt-in whose off
 state the contract answers for — every gate named makes its reads again on
 every attempt, and classifier results are never cached.
 
@@ -282,59 +282,47 @@ refuse as they did before enablement, by design. The check asks the fog, and
 a predicate that raises is an unanswered predicate — an fog that cannot
 answer has not answered.
 
-## 8. The pull refuses: the boot disk drop-in
+## 8. The pull refuses: the transfer settings
 
-*"The boot disk file cannot be staged for the host to pull: the Apache
-configuration serving /bootdisk-pull is not installed (/etc/httpd/conf.d/
-05-foreman.d/foreman-bootdisk-pull.conf). ... Nothing was staged."* The Hyper-V
-host pulls the generated boot disk ISO over HTTP, and the URL the plugin hands
-it only works while an Apache drop-in serves the configured pull root. Measured
-(2026-11-24): `foreman-installer` PURGES the vhost drop-in directories — a
-snippet answering HTTP 200 was gone after the next installer run — so this
-refusal is expected to come back after every installer run, and `iso_upload`
-answers it before staging a byte rather than letting the host discover a 404
-minutes later. The remedy, in order:
+*"The boot disk file cannot be staged for the host to pull: neither the boot
+disk pull base URL nor the unattended URL is set ... Nothing was staged."* and
+its reachability twin — *"...https://foreman.example.com/bootdisk-pull does not
+answer a TCP connection from Foreman (no TCP answer within five seconds) ...
+Nothing was staged."* The Hyper-V host pulls the generated boot disk ISO over
+HTTP from the plugin's own controller (`GET /bootdisk-pull/<nonce>.iso`, served
+by Rails on every distribution — the first pass rode an Apache `Alias` drop-in
+instead, and `foreman-installer` was measured to PURGE the vhost drop-in
+directories, so that arrangement is gone rather than documented). The gate
+answers a misconfiguration before staging a byte rather than letting the host
+discover a 404 or a timeout minutes later. The remedy, in order:
 
-1. Copy the snippet the gem ships (`config/apache/foreman-bootdisk-pull.conf`
-   inside the installed `foreman_hyperv` gem) to the path the refusal names.
-   If the `unattended_url` is https, also copy it to the `05-foreman-ssl.d`
-   path a matching refusal names — each vhost includes only its own drop-in
-   directory (measured).
-2. Set both roots (`Hyper-V boot disk pull root`, `Hyper-V boot disk staging
+1. Set both roots (`Hyper-V boot disk pull root`, `Hyper-V boot disk staging
    root`); blank keeps the whole transfer dormant and nothing ever stages.
-3. `systemctl reload httpd`.
+2. Leave the *boot disk pull base URL* blank if hosts reach Foreman on the same
+   authority provisioning uses (it then derives from `unattended_url`), or set
+   it to the URL the HOSTS can reach when that differs — a split-container
+   deployment, a NAT address, a site front end.
+3. Confirm Foreman itself can open a TCP connection to that URL's host and
+   port — that exact probe is what refuses, and it runs before the copy.
 
-The other message — *"...is installed (...) but does not Alias that path at
-the configured pull root (...)"* — is the same drop-in copied without editing
-its `Alias` (and `<Directory>`) to match `hyperv_bootdisk_pull_root`. Edit the
-file to the root the refusal names and reload. Re-apply step 1 after every
-`foreman-installer` run until a kafo post-hook exists (not yet shipped).
+The reachability check is honest about its scope: it proves Foreman's view of
+the URL, not the Hyper-V node's (the node may sit behind NAT from Foreman's
+perspective, and no probe Foreman runs alone can answer that). The pull itself
+is the end-to-end proof: fog verifies status, size and sha256 over the whole
+file, and a node-side failure surfaces as the ride's transfer error.
 
-A third message exists for the state an SELinux enforcing host is most likely
-to hit: *"...is installed (...) but Foreman cannot read it (permission
-denied)"*. Measured (2026-11-26, enforcing production host): the shipped
-foreman-selinux policy denies the Foreman application domain the search of
-`/etc/httpd/conf.d` and the read of the drop-in itself, and a permission
-denied reads to the gate like absence — an earlier build of this plugin
-answered the FIRST message above for an installed, serving file. It now
-answers this one instead, and the first two messages mean what they say
-(`is not installed` is true absence only). This refusal is not a drop-in
-fault: the file is correct, the policy is not — the remedy is §10's local
-policy module, and no amount of copying or editing the drop-in changes it.
-
-One posture note rides this endpoint. The shipped drop-in is
-`Require all granted`: what authenticates a pull is the 128-bit random nonce
-in the URL, and that nonce is the whole secret — the endpoint has no login.
-The host verifies status, size and sha256 before it moves the staged file
-into place, so INTEGRITY is enforced by the transfer itself; CONFIDENTIALITY
-is whatever the wire provides. Over plain http the ISO crosses in clear
-text, and a Hyper-V boot disk embeds the host's provisioning payload — the
-build token among it. The design already treats the nonce as the short-lived
-capability it is (§9's janitor caps strays), and step 1's https copy exists
-for exactly this: on any network an operator would not read bytes off, serve
-the pull over the TLS vhost and set `unattended_url` to match — then the
-plugin's own gate requires the ssl-side drop-in, and the check enforces the
-posture rather than merely permitting it.
+One posture note rides the endpoint. It is anonymous-read by design — what
+authenticates a pull is the 128-bit random nonce in the URL, and that nonce is
+the whole secret; the controller skips the user-facing filters exactly as core's
+`UnattendedController` does for the same kind of machine request. The host
+verifies status, size and sha256 before it moves the staged file into place, so
+INTEGRITY is enforced by the transfer itself; CONFIDENTIALITY is whatever the
+wire provides. Over plain http the ISO crosses in clear text, and a Hyper-V boot
+disk embeds the host's provisioning payload — the build token among it. The
+design already treats the nonce as the short-lived capability it is (§9's
+janitor caps strays), and on any network an operator would not read bytes off,
+serve the pull over the TLS vhost — point `unattended_url` (or the pull base
+URL) at it and the pull rides https with no further act.
 
 ## 9. The janitor: what the hourly cron line means
 
@@ -345,9 +333,10 @@ file), so it runs with the platform's hourly work — the RPM's
 removes age-exceeded files from the two transfer roots and NOTHING ELSE: only
 names matching `<32-hex>.iso` in the pull root and
 `staging-<32-hex>.json` / `staging-<32-hex>.iso.part` in the staging root, and
-age is file mtime (never the sidecar). Patience is 24 h
-(`BootdiskTransfer::JANITOR_MAX_AGE`) — healthy files live minutes, so what it
-catches is the debris of a crashed ride.
+age is file mtime (never the sidecar). Patience is 4 h
+(`BootdiskTransfer::JANITOR_MAX_AGE`) — healthy files live minutes (the upload
+step's `ensure` deletes the staged file before the attach step runs), so what it
+catches is the debris of a crashed ride, held readable for at most four hours.
 
 You will see one line per hour in `/var/log/foreman/cron.log` while bootdisk is
 dormant: *"hyperv_bootdisk_pull_root/staging_root are not configured — bootdisk
@@ -359,20 +348,21 @@ existence guard on `Foreman::Cron` deliberately: if a future Foreman removes
 that hook, every `foreman-rake` run failing loudly beats a janitor nobody knows
 about.
 
-## 10. Enabling the pull: the opt-in and the SELinux read
+## 10. Enabling the pull: the opt-in
 
-The boot disk transfer is opt-in, and the two settings are the opt-in
-(`Hyper-V boot disk pull root`, `Hyper-V boot disk staging root`). They are
-the only knob in this file, and off is a real state: with either blank
-nothing stages — a build that asks for the boot disk reaches the answer
-*"hyperv_bootdisk_pull_root is not configured"* (or the staging twin) once
-the ride's gates let it through — and §9's janitor line reads dormant.
-Enabling is §8's remedy in order — copy the shipped drop-in to the path it
-names, set both roots, `systemctl reload httpd` — and §8's purge warning
-applies to the whole arrangement: re-apply the drop-in after every
-`foreman-installer` run.
+The boot disk transfer is opt-in, and the settings are the opt-in (`Hyper-V
+boot disk pull root`, `Hyper-V boot disk staging root`, and optionally `Hyper-V
+boot disk pull base URL`). They are the only knob in this file, and off is a
+real state: with either root blank nothing stages — a build that asks for the
+boot disk reaches the answer *"hyperv_bootdisk_pull_root is not configured"* (or
+the staging twin) once the ride's gates let it through — and §9's janitor line
+reads dormant. Enabling is setting them: no web-server drop-in, no reload, and
+nothing to re-apply after a `foreman-installer` run, because Rails serves the
+pull itself. On a split-container or multi-node Foreman the one real
+requirement is storage: every web process that can answer the pull must see the
+pull root, so put both roots on shared storage or run a single node.
 
-Before the first enable, one prerequisite §8's remedy does not include: the
+Before the first enable, one prerequisite the settings do not include: the
 *Grub2 directory* (foreman_bootdisk's `bootdisk_grub2_dir` setting, default
 `/var/lib/foreman/bootdisk`) must hold the EFI binaries the ISO is assembled
 from. Measured (2026-11-24: `generate_full_host` failed exactly there three
@@ -382,10 +372,10 @@ times on the stock host before the files were installed; gem source re-read
 6 MB ESP image — and the gem ships no EFI binaries, so on a fresh host the
 first rebuild dies at the generate step with `ERF42-8203 ... Ensure
 /var/lib/foreman/bootdisk/grubx64.efi is readable (or update "Grub2
-directory" setting)` no matter how correctly §8
-and the SELinux half below are done. What works here, sha256-verified
-byte-identical to the boot ESP's own files and `rpm -qf`-attributed (other
-distros keep the same three under their own `/boot/efi/EFI/<distro>/`):
+directory" setting)` no matter how correctly the settings above are done.
+What works here, sha256-verified byte-identical to the boot ESP's own files and
+`rpm -qf`-attributed (other distros keep the same three under their own
+`/boot/efi/EFI/<distro>/`):
 
     mkdir -p /var/lib/foreman/bootdisk
     install -o foreman -g foreman -m 0644 \
@@ -399,41 +389,20 @@ They are copies, not symlinks: they do not follow RPM upgrades, so re-copy
 them after every `grub2-efi-x64` or `shim-x64` update — until you do, the
 generated disks boot with the copied generation's signed binaries and SBAT.
 
-The opt-in has a second half §8 does not mention. Measured (2026-11-26, a
-production host under Enforcing): the shipped SELinux policy makes the
-opt-in NOT complete under Enforcing. The snippet gate reads the installed drop-in as
-`foreman_rails_t`, and the policy denies that domain `search` on
-`/etc/httpd/conf.d` (`httpd_config_t`) and the read of the snippet itself;
-to the gate an EACCES looks like absence, so §8's *"is not installed"*
-refusal answers for a drop-in that IS installed and serving. The proven
-interim fix is a local policy module granting exactly the measured denial
-set and nothing else:
-
-    module foreman_hyperv_bootdisk 1.0;
-
-    require {
-            type foreman_rails_t;
-            type httpd_config_t;
-            class dir search;
-            class file { getattr open read ioctl };
-    };
-
-    allow foreman_rails_t httpd_config_t:dir search;
-    allow foreman_rails_t httpd_config_t:file { getattr open read ioctl };
-
-(`checkmodule -M -m -o bootdisk.mod foreman_hyperv_bootdisk.te`,
-`semodule_package -o bootdisk.pp -m bootdisk.mod`, `semodule -i bootdisk.pp`.)
-With it loaded, three full build chains ran end to end under Enforcing on a
-real cluster, AVC-denial-free for the whole ride window — the transfer
-itself asks for no grant: staged files are written by puma (`system_u`),
-inherit the pull root's
-`foreman_lib_t`, and Apache serves them Enforcing-quiet at dir 0711 / file
-0644. Of the two upstream tracks, one has since landed in this plugin: the
-gate now splits the answers, and a blocked read arrives as §8's *"Foreman
-cannot read it"* refusal pointing to this module instead of *"is not
-installed"*.
-The foreman-selinux feature request for the read itself stays open, so the
-module remains required on an enforcing host until that one ships.
+SELinux needs no act here, and did not even in the Apache era's measured
+denial: the transfer itself asks for no grant — staged files are written by
+puma (`system_u`), inherit the pull root's `foreman_lib_t`, and are read back
+by the same application domain, Enforcing-quiet at dir 0711 / file 0644. The
+one measured denial in this feature's history was the OLD drop-in-existence
+gate reading `/etc/httpd/conf.d` as `foreman_rails_t` (the shipped
+foreman-selinux policy denies it, so an installed drop-in read as absent) — a
+local policy module made three full build chains run Enforcing-quiet on a real
+cluster while that gate existed, and removing the gate removed the denial:
+with the controller serving the pull there is nothing left for `semodule` to
+grant. (X-Sendfile acceleration, if a deployment opts in by advertising
+`X-Sendfile-Type`, moves the read into the front end's domain and is the one
+path where a new grant would need measuring — no shipped configuration does
+this by default.)
 
 ## 11. Riding it: entry, power, and the media boot
 

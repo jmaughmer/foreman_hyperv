@@ -87,29 +87,25 @@ module ForemanHyperv
       raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
       raise ArgumentError, _('iso_upload requires a storage id') if storage_id.blank?
 
-      # Gates before bytes: the fog-capability and pull-mode gates precede EVERY
-      # read; the ride and storage-root gates are metadata reads (Get-VM,
-      # Get-VMFirmware, roots) that still precede every byte — a refused ride
-      # stages nothing. (The earlier "every gate before any WinRM" wording
-      # overstated the measured order; the ensure_roots note keeps the honest one.)
+      # Gates before bytes: the ride and storage-root gates are metadata reads
+      # (Get-VM, roots) that still precede every byte — a refused ride stages
+      # nothing.
       bootdisk_ride_check!(vm_id)
       root = bootdisk_storage_root!(storage_id, 'iso_upload', 'transferred', storage_roots)
-      # The shelf must exist before anything stages onto it; the settings are
-      # the ONLY configuration, so the ensure lands the roots at the measured
-      # modes. Failures ride through BEFORE any byte copies: ConfiguredRootError
-      # while settings are blank (dormant), a filesystem error when a root cannot
-      # exist, the snippet refusal the moment the pull URL would be a lie.
+      # The settings are the ONLY configuration, so the ensure lands the roots
+      # at the measured modes. Failures travel BEFORE any byte copies:
+      # ConfiguredRootError while dormant, a filesystem error when a root
+      # cannot exist, the reachability refusal when the pull URL is closed.
       ForemanHyperv::BootdiskTransfer.ensure_roots!
 
       nonce = nil
       begin
         staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
         nonce = staged.nonce
-        # The host-side name is the ISO's basename, never the nonce: iso_attach
-        # and iso_delete receive only the basename. A stale file of this name is no
-        # refusal — the verified pull moves over it (-Force), and because the
-        # checks ran on the .part, the bytes under this name after the move are
-        # exactly this build's ISO.
+        # The host-side name is the ISO's basename, never the nonce (attach
+        # and delete receive only the basename). A stale file of this name is
+        # no refusal — the verified pull moves over it, and the checks ran on
+        # the .part, so what lands under this name is exactly this build's ISO.
         target = bootdisk_host_path(root, File.basename(isofile))
         received = client.fetch_url_to_path(url: staged.url, path: target,
                                             sha256: staged.sha256, size: staged.bytes)
@@ -124,11 +120,10 @@ module ForemanHyperv
     end
 
     # foreman_bootdisk before_build prio 900: mount the transferred ISO and
-    # put the DVD first in the boot order. Off (measured: Set-VMDvdDrive
-    # refuses a running machine) and generation 2. fog's drive reads answer
-    # nil, ONE bare Hash, or an Array (measured) — dvd_drive_list normalizes
-    # all three. Every call rides the client of the node whose Get-VM printed
-    # the row, which keeps a clustered machine's writes on its holding node.
+    # put the DVD first in the boot order. Off required (measured:
+    # Set-VMDvdDrive refuses a running machine). fog's drive reads answer nil,
+    # one bare Hash, or an Array (measured) — dvd_drive_list normalizes; every
+    # call rides the node whose Get-VM printed the row.
     def iso_attach(filename, vm_id, options = {}) # rubocop:disable Naming/PredicateMethod
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       name = bootdisk_filename!(filename, 'iso_attach')
@@ -154,10 +149,9 @@ module ForemanHyperv
     end
 
     # foreman_bootdisk after_build prio 52: eject the media and ALWAYS answer
-    # true (measured). The answer runs inside the /unattended/built save, and
-    # core fails the whole save on a falsy answer — leaving the host in build
-    # mode forever. "Nothing to do" is this step's normal answer; a host refusal
-    # is logged, never raised; every drive still REPORTING media is ejected.
+    # true (measured): the answer runs inside the /unattended/built save and
+    # core fails the whole save on a falsy one, wedging the host in build mode.
+    # "Nothing to do" is normal; host refusals are logged, never raised.
     # The eject rides the client the machine was READ through: the ENDPOINT
     # client under a node's name hits fog's exact-host refusal, folds into this
     # rescue, and leaves the bootdisk mounted for every later reboot.
@@ -194,15 +188,13 @@ module ForemanHyperv
       true
     end
 
-    # foreman_bootdisk after_build prio 53: delete the transferred ISO and
-    # ALWAYS answer true — and delete runs after detach ejected, so the path is
-    # swept from the host-reported roots by basename. A raise would wedge the
-    # machine in build mode forever. Absence is the common answer.
+    # foreman_bootdisk after_build prio 53: sweep the basename from the
+    # host-reported roots and ALWAYS answer true (a raise would wedge the
+    # machine in build mode). Absence is the common answer.
     def iso_delete(isofile, vm_id) # rubocop:disable Naming/PredicateMethod
       # NOT named `name`: a local by that word shadowed ComputeResource#name
-      # for the whole method body (Ruby binds the bare `name` in the log lines
-      # below to the local, not the method), so every line printed the ISO
-      # basename where the compute resource name belongs (measured).
+      # for the whole method body, so every log line printed the ISO basename
+      # where the compute resource name belongs (measured).
       disk_name = bootdisk_filename!(isofile.nil? ? nil : File.basename(isofile.to_s), 'iso_delete')
       raise ArgumentError, _('iso_delete requires a virtual machine id') if vm_id.blank?
 
@@ -292,10 +284,8 @@ module ForemanHyperv
       "#{root.to_s.chomp('\\')}\\#{name}"
     end
 
-    # iso_attach and iso_delete receive a bare filename (core hands
-    # iso_attach File.basename(isofile)). A path-shaped or traversing name
-    # would die in PathJoin's separator guard anyway; refusing here names the
-    # step that received it.
+    # iso_attach and iso_delete receive a bare filename; refusing here names
+    # the step that received a path-shaped one.
     def bootdisk_filename!(value, step)
       name = value.to_s.strip
       raise ArgumentError, format(_('%<step>s requires a filename'), step: step) if name.blank?
@@ -307,10 +297,8 @@ module ForemanHyperv
       name
     end
 
-    # fog's drive reads answer in three shapes — nil when the VM has no DVD drive, ONE
-    # bare Hash when it has one, an Array of Hashes when it has several (all three measured
-    # on the lab host 2026-11-24). Array turns the Hash into [key, value] pairs and
-    # Hash#first is one pair, so both would lie; normalizing once here is the honest fix.
+    # fog's drive reads answer nil, ONE bare Hash, or an Array (all three
+    # measured); normalizing once here is the honest fix.
     def dvd_drive_list(answer)
       case answer
       when nil then []
@@ -319,10 +307,9 @@ module ForemanHyperv
       end
     end
 
-    # iso_attach's boot order: the DVD first by drive id, then every requestable
-    # class the read showed, deduplicated — a File boot entry has no requestable
-    # class (its Device is null, measured) and fog keeps unrequested entries'
-    # positions, so dropping it preserves it.
+    # iso_attach's boot order: DVD first by drive id, then every requestable
+    # class the read showed, deduplicated (fog keeps unrequested entries'
+    # positions, so a dropped File entry is preserved).
     def boot_order_with_dvd_first(dvd_id, rows)
       classes = Array(rows).filter_map do |entry|
         case entry[:boot_type].to_s

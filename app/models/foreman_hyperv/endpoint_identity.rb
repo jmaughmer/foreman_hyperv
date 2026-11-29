@@ -390,17 +390,12 @@ module ForemanHyperv
       nil
     end
 
-    # Whether the endpoint answers as a cluster — the ONE answer that decides
-    # how long this resource's cluster listings live and what shape they hold.
-    # Asked once per instance and remembered; across requests the PROBED
-    # verdict is stored for one cache TTL (see cached_cluster_verdict), so a
-    # stand-alone endpoint pays no cluster hop per page and a clustered one no
-    # cold probe. But (measured) a SINGLE no is not a verdict: fog's
-    # Real#supports_clusters? rescues every transport error into false, and
-    # one flap used to memoize stand-alone — and with it core's 3-hour cache.
-    # On a miss a no is re-asked ONCE after the flap pause; a RAISED hop is
-    # not a no; a flap lasting through the re-ask becomes the verdict, and
-    # only an answered verdict is ever stored.
+    # Whether the endpoint answers as a cluster — the ONE answer deciding the
+    # TTL and shape of its cluster listings. Asked once per instance; the
+    # PROBED verdict is cached for one TTL (cached_cluster_verdict). Measured:
+    # fog's Real#supports_clusters? folds EVERY transport error into false, so
+    # a single no is not a verdict — a miss re-asks once after the flap pause,
+    # a raised hop is not a no, and only an answered verdict is ever stored.
     def cluster_endpoint?
       return @cluster_endpoint if instance_variable_defined?(:@cluster_endpoint)
 

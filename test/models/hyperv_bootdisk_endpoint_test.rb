@@ -5,6 +5,8 @@ require 'active_support/test_case'
 require 'digest'
 require 'tmpdir'
 require 'fileutils'
+require 'socket'
+require 'timeout'
 
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
@@ -18,51 +20,38 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
-# bootdisk PR-3: the ENDPOINT wiring. PR-2 shipped the transfer store dormant —
-# two module accessors NOTHING set, so stage() answered ConfiguredRootError
-# before a byte was written. This file owns the opening of the shelf:
+# bootdisk PR-3 opened the transfer shelf; PR 4 moved the door on it from an
+# Apache Alias onto the plugin's own controller. This file owns the STORE side
+# of that move — the served route answering it is a sibling integration file
+# (test/controllers/bootdisk_pull_endpoint_test.rb):
 #
-#   * the two roots are registered settings (BLANK defaults keep the dormant
-#     state the default); the store resolves roots per operation — override
-#     accessor first (tests), else the setting — and NOTHING reads a Setting at
-#     boot: a fresh install boots and migrates before plugin settings exist.
+#   * the roots and the pull base URL are registered settings (BLANK defaults
+#     keep the dormant state the default); the store resolves them per
+#     operation — override accessor first (tests), else the setting — and
+#     NOTHING reads a Setting at boot: a fresh install boots and migrates
+#     before plugin settings exist.
 #   * iso_upload ensures the shelf exists (served 0711, staging 0700 — the
 #     modes measured to serve-and-hide) before staging into it; an existing
 #     root keeps whatever mode the operator set.
-#   * the pull refuses, before staging, when the Apache drop-in the URL rides
-#     is not installed — and equally when the installed drop-in Aliases a
-#     DIFFERENT root than the configured pull root (a copy the operator never
-#     finished editing serves 404s forever, and existence alone would wave it
-#     through — round 21, finding 9). That check is LOAD-BEARING because of a
-#     measurement:
-#     `foreman-installer` PURGES the vhost drop-in dirs — a probe snippet
-#     answering 200 over HTTP was gone after the next installer run (301/404),
-#     along with an unrelated hand-written conf.d entry (evidence/
-#     bd-pr3-apache-2026-11-24.log, 2026-11-24). The plugin therefore SHIPS the
-#     snippet (config/apache/foreman-bootdisk-pull.conf) and iso_upload refuses
-#     with the copy+reload remediation named when the installed file is gone;
-#     when the unattended URL is https the TLS vhost needs its OWN copy (the
-#     two vhosts Include only their own dir — measured), so that twin is
-#     checked too. Plan v10 F4's rule, generalized to both schemes.
-#
-# The file pins the shipped snippet's content and name against the paths the
-# check reads, so docs, check, and file cannot drift apart.
+#   * the pull URL derives from the pull base URL setting first and the
+#     unattended URL second (hosts may reach Foreman on a different authority
+#     than provisioning uses — split containers, NAT, a site front end); a
+#     blank pair refuses before a byte is written, so no orphan can sit in the
+#     served root behind a URL nobody gave the host.
+#   * stage() then PROBES the composed URL (the N8 pre-stage check): the
+#     misconfiguration class — typo'd host, dead port — answers in five
+#     seconds instead of after a 245 MB hash pass and a hung ride. The probe
+#     seam is pull_url_reachable?, and its honest scope is Foreman's own
+#     network view: the node-side truth is the pull itself, which fog verifies
+#     status, size and sha256 end to end. The Apache-era drop-in check this
+#     probe replaced is gone with the Alias (review P1.6) — the installer
+#     purge that made it load-bearing cannot purge a Rails route.
+#   * staged_file is the controller's ONE read: the store's own name contract
+#     gates the path before the roots resolve, so a URL can never name a file
+#     stage() would not have written.
 class HypervBootdiskEndpointTest < ActiveSupport::TestCase
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
   CR_URL = 'https://hyperv.example.com:5985'
-  # The shipped snippet, resolved both ways it runs: from the repo tree in
-  # development, and from the INSTALLED gem on the CI box (the suite stages
-  # only test/, so a repo-relative path cannot exist there — and "the plugin
-  # ships it" is a claim about the GEM, so the gem path is the honest one).
-  REPO_SNIPPET = File.expand_path('../../config/apache/foreman-bootdisk-pull.conf', __dir__)
-  SNIPPET_SOURCE =
-    if File.file?(REPO_SNIPPET)
-      REPO_SNIPPET
-    else
-      require 'rubygems'
-      File.join(Gem::Specification.find_by_name('foreman_hyperv').gem_dir,
-                'config', 'apache', 'foreman-bootdisk-pull.conf')
-    end
 
   # Answers what Fog::Hyperv::Compute::Server really exposes (see the PR-2
   # suite for why each field looks like this); iso_upload reads only the
@@ -79,7 +68,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
       @secure_boot = secure_boot
     end
 
-    # PR-5: the ride check refuses Secure Boot off the LIVE model
+    # The ride check refuses Secure Boot off the LIVE model
     # (FogExtensions::Hyperv::Server#foreman_firmware_type). This suite tests
     # the endpoint wiring, so the stub answers the real shape with Secure
     # Boot off; the refusal itself is pinned in hyperv_bootdisk_iso_test.rb.
@@ -109,16 +98,15 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
   end
 
   setup do
-    @root = Dir.mktmpdir('bd3')
+    @root = Dir.mktmpdir('bd4')
     @served = File.join(@root, 'served')
     @staging = File.join(@root, 'staging')
     ForemanHyperv::BootdiskTransfer.served_root = @served
     ForemanHyperv::BootdiskTransfer.staging_root = @staging
-    # The snippets serve the configured root here unless a test says
-    # otherwise; reading /etc paths is the one reach this store has outside
-    # its roots, so it rides a named predicate the tests override instead of
-    # a stubbed File.
-    ForemanHyperv::BootdiskTransfer.stubs(:apache_snippet_serves?).returns(true)
+    # The probe reaches the network (a five-second TCP connect); the store
+    # and the URL rules are the subject here, so answer it reachable and let
+    # the probe battery below (and the refusal it drives) own the detail.
+    ForemanHyperv::BootdiskTransfer.stubs(:pull_url_reachable?).returns(true)
   end
 
   teardown do
@@ -143,35 +131,28 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     path
   end
 
-  def stub_unattended(url = 'http://foreman.test')
-    Setting.stubs(:[]).returns(url)
-    Setting.stubs(:[]).with(:unattended_url).returns(url)
-  end
-
-  # Answer the drop-in check for one path (bound to the test's @served root,
-  # which is what stage passes to the predicate). The precedence this relies
-  # on is MEASURED, not assumed: probed on the CI box with the suite's own
-  # mocha 2.8.2, a later `with`-constrained stub wins for ITS argument while
-  # other arguments still fall through to the broad setup stub
-  # (m(:x)=:constrained, m(:y)=:broad). The https-twin test needs both halves
-  # of that behavior at once, so any mocha that changed it would fail the
-  # battery, not hide it.
-  def stub_snippet(path, present)
-    ForemanHyperv::BootdiskTransfer.stubs(:apache_snippet_serves?).with(path, @served).returns(present)
+  # The catch-all answers EVERY other Setting read with '' — in the booted
+  # suite the Setting store is real, and a stray read returning a production
+  # default would hide which of these three settings actually drives the URL.
+  def stub_urls(unattended: 'http://foreman.test', base: '')
+    Setting.stubs(:[]).returns('')
+    Setting.stubs(:[]).with(:unattended_url).returns(unattended)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns(base)
   end
 
   # ---- the settings -------------------------------------------------------------
 
-  test 'the two roots are registered settings and ship BLANK — the dormant state is the default' do
+  test 'the roots and the pull base URL are registered settings and ship BLANK — the dormant state is the default' do
     assert_equal '', Foreman.settings[:hyperv_bootdisk_pull_root]
     assert_equal '', Foreman.settings[:hyperv_bootdisk_staging_root]
+    assert_equal '', Foreman.settings[:hyperv_bootdisk_pull_base_url]
   end
 
   test 'the store reads the settings when nothing overrides them — no initializer, no boot-time Setting read' do
     FileUtils.mkdir_p([@served, @staging])
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
-    stub_unattended
+    stub_urls
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_root).returns(@served)
     Setting.stubs(:[]).with(:hyperv_bootdisk_staging_root).returns(@staging)
     src = make_iso(@root)
@@ -179,10 +160,11 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
 
     assert File.file?(File.join(@served, "#{staged.nonce}.iso")), 'the setting-configured shelf is the shelf'
-    assert_match %r{\Ahttp://foreman\.test/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url
+    assert_match %r{\Ahttp://foreman\.test/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url,
+                 'a blank base URL derives from the unattended URL, exactly as the Apache-era URL did'
   end
 
-  test 'override unset AND setting blank still refuses before writing — PR-3 does not open the shelf' do
+  test 'override unset AND setting blank still refuses before writing — the shelf stays shut until configured' do
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
     Setting.stubs(:[]).returns('')
@@ -193,6 +175,157 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     end
     assert_equal ['host.example.com.iso'], Dir.children(@root),
                  'the dormant refusal wrote nothing anywhere — the shelf is not even created'
+  end
+
+  # ---- the pull URL: derivation, precedence, refusal ------------------------------
+
+  test 'the base URL override wins over the unattended URL, and the probe is asked about the OVERRIDE' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls(unattended: 'http://prov.example.com', base: 'https://pull.example.com:8443')
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    # The probe must see the URL the HOST will pull from, not the
+    # provisioning URL the override exists to replace.
+    ForemanHyperv::BootdiskTransfer.expects(:pull_url_reachable?)
+                                   .with('https://pull.example.com:8443/bootdisk-pull')
+                                   .returns(true)
+    src = make_iso(@root)
+
+    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+
+    assert_match %r{\Ahttps://pull\.example\.com:8443/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url
+  end
+
+  test 'a blank base URL with a set unattended URL derives — and one trailing slash is chomped' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls(unattended: 'https://foreman.test/')
+    src = make_iso(@root)
+
+    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+
+    assert_match %r{\Ahttps://foreman\.test/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url,
+                 'one pasted trailing slash is the common misconfiguration; joining it blind gives //'
+  end
+
+  test 'a blank PAIR refuses before a byte is written, naming both settings' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls(unattended: '', base: '')
+    src = make_iso(@root)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    end
+
+    assert_includes error.message, 'boot disk pull base URL'
+    assert_includes error.message, 'unattended URL'
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
+  # ---- the pre-stage probe (N8) ----------------------------------------------------
+
+  test 'an unreachable pull URL refuses BEFORE staging, naming the URL and the setting' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    ForemanHyperv::BootdiskTransfer.stubs(:pull_url_reachable?).returns(false)
+    src = make_iso(@root)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    end
+
+    assert_includes error.message, 'http://foreman.test/bootdisk-pull',
+                    'the refusal names the exact URL the probe could not open'
+    assert_includes error.message, 'pull base URL',
+                    'and the setting that overrides the derivation — the typo lives in one of them'
+    assert_includes error.message, 'Nothing was staged.'
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging),
+                 'the probe rides the URL-first line, before the hash pass over a 245 MB file'
+  end
+
+  # The seam itself, measured without a network: TCP-only on purpose — a TLS
+  # handshake check would refuse a legitimate base URL whose certificate the
+  # system store does not carry, while every real puller negotiates it fine.
+  # Deliberately UNSTUBS the setup predicate and answers TCPSocket, because
+  # the whole claim under test is what the predicate asks the socket.
+
+  test 'the probe opens exactly the URL authority — host and scheme-correct port' do
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    TCPSocket.expects(:open).with('pull.example.com', 8443).returns(stub('sock', close: nil))
+
+    assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('https://pull.example.com:8443/bootdisk-pull')
+  end
+
+  test 'the probe defaults the port from the scheme' do
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    TCPSocket.expects(:open).with('foreman.test', 80).returns(stub('sock', close: nil))
+
+    assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
+  end
+
+  test 'a refused connection answers unreachable' do
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    TCPSocket.expects(:open).raises(Errno::ECONNREFUSED)
+
+    assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
+  end
+
+  test 'a silent endpoint answers unreachable within the timeout, not forever' do
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    TCPSocket.expects(:open).raises(Timeout::Error)
+
+    assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
+  end
+
+  test 'a name that never resolves answers unreachable' do
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    TCPSocket.expects(:open).raises(SocketError)
+
+    assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://nowhere.example/bootdisk-pull')
+  end
+
+  test 'shapes the probe cannot open never touch the network' do
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    TCPSocket.expects(:open).never
+
+    ['', 'not a url', 'ftp://foreman.test/bootdisk-pull', 'http://', 'http:///no-host'].each do |candidate|
+      assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?(candidate), "#{candidate} must answer false"
+    end
+  end
+
+  # ---- the controller's one read -----------------------------------------------------
+
+  test 'staged_file returns exactly the final staged file for its served-root name' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+
+    found = ForemanHyperv::BootdiskTransfer.staged_file("#{staged.nonce}.iso")
+
+    assert_equal File.join(@served, "#{staged.nonce}.iso"), found
+  end
+
+  test 'staged_file answers nil for a well-shaped name with no file behind it' do
+    FileUtils.mkdir_p([@served, @staging])
+
+    assert_nil ForemanHyperv::BootdiskTransfer.staged_file('0123456789abcdef0123456789abcdef.iso')
+  end
+
+  test 'staged_file gates on the NAME before the roots — junk cannot even resolve a path' do
+    # Dormant store: a good name raises (the shelf is not configured), a bad
+    # name answers nil WITHOUT reaching that question — the controller's
+    # name contract runs before any filesystem thought.
+    ForemanHyperv::BootdiskTransfer.served_root = nil
+    Setting.stubs(:[]).returns('')
+
+    ['bootdisk.iso', 'nope.txt', '0123456789ABCDEF0123456789ABCDEF.iso',
+     '../../etc/passwd', 'x' * 40].each do |junk|
+      assert_nil ForemanHyperv::BootdiskTransfer.staged_file(junk), "#{junk} is not a served-root name"
+    end
+    assert_raises(ForemanHyperv::BootdiskTransfer::ConfiguredRootError) do
+      ForemanHyperv::BootdiskTransfer.staged_file('0123456789abcdef0123456789abcdef.iso')
+    end
   end
 
   # ---- ensuring the shelf ---------------------------------------------------------
@@ -226,9 +359,9 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     assert_raises(SystemCallError) { ForemanHyperv::BootdiskTransfer.ensure_roots! }
   end
 
-  test 'iso_upload creates the shelf it stages onto — a configured-but-fresh install TRANSFERS (PR-3 red-first)' do
+  test 'iso_upload creates the shelf it stages onto — a configured-but-fresh install TRANSFERS' do
     cr, fog = build_cr
-    stub_unattended
+    stub_urls
     src = make_iso(@root)
 
     answer = cr.iso_upload(src, UUID, storage_id: 'C:\VMs')
@@ -242,156 +375,6 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     assert_empty Dir.children(@staging)
     fetches = fog.calls.count { |c| c.first == :fetch_url_to_path }
     assert_equal 1, fetches, 'one fetch instruction, exactly — the host-side pull is fog\'s job'
-  end
-
-  # ---- the snippet the URL rides (F4, post-purge) ---------------------------------
-
-  test 'the pull refuses BEFORE staging when the Apache drop-in the URL rides is not installed' do
-    FileUtils.mkdir_p([@served, @staging])
-    src = make_iso(@root)
-    stub_snippet(ForemanHyperv::BootdiskTransfer::HTTP_SNIPPET_PATH, false)
-
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
-    end
-
-    assert_includes error.message, ForemanHyperv::BootdiskTransfer::HTTP_SNIPPET_PATH,
-                    'the refusal names the exact file the operator must put back'
-    assert_includes error.message, 'foreman-bootdisk-pull.conf'
-    assert_empty Dir.children(@served), 'the check rides the URL-first line: a refused pull stages nothing'
-    assert_empty Dir.children(@staging)
-  end
-
-  test 'an https unattended URL refuses when only the HTTP vhost got the snippet (F4 twin, measured vhosts)' do
-    FileUtils.mkdir_p([@served, @staging])
-    stub_unattended('https://foreman.test')
-    src = make_iso(@root)
-    stub_snippet(ForemanHyperv::BootdiskTransfer::HTTPS_SNIPPET_PATH, false)
-
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
-    end
-
-    assert_includes error.message, ForemanHyperv::BootdiskTransfer::HTTPS_SNIPPET_PATH
-    assert_not_includes error.message, ForemanHyperv::BootdiskTransfer::HTTP_SNIPPET_PATH,
-                        'the HTTP copy IS installed — naming it would send the operator to the wrong vhost'
-  end
-
-  test 'https passes the snippet check when BOTH vhost copies are installed' do
-    FileUtils.mkdir_p([@served, @staging])
-    stub_unattended('https://foreman.test')
-    src = make_iso(@root)
-
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
-
-    assert_match %r{\Ahttps://foreman\.test/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url
-  end
-
-  # ---- what the drop-in must actually carry (round 21, finding 9) ------------------
-
-  test 'the drop-in check reads the Alias target, not just the filename — a copy pointing elsewhere is refused' do
-    ForemanHyperv::BootdiskTransfer.unstub(:apache_snippet_serves?)
-    root = '/var/lib/foreman/bootdisk-transfer'
-
-    good = File.join(@root, 'good.conf')
-    File.write(good, "  # an indented ops copy\n  Alias /bootdisk-pull #{root}\n")
-    assert ForemanHyperv::BootdiskTransfer.apache_snippet_serves?(good, root),
-           'leading whitespace is still the same Apache directive'
-
-    trailing = File.join(@root, 'trailing.conf')
-    File.write(trailing, "Alias /bootdisk-pull/ #{root}/\n")
-    assert ForemanHyperv::BootdiskTransfer.apache_snippet_serves?(trailing, root),
-           'one optional trailing slash either side is the same path (the store chomps the configured one)'
-
-    wrong = File.join(@root, 'wrong.conf')
-    File.write(wrong, "Alias /bootdisk-pull /srv/somewhere-else\n")
-    assert_not ForemanHyperv::BootdiskTransfer.apache_snippet_serves?(wrong, root),
-               'the copy-without-editing bug this check exists for: file installed, Alias elsewhere, every ride a 404'
-
-    legacy = File.join(@root, 'legacy.conf')
-    File.write(legacy, "Alias /bootdisk-pull #{root}-legacy\n")
-    assert_not ForemanHyperv::BootdiskTransfer.apache_snippet_serves?(legacy, root),
-               'a PREFIX of the root is not the root — substring matching would wave it through'
-
-    assert_not ForemanHyperv::BootdiskTransfer.apache_snippet_serves?(File.join(@root, 'gone.conf'), root),
-               'no file, no service'
-  end
-
-  test 'a drop-in that EXISTS but Aliases another root refuses with the root named' do
-    FileUtils.mkdir_p([@served, @staging])
-    stub_unattended
-    src = make_iso(@root)
-    stub_snippet(ForemanHyperv::BootdiskTransfer::HTTP_SNIPPET_PATH, false)
-    File.stubs(:file?).returns(true) # the drop-in IS installed — this is not the purge case
-
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
-    end
-
-    assert_includes error.message, @served, 'the refusal names the root the Alias must be edited to'
-    assert_includes error.message, 'Alias'
-    assert_empty Dir.children(@served), 'a mis-aliased drop-in stages nothing, exactly like a missing one'
-  end
-
-  # The third answer, from the measured Enforcing blocker (sandbox pass 134):
-  # with the shipped foreman-selinux policy, foreman_rails_t is denied the
-  # read on the httpd_config_t drop-in, so File.file? answers FALSE for a
-  # file that IS installed and the read raises EACCES. The two-answer gate
-  # called that "not installed" and sent the operator to copy a file that was
-  # already there; the truth is a policy grant. The refusal wording is the
-  # fix under Enforcing-without-the-module, which is every fresh install.
-
-  test 'a drop-in that EXISTS but cannot be READ refuses with the policy answer, not "not installed"' do
-    FileUtils.mkdir_p([@served, @staging])
-    src = make_iso(@root)
-    stub_snippet(ForemanHyperv::BootdiskTransfer::HTTP_SNIPPET_PATH, false)
-    File.stubs(:read).with(ForemanHyperv::BootdiskTransfer::HTTP_SNIPPET_PATH)
-        .raises(Errno::EACCES.new('Permission denied @ rb_file_open - ' \
-                                  '/etc/httpd/conf.d/05-foreman.d/foreman-bootdisk-pull.conf'))
-
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
-    end
-
-    assert_includes error.message, ForemanHyperv::BootdiskTransfer::HTTP_SNIPPET_PATH
-    assert_includes error.message, 'cannot read'
-    assert_not_includes error.message, 'is not installed',
-                        'the file IS there under the measured denial — telling the operator to install it ' \
-                        'again sends them past a file that is already in place'
-    assert_includes error.message, 'foreman-selinux',
-                    'the remedy is the policy grant (local module or upstream), not a copy'
-    assert_empty Dir.children(@served)
-    assert_empty Dir.children(@staging)
-  end
-
-  test 'the unreadable check tells permission denied from absence — absence keeps the purge refusal' do
-    ForemanHyperv::BootdiskTransfer.unstub(:apache_snippet_serves?)
-    path = File.join(@root, 'denied.conf')
-    File.write(path, "Alias /bootdisk-pull #{@served}\n")
-
-    assert_not ForemanHyperv::BootdiskTransfer.apache_snippet_unreadable?(path),
-               'a readable drop-in is not the unreadable case'
-
-    File.stubs(:read).with(path).raises(Errno::EACCES.new('Permission denied'))
-    assert ForemanHyperv::BootdiskTransfer.apache_snippet_unreadable?(path),
-           'the measured denial answers EACCES on a file that EXISTS — that is the whole finding'
-
-    File.stubs(:read).with(path).raises(Errno::ENOENT.new('No such file or directory'))
-    assert_not ForemanHyperv::BootdiskTransfer.apache_snippet_unreadable?(path),
-               'ENOENT is absence: the installer-purge refusal stays the honest answer there'
-  end
-
-  test 'an http unattended URL does NOT require the ssl-side twin — the scheme rule is a rule, not a mood' do
-    FileUtils.mkdir_p([@served, @staging])
-    stub_unattended
-    src = make_iso(@root)
-    stub_snippet(ForemanHyperv::BootdiskTransfer::HTTPS_SNIPPET_PATH, false)
-
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
-
-    assert_match %r{\Ahttp://foreman\.test/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url,
-                 'round-21 finding 19: hardening the check to always demand BOTH copies must trip HERE, ' \
-                 'not pass silently — the ssl twin is required by the URL scheme and nothing else'
   end
 
   test 'configured roots are normalized — pasted spaces and trailing slashes cannot create phantom directories' do
@@ -416,34 +399,11 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     ancestor = File.join(@root, 'srv')
     assert File.directory?(ancestor)
     assert_equal 0o711, File.stat(ancestor).mode & 0o777,
-                 'under a 0077 umask a fresh /…/srv sits at 0700 and httpd can never traverse to the ' \
-                 'served root — the snippet check stays green while every ride 403s (round 21, finding 11)'
+                 'under a 0077 umask a fresh /…/srv sits at 0700 and no other user can traverse to the ' \
+                 'served root — every pull 403s while the settings stay green'
     assert_equal 0o711, File.stat(deep).mode & 0o777
     assert_equal 0o700, File.stat(@staging).mode & 0o777, 'the fresh staging root lands its own 0700'
     assert_equal 0o700, File.stat(@root).mode & 0o777,
                  'the PRE-EXISTING parent (mktmpdir) is not re-moded — the ensure creates, it does not police'
-  end
-
-  # ---- the shipped snippet ----------------------------------------------------------
-
-  test 'the plugin SHIPS the snippet, one name shared by the file, the docs and both checks' do
-    assert File.file?(SNIPPET_SOURCE)
-    shipped = File.read(SNIPPET_SOURCE)
-
-    assert_includes shipped, 'Alias /bootdisk-pull /var/lib/foreman/bootdisk-transfer'
-    assert_includes shipped, 'ProxyPass /bootdisk-pull !',
-                    'the WHOLE subtree is Apache\'s (the plan\'s measured choice) — not a per-extension match'
-    assert_not_includes shipped, 'ProxyPassMatch'
-    assert_includes shipped, 'Options -Indexes -FollowSymLinks'
-    assert_includes shipped, 'AllowOverride None'
-    assert_includes shipped, 'Require all granted'
-    # The Directory block must target the SAME root the store serves (plan
-    # Decision 2 verbatim): an unasserted target could drift from the Alias
-    # with every option silently applied to the wrong tree.
-    assert_includes shipped, '<Directory /var/lib/foreman/bootdisk-transfer>'
-    assert_includes shipped, '</Directory>'
-    assert_equal File.basename(ForemanHyperv::BootdiskTransfer::HTTP_SNIPPET_PATH), File.basename(SNIPPET_SOURCE),
-                 'shipped name, http-side check name and https-twin check name must never drift apart'
-    assert_equal File.basename(ForemanHyperv::BootdiskTransfer::HTTPS_SNIPPET_PATH), File.basename(SNIPPET_SOURCE)
   end
 end

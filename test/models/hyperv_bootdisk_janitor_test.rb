@@ -42,8 +42,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
 
   # The plugin's rake file, resolved both ways the suite runs: repo tree in
   # development, INSTALLED gem on the CI box (which stages only test/, so the
-  # repo-relative path cannot exist there — same resolution the endpoint suite
-  # uses for the shipped snippet).
+  # repo-relative path cannot exist there).
   REPO_RAKE = File.expand_path('../../lib/tasks/foreman_hyperv_tasks.rake', __dir__)
   RAKE_FILE =
     if File.file?(REPO_RAKE)

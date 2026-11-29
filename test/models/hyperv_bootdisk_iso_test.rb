@@ -106,13 +106,18 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ForemanHyperv::BootdiskTransfer.served_root = @served
     ForemanHyperv::BootdiskTransfer.staging_root = @staging
     Setting.stubs(:[]).returns('http://foreman.test')
-    # PR-3 added the drop-in check inside stage() (the installer purge,
-    # measured; PR-3 review added the Alias-target half). This suite tests the
-    # STORE, not the endpoint: answer the check satisfied and let
-    # hyperv_bootdisk_endpoint_test own that contract. Without this the real
-    # /etc on the CI box (purged by the last foreman-installer run) refuses
-    # every stage here.
-    ForemanHyperv::BootdiskTransfer.stubs(:apache_snippet_serves?).returns(true)
+    # The base-URL override is blank (the shipped default) so the unattended
+    # URL above is what derives the pull URL — the catch-all would otherwise
+    # silently answer the override with the same string and hide which
+    # setting is actually driving.
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns('')
+    # PR-3's stage() gate was the Apache drop-in check; PR 4 replaced it with
+    # a TCP reachability probe of the pull URL (the controller serves the
+    # pull, so the drop-in question is gone). This suite tests the STORE, not
+    # the endpoint: answer the probe satisfied and let
+    # hyperv_bootdisk_endpoint_test own that contract. Without this the CI
+    # box would open real (or timing-out) connections to foreman.test.
+    ForemanHyperv::BootdiskTransfer.stubs(:pull_url_reachable?).returns(true)
   end
 
   teardown do
@@ -265,7 +270,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     sidecar = File.join(@staging, "staging-#{staged.nonce}.json")
     assert File.file?(sidecar),
-           'sidecars match the staging-* pattern PR-4 janitor will sweep, in the root Apache cannot serve'
+           'sidecars match the staging-* pattern the janitor sweeps, in the root that is never served'
     meta = JSON.parse(File.read(sidecar))
     assert_equal staged.nonce, meta['nonce']
     assert_equal UUID, meta['machine'], 'the sidecar names the machine the ride is for (plan v10 Decision 4)'
@@ -288,11 +293,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
     mode = File.stat(File.join(@served, "#{staged.nonce}.iso")).mode & 0o777
 
-    assert_equal 0o644, mode, 'Apache (PR-3 Alias) must be able to read the shelf file whatever the worker umask was'
+    assert_equal 0o644, mode, 'the pull endpoint (and any X-Sendfile front end) must read the shelf file whatever the worker umask was'
   end
 
-  test 'a blank unattended URL refuses BEFORE anything is staged — no orphan can enter the served root' do
+  test 'a blank URL pair refuses BEFORE anything is staged — no orphan can enter the served root' do
     Setting.stubs(:[]).with(:unattended_url).returns('')
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns('')
     src = make_iso(Dir.mktmpdir('bd-src'))
 
     assert_raises(ForemanHyperv::OperationRefused) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
@@ -306,7 +312,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_raises(Errno::EACCES) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
     assert_empty Dir.children(@staging), 'a sidecar whose ISO never landed is a sidecar the janitor would chase forever'
-    assert_empty Dir.children(@served), 'nothing reached the root Apache serves'
+    assert_empty Dir.children(@served), 'nothing reached the served root'
   end
 
   test 'a cross-filesystem flip that fails mid-copy leaves NO partial file in the served root' do
