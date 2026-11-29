@@ -17,13 +17,19 @@ module ForemanHyperv
     CLUSTER_MEMBERSHIP_QUERY = 'SELECT Name FROM MSCluster_Cluster'
     CLUSTER_MEMBERSHIP_NAMESPACE = 'root/mscluster'
 
-    # The two wire answers that read, through this exact query path, as "not
-    # clustered" (both measured through the fog wire): WSMAN 1359 — the cluster
-    # WMI provider has nothing to answer with on a non-joined machine — and WMI
-    # 2150858778 — the MSCluster_* classes are absent. Anything else, auth and
-    # transport failures included, is indeterminate.
+    # The three wire answers that read, through this exact query path, as "not
+    # clustered" (all measured through the fog wire): WSMAN 1359 — the cluster
+    # WMI provider has nothing to answer with on a non-joined machine; WMI
+    # 2150858778 — the MSCluster_* classes are absent; and WMI 2150858752
+    # quoted with the namespace-rejection sentence — WSMan refuses the query
+    # namespace itself, the answer of a machine whose failover-clustering
+    # feature was never installed at all. That code is the generic
+    # WBEM_ERR_FAILED, so the sentence is required with it — the code alone
+    # says nothing. Anything else, auth and transport failures included, is
+    # indeterminate.
     WIRE_CODE_CLUSTER_UNAVAILABLE = 1359
     WIRE_CODE_FEATURE_ABSENT = 2_150_858_778
+    WIRE_CODE_NAMESPACE_REFUSED = 2_150_858_752
 
     # The dual configured-marker, each read by a named primitive — NAMED =
     # OPEN/READ, never a metadata or existence check: the registry key is opened
@@ -120,9 +126,10 @@ module ForemanHyperv
       arm_a_consistent_wire_error?(e) ? :not_clustered : :indeterminate
     end
 
-    # The two faults that read as not-clustered through this query path, as
-    # exceptions (WinRMWSManFault 1359, WinRMWMIError 2150858778) or as a fog
-    # PSError whose captured streams quote a wire code — the same answer
+    # The faults that read as not-clustered through this query path, as
+    # exceptions (WinRMWSManFault 1359, WinRMWMIError 2150858778, or the
+    # 2150858752 namespace refusal pinned by its sentence) or as a fog PSError
+    # whose captured streams quote the same wire answer — the same answer
     # arriving as command failure. Any other error says nothing about membership.
     def arm_a_consistent_wire_error?(error)
       if defined?(::WinRM) && error.is_a?(::WinRM::WinRMWSManFault) &&
@@ -130,16 +137,24 @@ module ForemanHyperv
         return true
       end
 
-      if defined?(::WinRM) && error.is_a?(::WinRM::WinRMWMIError) &&
-         error.error_code.to_i == WIRE_CODE_FEATURE_ABSENT
-        return true
+      if defined?(::WinRM) && error.is_a?(::WinRM::WinRMWMIError)
+        return true if error.error_code.to_i == WIRE_CODE_FEATURE_ABSENT
+        return namespace_refused?(error.message) && error.error_code.to_i == WIRE_CODE_NAMESPACE_REFUSED
       end
 
       return false unless error.is_a?(Fog::Hyperv::Errors::PSError)
 
       streams = "#{error.message}\n#{error.stderr}"
       streams.include?("WSMAN ERROR CODE: #{WIRE_CODE_CLUSTER_UNAVAILABLE}") ||
-        streams.include?("WMI ERROR CODE: #{WIRE_CODE_FEATURE_ABSENT}")
+        streams.include?("WMI ERROR CODE: #{WIRE_CODE_FEATURE_ABSENT}") ||
+        (streams.include?("WMI ERROR CODE: #{WIRE_CODE_NAMESPACE_REFUSED}") && namespace_refused?(streams))
+    end
+
+    # The WSMan sentence that pins the otherwise-generic WBEM_ERR_FAILED code:
+    # the membership query's own namespace does not exist on this machine —
+    # there is no cluster provider to have an opinion about.
+    def namespace_refused?(text)
+      text.to_s.downcase.include?("the cim namespace #{CLUSTER_MEMBERSHIP_NAMESPACE} is invalid")
     end
 
     # The dual-marker read, executed entirely server-side as one fog command.

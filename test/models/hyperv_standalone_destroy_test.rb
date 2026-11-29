@@ -353,6 +353,38 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_empty vm.calls
   end
 
+  # A machine whose failover-clustering feature was never installed rejects
+  # the membership query's very namespace. The wire code is the generic
+  # WBEM failure — it is the sentence refusing the namespace that answers
+  # "this machine has no cluster to belong to", and code and sentence
+  # together read not-clustered exactly like the measured 1359 shape.
+  def test_a_membership_namespace_refusal_with_its_sentence_reads_not_clustered
+    fog = allow_standalone(GateFog.new)
+    fog.wql_error = WinRM::WinRMWMIError.new(
+      '<p:Message>The WS-Management service cannot process the request. ' \
+      'The CIM namespace root/mscluster is invalid. </p:Message>',
+      ForemanHyperv::Hyperv::WIRE_CODE_NAMESPACE_REFUSED
+    )
+    cr, _fog, vm = build_cr(fog: fog)
+
+    cr.destroy_vm(VM_GUID)
+
+    assert_includes vm.calls, [:stop, { turn_off: true }]
+    assert_includes vm.calls, [:destroy, false], 'the proven stand-alone answer lets the destroy run'
+  end
+
+  # The same generic code WITHOUT the sentence says nothing about membership.
+  def test_the_namespace_refusal_code_without_its_sentence_stays_indeterminate
+    fog = allow_standalone(GateFog.new)
+    fog.wql_error = WinRM::WinRMWMIError.new(
+      '<p:Message>A generic operation failure.</p:Message>',
+      ForemanHyperv::Hyperv::WIRE_CODE_NAMESPACE_REFUSED
+    )
+    cr, _fog, _vm = build_cr(fog: fog)
+
+    destroy_refused(cr, 'cluster classification reads did not answer')
+  end
+
   # --- the dual markers, destroy side ------------------------------------------------
 
   def test_a_present_marker_answers_as_a_cluster_compute_resource
