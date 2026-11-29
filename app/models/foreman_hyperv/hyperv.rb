@@ -502,7 +502,12 @@ module ForemanHyperv
         remove_cluster_role(vm) if role_added
         vm.stop
         vm.hard_drives.each { |hdd| hdd.destroy(underlying: false) }
-        vm.destroy(underlying: rollback_folder_delete?(vm))
+        begin
+          vm.destroy(underlying: rollback_folder_delete?(vm))
+        rescue Fog::Hyperv::Errors::UnsafeDeletion => e
+          logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
+          vm.destroy(underlying: false)
+        end
       end
 
       raise
@@ -672,7 +677,7 @@ module ForemanHyperv
       when :present then raise ForemanHyperv::OperationRefused, DESTROY_CHECKPOINTED_REFUSAL
       else raise ForemanHyperv::OperationRefused, DESTROY_CHECKPOINT_UNKNOWN_REFUSAL
       end
-      folder_delete = !machine_folder.nil? && folder_preflight(vm, machine_folder) == :ok
+      folder_delete = !machine_folder.nil?
       drive_deletes = []
       vm.hard_drives.each do |hdd|
         delete_file = drive_deletion_allowed?(vm, hdd, roots: roots, machine_folder: machine_folder)
@@ -688,15 +693,32 @@ module ForemanHyperv
         drive_deletes << [hdd, delete_file]
       end
 
-      vm.stop turn_off: true
+      vm.stop(turn_off: true) unless vm.state == :Off
       # The role only when the cluster ANSWERED one for this machine (the
       # tri-state decision above): fog's removal asserts a matching role
       # before it deletes anything, and a machine the cluster answered no role
       # for has nothing to release. A cluster that will not give the role up
       # stops the destroy here — the machine and every file are still there.
       remove_cluster_role(vm) if role_answer
-      drive_deletes.each { |hdd, delete_file| hdd.destroy(underlying: delete_file) }
-      vm.destroy(underlying: folder_delete)
+      begin
+        if vm.respond_to?(:teardown)
+          delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
+          vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: folder_delete)
+        else
+          drive_deletes.each { |hdd, delete_file| hdd.destroy(underlying: delete_file) }
+          vm.destroy(underlying: folder_delete)
+        end
+      rescue Fog::Hyperv::Errors::UnsafeDeletion => e
+        # The fog-side attribution read kept the config folder: retry the
+        # teardown keeping every file, so nothing half-deletes.
+        logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
+        if vm.respond_to?(:teardown)
+          delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
+          vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false)
+        else
+          vm.destroy(underlying: false)
+        end
+      end
       true
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       # if the VM does not exists, we don't really care.
@@ -727,10 +749,8 @@ module ForemanHyperv
         old.merge(new) do |k, old_v, new_v|
           k_path = path + [k]
           if %i[allowed_vlan_ids secondary_vlan_ids].include?(k)
-            tmp = Fog::Hyperv::Compute::NetworkAdapter.new
-
-            old_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(tmp.send(:parse_vlan_list, old_v.to_s))
-            new_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(tmp.send(:parse_vlan_list, new_v.to_s))
+            old_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(old_v.to_s))
+            new_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(new_v.to_s))
           end
 
           if old_v.is_a?(Hash) && new_v.is_a?(Hash)
@@ -1139,33 +1159,72 @@ module ForemanHyperv
     def update_volumes(vm, attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       logger.debug "Updating volumes with: #{volumes}"
-      # PLG-22: every requested disk removal is DECIDED before any of them is
+      # One drive listing, one root read, one folder verdict: every decision
+      # below consumes these rather than re-asking the endpoint per disk.
+      drives_by_id = vm.hard_drives.index_by(&:id)
+      roots = storage_roots
+      machine_folder = folder_deletion_path(vm, roots: roots)
+      # Every requested disk removal is DECIDED before any of them is
       # executed — an explicit removal that cannot prove its file safe refuses
       # the whole edit up front, rather than deleting two disks and refusing
       # on the third. The call-site rule below is the attribution half.
       deletions = volumes.filter_map do |volume|
         next unless volume[:id].present? && volume[:_delete] == '1'
 
-        hd = vm.hard_drives.get volume[:id]
-        raise ForemanHyperv::OperationRefused, DISK_UNATTRIBUTED_REFUSAL unless drive_deletion_allowed?(vm, hd)
+        hd = drives_by_id[volume[:id]]
+        unless drive_deletion_allowed?(vm, hd, roots: roots, machine_folder: machine_folder)
+          raise ForemanHyperv::OperationRefused, DISK_UNATTRIBUTED_REFUSAL
+        end
 
         hd
       end
       deletions.each { |hd| hd.destroy(underlying: true) }
 
+      kept = volumes.select { |volume| volume[:id].present? && volume[:_delete] != '1' }
+      current_sizes = batch_vhd_sizes(vm, kept.filter_map { |volume| drives_by_id[volume[:id]]&.path })
       volumes.each do |volume|
         if volume[:id].present?
           next if volume[:_delete] == '1'
 
-          hd = vm.hard_drives.get volume[:id]
+          hd = drives_by_id[volume[:id]]
+          new_size = volume[:size_bytes].to_i
+          current_size = current_sizes[hd.path.to_s.downcase] || hd.vhd&.size
+          # Hyper-V grows a disk but never shrinks it, so only a real grow
+          # asks the wire; a batch read that missed the path falls back to
+          # the per-disk fog answer.
+          next unless new_size.positive? && current_size && new_size > current_size
+
           vhd = hd.vhd
-          vhd.size = volume[:size_bytes].to_i
-          vhd.save if vhd.dirty?
+          vhd.size = new_size
+          vhd.save
         elsif volume[:_delete] != '1'
           vhd = vm.vhds.create basename: volume[:basename], size: volume[:size_bytes].to_i
           vm.hard_drives.create path: vhd.path
         end
       end
     end
+
+    # The current VHD sizes as one wire round trip (downcased path => bytes).
+    # A service that cannot run a script, a script that does not answer, or a
+    # path the batch skipped all fall through to the caller's per-disk read.
+    def batch_vhd_sizes(vm, paths)
+      return {} if paths.blank?
+      return {} unless vm.service.respond_to?(:run_cmd)
+
+      quoted = paths.map { |path| Fog::Hyperv::Utils::PsQuote.quote(path.to_s) }.join(', ')
+      script = "try { Get-VHD -Path #{quoted} -ErrorAction Stop | " \
+               'ForEach-Object { $_.Path + "|" + $_.Size } } catch { }'
+      out = vm.service.run_cmd(script, _skip_json: true)&.stdout.to_s
+      out.each_line.filter_map do |line|
+        path, size = line.strip.split('|', 2)
+        next if path.blank? || size.blank?
+
+        [path.downcase, size.to_i]
+      end.to_h
+    rescue StandardError => e
+      logger.warn "The batch VHD size read failed for #{vm.name}: #{e.class}"
+      {}
+    end
+    private :batch_vhd_sizes
   end
 end

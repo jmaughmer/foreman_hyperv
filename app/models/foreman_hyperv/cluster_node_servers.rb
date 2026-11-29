@@ -99,7 +99,7 @@ module ForemanHyperv
     # second listing on the same request) likewise re-reads live.
     def endpoint_vms(filters)
       raw = filters.empty? ? @pipeline&.take_rows : nil
-      raw = @cr.send(:client).servers.all(filters) if raw.nil?
+      raw = @cr.client.servers.all(filters) if raw.nil?
       Array(raw).flatten.compact
     end
 
@@ -113,7 +113,7 @@ module ForemanHyperv
     def node_names
       @node_names ||= begin
         raw = @pipeline&.take_nodes
-        raw = @cr.send(:client).cluster_nodes if raw.nil?
+        raw = @cr.client.cluster_nodes if raw.nil?
         Array(raw).map { |node| node.name.to_s.strip }.reject(&:empty?).presence
       rescue StandardError => e
         Rails.logger.warn "Hyper-V cluster node list for #{@cr.name} could not be read: " \
@@ -156,10 +156,10 @@ module ForemanHyperv
     def sources_for(names, filters)
       sources = [{ node: nil, read: -> { endpoint_vms(filters) } }]
       names.each do |node|
-        next if @cr.send(:endpoint_serves_node?, node)
+        next if @cr.endpoint_serves_node?(node)
 
         begin
-          node_client = @cr.send(:client_for_node, node)
+          node_client = @cr.client_for_node(node)
         rescue StandardError => e
           # A node whose client cannot even be composed never performs a read;
           # its machines are exactly as missing from the page as a failed

@@ -117,9 +117,7 @@ module FogExtensions
           .compact
       end
 
-      private
-
-      def parse_vlan_list(list)
+      def self.parse_vlan_list(list)
         ret = []
         list.split(',').map do |num|
           if num.include? '-'
@@ -130,6 +128,12 @@ module FogExtensions
           end
         end
         ret.sort.uniq
+      end
+
+      private
+
+      def parse_vlan_list(list)
+        FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(list)
       end
     end
   end

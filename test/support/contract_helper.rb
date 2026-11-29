@@ -47,7 +47,7 @@ module ContractHelper
     servers clusters cluster_nodes cluster_virtual_machine_roles
     hosts switches local_host_names supports_clusters?
     run_cmd run_wql get_vm_dvd_drive eject_vm_dvd_drive attach_vm_boot_dvd vhds
-    fetch_url_to_path remove_file set_cluster_virtual_machine_role_owner_nodes
+    fetch_url_to_path remove_file remove_files set_cluster_virtual_machine_role_owner_nodes
     set_cluster_virtual_machine_role_auto_failback remove_cluster_virtual_machine_role
   ].freeze
 

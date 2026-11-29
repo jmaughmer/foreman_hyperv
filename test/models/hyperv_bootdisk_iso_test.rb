@@ -212,11 +212,19 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       fetch_answer.nil? ? size : fetch_answer
     end
 
-    def remove_file(path:, root:)
-      @calls << [:remove_file, path, root]
-      raise Fog::Hyperv::Errors::PSError, 'remove failed (test)' if @raise_remove_paths.include?(path)
-
-      !!remove_answers[path.downcase]
+    # One batched call sweeps every reported root: fog answers each target
+    # with removed or error, so a root that refuses on the wire is reported
+    # per target and the rest of the sweep still ran.
+    def remove_files(targets:)
+      @calls << [:remove_files, targets]
+      targets.map do |target|
+        path = target[:path]
+        if @raise_remove_paths.include?(path)
+          { removed: false, error: 'remove failed (test)' }
+        else
+          { removed: !!remove_answers[path.downcase] }
+        end
+      end
     end
   end
 
@@ -1090,8 +1098,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr, = build_cr(fog)
 
     assert_equal true, cr.iso_delete('/tmp/foreman-d0x/host.example.com.iso', UUID)
-    removes = fog.calls.select { |c| c.first == :remove_file }
-    swept = removes.map { |c| [c[1], c[2]] }
+    removes = fog.calls.select { |c| c.first == :remove_files }
+    assert_equal 1, removes.size, 'one wire call carries the whole sweep of roots'
+    swept = removes.flat_map { |_call, targets| targets.map { |t| [t[:path], t[:root]] } }
     assert_equal [['C:\VMs\host.example.com.iso', 'C:\VMs'],
                   ['C:\ClusterStorage\Volume1\host.example.com.iso', 'C:\ClusterStorage\Volume1']], swept
   end
@@ -1102,15 +1111,24 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_equal true, cr.iso_delete('/tmp/foreman-d0x/host.example.com.iso', UUID)
   end
 
-  test 'iso_delete keeps sweeping when one root raises, and the whole step still answers true' do
+  test 'iso_delete keeps sweeping when one root refuses, and the whole step still answers true' do
+    # The refusal rides back as a per-target error in the ONE batched reply:
+    # the other roots were swept inside the same call, and the step logs the
+    # refusal rather than failing the built save.
     fog = FogBootdisk.new
     fog.raise_remove_paths = ['C:\VMs\host.example.com.iso']
     cr, = build_cr(fog)
-    cr.stubs(:logger).returns(stub(warn: nil, info: nil, debug: nil, error: nil))
+    log = LogCapture.new
+    cr.stubs(:logger).returns(log)
 
     assert_equal true, cr.iso_delete('/tmp/foreman-d0x/host.example.com.iso', UUID)
-    assert(fog.calls.any? { |c| c.first == :remove_file && c[2] == 'C:\ClusterStorage\Volume1' },
-           'one root refusing must not stop the sweep of the rest')
+    removes = fog.calls.select { |c| c.first == :remove_files }
+    assert_equal 1, removes.size, 'one wire call carries the whole sweep'
+    swept = removes.flat_map { |_call, targets| targets.map { |t| t[:path] } }
+    assert_includes swept, 'C:\ClusterStorage\Volume1\host.example.com.iso',
+                    'one root refusing must not stop the sweep of the rest'
+    assert(log.lines.any? { |line| line.include?('could not sweep') },
+           "the per-root refusal is logged, got: #{log.lines.inspect}")
   end
 
   test 'iso_delete answers TRUE and logs when the host reports no roots rather than failing the save' do

@@ -8,33 +8,11 @@ module ForemanHyperv
   # the WRONG folder, recursively), and a recursive delete on Windows PowerShell
   # 5.1 descends through child junctions and deletes the TARGET's contents.
   # Every answer here comes from what the hypervisor reported — config root,
-  # disk root, shared volumes — plus one pre-flight script per folder. A read
-  # that cannot be had answers keep: a left-behind file is a Remove-Item an
-  # operator can still make; a wrong delete is not. Included into Hyperv.
+  # disk root, shared volumes — plus the destroy's combined classification
+  # pre-flight. A read that cannot be had answers keep: a left-behind file is a
+  # Remove-Item an operator can still make; a wrong delete is not. Included
+  # into Hyperv.
   module SafeDestroy
-    # The folder pre-flight, one round trip: existence, reparse/hidden
-    # attributes, and descendants' names (recursive — the config lives one level
-    # down). The tokens are fixed words; only child NAMES carry remote text,
-    # parsed but never re-quoted.
-    #
-    # The verdict LICENSES Remove-Item -Recurse, so it refuses everything
-    # recursion touches wrongly: 5.1's -Recurse descends into junctions and
-    # symlinks anywhere below the folder (fixed only in PowerShell 6+), so a
-    # folder merely holding `...\vm01\iso -> D:\ISOs` keeps exactly as one that
-    # IS a junction does. The sweep rides fog's shell with
-    # $ErrorActionPreference='Stop': a tree it cannot enumerate prints no token.
-    FOLDER_PREFLIGHT_SCRIPT = <<~SCRIPT
-      $p = %<folder>s
-      if (-not (Test-Path -LiteralPath $p)) { 'ABSENT' }
-      else {
-        $i = Get-Item -LiteralPath $p -Force
-        if ($i.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { 'KEEP:JUNCTION' }
-        elseif ($i.Attributes -band [System.IO.FileAttributes]::Hidden) { 'KEEP:HIDDEN' }
-        elseif (Get-ChildItem -LiteralPath $p -Recurse -Force -Attributes ReparsePoint) { 'KEEP:NESTED-JUNCTION' }
-        else { 'NAMES:' + ((Get-ChildItem -LiteralPath $p -Force -Recurse | ForEach-Object { $_.Name }) -join ';') }
-      }
-    SCRIPT
-
     # The checkpoint pre-flight: one read, fixed verdict words. -ErrorAction
     # Stop inside the try means a failing read lands in the catch and answers
     # UNKNOWN — the fail-open silence of SilentlyContinue would answer ABSENT
@@ -117,38 +95,19 @@ module ForemanHyperv
       roots.any? { |root| parent.casecmp(root).zero? } ? path : nil
     end
 
-    # The wire half, one script, one round trip: exists, attributes, contents
-    # in a single answer. The path is one the string rule already attributed;
-    # the escaping is belt (fog's single PsQuote owner — the name rule allows
-    # the four typographic single quotes, and the PowerShell tokenizer ends a
-    # single-quoted literal at all five quote characters). Any read that cannot
-    # be had keeps the folder.
-    def folder_preflight(vm, folder)
-      quoted = Fog::Hyperv::Utils::PsQuote.quote(folder)
-      script = format(FOLDER_PREFLIGHT_SCRIPT, folder: quoted)
-      out = vm.service.run_cmd(script, _skip_json: true)
-      answer = out.stdout.to_s.strip
-      case answer
-      when 'ABSENT' then :absent
-      when 'KEEP:JUNCTION' then keep_folder(folder, 'it is a reparse point (junction or symlink)')
-      when 'KEEP:NESTED-JUNCTION'
-        keep_folder(folder, 'a reparse point lives inside it, and Remove-Item -Recurse on Windows ' \
-                            'PowerShell 5.1 deletes through child junctions into the target')
-      when 'KEEP:HIDDEN' then keep_folder(folder, 'it is hidden')
-      when /\ANAMES:/ then folder_contents_ok?(vm, folder, answer.delete_prefix('NAMES:'))
-      else keep_folder(folder, 'the pre-flight answer was not the shape this rule understands')
-      end
-    rescue StandardError => e
-      logger.warn "The config-folder pre-flight for #{folder} did not answer (#{e.class}); the folder stays"
-      :keep
-    end
-
     # Does this machine carry checkpoints — or can the read not be asked? Only
     # :absent licenses the destroy; :present says why, and :unknown refuses: a
-    # chain that cannot be seen cannot be proven absent. The read rides the
-    # machine's node-scoped service where it has one, the resource's client
-    # otherwise — the routing the role removal runs on.
+    # chain that cannot be seen cannot be proven absent. The gate's combined
+    # pre-flight already counted the chain on the same round trip it classified
+    # the endpoint, so its cached answer is consumed here rather than asked
+    # twice; only a destroy whose pre-flight never ran (a machine that decided
+    # the classification before the pre-flight was asked) reaches the live read.
+    # The live read rides the machine's node-scoped service where it has one,
+    # the resource's client otherwise — the routing the role removal runs on.
     def checkpoint_verdict(vm)
+      cached = @preflight_checkpoints&.delete(vm.id.to_s)
+      return cached unless cached.nil?
+
       service = vm.service || client
       answer = begin
         script = format(CHECKPOINT_PREFLIGHT_SCRIPT, id: Fog::Hyperv::Utils::PsQuote.quote(vm.id.to_s))
@@ -163,38 +122,13 @@ module ForemanHyperv
       :unknown
     end
 
-    def keep_folder(folder, reason)
-      logger.info "The config folder #{folder} stays: #{reason}"
-      :keep
-    end
-
-    # The content attribution, measured against the layout the hypervisor
-    # writes: the config lives ONE LEVEL DOWN in `Virtual Machines\`, named for
-    # the machine's GUID ({id}.vmcx, {id}.vmrs) — so attribution runs on the id
-    # and the read is recursive. A second machine's config in this folder is the
-    # collision the rule exists for; snapshots pass with the folder.
-    def folder_contents_ok?(vm, folder, names_blob)
-      names = names_blob.split(';').map(&:strip).reject(&:empty?).map(&:downcase)
-      configs = names.select { |n| n.end_with?('.vmcx', '.vmrs') }
-      attributed = [vm.id.to_s.downcase, vm.name.to_s.downcase]
-      foreign = configs.reject { |n| attributed.include?(n.sub(/\.(vmcx|vmrs)\z/, '')) }
-      return keep_folder(folder, 'another machine’s config file lives in it') unless foreign.empty?
-
-      unless configs.any? { |n| n.end_with?('.vmcx') && attributed.include?(n.delete_suffix('.vmcx')) }
-        return keep_folder(folder, 'this folder holds no config file of this machine')
-      end
-
-      :ok
-    end
-
     # A create rollback's folder verdict: the machine's own folder per the
-    # two-root rule and its pre-flight, kept if any disk file still lives
-    # inside — the rollback detached every drive without deciding any file, so
-    # an attached pre-existing disk is a survivor by definition.
+    # two-root rule, kept if any disk file still lives inside — the rollback
+    # detached every drive without deciding any file, so an attached
+    # pre-existing disk is a survivor by definition.
     def rollback_folder_delete?(vm)
       machine_folder = folder_deletion_path(vm)
       return false unless machine_folder
-      return false unless folder_preflight(vm, machine_folder) == :ok
 
       survivor = vm.hard_drives.any? { |hdd| file_lives_in?(hdd, machine_folder) }
       if survivor

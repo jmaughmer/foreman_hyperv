@@ -128,7 +128,7 @@ module ForemanHyperv
       # words); anything else arrives as an error no rescue claims, matching
       # the sequential path letting it escape.
       start_hop(@probe) do
-        hop_client = @compute_resource.send(:fresh_endpoint_client)
+        hop_client = @compute_resource.fresh_endpoint_client
         begin
           answer = hop_client.supports_clusters?
           # PLG-33c: the gate said CLUSTER on this thread — start the roles
@@ -145,7 +145,7 @@ module ForemanHyperv
         end
       end
       start_hop(@nodes) do
-        hop_client = @compute_resource.send(:fresh_endpoint_client)
+        hop_client = @compute_resource.fresh_endpoint_client
         begin
           hop_client.cluster_nodes
         ensure
@@ -153,7 +153,7 @@ module ForemanHyperv
         end
       end
       start_hop(@rows) do
-        hop_client = @compute_resource.send(:fresh_endpoint_client)
+        hop_client = @compute_resource.fresh_endpoint_client
         begin
           hop_client.servers.all({})
         ensure
@@ -198,7 +198,7 @@ module ForemanHyperv
       runner = read || @role_reader
       if started && runner
         start_hop(@role_slot) do
-          hop_client = @compute_resource.send(:fresh_endpoint_client)
+          hop_client = @compute_resource.fresh_endpoint_client
           begin
             runner.call(hop_client)
           ensure

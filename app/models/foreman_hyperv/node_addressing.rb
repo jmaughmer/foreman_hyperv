@@ -10,7 +10,9 @@ module ForemanHyperv
   # candidate, or an address this transport cannot verify is refused by name
   # and reason. The composed clients carry the resource's own transport and
   # trust settings, and the validated transport matrix is enforced on the
-  # COMPOSED endpoint before anything is dialed. All private.
+  # COMPOSED endpoint before anything is dialed. Collaborator seams
+  # (client_for_node, fresh_endpoint_client, endpoint_serves_node?) are
+  # public; everything else is private.
   module NodeAddressing
     # The enforcement point: the check runs on the COMPOSED endpoint, not the
     # identity source — an https resource would otherwise compose an https node
@@ -83,6 +85,53 @@ module ForemanHyperv
          'the node that owns the machine. Nothing was asked of the host and ' \
          'nothing was created.')
 
+    # A SEPARATE Fog::Compute per node: hyperv_host is never passed, so the
+    # endpoint arrives complete. An https composition arrives here only with a
+    # named CA file or under the opt-out, and fog's default trust store does not
+    # see the system anchors on this platform, so the named file rides in every
+    # case. One instance per node — the "exactly one connection" contract is
+    # about THIS instance.
+    def client_for_node(node_name)
+      @node_clients ||= {}
+      @node_clients[node_name.to_s.strip.downcase] ||=
+        ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(node_endpoint(node_name))))
+    end
+
+    # An INDEPENDENT client for the same endpoint: the WinRM layer under a fog
+    # client is per-connection scratch, so a second thread mid-read must NOT
+    # share the client — it gets its own, with trust, opt-out and waits
+    # identical by construction (both from fog_client_options). Never cached;
+    # the caller owns it. Composition reads nothing on top of what the hop asks:
+    # no identity read rides the construction of a hop client.
+    def fresh_endpoint_client
+      Fog::Compute.new(fog_client_options(url))
+    end
+
+    # Whether the role's owner is the node this endpoint itself serves — the
+    # ONE rule behind the bootdisk ride, the owner-node read and the listing's
+    # skip. Matched case-insensitively against the URL host and its first
+    # label FIRST (free — no dial), and only when that misses against the
+    # names the endpoint REPORTED for itself at connect: the only ones that
+    # survive an IP or CNAME URL, read lazily on the endpoint client and
+    # memoized per instance, never dialed for on composition. A first-label
+    # collision answers TRUE; the safety is downstream: GUIDs are unique and a
+    # wrong node answers NotFound, folding the owner read to nil. A miss,
+    # never a wrong machine.
+    def endpoint_serves_node?(node_name)
+      return false if node_name.blank?
+
+      asked = node_name.to_s.strip.downcase
+      endpoint = endpoint_host_name
+      return true if endpoint && (asked == endpoint || asked == endpoint.split('.').first)
+
+      @endpoint_self_names ||= begin
+        # Old fog carries no self-report vocabulary: degrade to the URL rule, never raise.
+        reported = client.respond_to?(:local_host_names) ? client.local_host_names : nil
+        Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?).freeze
+      end
+      @endpoint_self_names.include?(asked)
+    end
+
     private
 
     # -- the operator node→endpoint override ---------------------------
@@ -153,18 +202,6 @@ module ForemanHyperv
       end
     end
 
-    # A SEPARATE Fog::Compute per node: hyperv_host is never passed, so the
-    # endpoint arrives complete. An https composition arrives here only with a
-    # named CA file or under the opt-out, and fog's default trust store does not
-    # see the system anchors on this platform, so the named file rides in every
-    # case. One instance per node — the "exactly one connection" contract is
-    # about THIS instance.
-    def client_for_node(node_name)
-      @node_clients ||= {}
-      @node_clients[node_name.to_s.strip.downcase] ||=
-        ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(node_endpoint(node_name))))
-    end
-
     # The config root of a routed create is read FROM THE NODE, through the
     # same client the machine rides. A node answering no root is refused, not
     # guessed, and a read that cannot answer travels up untouched. servers.new
@@ -174,16 +211,6 @@ module ForemanHyperv
       return root if root.to_s.strip.present?
 
       raise ForemanHyperv::OperationRefused, format(ROUTED_CONFIG_ROOT_REFUSAL, node: node_name)
-    end
-
-    # An INDEPENDENT client for the same endpoint: the WinRM layer under a fog
-    # client is per-connection scratch, so a second thread mid-read must NOT
-    # share the client — it gets its own, with trust, opt-out and waits
-    # identical by construction (both from fog_client_options). Never cached;
-    # the caller owns it. Composition reads nothing on top of what the hop asks:
-    # no identity read rides the construction of a hop client.
-    def fresh_endpoint_client
-      Fog::Compute.new(fog_client_options(url))
     end
 
     # -- the address the cluster gives its own nodes ---------------------
@@ -343,29 +370,5 @@ module ForemanHyperv
       end
     end
 
-    # Whether the role's owner is the node this endpoint itself serves — the
-    # ONE rule behind the bootdisk ride, the owner-node read and the listing's
-    # skip. Matched case-insensitively against the URL host and its first
-    # label FIRST (free — no dial), and only when that misses against the
-    # names the endpoint REPORTED for itself at connect: the only ones that
-    # survive an IP or CNAME URL, read lazily on the endpoint client and
-    # memoized per instance, never dialed for on composition. A first-label
-    # collision answers TRUE; the safety is downstream: GUIDs are unique and a
-    # wrong node answers NotFound, folding the owner read to nil. A miss,
-    # never a wrong machine.
-    def endpoint_serves_node?(node_name)
-      return false if node_name.blank?
-
-      asked = node_name.to_s.strip.downcase
-      endpoint = endpoint_host_name
-      return true if endpoint && (asked == endpoint || asked == endpoint.split('.').first)
-
-      @endpoint_self_names ||= begin
-        # Old fog carries no self-report vocabulary: degrade to the URL rule, never raise.
-        reported = client.respond_to?(:local_host_names) ? client.local_host_names : nil
-        Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?).freeze
-      end
-      @endpoint_self_names.include?(asked)
-    end
   end
 end

@@ -4,21 +4,24 @@ require 'test_helper'
 require 'active_support/test_case'
 
 # The destroy gate, era-free. A destroy is refused when, and only when, the
-# classification reads say INDETERMINATE (a membership, marker, or service-state
-# read that did not answer is not a license to delete) or the machine lives on
-# another node (the self rung — per-node addressing belongs to the routed
-# create, not to a destroy wearing a UUID). A clustered answer is no longer a
-# refusal: the machine is un-clustered first — its role released — and then
-# deleted, with files and folders kept unless their attribution and the folder
-# pre-flight license the delete (those live in the folder/drive suites).
-# The service-state read is WDAC/CLM-safe — built-in cmdlets only
-# (Get-Service, Get-ItemProperty, Get-Item), no Add-Type and no P/Invoke — so
-# app-control hosts answer like every other host; a running or starting
-# ClusSvc answers clustered, a denied, unreadable, or unknown shape is
-# indeterminate, and so are a present marker and a role the machine reports.
-# These need a booted Foreman (compute resources are Active Record), so the
-# file looks for the app around the plugin and says so out loud where none
-# exists.
+# classification reads say INDETERMINATE (a membership read that did not answer
+# or a combined pre-flight that did not answer is not a license to delete) or
+# the machine lives on another node (the self rung — per-node addressing
+# belongs to the routed create, not to a destroy wearing a UUID). A clustered
+# answer is no longer a refusal: the machine is un-clustered first — its role
+# released — and then deleted, with files and folders kept unless their
+# attribution licenses the delete (those live in the folder/drive suites).
+# The classification is one minimal WQL membership read plus ONE combined
+# pre-flight: the ClusSvc service probe, its service record, the cluster
+# directory, the two configured markers (opened and read through named
+# cmdlets — Get-ItemProperty, Get-Content, Get-Item), and, when a machine is
+# named, the checkpoint chain verdict, all riding a single JSON reply. The
+# script is WDAC/CLM-safe — built-in cmdlets only, no Add-Type and no
+# P/Invoke — so app-control hosts answer like every other host; a running or
+# starting ClusSvc answers clustered, a present marker answers clustered, and
+# every denied, unreadable, or unknown shape is indeterminate. These need a
+# booted Foreman (compute resources are Active Record), so the file looks for
+# the app around the plugin and says so out loud where none exists.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -44,15 +47,33 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   ShellOut = Struct.new(:stdout, :stderr, :exitcode)
 
   ITEM_NOT_FOUND = 'System.Management.Automation.ItemNotFoundException'
-  ABSENT = ShellOut.new(
-    %({"result":"absent","type":"#{ITEM_NOT_FOUND}"}), '', 0
-  ).freeze
 
-  # The gate's three fog commands: the two marker reads carry their paths, and
-  # the service-state read carries the P/Invoke name. Routing on those keeps
-  # the scripted answers honest about which command asked.
+  # Captures log lines so a test can pin WHAT a line says, not just that the
+  # step logged at all.
+  class LogCapture
+    attr_reader :lines
+
+    def initialize
+      @lines = []
+    end
+
+    %i[debug info warn error fatal].each do |level|
+      define_method(level) { |message, *_rest| @lines << message.to_s }
+    end
+  end
+
+  # The gate's two fog commands: the membership WQL, and the ONE combined
+  # pre-flight whose JSON reply carries the service probe, the service
+  # record, the cluster directory, the two markers, and (when a machine is
+  # named) the checkpoint verdict. Tests script the individual legs and the
+  # fake assembles the one reply; `preflight_out` replaces the whole reply
+  # for the malformed-shape tests. Routing on 'Get-Service' keeps the
+  # combined pre-flight and the live checkpoint fallback honest about which
+  # command asked.
   class GateFog
-    attr_accessor :wql_rows, :wql_error, :params_out, :clusdb_out, :service_out, :snapshot_out, :servers_default
+    attr_accessor :wql_rows, :wql_error, :servers_default, :preflight_out,
+                  :snapshot_out, :checkpoints_answer, :omit_checkpoints_leg,
+                  :service_leg, :svc_leg, :cdir_leg, :params_leg, :clusdb_leg
     attr_reader :wql_calls, :cmd_calls, :fog_calls
 
     def initialize
@@ -71,20 +92,26 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     def run_cmd(script, _skip_json: false)
       @cmd_calls << script
       out = if script.include?('Get-Service')
-              @service_out
-            elsif script.include?('CLUSDB')
-              @clusdb_out
+              preflight_out.nil? ? combined_token : preflight_out
             elsif script.include?('Get-VMSnapshot')
-              # The destroy pre-flight's chain read; the default answer is a
-              # machine with no checkpoints, which is what every other test
-              # here drives past.
+              # The live checkpoint fallback, asked only when the pre-flight
+              # carried no chain leg; the default answer is a machine with no
+              # checkpoints, which is what every other test drives past.
               @snapshot_out.nil? ? ShellOut.new('ABSENT', '', 0) : @snapshot_out
-            else
-              @params_out
             end
       raise out if out.is_a?(Exception)
 
       out
+    end
+
+    # The one reply's JSON, assembled from the scripted legs. The chain leg
+    # rides unless a test omits it (the live-fallback shape); its default is
+    # the answer of a machine with no checkpoints.
+    def combined_token
+      token = { 'service' => service_leg, 'svc' => svc_leg, 'cdir' => cdir_leg,
+                'params' => params_leg, 'clusdb' => clusdb_leg }
+      token['checkpoints'] = checkpoints_answer.nil? ? 'ABSENT' : checkpoints_answer unless omit_checkpoints_leg
+      ShellOut.new(Fog::JSON.encode(token), '', 0)
     end
 
     def servers
@@ -125,14 +152,16 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       fog_calls.select { |(name, _args)| names.include?(name) }
     end
 
-    # The destroy pre-flight's chain reads, separated from the gate's marker
-    # scripts so the marker-counting assertions stay about markers.
-    def chain_reads
-      cmd_calls.select { |script| script.include?('Get-VMSnapshot') }
+    # The one combined pre-flight per destroy: markers, stores, service
+    # state, and the chain verdict in a single round trip.
+    def pre_flight_calls
+      cmd_calls.select { |script| script.include?('Get-Service') }
     end
 
-    def marker_cmd_calls
-      cmd_calls - chain_reads
+    # The live checkpoint fallbacks only: the combined pre-flight also names
+    # Get-VMSnapshot for its own chain leg, so the two must stay separable.
+    def checkpoint_cmd_calls
+      cmd_calls.select { |script| script.include?('Get-VMSnapshot') && !script.include?('Get-Service') }
     end
   end
 
@@ -162,11 +191,15 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   end
 
   class HddDouble
-    attr_reader :calls, :path
+    attr_reader :calls
+    attr_accessor :path, :support_persistent_reservations
 
     def initialize(name = 'disk')
       @calls = []
       @path = "C:\\VMs\\#{VM_NAME}\\#{name}.vhdx"
+      # The sharing state is a read: nil (unread) keeps the file, and only a
+      # proven false licenses the delete.
+      @support_persistent_reservations = nil
     end
 
     def destroy(underlying: false)
@@ -176,11 +209,12 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   # The machine fog's servers.get hands back, with every lifecycle step and
   # every destroy-side argument recorded — including the underlying flags the
-  # gate must never set true and the role flag the belt reads. It carries no
-  # service, as fog's reads of this machine had none: everything the destroy
-  # asks over the wire rides the resource's own fog below.
+  # gate weighs and the role flag the belt reads. It carries no service, as
+  # fog's reads of this machine had none: everything the destroy asks over the
+  # wire rides the resource's own fog below.
   class VmDouble
-    attr_accessor :id, :name, :computer_name, :path, :clustered, :is_clustered
+    attr_accessor :id, :name, :computer_name, :path, :clustered, :is_clustered, :state,
+                  :raise_unsafe_deletion
     attr_reader :calls
 
     def initialize
@@ -188,6 +222,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @name = VM_NAME
       @computer_name = HOST
       @path = "C:\\VMs\\#{VM_NAME}"
+      @state = :Running
       @clustered = false
       @is_clustered = true
       @calls = []
@@ -214,6 +249,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     def destroy(underlying: false)
       @calls << [:destroy, underlying]
+      raise Fog::Hyperv::Errors::UnsafeDeletion, 'the folder holds a file this delete did not name' if
+        underlying && @raise_unsafe_deletion
     end
 
     def hard_drives
@@ -243,46 +280,39 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     [cr, fog, vm]
   end
 
-  def tok(result, type = nil)
-    type_json = type ? "\"#{type}\"" : 'null'
-    ShellOut.new(%({"result":"#{result}","type":#{type_json}}), '', 0)
-  end
-
-  # The service-state token, built through the same JSON the machine answers
-  # with. The legs keep the shapes fog's ConvertTo-Json produces.
-  def service_tok(service:, svc: leg('present'), cdir: leg('present'))
-    ShellOut.new(Fog::JSON.encode('service' => service, 'svc' => svc, 'cdir' => cdir), '', 0)
-  end
-
+  # One leg of the combined pre-flight token, in the shape fog's
+  # ConvertTo-Json produces.
   def leg(result, type = nil)
     { 'result' => result, 'type' => type }
   end
 
-  # The Get-Service probe leg: the answer's result, its status and start type
-  # exactly as the script's token strings them, and the exception class when
-  # the read did not answer.
-  def service_probe(result, status = nil, start_type = 'Manual', type = nil)
-    { 'result' => result, 'status' => status, 'startType' => start_type, 'type' => type }
+  # The Get-Service probe leg: the answer's result, its status exactly as
+  # the script's token strings them, and the exception class when the read
+  # did not answer.
+  def service_probe(result, status = nil, type = nil)
+    { 'result' => result, 'status' => status, 'type' => type }
   end
 
   # The answers of a clean stand-alone host, measured shape for shape: the
-  # 1359 fault, both markers not-found, and the ClusSvc service stopped with
-  # its service record present — the feature-installed shape the dual markers
-  # have already cleared.
+  # 1359 fault and, in one combined pre-flight, both markers answered
+  # not-found and the ClusSvc service stopped beside its service record —
+  # the feature-installed shape the dual markers have already cleared.
   def allow_standalone(fog)
     fog.wql_error = WinRM::WinRMWSManFault.new(
       'WSMan Fault: [WSMAN ERROR CODE: 1359]', ForemanHyperv::Hyperv::WIRE_CODE_CLUSTER_UNAVAILABLE
     )
-    fog.params_out = ABSENT
-    fog.clusdb_out = ABSENT
-    fog.service_out = service_tok(service: service_probe('present', 'Stopped'))
+    fog.params_leg = leg('absent', ITEM_NOT_FOUND)
+    fog.clusdb_leg = leg('absent', ITEM_NOT_FOUND)
+    fog.svc_leg = leg('present')
+    fog.cdir_leg = leg('absent', ITEM_NOT_FOUND)
+    fog.service_leg = service_probe('present', 'Stopped')
     fog
   end
 
   # What a clustered answer costs now: the role released through the removal
   # transport, the machine stopped, drives detached without touching files (no
-  # storage root was named to attribute them to), and the folder kept because
-  # its pre-flight could not run through a machine fog read without a service.
+  # storage root was named to attribute them to), and the folder kept for the
+  # same reason: nothing the endpoint reported attributes it to this machine.
   def assert_un_clustered_then_deleted(vm, fog)
     assert_not_empty fog.fog_calls_named(:remove_cluster_virtual_machine_role),
                      'the clustered role is released before the machine dies'
@@ -290,7 +320,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     vm.hard_drives_under_test.each do |hdd|
       assert_includes hdd.calls, [:destroy, false], 'no file rides a delete the endpoint could not attribute'
     end
-    assert_includes vm.calls, [:destroy, false], 'the folder stays: no pre-flight answered through it'
+    assert_includes vm.calls, [:destroy, false], 'the folder stays: no storage root attributed it'
   end
 
   def destroy_refused(cr, message_fragment)
@@ -301,13 +331,13 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   # --- the gate's reading order ----------------------------------------------------
 
-  # The chain question is asked while the machine is intact. The fog-side
-  # chain guard refuses the same delete at wire time, but half a teardown in —
-  # these pin that this destroy never starts one.
+  # The chain question rides the combined pre-flight while the machine is
+  # intact. The fog-side chain guard refuses the same delete at wire time, but
+  # half a teardown in — these pin that this destroy never starts one.
   def test_a_machine_with_checkpoints_is_refused_before_anything_moves
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
-    fog.snapshot_out = ShellOut.new('PRESENT:2', '', 0)
+    fog.checkpoints_answer = 'PRESENT:2'
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
 
@@ -318,12 +348,27 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_an_unanswered_checkpoint_read_refuses_the_destroy_too
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
-    fog.snapshot_out = SocketError.new('winrm went away')
+    fog.checkpoints_answer = 'UNKNOWN'
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
 
     assert_includes error.message, 'checkpoint read did not answer',
                     'a chain that cannot be seen cannot be proven absent'
+    assert_equal [], vm.calls
+  end
+
+  # A pre-flight that carried no chain leg leaves the chain question to the
+  # live fallback, asked once through the machine's node-scoped service where
+  # it has one — and a fallback that dies mid-read is still :unknown.
+  def test_a_pre_flight_without_the_chain_leg_asks_the_chain_live
+    fog = allow_standalone(GateFog.new)
+    fog.omit_checkpoints_leg = true
+    fog.snapshot_out = SocketError.new('winrm went away')
+    cr, _fog, vm = build_cr(fog: fog)
+
+    destroy_refused(cr, 'checkpoint read did not answer')
+    assert_equal 1, fog.pre_flight_calls.size
+    assert_equal 1, fog.checkpoint_cmd_calls.size, 'the fallback asks the chain once'
     assert_equal [], vm.calls
   end
 
@@ -338,7 +383,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     # The machine's own role is the first classification leg: nothing of the
     # endpoint's gate reads is asked once the machine has spoken.
     assert_empty fog.wql_calls
-    assert_empty fog.marker_cmd_calls
+    assert_empty fog.pre_flight_calls
     assert_un_clustered_then_deleted(vm, fog)
   end
 
@@ -350,11 +395,11 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     cr.destroy_vm(VM_GUID)
 
-    assert_empty fog.marker_cmd_calls, 'a clustered reading decides before any marker is asked'
+    assert_empty fog.pre_flight_calls, 'a clustered reading decides before the pre-flight is asked'
     assert_un_clustered_then_deleted(vm, fog)
   end
 
-  def test_an_unreadable_membership_read_refuses_before_the_markers
+  def test_an_unreadable_membership_read_refuses_before_the_pre_flight
     fog = allow_standalone(GateFog.new)
     fog.wql_error = WinRM::WinRMAuthorizationError.new
     cr, fog, vm = build_cr(fog: fog)
@@ -396,16 +441,17 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     destroy_refused(cr, 'cluster classification reads did not answer')
   end
 
-  # --- the dual markers, destroy side ------------------------------------------------
+  # --- the configured markers, inside the combined pre-flight ------------------------
 
   def test_a_present_marker_answers_as_a_cluster_compute_resource
     fog = allow_standalone(GateFog.new)
-    fog.clusdb_out = tok('present')
+    fog.clusdb_leg = leg('present')
     cr, _fog, vm = build_cr(fog: fog)
 
-    # Concordant markers are exactly the d22 maintenance shape: the membership
-    # read can answer 1359 while CLUSDB and PARAMS stay present. A cluster
-    # compute resource, and the destroy takes the clustered path.
+    # Concordant markers are exactly the maintenance shape: the membership
+    # read can answer 1359 while CLUSDB and the ClusSvc parameters key stay
+    # present. A cluster compute resource, and the destroy takes the
+    # clustered path.
     cr.destroy_vm(VM_GUID)
 
     assert_un_clustered_then_deleted(vm, fog)
@@ -414,7 +460,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_a_denied_or_unreadable_marker_refuses_as_an_unknown
     %w[denied unreadable].each do |result|
       fog = allow_standalone(GateFog.new)
-      fog.params_out = tok(result, 'System.Security.SecurityException')
+      fog.params_leg = leg(result, 'System.Security.SecurityException')
       cr, _fog, vm = build_cr(fog: fog)
 
       destroy_refused(cr, 'cluster classification reads did not answer')
@@ -422,7 +468,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
   end
 
-  # --- the service-state read ----------------------------------------------------------
+  # --- the service legs of the combined pre-flight -----------------------------------
 
   def test_the_service_script_names_its_primitives_and_carries_the_classes
     cr, _fog, _vm = build_cr
@@ -433,16 +479,16 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_not_includes script, 'Add-Type', 'no compiled code: app-control hosts must answer like every host'
     assert_not_includes script, 'clusapi.dll', 'the P/Invoke is gone: WDAC and CLM hosts block Add-Type'
     assert_includes script, 'Status.ToString()'
-    assert_includes script, 'StartType.ToString()'
     assert_includes script, "Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\ClusSvc'"
     assert_includes script, "Get-Item -LiteralPath 'C:\\Windows\\Cluster'"
+    assert_includes script, "Get-Content -LiteralPath 'C:\\Windows\\Cluster\\CLUSDB' -TotalCount 1",
+                    'the file marker is OPENED AND READ: Get-Item never opens an ACL-denied file'
+    assert_includes script, "Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\ClusSvc\\Parameters'"
     assert_not_includes script, 'Test-Path', 'every store is opened through the named primitive'
     assert_includes script, 'catch [Microsoft.PowerShell.Commands.ServiceCommandException]',
                     'absent is only ever the not-found exception the cmdlet raises'
-    2.times do
-      assert_includes script, 'catch [System.Management.Automation.ItemNotFoundException]',
-                      'absent is only ever the not-found exception'
-    end
+    assert_includes script, 'catch [System.Management.Automation.ItemNotFoundException]',
+                    'absent is only ever the not-found exception'
     %w[System.Security.SecurityException System.UnauthorizedAccessException System.IO.IOException].each do |klass|
       assert_includes script, "catch [#{klass}]"
     end
@@ -453,7 +499,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_a_running_or_starting_cluster_service_answers_clustered
     ['Running', 'StartPending'].each do |status|
       fog = allow_standalone(GateFog.new)
-      fog.service_out = service_tok(service: service_probe('present', status))
+      fog.service_leg = service_probe('present', status)
       cr, fog, vm = build_cr(fog: fog)
 
       cr.destroy_vm(VM_GUID)
@@ -472,8 +518,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     # ...but a stopped service whose own record is not present is a shape the
     # rule names indeterminate.
-    fog.service_out = service_tok(service: service_probe('present', 'Stopped'),
-                                  svc: leg('absent', ITEM_NOT_FOUND))
+    fog.svc_leg = leg('absent', ITEM_NOT_FOUND)
     cr2, _fog2, vm2 = build_cr(fog: fog)
     destroy_refused(cr2, 'cluster classification reads did not answer')
     assert_empty vm2.calls
@@ -482,7 +527,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_an_unknown_service_status_is_indeterminate
     ['Paused', 'StopPending', ''].each do |status|
       fog = allow_standalone(GateFog.new)
-      fog.service_out = service_tok(service: service_probe('present', status))
+      fog.service_leg = service_probe('present', status)
       cr, _fog, vm = build_cr(fog: fog)
 
       destroy_refused(cr, 'cluster classification reads did not answer')
@@ -492,13 +537,15 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   def test_an_absent_service_is_accepted_only_with_every_store_answered_gone
     absent_leg = leg('absent', ITEM_NOT_FOUND)
-    gone = service_probe('absent', nil, nil, 'Microsoft.PowerShell.Commands.ServiceCommandException')
+    gone = service_probe('absent', nil, 'Microsoft.PowerShell.Commands.ServiceCommandException')
     fog = allow_standalone(GateFog.new)
 
     # Feature not installed: the service, its record, and the cluster
     # directory all answer the not-found exception (and both markers absent,
     # which allow_standalone already answers).
-    fog.service_out = service_tok(service: gone, svc: absent_leg, cdir: absent_leg)
+    fog.service_leg = gone
+    fog.svc_leg = absent_leg
+    fog.cdir_leg = absent_leg
     cr, _fog, vm = build_cr(fog: fog)
     cr.destroy_vm(VM_GUID)
     assert_includes vm.calls, [:stop, { turn_off: true }]
@@ -506,12 +553,13 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     # ...but the acceptance dies on any other svc or cdir answer: an absent
     # service beside a surviving store says nothing.
     [
-      service_tok(service: gone, svc: absent_leg, cdir: leg('present')),
-      service_tok(service: gone, svc: absent_leg, cdir: leg('denied', 'System.Security.SecurityException')),
-      service_tok(service: gone, svc: leg('present'), cdir: absent_leg),
-      service_tok(service: gone, svc: leg('unreadable', 'Other.Exception'), cdir: absent_leg)
-    ].each_with_index do |out, index|
-      fog.service_out = out
+      { svc: absent_leg, cdir: leg('present') },
+      { svc: absent_leg, cdir: leg('denied', 'System.Security.SecurityException') },
+      { svc: leg('present'), cdir: absent_leg },
+      { svc: leg('unreadable', 'Other.Exception'), cdir: absent_leg }
+    ].each_with_index do |shape, index|
+      fog.svc_leg = shape[:svc]
+      fog.cdir_leg = shape[:cdir]
       cr2, _fog2, vm2 = build_cr(fog: fog)
       destroy_refused(cr2, 'cluster classification reads did not answer')
       assert_empty vm2.calls, "branch #{index}"
@@ -521,9 +569,9 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_a_denied_or_unreadable_service_probe_is_indeterminate
     %w[denied unreadable].each do |result|
       fog = allow_standalone(GateFog.new)
-      fog.service_out = service_tok(service: service_probe(result, nil, nil, 'System.Security.SecurityException'),
-                                    svc: leg('absent', ITEM_NOT_FOUND),
-                                    cdir: leg('absent', ITEM_NOT_FOUND))
+      fog.service_leg = service_probe(result, nil, 'System.Security.SecurityException')
+      fog.svc_leg = leg('absent', ITEM_NOT_FOUND)
+      fog.cdir_leg = leg('absent', ITEM_NOT_FOUND)
       cr, _fog, vm = build_cr(fog: fog)
 
       destroy_refused(cr, 'cluster classification reads did not answer')
@@ -531,16 +579,17 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
   end
 
-  def test_short_of_a_well_formed_service_token_is_always_indeterminate
+  def test_short_of_a_well_formed_pre_flight_reply_is_always_indeterminate
     [
       ShellOut.new('', '', 0),                                    # fog's nil-on-empty-stdout shape
       ShellOut.new('Get-Service : boom', '', 0),                  # not JSON
-      ShellOut.new('{"result":"absent"}', '', 0),                 # the marker shape, not this one
-      ShellOut.new('{"service":{"result":"present","status":"Stopped"},"svc":null,"cdir":null}', '', 0),
+      ShellOut.new('{"result":"absent"}', '', 0),                 # one bare leg, not the token
+      ShellOut.new('{"service":{"result":"present","status":"Stopped"},"svc":null,"cdir":null,' \
+                   '"params":null,"clusdb":null}', '', 0),        # a missing leg is a non-answer
       RuntimeError.new('the WinRM receive died')                  # fog raising at all
     ].each_with_index do |out, index|
       fog = allow_standalone(GateFog.new)
-      fog.service_out = out
+      fog.preflight_out = out
       cr, _fog, vm = build_cr(fog: fog)
 
       destroy_refused(cr, 'cluster classification reads did not answer')
@@ -548,12 +597,12 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
   end
 
-  # --- N6: the self rung at destroy time -------------------------------------------------
+  # --- the self rung at destroy time -------------------------------------------------
 
   def test_a_machine_on_another_node_is_refused_by_the_self_rung
     fog = allow_standalone(GateFog.new)
     vm = VmDouble.new
-    vm.computer_name = 'hv-node2.lab.maughmer.net'
+    vm.computer_name = 'hv-node2.lab.example.net'
     cr, _fog, vm = build_cr(fog: fog, vm: vm)
 
     destroy_refused(cr, 'other than this compute resource')
@@ -579,7 +628,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_empty vm.calls
   end
 
-  # --- through the opened gate --------------------------------------------------------------
+  # --- through the opened gate --------------------------------------------------------
 
   def test_an_allowed_destroy_detaches_and_removes_the_vm_only
     fog = allow_standalone(GateFog.new)
@@ -590,14 +639,40 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_equal [VM_GUID], fog.servers_default.get_calls
     assert_includes vm.calls, [:stop, { turn_off: true }]
     assert_includes vm.calls, [:destroy, false]
-    assert_not_includes vm.calls, [:destroy, true], 'the config folder is PLG-22’s to delete'
+    assert_not_includes vm.calls, [:destroy, true], 'no storage root attributed the folder, so it stays'
     vm.hard_drives.each do |hdd|
       assert_includes hdd.calls, [:destroy, false], 'the destroy detaches; it does not delete the VHDX'
       assert_not_includes hdd.calls, [:destroy, true]
     end
-    assert_equal 3, fog.marker_cmd_calls.size, 'both markers and the service-state read were asked'
-    assert_equal 1, fog.chain_reads.size, 'and the destroy pre-flight asked the chain question once'
+    assert_equal 1, fog.pre_flight_calls.size,
+                 'markers, stores, service state, and the chain verdict rode ONE round trip'
+    assert_equal 0, fog.checkpoint_cmd_calls.size, 'the chain was answered by the pre-flight: never asked twice'
     assert_empty fog.fog_calls_named(:remove_item, :remove_vm)
+  end
+
+  # The fog-side attribution read is the wire-time keeper: when it refuses the
+  # folder delete mid-teardown, the destroy must catch it, log the keeper with
+  # fog's reason, and retry the teardown keeping every file — never leave a
+  # half-torn-down machine.
+  def test_an_unsafe_deletion_at_the_wire_keeps_the_folder_and_retries_keeping_it
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    cr.stubs(:storage_roots).returns(['C:\VMs'])
+    vm.hard_drives_under_test.each { |hdd| hdd.support_persistent_reservations = false }
+    vm.raise_unsafe_deletion = true
+    log = LogCapture.new
+    cr.stubs(:logger).returns(log)
+
+    assert_equal true, cr.destroy_vm(VM_GUID)
+
+    vm_destroys = vm.calls.select { |call| call.is_a?(Array) && call.first == :destroy }
+    assert_equal [[:destroy, true], [:destroy, false]], vm_destroys,
+                 'the folder delete refused at the wire: retried keeping the folder'
+    vm.hard_drives_under_test.each do |hdd|
+      assert_includes hdd.calls, [:destroy, true], 'the attributed disks were proven deletable'
+    end
+    assert(log.lines.any? { |line| line.include?('Keeping config folder') },
+           "the wire-time keeper is logged with fog's reason, got: #{log.lines.inspect}")
   end
 
   def test_a_machine_fog_cannot_find_is_the_same_nothing_as_not_found

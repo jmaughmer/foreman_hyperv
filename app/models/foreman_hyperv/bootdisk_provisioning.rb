@@ -279,18 +279,20 @@ module ForemanHyperv
           logger.warn "Hyperv #{name}: bootdisk iso_delete: #{BOOTDISK_NO_ROOTS_WARNING}"
           return true
         end
-        roots.each do |root|
-          path = bootdisk_host_path(root, disk_name)
-          begin
-            removed = client.remove_file(path: path, root: root)
-            if removed
-              logger.info "Hyperv #{name}: bootdisk iso_delete removed #{path}"
-            else
-              logger.debug "Hyperv #{name}: bootdisk iso_delete: #{path} was not there"
-            end
-          rescue StandardError => e
-            logger.warn "Hyperv #{name}: bootdisk iso_delete could not sweep #{path} (#{e.message}); " \
+        # One wire call for the whole sweep: the roots ride in a single batch,
+        # and each answer is reported against the target it belongs to.
+        targets = roots.map { |root| { path: bootdisk_host_path(root, disk_name), root: root } }
+        Array(client.remove_files(targets: targets)).each_with_index do |result, index|
+          path = targets[index][:path]
+          answer = result.is_a?(Hash) ? result.with_indifferent_access : {}
+          removed = result.is_a?(Hash) ? answer[:removed] : result
+          if answer[:error].present?
+            logger.warn "Hyperv #{name}: bootdisk iso_delete could not sweep #{path} (#{answer[:error]}); " \
                         'the remaining roots are swept anyway'
+          elsif removed
+            logger.info "Hyperv #{name}: bootdisk iso_delete removed #{path}"
+          else
+            logger.debug "Hyperv #{name}: bootdisk iso_delete: #{path} was not there"
           end
         end
       rescue StandardError => e

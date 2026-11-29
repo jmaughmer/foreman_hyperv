@@ -31,26 +31,25 @@ module ForemanHyperv
     WIRE_CODE_FEATURE_ABSENT = 2_150_858_778
     WIRE_CODE_NAMESPACE_REFUSED = 2_150_858_752
 
-    # The dual configured-marker, each read by a named primitive — NAMED =
-    # OPEN/READ, never a metadata or existence check: the registry key is opened
-    # and its values enumerated (Get-ItemProperty, measured to answer a missing
-    # key with ItemNotFoundException) and the file is opened and its first line
-    # read (Get-Content — Get-Item never opens a file an ACL denies us).
-    MARKER_READS = {
-      params_registry: {
-        cmdlet: 'Get-ItemProperty',
-        path: 'HKLM:\SYSTEM\CurrentControlSet\Services\ClusSvc\Parameters'
-      }.freeze,
-      clusdb_file: {
-        cmdlet: 'Get-Content',
-        args: '-TotalCount 1',
-        path: 'C:\Windows\Cluster\CLUSDB'
-      }.freeze
+    # The two configured-marker paths, each read by a named primitive —
+    # NAMED = OPEN/READ, never a metadata or existence check: the registry key
+    # is opened and its values enumerated (Get-ItemProperty, measured to answer
+    # a missing key with ItemNotFoundException) and the file is opened and its
+    # first line read (Get-Content — Get-Item never opens a file an ACL denies
+    # us). Both probes ride the one combined pre-flight script.
+    PARAMS_REGISTRY_READ = {
+      cmdlet: 'Get-ItemProperty',
+      path: 'HKLM:\SYSTEM\CurrentControlSet\Services\ClusSvc\Parameters'
+    }.freeze
+    CLUSDB_FILE_READ = {
+      cmdlet: 'Get-Content',
+      args: '-TotalCount 1',
+      path: 'C:\Windows\Cluster\CLUSDB'
     }.freeze
 
     # The belt-and-braces cluster-service state read, WDAC/CLM-safe: built-in
-    # cmdlets only (Get-Service plus the two store reads below) — no Add-Type,
-    # no P/Invoke, so constrained-language and app-control hosts answer like
+    # cmdlets only (Get-Service plus the store reads below) — no Add-Type, no
+    # P/Invoke, so constrained-language and app-control hosts answer like
     # everyone else. A present-and-Running (or StartPending) ClusSvc is
     # membership; Stopped with its service record present is the
     # feature-installed-never-running shape the dual markers already cleared;
@@ -58,11 +57,11 @@ module ForemanHyperv
     # gone too. Every denied, unreadable, or unknown shape is indeterminate.
     CLUSTER_SERVICE_RUNNING_STATES = %w[Running StartPending].freeze
 
-    # The two stores the service-state read additionally asks about, same
-    # named-primitive discipline: the service record is the ClusSvc service key,
-    # and the cluster directory is NOT a configured marker — an evicted node
-    # keeps it as an empty husk — so the gate consults it only beside a missing
-    # service record, where the rule names it.
+    # The stores the combined pre-flight reads besides the service probe. The
+    # service record is the ClusSvc service key, and the cluster directory is
+    # NOT a configured marker — an evicted node keeps it as an empty husk — so
+    # the gate consults it only beside a missing service record, where the rule
+    # names it.
     SERVICE_RECORD_READ = {
       cmdlet: 'Get-ItemProperty',
       path: 'HKLM:\SYSTEM\CurrentControlSet\Services\ClusSvc'
@@ -71,6 +70,19 @@ module ForemanHyperv
       cmdlet: 'Get-Item',
       path: 'C:\Windows\Cluster'
     }.freeze
+
+    # The legs the one combined pre-flight answer must carry, and the two of
+    # them whose only accepted answer is 'absent'.
+    PRE_FLIGHT_LEGS = %w[service svc cdir params clusdb].freeze
+    MARKER_LEGS = %w[params clusdb].freeze
+
+    # The checkpoint leg, asked in the same round trip when a destroy named a
+    # machine: a chain that cannot be seen answers UNKNOWN, never ABSENT.
+    CHECKPOINT_PROBE_SCRIPT = "try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; " \
+                              '$hvSnaps = @(Get-VMSnapshot -VM $hvVm -ErrorAction Stop); ' \
+                              "if ($hvSnaps.Count -gt 0) { \\\"PRESENT:$($hvSnaps.Count)\\\" } else { 'ABSENT' } } " \
+                              "catch { 'UNKNOWN' }"
+    CHECKPOINT_GUID_PATTERN = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/i
 
     # The self rung's refusal: a target that is not the endpoint's own
     # machine is per-node territory, and per-node addressing needs an
@@ -136,53 +148,6 @@ module ForemanHyperv
       text.to_s.downcase.include?("the cim namespace #{CLUSTER_MEMBERSHIP_NAMESPACE} is invalid")
     end
 
-    # The dual-marker read, executed entirely server-side as one fog command.
-    # The ONLY branch that may answer absent is the not-found exception the
-    # named primitive raises for a missing path — fog's single PSError and
-    # nil-on-empty-stdout replies make exit-code discrimination impossible, so
-    # the answer arrives as one JSON token written by typed catches carrying the
-    # full exception class. Present and absent are the only answers acted on.
-    def marker_state(marker)
-      out = client.run_cmd(marker_read_script(marker), _skip_json: true)
-      reply = out.stdout.to_s.strip
-      return :indeterminate if reply.empty? || reply.length > 1_024
-
-      token = Fog::JSON.decode(reply)
-      return :indeterminate unless token.is_a?(Hash)
-
-      result = token['result'].to_s
-      logger.debug "The #{marker} marker read answered #{result} (#{sanitize_text(token['type'].to_s)})"
-      %w[present absent].include?(result) ? result.to_sym : :indeterminate
-    rescue StandardError => e
-      # fog raising at all — transport, auth, parse — says nothing.
-      logger.warn "The #{marker} marker read did not answer: #{e.class}"
-      :indeterminate
-    end
-
-    # The script the marker read runs: only MARKER_READS' two constants are
-    # interpolated, no user input near it, one command end to end.
-    def marker_read_script(marker)
-      read = MARKER_READS.fetch(marker)
-      probe = [read[:cmdlet], "-LiteralPath '#{read[:path]}'", read[:args], '-ErrorAction Stop'].compact.join(' ')
-      <<~MARKER_READ
-        $ForemanHypervMarkerRead = try {
-          $null = #{probe}
-          [pscustomobject]@{ result = 'present'; type = $null }
-        } catch [System.Management.Automation.ItemNotFoundException] {
-          [pscustomobject]@{ result = 'absent'; type = $_.Exception.GetType().FullName }
-        } catch [System.Security.SecurityException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch [System.UnauthorizedAccessException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch [System.IO.IOException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch {
-          [pscustomobject]@{ result = 'unreadable'; type = $_.Exception.GetType().FullName }
-        }
-        $ForemanHypervMarkerRead | ConvertTo-Json -Compress
-      MARKER_READ
-    end
-
     # -- the stand-alone destroy gate ---------------------------------------
 
     # The rule, in the order the measurements state it, every reading made
@@ -207,30 +172,16 @@ module ForemanHyperv
         return :indeterminate
       end
 
-      MARKER_READS.each_key do |marker|
-        state = marker_state(marker)
-        case state
-        when :absent
-          next
-        when :present
-          # Both stores present under a not-clustered membership read is the measured
-          # maintenance shape: "not proven stand-alone" is what the gate turns on.
-          logger.warn "Refusing to destroy a virtual machine: the #{marker} marker read answered present"
-          return :clustered
-        else
-          logger.warn "Refusing to destroy a virtual machine: the #{marker} marker read answered #{state}"
-          return :indeterminate
-        end
-      end
-
-      case cluster_service_state
+      # One combined pre-flight: markers, service state, and — named here,
+      # consumed by the destroy's checkpoint question — the chain verdict.
+      case cluster_service_state(vm_id: vm.id)
       when :standalone
         nil
       when :clustered
-        logger.warn 'Refusing to destroy a virtual machine: the cluster-service state read answered joined'
+        logger.warn 'Refusing to destroy a virtual machine: the combined pre-flight answered joined'
         return :clustered
       else
-        logger.warn 'Refusing to destroy a virtual machine: the cluster-service state read did not answer'
+        logger.warn 'Refusing to destroy a virtual machine: the combined pre-flight did not answer'
         return :indeterminate
       end
 
@@ -241,32 +192,84 @@ module ForemanHyperv
       :standalone
     end
 
-    # The service-state read as one command, one JSON token — the ClusSvc
-    # service probe, its service record, and the cluster directory, each
+    # The combined pre-flight, one command, one JSON token: the ClusSvc
+    # service probe, its record, the cluster directory, the two configured
+    # markers, and (when a machine is named) the checkpoint count — each
     # through typed catches over built-in cmdlets only. The acceptance set is
     # measured shapes only; every denied read, unknown status, and malformed
-    # token is indeterminate.
-    def cluster_service_state
-      out = client.run_cmd(cluster_service_read_script, _skip_json: true)
-      reply = out.stdout.to_s.strip
-      return :indeterminate if reply.empty? || reply.length > 2_048
+    # token is indeterminate. The checkpoint verdict rides back with the rest
+    # and is cached for the destroy's own question, so the chain is never
+    # asked twice.
+    def cluster_service_state(vm_id: nil)
+      token = combined_pre_flight_token(vm_id)
+      return :indeterminate if token.nil?
 
-      token = Fog::JSON.decode(reply)
-      return :indeterminate unless token.is_a?(Hash)
-      return :indeterminate unless %w[service svc cdir].all? { |leg| token[leg].is_a?(Hash) }
+      cache_checkpoint_verdict(vm_id, token)
 
-      classify_service_state(
-        token['service'],
-        service_record: token['svc']['result'].to_s,
-        cluster_directory: token['cdir']['result'].to_s
-      )
-    rescue StandardError => e
-      # fog raising at all — transport, auth, parse — says nothing.
-      logger.warn "The cluster-service state read did not answer: #{e.class}"
-      :indeterminate
+      markers = markers_verdict(token)
+      return markers unless markers.nil?
+
+      classify_service_state(token['service'],
+                             service_record: token['svc']['result'].to_s,
+                             cluster_directory: token['cdir']['result'].to_s)
     end
 
-    # The accepted shapes over the three legs. The dual markers upstream have
+    # The one reply's JSON, or nil for "did not answer": empty or oversized
+    # stdout, non-JSON, or any missing leg. fog raising at all — transport,
+    # auth, parse — says nothing either.
+    def combined_pre_flight_token(vm_id)
+      out = client.run_cmd(cluster_service_read_script(vm_id: vm_id), _skip_json: true)
+      reply = out.stdout.to_s.strip
+      return nil if reply.empty? || reply.length > 4_096
+
+      token = Fog::JSON.decode(reply)
+      return nil unless token.is_a?(Hash)
+      return nil unless PRE_FLIGHT_LEGS.all? { |leg| token[leg].is_a?(Hash) }
+
+      token
+    rescue StandardError => e
+      logger.warn "The cluster classification pre-flight did not answer: #{e.class}"
+      nil
+    end
+
+    # The two configured markers: only 'absent' passes. 'present' under a
+    # not-clustered membership read is the measured maintenance shape —
+    # "not proven stand-alone" is what the gate turns on — and every other
+    # answer reads as an unknown.
+    def markers_verdict(token)
+      MARKER_LEGS.each do |marker|
+        result = token[marker]['result'].to_s
+        next if result == 'absent'
+
+        if result == 'present'
+          logger.warn "Refusing to destroy a virtual machine: the #{marker} marker read answered present"
+          return :clustered
+        end
+
+        logger.warn "Refusing to destroy a virtual machine: the #{marker} marker read answered #{result}"
+        return :indeterminate
+      end
+      nil
+    end
+
+    # The chain answer that rode the pre-flight, translated to the same
+    # verdicts the destroy's checkpoint question speaks and cached under the
+    # machine's id for it to consume.
+    def cache_checkpoint_verdict(vm_id, token)
+      return if vm_id.blank? || !token.key?('checkpoints')
+
+      answer = token['checkpoints'].to_s
+      verdict = if answer == 'ABSENT'
+                  :absent
+                elsif answer.start_with?('PRESENT:')
+                  :present
+                else
+                  :unknown
+                end
+      @preflight_checkpoints = { vm_id.to_s => verdict }
+    end
+
+    # The accepted shapes over the service legs. The dual markers upstream have
     # already answered absent, so a service that says gone is believed only
     # when its record and directory are gone with it.
     def classify_service_state(svc_probe, service_record:, cluster_directory:)
@@ -298,85 +301,72 @@ module ForemanHyperv
       :indeterminate
     end
 
-    # The script the service-state read runs: three named built-in cmdlets —
-    # no Add-Type, no P/Invoke, so CLM/WDAC/AppLocker hosts answer like every
-    # other host — typed catches carrying the full exception class on every
-    # token, one JSON line. Only the two path constants are interpolated.
-    def cluster_service_read_script
-      svc = SERVICE_RECORD_READ
-      cdir = CLUSTER_DIRECTORY_READ
+    # The script the combined pre-flight runs: built-in cmdlets only — no
+    # Add-Type, no P/Invoke, so CLM/WDAC/AppLocker hosts answer like every
+    # other host — one shared probe helper whose typed catches carry the full
+    # exception class on every token, one JSON line. Only the path constants
+    # and a GUID-validated machine id are interpolated.
+    def cluster_service_read_script(vm_id: nil)
+      checkpoint_line = checkpoint_probe_line(vm_id)
       <<~CLUSTER_SERVICE_READ
-        $ForemanHypervServiceRead = [pscustomobject]@{ service = $null; svc = $null; cdir = $null }
-        $ForemanHypervServiceProbe = try {
+        function Read-ForemanHypervProbe {
+          param([scriptblock]$Probe)
+          try {
+            $null = & $Probe
+            [pscustomobject]@{ result = 'present'; type = $null }
+          } catch [System.Management.Automation.ItemNotFoundException] {
+            [pscustomobject]@{ result = 'absent'; type = $_.Exception.GetType().FullName }
+          } catch [System.Security.SecurityException] {
+            [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
+          } catch [System.UnauthorizedAccessException] {
+            [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
+          } catch [System.IO.IOException] {
+            [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
+          } catch {
+            [pscustomobject]@{ result = 'unreadable'; type = $_.Exception.GetType().FullName }
+          }
+        }
+        $ForemanHypervServiceRead = [pscustomobject]@{ service = $null; svc = $null; cdir = $null; params = $null; clusdb = $null }
+        $ForemanHypervServiceRead.service = try {
           $ForemanHypervClusSvc = Get-Service -Name ClusSvc -ErrorAction Stop
           [pscustomobject]@{
             result = 'present'
             status = $ForemanHypervClusSvc.Status.ToString()
-            startType = $ForemanHypervClusSvc.StartType.ToString()
             type = $null
           }
         } catch [Microsoft.PowerShell.Commands.ServiceCommandException] {
-          [pscustomobject]@{
-            result = 'absent'
-            status = $null
-            startType = $null
-            type = $_.Exception.GetType().FullName
-          }
+          [pscustomobject]@{ result = 'absent'; status = $null; type = $_.Exception.GetType().FullName }
         } catch [System.Security.SecurityException] {
-          [pscustomobject]@{
-            result = 'denied'
-            status = $null
-            startType = $null
-            type = $_.Exception.GetType().FullName
-          }
+          [pscustomobject]@{ result = 'denied'; status = $null; type = $_.Exception.GetType().FullName }
         } catch [System.UnauthorizedAccessException] {
-          [pscustomobject]@{
-            result = 'denied'
-            status = $null
-            startType = $null
-            type = $_.Exception.GetType().FullName
-          }
+          [pscustomobject]@{ result = 'denied'; status = $null; type = $_.Exception.GetType().FullName }
         } catch {
-          [pscustomobject]@{
-            result = 'unreadable'
-            status = $null
-            startType = $null
-            type = $_.Exception.GetType().FullName
-          }
+          [pscustomobject]@{ result = 'unreadable'; status = $null; type = $_.Exception.GetType().FullName }
         }
-        $ForemanHypervServiceRead.service = $ForemanHypervServiceProbe
-        $ForemanHypervSvc = try {
-          $null = #{svc[:cmdlet]} -LiteralPath '#{svc[:path]}' -ErrorAction Stop
-          [pscustomobject]@{ result = 'present'; type = $null }
-        } catch [System.Management.Automation.ItemNotFoundException] {
-          [pscustomobject]@{ result = 'absent'; type = $_.Exception.GetType().FullName }
-        } catch [System.Security.SecurityException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch [System.UnauthorizedAccessException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch [System.IO.IOException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch {
-          [pscustomobject]@{ result = 'unreadable'; type = $_.Exception.GetType().FullName }
-        }
-        $ForemanHypervServiceRead.svc = $ForemanHypervSvc
-        $ForemanHypervCdir = try {
-          $null = #{cdir[:cmdlet]} -LiteralPath '#{cdir[:path]}' -ErrorAction Stop
-          [pscustomobject]@{ result = 'present'; type = $null }
-        } catch [System.Management.Automation.ItemNotFoundException] {
-          [pscustomobject]@{ result = 'absent'; type = $_.Exception.GetType().FullName }
-        } catch [System.Security.SecurityException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch [System.UnauthorizedAccessException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch [System.IO.IOException] {
-          [pscustomobject]@{ result = 'denied'; type = $_.Exception.GetType().FullName }
-        } catch {
-          [pscustomobject]@{ result = 'unreadable'; type = $_.Exception.GetType().FullName }
-        }
-        $ForemanHypervServiceRead.cdir = $ForemanHypervCdir
+        $ForemanHypervServiceRead.svc = #{probe_call(SERVICE_RECORD_READ)}
+        $ForemanHypervServiceRead.cdir = #{probe_call(CLUSTER_DIRECTORY_READ)}
+        $ForemanHypervServiceRead.params = #{probe_call(PARAMS_REGISTRY_READ)}
+        $ForemanHypervServiceRead.clusdb = #{probe_call(CLUSDB_FILE_READ)}
+        #{checkpoint_line}
         $ForemanHypervServiceRead | ConvertTo-Json -Compress
       CLUSTER_SERVICE_READ
+    end
+
+    # One named open/read probe through the shared helper. Only the script's
+    # own constants reach the command; no user input near it.
+    def probe_call(read)
+      probe = [read[:cmdlet], "-LiteralPath '#{read[:path]}'", read[:args], '-ErrorAction Stop'].compact.join(' ')
+      "Read-ForemanHypervProbe -Probe { #{probe} }"
+    end
+
+    # The checkpoint leg, present only when a GUID-shaped machine id was
+    # named: anything else is not a machine this pre-flight may ask about.
+    def checkpoint_probe_line(vm_id)
+      return nil if vm_id.blank?
+      return nil unless vm_id.to_s.match?(CHECKPOINT_GUID_PATTERN)
+
+      quoted = Fog::Hyperv::Utils::PsQuote.quote(vm_id.to_s)
+      "$ForemanHypervServiceRead.checkpoints = #{format(CHECKPOINT_PROBE_SCRIPT, id: quoted)}"
     end
 
     # The self rung: the endpoint's own Get-VMHost name against the machine's
