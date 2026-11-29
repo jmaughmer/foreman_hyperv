@@ -75,9 +75,10 @@ class HypervStaticMacTest < ActiveSupport::TestCase
       @save_attempts << @mac_address
       if @refuse == :all || @refuse.include?(@mac_address)
         # The listener refused: the host state never changed, which is what a
-        # reload answers afterwards.
+        # reload answers afterwards, and nothing is pending anymore.
         @dynamic = @last_saved&.first || @initial_dynamic
         @mac_address = @last_saved&.last || @initial_mac
+        @dirty = false
         raise Fog::Errors::Error, 'MAC in use'
       end
       @last_saved = [@dynamic, @mac_address]
@@ -197,13 +198,19 @@ class HypervStaticMacTest < ActiveSupport::TestCase
   end
 
   def test_an_adapter_whose_whole_walk_is_refused_falls_back_to_the_measured_cycle
-    nic = NicDouble.new(dynamic: true, refuse: :all)
+    refused = Array.new(ForemanHyperv::Hyperv::MAC_ASSIGN_ATTEMPTS) do |k|
+      format('%012X', RANGE_MIN.to_i(16) + (k * 16))
+    end
+    nic = NicDouble.new(dynamic: true, refuse: refused)
     cr, vm = build_cr(nics: [nic])
 
     cr.send(:create_interfaces, vm, ATTRS)
 
-    assert_equal ForemanHyperv::Hyperv::MAC_ASSIGN_ATTEMPTS, nic.save_attempts.size
+    assert_equal refused, nic.save_attempts.first(ForemanHyperv::Hyperv::MAC_ASSIGN_ATTEMPTS),
+                 'the walk offered every candidate it planned and the listener refused them all'
     assert_includes vm.calls, :start, 'the exhausted walk hands the NIC to the populate-by-restart path'
+    assert_includes vm.calls, [:stop, { turn_off: true }]
+    refute_predicate nic, :dynamic_mac_address_enabled, 'the fallback cycle still pins the adapter'
   end
 
   def test_all_static_adapters_mean_no_assignment_and_no_restart_at_all

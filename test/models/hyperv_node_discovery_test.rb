@@ -247,6 +247,17 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     assert_includes error.message, 'fe80::a1b2', 'the refusal names the address it could not dial'
   end
 
+  def test_an_address_that_only_looks_like_a_dotted_quad_is_refused
+    answer = measured_answer
+    answer['interfaces'] = answer['interfaces'].map do |i|
+      i['node'] == 'hv-node2' && i['netRole'] == 3 ? i.merge('address' => '999.999.999.999') : i
+    end
+    cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'hv-node2') }
+    assert_includes error.message, '999.999.999.999',
+                    'the octets are parsed, not counted: four numbers with dots is not four octets'
+  end
+
   def test_the_address_read_runs_once_per_compute_resource_instance
     fog = CrFog.new(address_answer: Fog::JSON.encode(measured_answer))
     cr, = build_cr(fog: fog)

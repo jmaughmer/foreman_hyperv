@@ -135,7 +135,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
 
     hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL01', nodes))
 
-    assert_equal %w[hv-node1 HV-NODE2], hosts.map(&:name)
+    assert_equal %w[hv-host1 HV-NODE2], hosts.map(&:name)
   end
 
   # The form's entry point: the named cluster gets the resilient listing, no

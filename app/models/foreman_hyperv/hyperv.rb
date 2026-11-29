@@ -7,6 +7,7 @@
 # rather than relying on which of fog's internals happened to load first.
 # The required file is idempotent (one module definition).
 require 'fog/hyperv/utils/ps_quote'
+require 'ipaddr'
 
 module ForemanHyperv
   class Hyperv < ::ComputeResource
@@ -357,7 +358,6 @@ module ForemanHyperv
          'the operator’s choice.')
     NODE_ADDRESS_NOT_IPV4 = 'its client-role address %<address>s is not a plain IPv4 address, and ' \
                             'this plugin dials discovered nodes by IPv4 only.'
-    NODE_IPV4 = /\A\d{1,3}(?:\.\d{1,3}){3}\z/
 
     # The CA file the hardened per-node composition verifies against,
     # read on the FOREMAN host (fog builds the trust store there), so it is an
@@ -3929,7 +3929,7 @@ module ForemanHyperv
         # scheme-sanity refusal below is NOT relaxed: the opt-out is about
         # certificate trust, not about garbage URLs.
         unless hyperv_ssl_verify == false
-          if NODE_IPV4.match?(identity_host)
+          if plain_ipv4?(identity_host)
             raise ForemanHyperv::OperationRefused, format(NODE_TLS_IP_REFUSAL, endpoint: composed)
           end
 
@@ -4081,12 +4081,25 @@ module ForemanHyperv
       end
 
       address = candidates.first
-      unless NODE_IPV4.match?(address.to_s)
+      unless plain_ipv4?(address)
         not_ipv4 = format(NODE_ADDRESS_NOT_IPV4, address: address)
         raise ForemanHyperv::OperationRefused, format(NODE_ADDRESS_REFUSAL, node: node, reason: not_ipv4)
       end
 
       address
+    end
+
+    # A plain dotted-quad IPv4 address, and nothing the wire can also mean:
+    # IPAddr does the parsing (a regex waved 999.999.999.999 through), the
+    # dot count rules out the single-integer forms IPAddr accepts, and any
+    # other family — IPv6, a mapping of one — is not what this plugin dials.
+    def plain_ipv4?(address)
+      address = address.to_s
+      return false unless address.count('.') == 3
+
+      IPAddr.new(address).ipv4?
+    rescue IPAddr::Error
+      false
     end
 
     # The read and its envelope, refuse-don't-guess: silence, undecodable
