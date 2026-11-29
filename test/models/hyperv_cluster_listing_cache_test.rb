@@ -3,7 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# W6: the per-cluster reads run once per TTL. The cached path must re-load
+# The per-cluster reads run once per TTL. The cached path must re-load
 # the stored attributes onto a fresh fog collection (load asks the wire for
 # nothing), a read that raised must store nothing so the next attempt dials
 # again, and a collection that cannot re-load passes through rather than
@@ -18,7 +18,7 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
-class HypervW6ListingCacheTest < ActiveSupport::TestCase
+class HypervClusterListingCacheTest < ActiveSupport::TestCase
   alias assert_not refute
 
   def setup

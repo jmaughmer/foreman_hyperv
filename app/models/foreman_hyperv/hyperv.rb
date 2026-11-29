@@ -63,23 +63,18 @@ module ForemanHyperv
     # and a spread finds a free one in one try outside adversarial occupancy.
     MAC_ASSIGN_ATTEMPTS = 16
 
-    # Core's base #available_storage_domains answers "Not implemented for Hyper-V",
-    # which the API returns as a 500 for a question that has an honest answer: a
-    # stand-alone Hyper-V host has no datastores. A clustered one has its Cluster
-    # Shared Volumes, and those are what a machine's disks go on, so this returns
-    # them once there is a cluster to ask. An empty list rather than an exception
-    # means the UI says "no datastores" and the API says 200 with [], which is the
-    # truth about this host.
+    # Core's base #available_storage_domains answers "Not implemented for
+    # Hyper-V", which the API returns as a 500 for a question that has an
+    # honest answer: a stand-alone Hyper-V host has no datastores, and a
+    # clustered one has its Cluster Shared Volumes — what a machine's disks
+    # go on. An empty list rather than an exception means the UI says "no
+    # datastores" and the API says 200 with [], which is the truth.
     #
-    # What is offered is what is PLACEABLE. The volumes come from fog's
-    # capacity projection and only its measured Online state (2) with a
-    # confirmed mount path is offered at all; an offline volume (3), an
-    # unmeasured state, a silence, and an online volume answering no path are
-    # each excluded, logged naming the volume and the reason. The fields are
-    # core's rabl's (available_storage_domains.rabl reads name, id, capacity,
-    # freespace, uncommitted) rather than Hyper-V's own names, and the id stays
-    # the mount path because that is what the form and the deprecated
-    # /available_storage_domains/:name route address volumes by.
+    # What is offered is what is PLACEABLE: only fog's measured Online state
+    # (2) with a confirmed mount path is offered at all; every other shape is
+    # excluded, logged naming the volume and the reason. The fields are core's
+    # rabl's (name, id, capacity, freespace, uncommitted) and the id stays the
+    # mount path because the form and the deprecated route address by it.
     ApiStorageDomain = Struct.new(:name, :id, :capacity, :freespace, :uncommitted)
 
     # The enablement era still refuses a destroy whose classification reads did
@@ -104,14 +99,12 @@ module ForemanHyperv
          'cannot be checked cannot be safely left behind. Nothing was stopped ' \
          'and nothing was deleted; the reads are made again on the next attempt.')
 
-    # N5 (review P3): a checkpoint leaves a differencing disk (.avhdx) naming
-    # its parent (.vhdx), and deleting the parent under that chain orphans
-    # every child — the same silent wrong-thing fog's wire-time chain guard
-    # refuses, discovered here BEFORE anything is mutated instead of half a
-    # teardown in. Deciding the chain (merge or remove the checkpoints) is the
-    # operator's call; the destroy that guessed at it deleted files children
-    # still reference. An unreadable chain reads is refused with it: a read
-    # that did not answer is not a license to delete.
+    # A checkpoint leaves a differencing disk (.avhdx) naming its parent
+    # (.vhdx), and deleting the parent under that chain orphans every child —
+    # the same silent wrong-thing fog's wire-time chain guard refuses, caught
+    # here BEFORE anything is mutated. Deciding the chain (merge or remove the
+    # checkpoints) is the operator's call. An unreadable chain is refused with
+    # it: a read that did not answer is not a license to delete.
     DESTROY_CHECKPOINTED_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the machine has checkpoints, and deleting its disks would ' \
@@ -242,7 +235,6 @@ module ForemanHyperv
       apply_firmware_attributes(attr)
       attr.delete :id
 
-      # logger.debug "New VM with arguments;\n#{attr}"
       vm = super
       iface_nested_attrs = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       vm.network_adapters = iface_nested_attrs.map do |attr|
@@ -267,7 +259,7 @@ module ForemanHyperv
     end
 
     def create_vm(attr = {})
-      # PLG-15's first act survives PLG-15b's unlock: input validation runs
+      # The gate's first act survives every later unlock: input validation runs
       # before anything else, so a hostile hash hears about the string, not
       # just about the refusal.
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
@@ -303,7 +295,6 @@ module ForemanHyperv
       # The placement reads: a string the hypervisor does not report refuses.
       validate_placement!(attr)
 
-      # logger.debug "Creating VM with arguments; #{attr}"
       cluster = cluster_named(attr[:cluster_name])
       storage = placement_storage(cluster, attr)
 
@@ -518,21 +509,20 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       # Placement strings the SUBMISSION names (computer_name, cluster_name and
       # per-volume datastore) must still be members of what the hypervisor
-      # reports, character allowlist first, membership read unfiltered. The
-      # merged set below always carries the machine's own placement, so this
-      # gate reads the submission only — an edit that names no placement asks
-      # the endpoint for no membership.
+      # reports — structural gate first, membership read unfiltered. The merged
+      # set below always carries the machine's own placement, so this gate reads
+      # the submission only: an edit that names no placement asks nothing.
       validate_placement!(attr)
       attr.delete :start
 
-      # N9: the machine's own fog attribute map, with the submission merged
-      # over it. Completeness (validate_vm) is decided on the whole, so a
-      # raw-API edit that names one setting carries the machine's memory and
-      # CPUs instead of raising "VM lacks memory"; every WRITE below still
-      # happens only for keys the submission actually named, so an omitted
-      # notes or dynamic_memory_enabled keeps its value rather than taking the
-      # blank of an absent form field. The merge source is the model
-      # find_vm_by_uuid already fetched — a save adds no endpoint read.
+      # The machine's own fog attribute map, with the submission merged over
+      # it. Completeness (validate_vm) is decided on the whole, so a raw-API
+      # edit that names one setting carries the machine's memory and CPUs
+      # instead of raising "VM lacks memory"; every WRITE still happens only
+      # for keys the submission actually named, so an omitted notes or
+      # dynamic_memory_enabled keeps its value rather than taking the blank of
+      # an absent form field. The merge source is the model find_vm_by_uuid
+      # already fetched — a save adds no endpoint read.
       vm = find_vm_by_uuid(uuid)
       merged = vm.attributes.merge(attr)
       merged.delete(:start)
@@ -540,7 +530,6 @@ module ForemanHyperv
       validate_vm(merged)
       validate_interfaces(merged)
       validate_volumes(merged)
-      # logger.debug "Updating VM #{vm} with arguments; #{merged}"
 
       vm.processor_count = merged[:processor_count].to_i if attr.key?(:processor_count)
       vm.notes = merged[:notes].presence if attr.key?(:notes)
@@ -627,13 +616,11 @@ module ForemanHyperv
       vm = find_vm_by_uuid(uuid)
       return true if vm.nil?
 
-      # The enabled era. The classification reads are still made, and they
-      # still refuse an unknown — but a clustered answer is
-      # now a shape, not a refusal: the machine is un-clustered first, then
-      # deleted. Everything decidable is decided BEFORE anything is mutated:
-      # the folder verdict (one pre-flight script, fog's literal-path guard on
-      # fog's side) and each drive's file verdict (call-site attribution plus
-      # the model's own sharing read), so a destroy whose decisions could not
+      # The enabled era: the classification reads are still made and still
+      # refuse an unknown — but a clustered answer is now a shape, not a
+      # refusal: un-cluster the machine first, then delete. Everything
+      # decidable is decided BEFORE anything is mutated — the folder verdict
+      # and each drive's file verdict — so a destroy whose decisions could not
       # be read keeps exactly the pieces it could not decide, not a
       # half-torn-down machine guessing the rest.
       state = standalone_destroy_state(vm)
@@ -669,9 +656,8 @@ module ForemanHyperv
         end
 
       machine_folder = folder_deletion_path(vm)
-      # N5: the chain question is asked while everything is still intact —
-      # fog's wire guard refuses a parent under children too, but it does that
-      # half a teardown in, after other drives may already have gone.
+      # The chain question runs while everything is intact: fog's wire guard
+      # refuses a parent under children too, but only half a teardown in.
       case checkpoint_verdict(vm)
       when :absent then nil
       when :present then raise ForemanHyperv::OperationRefused, DESTROY_CHECKPOINTED_REFUSAL
@@ -837,22 +823,18 @@ module ForemanHyperv
       vm_attrs
     end
 
-    # PLG-29b: on a cluster, the instance list is the CLUSTER's inventory.
-    # Core builds it from the endpoint's fog collection, and Get-VM answers
-    # only for the machines registered on the node it ran on — a clustered
-    # machine owned by another node was invisible to the page (evidence
-    # §58/§59: the machine the PLG-28 acceptance created never appeared in
-    # the list that was meant to clean it up). Actions already route per
-    # machine through the cluster's owner answer (PLG-27); this gives the
-    # listing the same reach. A stand-alone endpoint keeps the exact
-    # pre-PLG-29b answer — the live fog collection, untouched.
-    # PLG-33b: the first listing per request starts the pipeline — the probe,
-    # the node list and the endpoint's rows run concurrently on their own
-    # fresh clients, and this same request's gate and listing CONSUME them,
-    # turning a page's sequential cold-hop SUM into its slowest single hop.
-    # Everything else about this method is PLG-29b verbatim: a stand-alone
-    # endpoint keeps the exact pre-PLG-29b answer — the live fog collection,
-    # the speculative reads silently discarded.
+    # On a cluster the instance list is the CLUSTER's inventory. Core builds it
+    # from the endpoint's fog collection, and Get-VM answers only for the
+    # machines registered on the node it ran on — a clustered machine owned by
+    # another node was invisible to the page (measured: a machine created for
+    # acceptance never appeared in the list meant to clean it up). Actions
+    # already route per machine through the cluster's owner answer; the listing
+    # gets the same reach, and the first listing of a request starts the
+    # pipeline — probe, node list and the endpoint's rows run concurrently on
+    # their own fresh clients, and this same request's gate and listing CONSUME
+    # them, turning a page's sequential cold-hop SUM into its slowest single
+    # hop. A stand-alone endpoint keeps the bare fog collection, verbatim, the
+    # speculative reads silently discarded.
     def vms(attrs = {})
       launch_listing_pipeline unless instance_variable_defined?(:@listing_pipeline)
 
@@ -863,15 +845,13 @@ module ForemanHyperv
 
     protected
 
-    # PLG-33b: start the speculative endpoint-side reads, once per resource
-    # instance (one page load). A pipeline that cannot start is nil, and a nil
-    # pipeline is today's sequential page, verbatim — no read is lost, only
-    # the overlap is given up.
-    #
-    # PLG-33c: the block is the fourth hop's body — the cluster role listing,
-    # which the pipeline starts on its own fresh client the moment the probe
-    # answers CLUSTER. The role index built at render consumes that answer;
-    # the page never dials a second probe or a second roles read for it.
+    # Start the speculative endpoint-side reads, once per resource instance
+    # (one page load). A pipeline that cannot start is nil, and a nil pipeline
+    # is today's sequential page — no read is lost, only the overlap. The block
+    # is the fourth hop's body — the cluster role listing — started on its own
+    # fresh client the moment the probe answers CLUSTER; the role index the
+    # render consumes is that answer, so the page never dials a second probe or
+    # a second roles read.
     def launch_listing_pipeline
       @listing_pipeline = ListingPipeline.start(self) do |roles_client|
         pipelined_role_read(roles_client)
@@ -879,15 +859,14 @@ module ForemanHyperv
     end
 
     # The node that answered the read. Printed for stand-alone machines, where
-    # the answering node IS the owner; never called an owner elsewhere, because
-    # computer_name is the reader and goes stale on a live move (PLG-27's lesson).
+    # the answering node IS the owner; never called an owner elsewhere —
+    # computer_name is the reader and goes stale on a live move.
     def reading_node(vm)
       vm.respond_to?(:computer_name) ? vm.computer_name : nil
     end
 
 
     def validate_vm(attr, new: false)
-      # logger.debug "Validate VM #{attr.inspect}"
       raise Foreman::Exception, _('VM lacks generation') if new && attr[:generation].blank?
       raise Foreman::Exception, _('VM lacks memory') unless attr[:memory_startup].to_i.positive?
       raise Foreman::Exception, _('VM lacks CPUs') unless attr[:processor_count].to_i.positive?
@@ -942,7 +921,6 @@ module ForemanHyperv
     def validate_interfaces(attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       interfaces.reject! { |iface| iface[:_destroy] == '1' }
-      # logger.debug "Validate NIC #{interfaces.inspect}"
       interfaces.each do |iface|
         compute = iface[:compute_attributes] || iface
         case compute[:vlan_operation_mode].to_s
@@ -1015,7 +993,6 @@ module ForemanHyperv
         end
         # nic.is_legacy = Foreman::Cast.to_bool(iface[:is_legacy]) if
         #   vm.generation == :BIOS && iface[:is_legacy].present?
-        # logger.debug "Creating interface with #{iface.inspect} - #{nic.inspect}\n#{nic.vlan_setting.inspect}"
         nic.save
       end
 
@@ -1134,7 +1111,6 @@ module ForemanHyperv
     def validate_volumes(attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       volumes.reject! { |vol| vol[:_delete] == '1' }
-      # logger.debug "Validate Volume #{volumes.inspect}"
       volumes.each do |vol|
         raise Foreman::Exception, _('Volume lacks name') if vol[:basename].blank?
         if vol[:basename] =~ /\.vhd[sx]?$/

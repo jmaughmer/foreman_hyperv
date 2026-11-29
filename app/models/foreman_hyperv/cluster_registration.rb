@@ -1,46 +1,22 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What the page says a clustered machine is, and who may own it.
-  #
-  # A clustered machine's row on the instance page is a verdict the cluster's
-  # own role listing answers, not a restatement of the instance list: the list
-  # prints the node that ANSWERED the read, and a machine released without
-  # deletion looks healthy there. So the registration column, the HA settings
-  # the form pre-fills, and the preferred-owners list the edit form submits all
-  # join against one cluster role read shared with the role mechanics — and all
-  # of them stay display-only: no destroy or disk path reads any of it, because
-  # "no role" is the answer that licenses removing disks and a page render is
-  # not a basis for deleting them.
-  #
-  # Preferred owners are applied by save-time code that reads back what the
-  # cluster now says rather than trusting the write, and the list it offers is
-  # sorted because the browser submits DOM order and core's change-detect
-  # compares against a fresh read.
-  #
-  # Included into ForemanHyperv::Hyperv: the four page-facing methods are public
-  # (views and controllers call them); applying submitted owners stays private
-  # on the model and reads the role index through ClusterRoles.
+  # What the page says a clustered machine is, and who may own it. The
+  # instance list prints the node that ANSWERED the read, so a machine released
+  # without deletion looks healthy there; the registration column, the HA
+  # settings the form pre-fills, and the preferred-owners list all answer from
+  # one cluster role read shared with the role mechanics instead — and all stay
+  # display-only: no destroy or disk path reads any of it, because "no role" is
+  # the answer that licenses removing disks. Included into Hyperv.
   module ClusterRegistration
 
-    # The registration verdict for one listed machine.
-    #
-    # The instance list printed only vm.computer_name, which is the node that
-    # ANSWERED the read: a clustered machine's owner is whichever node holds it
-    # now, and a machine the cluster released without deleting it looks, on that
-    # list, exactly like a healthy one (measured: the operator released a
-    # machine through Failover Cluster Manager and the row kept reading as a
-    # machine that belonged there). The cluster's own role listing answers the
-    # question for every machine on the page in one read, so the column joins
-    # against that.
-    #
-    # This is a display verdict only. No destroy or disk path reads it — the
-    # destructive gates keep their own fresh, per-machine role proof, because
-    # "no role" is the answer that licenses removing disks and one page render's
-    # memory of the cluster is not a basis for deleting them.
+    # The registration verdict for one listed machine. The instance list
+    # printed only vm.computer_name — the node that ANSWERED — so a released
+    # machine looked exactly like a healthy one (measured). The cluster's role
+    # listing answers every machine on the page in one read, and the column
+    # joins against that. DISPLAY only: the destructive gates keep their own proof.
     Registration = Struct.new(:state, :owner_node, :cluster_name, :auto_failback, keyword_init: true) do
-    # The two states an operator acts on: the release-without-delete (delete
-    # it), and the answer too degraded to trust (verify before deleting).
+    # The two states an operator acts on: released (delete it), degraded (verify).
       def warning?
         %i[clustered_storage_without_role unknown].include?(state)
       end
@@ -48,11 +24,10 @@ module ForemanHyperv
       def label
         case state
         when :clustered
-    # The failback word rides only when the cluster REPORTED it —
-    # on a fog without the contract, or a role whose property never
-    # arrived, the row is the exact pre- text. nil is not "off",
-    # and a column that operators trust never prints a claim it did
-    # not read.
+    # The failback word rides only when the cluster REPORTED it — on a fog
+    # without the contract, or a role whose property never arrived, the row is
+    # the pre-contract text exactly. nil is not "off", and a column operators
+    # trust never prints a claim it did not read.
           parts = [_('Clustered'), cluster_name.presence,
                    owner_node.presence && format(_('owner %{node}'), node: owner_node)]
           unless auto_failback.nil?
@@ -68,13 +43,10 @@ module ForemanHyperv
     end
 
     # See Registration. Public because the instance table calls it with the
-    # compute resource as receiver. A machine with no id is answered:unknown
-    # rather than name-matched: the name join exists for a role whose
-    # undocumented id field came back empty, not for a machine the page cannot
-    # key, and a column that tells an operator what is safe to delete earns
-    # trust by never guessing. A cluster that raises, and a fog that cannot be
-    # asked at all, are likewise:unknown — never stand-alone verdicts, which is
-    # where a stale "no role" would invite deleting a clustered machine's disks.
+    # compute resource as receiver. A machine with no id answers :unknown
+    # rather than name-matched, and a raising cluster or unaskable fog likewise
+    # :unknown — never a stand-alone verdict, where a stale "no role" would
+    # invite deleting a clustered machine's disks.
     def vm_registration(vm)
       return Registration.new(state: :unknown) if vm.id.blank?
 
@@ -96,25 +68,15 @@ module ForemanHyperv
       end
     end
 
-    # What the cluster will DO about a machine — failover priority,
-    # automatic failback, the failback window — for the VM detail page. The
-    # values ride the role objects the Registration column already joins
-    # against, so the section costs the page no round trip the listing does
-    # not already pay. adds the fourth row: the cluster's PREFERRED
-    # OWNERS for this role, which the same role read now carries.
+    # What the cluster will DO about a machine — failover priority, automatic
+    # failback, the failback window, the preferred owners — for the VM detail
+    # page, riding the role objects the Registration column already joins
+    # against.
     #
-    # Display honesty, the rules the labels enforce: a documented number is
-    # shown as its documented word WITH the raw value the cluster actually
-    # answered; an undocumented number is shown raw, never mapped by guess;
-    # an attribute the cluster never sent is Unknown; and a fog without the
-    # contract says NOTHING — the silence rule, because "Off" (or
-    # "Any node") is a claim the read never made. The maps and the window
-    # sentinel are grounded against the live cluster, not folklore, and
-    # the owner row's three states — names, the unset [], and a failed read —
-    # are three different claims measured on CLUSTER01, kept that far
-    # apart here. Nothing destructive reads any of this: the knobs are
-    # changed in Failover Cluster Manager until a failover-safe write path
-    # exists.
+    # Display honesty: a documented number shows its word WITH the raw value;
+    # an undocumented one shows raw; an attribute the cluster never sent is
+    # Unknown; a fog without the contract says NOTHING — "Off" is a claim the
+    # read never made. Nothing destructive reads any of this.
     HASettings = Struct.new(:state, :priority, :auto_failback_type, :failback_window_start, :failback_window_end,
                             :preferred_node_names,
                             keyword_init: true) do
@@ -143,9 +105,8 @@ module ForemanHyperv
         when 0 then _('Off (0)')
         when 1 then _('On (1)')
         when 2 then _('On, in failback window (2)')
-    # fog's own rule for this property: 0 is off, any other value is
-    # some flavour of on — so an unmapped nonzero says On, with its raw
-    # value beside it for the operator to see the map did not know it.
+    # fog's own rule: 0 is off, any other value is some flavour of on — so an
+    # unmapped nonzero says On, raw value beside it for the operator to see.
         else format(_('On (%{type})'), type: auto_failback_type)
         end
       end
@@ -159,20 +120,16 @@ module ForemanHyperv
               failback_window_end == ForemanHyperv::Hyperv::FAILBACK_WINDOW_DISABLED
           _('None')
         else
-    # The sentinel's meaning is measured; the pair's UNIT is not —
-    # so a real window renders exactly what the cluster said.
+    # The sentinel's meaning is measured; the pair's UNIT is not — render raw.
           format(_('%{start}–%{end} (raw cluster values)'),
                  start: failback_window_start, end: failback_window_end)
         end
       end
 
-    # The cluster's preferred owners for this role. The three
-    # states CLUSTER01 answers are three different claims, and the
-    # label keeps them that far apart: a list of names is a restricted
-    # preference and says the names; [] is the cluster's own POSITIVE "no
-    # restricted list — any node may own" answer; and nil means this
-    # group's owner read FAILED, which is Unknown — never "Any node",
-    # because a read that failed cannot claim what the cluster prefers.
+    # The cluster's preferred owners for this role: a list of names is a
+    # restricted preference; [] is the cluster's POSITIVE "no restricted list —
+    # any node may own"; nil means the owner read FAILED, which is Unknown —
+    # never "Any node", because a failed read cannot claim what is preferred.
       def preferred_owners_label
         return nil unless found?
 
@@ -185,10 +142,8 @@ module ForemanHyperv
     end
 
     # See HASettings. Public because the VM detail view calls it with the
-    # compute resource as receiver, exactly like vm_registration. The lookups
-    # and the index states are the Registration column's own: a machine with
-    # no id, a machine the index does not carry, and a cluster that could not
-    # answer (nil,:not_a_cluster) all answer:not_found, which renders the
+    # resource as receiver. No id, no index entry, and a cluster that could not
+    # answer (nil, :not_a_cluster) all answer :not_found, which renders the
     # section as silence.
     def cluster_ha_settings(vm)
       return HASettings.new(state: :not_found) if vm.id.blank?
@@ -208,29 +163,15 @@ module ForemanHyperv
                      preferred_node_names: attrs[:preferred_node_names])
     end
 
-    # Set the machine's preferred owners — the nodes the cluster may
-    # run it on — through fog's measured write (measured: the cmdlet is
-    # Set-ClusterOwnerNode -Owners and the write sticks; [] clears through the
-    # one measured clear spelling). Every name is membership-checked against
-    # the cluster's OWN node list first: a name this side cannot point at in
-    # the cluster's answer has no business being dialled, and a node list that
-    # cannot be read is unknown, not permission. Accepted names are replaced by
-    # the cluster's own spelling of them, so the stored value, the read-back,
-    # and the form's option list are the same strings (the cluster is measured
-    # not to preserve case).
-    #
-    # computer_name is deliberately nil: preferred owners are pure cluster
-    # state — any node's cluster service answers for the whole cluster, which
-    # is how the role read already reaches machines owned by other nodes —
-    # while a node-routed name on the endpoint client walks straight into the
-    # trap (the endpoint's set never registered that name).
-    #
-    # fog answers true only when its own read-back proved the setting landed;
-    # its refusals (RolePropertyWriteRefused carrying the cluster's words,
-    # ClusterRoleNotFound for a machine with no role) are re-raised as the
-    # plugin's own OperationRefused, unchanged in what they say, so every
-    # caller — the edit save above all — fails on a refused setting rather
-    # than half-applying an edit.
+    # Set the machine's preferred owners through fog's measured write (measured:
+    # Set-ClusterOwnerNode -Owners sticks; [] clears through the one measured
+    # spelling). Every name is membership-checked against the cluster's OWN node
+    # list first — unreadable is unknown, not permission — and accepted names
+    # are replaced by the cluster's own spelling, so the stored value, the
+    # read-back and the form's options are the same strings. computer_name is
+    # deliberately nil: owners are pure cluster state any node can answer for.
+    # fog answers true only when its read-back proved the setting landed; its
+    # refusals re-raise as OperationRefused, so callers fail rather than half-apply.
     def set_cluster_vm_preferred_owners(vm, owner_nodes)
       names = Array(owner_nodes).map { |node| node.to_s.strip }.reject(&:empty?)
       doubled = names.map(&:downcase).tally.select { |_node, count| count > 1 }.keys
@@ -268,16 +209,12 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, e.message.to_s
     end
 
-    # The edit form's honest answer to "may I offer the Preferred
-    # owners control, and with what selection". nil is the refuse — a
-    # stand-alone endpoint (asked BEFORE any role read, the gate's own
-    # answer), a fog whose write gate is closed, a machine the cluster
-    # carries no role for, and an owner read that failed all render no
-    # control, because each of them would offer a selection the form cannot
-    # claim to show. The names come back SORTED: the option DOM order is what
-    # the browser submits and what core's change-detect compares against the
-    # fresh read, so both sides must be canonical without the cluster having
-    # preserved anything (measured: it does not).
+    # The edit form's honest answer to "may I offer the Preferred owners
+    # control, and with what selection". nil is the refuse — a stand-alone
+    # endpoint, a closed write gate, a machine with no role, and a failed owner
+    # read all render no control. Names come back SORTED: the browser submits
+    # DOM order, core's change-detect compares a fresh read, and the cluster is
+    # measured not to preserve case.
     def cluster_preferred_owners_for(vm)
       return nil unless cluster_endpoint?
 
@@ -290,24 +227,12 @@ module ForemanHyperv
       names.sort
     end
 
-    # The edit form's Preferred owners list, applied by save_vm.
-    # The silences and the one early refusal:
-    # * a fog that cannot write owners refuses a key that did arrive (the
-    # rule beside the failback checkbox: never silently drop what
-    # the operator sent) — the form would not have offered the control,
-    # so an arriving key came from an API-shaped compute_attributes;
-    # * a machine the cluster carries no role for is left alone, not
-    # refused: the control renders only on a clustered machine, so a key
-    # with no role behind it is an attribute that outlived a role removed
-    # outside Foreman, and every later save must not brick on it;
-    # * a selection EQUAL to the cluster's answer spends no write — names
-    # compared case-insensitively because the cluster is measured 
-    # not to preserve the case it was handed; a current state that is
-    # unknown (nil) cannot disprove change, so the write is
-    # attempted and fog's own read-back decides whether it landed.
-    # The write itself carries every remaining decision (membership,
-    # canonicalisation, the cluster's refusals) — see
-    # set_cluster_vm_preferred_owners.
+    # The edit form's Preferred owners list, applied by save_vm. A fog that
+    # cannot write owners refuses a key that did arrive; a machine with no role
+    # is left alone — the key outlived a role removed outside Foreman. A
+    # selection EQUAL to the cluster's answer spends no write (case-insensitive);
+    # an unknown current state cannot disprove change, so the write is attempted
+    # and fog's read-back decides — see set_cluster_vm_preferred_owners.
     def apply_preferred_owners(vm, submitted)
       ha = cluster_ha_settings(vm)
       return unless ha.found?

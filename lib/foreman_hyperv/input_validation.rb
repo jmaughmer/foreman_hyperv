@@ -1,48 +1,35 @@
 # frozen_string_literal: true
 
-# Only the constants file: the GUID pattern this gate anchors to is the
-# same constant fog's Servers#get tests, and constants.rb carries nothing else.
+# The GUID pattern anchors to the same constant fog's Servers#get tests.
 require 'fog/hyperv/constants'
 
 module ForemanHyperv
   # The structural gate in front of fog-hyperv, run at the entry of every
-  # method that takes user text: new_vm, create_vm, save_vm, new_interface,
-  # new_volume, new_cdrom, find_vm_by_uuid and vm_from_cluster_owner.
+  # method that takes user text. Quoting lives at the wire boundary: fog
+  # interpolates user text into its PowerShell scripts only through its
+  # quoted-literal utility, so this gate stopped curating characters — an
+  # allowlist beside a quoter refused honest values (an IPv4 in a NIC row, a
+  # WMI device path on edit, a UNC boot-disk shelf) while the injection it
+  # feared was already escaped. What still refuses is SHAPE whose violation
+  # changes meaning:
   #
-  # Quoting lives at the wire boundary: fog-hyperv interpolates user text
-  # into its PowerShell scripts only through its quoted-literal utility, so
-  # this gate stopped curating characters. A character allowlist there was a
-  # second, stricter compiler for a language the boundary already escapes —
-  # and it kept refusing honest values (an IPv4 in a NIC row, a WMI device
-  # path on edit, a UNC boot-disk shelf) while the injection it feared was
-  # already gone. What still refuses is SHAPE whose violation changes meaning:
+  #   * a machine or switch is addressed by GUID and nothing else, so "the
+  #     plugin accepts this id" and "fog looks it up by id" cannot drift;
+  #   * a device id round-tripped from the endpoint's or the DB's own answers
+  #     keeps one of the shapes those answers take; script text is forged;
+  #   * keys that would override how this resource uses fog carry no value on
+  #     a machine hash;
+  #   * NIC, disk and DVD hashes are dispatched with send(), so their keys
+  #     stay on a fixed list.
   #
-  #   * A machine or switch is addressed by GUID and nothing else: fog takes
-  #     its by-id branch on exactly that shape, so "the plugin accepts this
-  #     id" and "fog looks it up by id" cannot drift, and a GUID carrying a
-  #     trailing payload never reaches a lookup.
-  #   * A device identity round-tripped from the endpoint's or the DB's own
-  #     answers keeps one of the shapes those answers take; script text in an
-  #     id field is forged, not round-tripped.
-  #   * Keys that would override how this resource uses fog carry no value on
-  #     a machine hash.
-  #   * NIC, disk and DVD hashes are dispatched with send(), which reaches
-  #     every setter that exists, so their keys stay on a fixed list.
-  #
-  # Refusal, never sanitisation: a rejected value is never rewritten and
-  # never forwarded, and the message names the field but never echoes the
-  # value — the string is attacker-chosen and belongs nowhere near a log line
-  # or a flash message. The three placement strings — computer_name,
-  # cluster_name, datastore — are additionally membership-checked against what
-  # the hypervisor itself reported; that is the compute resource's job (it
-  # owns the reads) and lives in Hyperv#validate_placement!. The membership
-  # reads are unfiltered and the comparison happens in Ruby, so a user string
-  # never enters one.
+  # Refusal, never sanitisation: the message names the field but never echoes
+  # the attacker-chosen value. The placement strings are additionally
+  # membership-checked against the endpoint's own unfiltered reads, in Ruby —
+  # Hyperv#validate_placement! owns that; a user string never enters a read.
   module InputValidation
-    # Anchored on fog's own constant, with \A..\z and not ^..$: a value
-    # accepted here is exactly a value Fog::Hyperv::Compute::Servers#get takes
-    # down its id: branch, and a trailing newline plus a payload does not slip
-    # the anchor the way a $ anchor would.
+    # Anchored on fog's own constant with \A..\z: a value accepted here is
+    # exactly a value fog's Servers#get takes down its id branch, and a
+    # trailing newline plus a payload does not slip this anchor.
     GUID_PATTERN = /\A#{Fog::Hyperv::GUID}\z/i
 
     # Keys whose value addresses a MACHINE or a SWITCH on the wire and is
@@ -51,35 +38,28 @@ module ForemanHyperv
 
     # Keys whose value identifies a DEVICE INSIDE an already-GUID-addressed
     # machine, which the edit form round-trips from what the endpoint and the
-    # DB report. These values select nothing on the wire — an unmatched one
-    # matches no device — but they still ride to interpolation sinks, so the
-    # endpoint's own shapes are what is accepted: a GUID, a numeric row id, or
-    # a Microsoft:-prefixed WMI path whose segments are GUIDs, controller
-    # numbers, or drive letters. Names, script text, and path traversal stay
-    # refused.
+    # DB report. They select nothing on the wire, but still ride to
+    # interpolation sinks, so only the reported shapes pass: a GUID, a numeric
+    # row id, or a Microsoft:-prefixed WMI path of GUID, controller-number or
+    # drive-letter segments. Names, script text and traversal stay refused.
     DEVICE_ID_KEYS = %i[id identity].freeze
     WMI_DEVICE_PATH = /\AMicrosoft:#{Fog::Hyperv::GUID}(?:\\(?:#{Fog::Hyperv::GUID}|\d+|[A-Z]))*\z/i
     DB_ROW_ID = /\A\d+\z/
 
-    # Keys a machine hash must never carry a value under. path is fog's own
-    # create target and only this resource sets it (from a cluster shared
-    # volume); service would replace the fog connection itself. computer_name
-    # is not here at the machine level because the placement form legitimately
-    # submits one — it is membership-checked instead — and inside the device
-    # hashes it is absent from their key lists entirely: the node a device
-    # lives on is this resource's placement decision, never a device field.
+    # Keys a machine hash must never carry a value under: path is fog's own
+    # create target and only this resource sets it; service would replace the
+    # fog connection itself. computer_name is membership-checked at the
+    # machine level and absent from the device key lists entirely — the node
+    # a device lives on is a placement decision, never a device field.
     FORBIDDEN_VM_KEYS = %i[path service].freeze
 
-    # The key lists the send() dispatch needs as its fixpoint. They are the
-    # fog model's writable attribute set, the plugin's accessors over it, and
-    # the form traffic that names nothing Hyper-V is asked to do: core's
-    # host_interfaces_attrs merges ip/ip6 onto every physical NIC, and the
-    # host form's EDIT submits each NIC's full row (identifier/domain_id/
-    # subnet_id/managed/primary/provision/execution/tag/attached_to) because
-    # the attributes merge copies interfaces_attributes wholesale into the
-    # compute hash. update_interfaces picks its own keys, so those columns
-    # reach no fog setter — but send() would still find a setter for any key
-    # that has one, which is why the list, not respond_to?, is the guard.
+    # The key lists the send() dispatch needs as its fixpoint: the fog
+    # model's writable attributes, the plugin's accessors over them, and the
+    # form traffic that names nothing Hyper-V is asked to do — core merges
+    # ip/ip6 onto every physical NIC, and the edit form submits each NIC's
+    # full row because the attributes merge copies interfaces_attributes
+    # wholesale. update_interfaces picks its own keys, but send() finds a
+    # setter for any key that has one — the list, not respond_to?, is the guard.
     NIC_KEYS = %i[
       _destroy _delete id identity mac mac_address name switch_name switch_id
       ip ip6
@@ -92,10 +72,9 @@ module ForemanHyperv
       primary_vlan_id secondary_vlan_id secondary_vlan_ids allowed_vlan_ids
     ].freeze
 
-    # The writable attribute set of Fog::Hyperv::Compute::HardDrive, the
-    # plugin's basename/size accessors over it, the form's structural key, and
-    # datastore — the shared volume this resource is asked to place the disk
-    # on, membership-checked before anything reads it.
+    # The writable attributes of Fog::Hyperv::Compute::HardDrive, the plugin's
+    # basename/size accessors, the form's structural key, and datastore — the
+    # shared volume the disk is placed on, membership-checked before a read.
     HDD_KEYS = %i[
       _delete id identity name basename size size_bytes path datastore
       controller_number controller_type maximum_iops minimum_iops
@@ -118,8 +97,8 @@ module ForemanHyperv
 
       # The URL VM id, the nested device ids, every lookup key: a machine is
       # addressed by the GUID Hyper-V gave it and by nothing else. Names went
-      # into fog's name path — the builder sink — until this line refused
-      # them; the lookup that answers "which node owns it" takes the same id.
+      # into fog's name path until this line refused them; the owner lookup
+      # takes the same id.
       def validate_id!(value)
         return if value.present? && guid?(value)
 
@@ -128,11 +107,9 @@ module ForemanHyperv
                 'of the host with this identifier')
       end
 
-      # The deep walk. The hash is normalised into symbols on a copy: nothing
-      # here rewrites or forwards anything, it only decides. Attributes arrive
-      # either as one hash or as the keywords of the call itself — Ruby 3 does
-      # not fold lone keywords into a positional hash, so both forms are taken,
-      # never a mix.
+      # The deep walk, on a symbolised copy: nothing here rewrites or
+      # forwards, it only decides. Attributes arrive as one hash or as the
+      # call's keywords — both forms are taken, never a mix.
       def validate_hash!(attrs = nil, context: :vm, **keyword_attrs)
         raise unsafe(:attributes) if attrs && keyword_attrs.any?
 

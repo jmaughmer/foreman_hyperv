@@ -290,7 +290,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   # --- the gate's reading order ----------------------------------------------------
 
-  # N5: the chain question is asked while the machine is intact. The fog-side
+  # The chain question is asked while the machine is intact. The fog-side
   # chain guard refuses the same delete at wire time, but half a teardown in —
   # these pin that this destroy never starts one.
   def test_a_machine_with_checkpoints_is_refused_before_anything_moves

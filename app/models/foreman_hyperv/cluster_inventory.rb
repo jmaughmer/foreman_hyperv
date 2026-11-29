@@ -1,25 +1,17 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What the endpoint says exists: clusters, their nodes, their shared volumes,
-  # the hypervisor's own limits, and the cache that keeps a WAN page from re-asking
-  # on every partial render.
-  #
-  # Each answer here is the endpoint's, not one inferred from a name: a cluster is
-  # what the listing named, a node is what Get-ClusterNode named, a volume is what
-  # the cluster's own shared-volume listing named. The cache keys carry the
-  # resource's own scope so two resources never answer for each other, and a read
-  # that flaps — the cluster service answering mid-transition — retries once and
-  # then says nothing, where nothing is never rendered as empty.
-  #
-  # Included into ForemanHyperv::Hyperv. The listings the forms and the API call
-  # are public; the raw reads, the fan-out helpers and the cache plumbing stay
-  # private on the model.
+  # What the endpoint says exists: clusters, nodes, shared volumes, the
+  # hypervisor's own limits, and the cache that keeps a WAN page from re-asking
+  # on every partial render. Every answer here is the endpoint's: a cluster is
+  # what the listing named, a node is what Get-ClusterNode named, a volume is
+  # what the shared-volume listing named. Cache keys carry the resource's own
+  # scope, and a read that flaps retries once and then says nothing — where
+  # nothing is never rendered as empty. Included into ForemanHyperv::Hyperv.
   module ClusterInventory
 
-    # The cluster listing rides the same read-retry doctrine as the
-    # role listing: two asks a pause apart, and a read that raises
-    # through both is reported as failed, never as empty.
+    # The cluster listing rides the read-retry doctrine of the role listing:
+    # two asks a pause apart; a read that raises through both is failed, never empty.
     CLUSTER_LISTING_READ_ATTEMPTS = 2
 
     # TODO
@@ -46,23 +38,18 @@ module ForemanHyperv
 
     # The public accessor the VM form and the API use. Routed through
     # cluster_named, which compares a cached listing in Ruby: fog's
-    # clusters.get(name) interpolated the name into a Get-Cluster filter, so
-    # this was the one public method a view-permission parameter could push
-    # into the builder by itself. A name that is not a member now answers nil
-    # — the form falls back to the resource's own hypervisor listing — where
-    # it used to raise Fog::Errors::NotFound and error the page.
+    # clusters.get(name) interpolated the name into a Get-Cluster filter. A
+    # name that is not a member answers nil, where it used to raise and error
+    # the page.
     def cluster(name)
       cluster_named(name)
     end
 
-    # The computers the machine form offers its Computer Name select between
-    #. The named cluster is listed through cluster_backed_hosts — the
-    # resilient per-node listing — and NOT through fog's Cluster#hosts, which
-    # dials every node through this resource's own client and takes the whole
-    # listing down with the first node that client refuses (every
-    # non-endpoint node, under exact_host_connection). With no cluster named
-    # the resource's own listing answers, endpoint cluster included, already
-    # cached.
+    # The computers the machine form offers its Computer Name select between.
+    # The named cluster is listed through cluster_backed_hosts — the resilient
+    # per-node listing — NOT through fog's Cluster#hosts, which takes the whole
+    # listing down with the first node its client refuses. With no cluster
+    # named the resource's own cached listing answers.
     def form_computers(cluster_name = nil)
       cluster = cluster_named(cluster_name)
       return hypervisors if cluster.nil?
@@ -71,24 +58,17 @@ module ForemanHyperv
     end
 
     # internal control flow: the cache block's way of telling core's
-    # ComputeResourceCache#cache "this answer came from a FAILED read — write
-    # nothing" (core's write runs only on a block that RETURNED — a raising
-    # block leaves the store untouched). It never crosses a public boundary:
-    # #clusters rescues it and answers the degraded listing itself.
+    # ComputeResourceCache "this answer came from a FAILED read — write
+    # nothing" (core's write runs only on a block that RETURNED). It never
+    # crosses a public boundary: #clusters rescues it and answers the degraded listing.
     class CLUSTERS_UNREAD < StandardError; end
 
-    # The cluster listing every reader is served from — the form and the
-    # API through cluster and available_clusters, endpoint_cluster and
-    # storage_roots directly. (measured): a listing that could not
-    # be read answers the page with the same empty it answers today, but
-    # NOTHING IS CACHED — the failed read raises the sentinel through core's
-    # cache (whose write then never runs, so the store keeps whatever truth
-    # it holds, including one a concurrent request warmed during this read),
-    # and the rescue below turns it into the degraded empty.
-    # What reaches the cache is only ever an answer that is allowed to live
-    # out the duration: a real listing, an honest empty, or the [] of a
-    # CONFIRMED stand-alone verdict — a gate memo that came from a RAISE
-    # is not a verdict and caches nothing (see _clusters).
+    # The cluster listing every reader is served from. A listing that could not
+    # be read answers the page with the same empty, but NOTHING IS CACHED: the
+    # failed read raises the sentinel through core's cache, whose write then
+    # never runs. What reaches the cache is only an answer allowed to live out
+    # the duration: a real listing, an honest empty, or the [] of a CONFIRMED
+    # stand-alone verdict — a gate memo from a RAISE caches nothing.
     def clusters
       client.clusters.load(
         cache.cache(:clusters) do
@@ -141,16 +121,10 @@ module ForemanHyperv
               .detect { |domain| domain.id == name || domain.name == name }
     end
 
-    # The cluster an endpoint belongs to, or nil for a stand-alone host — and for a
-    # fog too old to have read a cluster's node list, which is the same nothing as far
-    # as a caller is concerned. PUBLIC by view contract: the VM form's volume
-    # partial reads it on the resource to key the Shared-volume select, and a unit
-    # suite that reaches private reads through send cannot see the NoMethodError the
-    # page would hit at render — so every read the PLUGIN defines that the views and
-    # helpers make on the resource belongs in this section. The pin in
-    # test/models/hyperv_available_storage_domains_test.rb gates that set plus the
-    # core-defined reads the views call, where a future plugin shadow below private
-    # would fail exactly this way.
+    # The cluster an endpoint belongs to, or nil for a stand-alone host (and a
+    # fog too old to have read a node list — the same nothing). PUBLIC by view
+    # contract: the VM form's volume partial reads it on the resource;
+    # test/models/hyperv_available_storage_domains_test.rb pins that set.
     def endpoint_cluster
       return nil unless client.respond_to?(:supports_clusters?) && client.respond_to?(:cluster_nodes)
       return nil unless client.supports_clusters?
@@ -176,18 +150,11 @@ module ForemanHyperv
 
     private
 
-    # The cluster listing as a TRI-STATE: [] is a
-    # VERDICT — a CONFIRMED stand-alone endpoint (two consistent asks, or
-    # a fog without the vocabulary), or a cluster endpoint that honestly
-    # lists nothing — and nil is "the read failed". The gate is no longer
-    # a second live probe of its own that could disagree with the cache's
-    # lifetime pick (and be flapped the same way): it IS the confirmed,
-    # memoized cluster_endpoint? that built the cache object a few calls
-    # up, so it costs no extra dial and one flap cannot write [] as a
-    # verdict. A listing that raises through the retry is named once and
-    # answers nil, which keeps it OUT of the cache — as does a gate memo
-    # that came from a RAISE (the established fold keeps its words and its
-    # false, but a could-not-answer is not a verdict and caches nothing).
+    # The cluster listing as a TRI-STATE: [] is a VERDICT — a CONFIRMED
+    # stand-alone endpoint or a cluster endpoint that honestly lists nothing —
+    # and nil is "the read failed". The gate IS the confirmed, memoized
+    # cluster_endpoint? built a few calls up: no extra dial, one flap cannot
+    # write [] as a verdict, and a raise answers nil and stays out of the cache.
     def _clusters
       return nil if @cluster_probe_raised
       return [] unless cluster_endpoint?
@@ -219,17 +186,11 @@ module ForemanHyperv
       clusters.detect { |cluster| cluster.id == identifier || cluster.name == identifier }
     end
 
-    # The hosts a placement choice is made between: the endpoint on its own, or every
-    # node of the cluster when it belongs to one. Get-VMHost answers for the machine it
-    # ran on and nothing else, so a cluster's other nodes come from the cluster's node
-    # list and their details from each node in turn — through that node's own client
-    # (client_for_node, /5b), because fog's exact_host_connection capability
-    # refuses to dial any name the resource's own client has not already spoken to,
-    # and node.host would ride that client for every non-endpoint node (: the
-    # VM tab's first load, refused on host02). A node that cannot be reached stays
-    # in the list with only its name: the machine form leans on this listing, and one
-    # node being down is a thing to report, not a reason to hide the node or to fail
-    # the page.
+    # The hosts a placement choice is made between: the endpoint on its own, or
+    # every node of the cluster. Get-VMHost answers for the machine it ran on
+    # only, so a cluster's other nodes come from the node list and each node's
+    # own client (client_for_node). A node that cannot be reached stays in the
+    # list with only its name: one node down is a thing to report.
     def cluster_backed_hosts(cluster = nil)
       return client.hosts.all unless cluster
 
@@ -240,13 +201,10 @@ module ForemanHyperv
           Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
                             "but not reachable over WinRM: #{e.message.lines.first}"
           node_only = client.hosts.new(name: node.name)
-    # A node that answers the cluster but not WinRM is where the plugin learns a
-    # node has gone quiet, so what it cached for that node while it answered goes
-    # with it: a switch list read through an outage is a placement guess, and the
-    # first read after the node comes back asks the node instead of serving that
-    # list out its remaining lifetime. Nowhere else can this be noticed — a
-    # cached switch list means the node is never asked, and a failed read means
-    # there was nothing cached to drop.
+    # A node that answers the cluster but not WinRM is where the plugin learns
+    # a node has gone quiet, so its cached switches go with it: a list read
+    # through an outage is a placement guess, and nowhere else can the outage
+    # be noticed.
           invalidate_hyperv_cache(switches_cache_key(node_only))
           node_only
         end
@@ -262,18 +220,11 @@ module ForemanHyperv
       nil
     end
 
-    # A host still bound to this resource's shared endpoint client is the
-    # node_only fallback cluster_backed_hosts builds for a node that answers
-    # the cluster but not WinRM (two down nodes are a routine cluster
-    # failure). Its read reaches the node through the ENDPOINT either way —
-    # that is what node_only has always meant — but two of them may not ride
-    # the one shared client at once (: the WinRM layer underneath a
-    # fog client is per-connection scratch). Compose each one its own fresh
-    # endpoint client, ON THIS THREAD, before it is queued: fog's
-    # Collection#new binds the model to the client it came from, so handing
-    # the name to fresh_endpoint_client moves the read to a private
-    # connection with the same trust, opt-out and waits as the shared one,
-    # and the same name keeps the same switches cache key.
+    # A host still bound to the shared endpoint client is the node_only
+    # fallback for a node answering the cluster but not WinRM: two of them may
+    # not ride the one shared client at once, so compose each its own fresh
+    # endpoint client, ON THIS THREAD, before queueing; the same name keeps the
+    # same switches cache key.
     def own_client_host(host)
       return host unless host.respond_to?(:service) && host.service.equal?(client)
 
@@ -291,26 +242,16 @@ module ForemanHyperv
       nil
     end
 
-    # How long this resource's listings are held. Core's own three hours suits a
-    # stand-alone host: its node list and virtual switches change when an
-    # administrator changes them, and each of those reads costs seconds of WinRM. A
-    # cluster has no such quiet — nodes join, drain and stop answering without
-    # touching the Foreman record, and Hyper-V gives out no event to listen for — so
-    # its answers do not get to live as long. Five minutes puts a node that joined the
-    # cluster into the next page load rather than hours away, and costs one re-read of
-    # the cluster per page load.
+    # How long this resource's listings are held. Core's three hours suits a
+    # stand-alone host; a cluster has no such quiet — nodes join, drain and
+    # stop answering without touching the Foreman record — so five minutes puts
+    # a joined node into the next page load.
     CLUSTER_CACHE_EXPIRY = 5.minutes
 
-    # Core's cache object, built with the lifetime this endpoint deserves. The cluster
-    # question is asked of fog rather than of the listings, because what is being
-    # decided here is how long those listings live: reading them would ask the cache
-    # object that is still being built.: the answer this builds on is the
-    # gate's CONFIRMED one — one probe flap no longer gets to put a cluster
-    # endpoint's listings under core's 3-hour default. When the probe itself
-    # RAISED the answer is the established raise-fold — the false this file
-    # refuses to call a verdict: that instance's cluster listing answers the
-    # failed-read nil and caches nothing, and its other keys ride core's
-    # default, as they do today.
+    # Core's cache object, built with the lifetime this endpoint deserves. The
+    # cluster question is asked of fog, not of the listings: reading them would
+    # ask the cache object still being built. The answer is the gate's CONFIRMED
+    # one; a probe that RAISED leaves that instance caching nothing.
     def cache
       @cache ||= if (ttl = hyperv_cache_ttl_seconds)
                    ComputeResourceCache.new(self, cache_duration: ttl.seconds)
@@ -321,12 +262,10 @@ module ForemanHyperv
                  end
     end
 
-    # Which shape the cached listings hold: a stand-alone host's answers, or a named
-    # cluster's. A cluster forming around an endpoint changes the cluster and not the
-    # Foreman record, so nothing flushes the caches; naming the keys for the shape
-    # means a resource that has started listing nodes cannot be served the stand-alone
-    # answer it wrote when it was not. Parameterised because a deployment may be
-    # running a cache store whose keys take no spaces.
+    # Which shape the cached listings hold: stand-alone answers or a named
+    # cluster's. A cluster forming flushes nothing, so the keys carry the shape
+    # and a node-listing resource is never served its old stand-alone answer.
+    # Parameterised for cache stores whose keys take no spaces.
     def hyperv_cache_scope
       cluster = endpoint_cluster
       return 'standalone' if cluster.nil?
@@ -346,12 +285,10 @@ module ForemanHyperv
       :"#{host.name.to_s.parameterize.presence || host.name}-switches"
     end
 
-    # W6: the per-cluster reads the pages and the placement path make over
-    # and over — the node list, the shared-volume list, and the cluster's own
-    # address answer — ride the same scoped, TTL'd cache as the hypervisor
-    # listing. Each caches the fog attributes (or the raw JSON answer), never
-    # the live models, so every reader rebuilds models on a fresh collection
-    # and no stale model object is ever shared between requests.
+    # The per-cluster reads the pages and the placement path make over and
+    # over — node list, shared-volume list, the cluster's own address answer —
+    # ride the same scoped, TTL'd cache. Each caches fog attributes or the raw
+    # JSON answer, never live models, so no stale model is shared between requests.
     def cluster_nodes_cache_key(cluster)
       :"#{hyperv_cache_scope}-cluster-nodes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
     end
@@ -401,13 +338,10 @@ module ForemanHyperv
       end
     end
 
-    # The node list is the cached answer the cluster can prove wrong: a role is owned
-    # by a node of this cluster by definition, so an owner the list does not name means
-    # the cluster has a node Foreman has not been told about. The names are read from
-    # the cache alone — checking against a fresh host read would answer the question
-    # with the thing being checked. The hypervisor key is deliberately not touched: it
-    # holds the endpoint node's own attributes, which a role moving to another node says
-    # nothing about.
+    # The node list is the cached answer the cluster can prove wrong: a role is
+    # owned by a node of this cluster by definition, so an owner the list does
+    # not name means an unknown node. The names come from the cache alone; the
+    # hypervisor key is untouched.
     def drop_hypervisor_list_unless_named(node_name)
       return if node_name.blank?
 

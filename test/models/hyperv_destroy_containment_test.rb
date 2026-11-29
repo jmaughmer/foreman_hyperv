@@ -3,7 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# Which disk FILES a destroy may delete (N5, review P3). Attribution is four
+# Which disk FILES a destroy may delete. Attribution is four
 # layouts and nothing else: inside the attributed machine folder (at any
 # depth — the default `Virtual Hard Disks\` lives there), directly under a
 # root the hypervisor named, or in a folder NAMED FOR THE MACHINE directly
@@ -63,7 +63,7 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
     cr, vm = build_cr
 
     assert allowed?(cr, vm, 'C:\\VHDs\\leah\\disk.vhdx'),
-           'the stand-alone default layout — the orphan N5 was'
+           'the stand-alone default layout this rule exists to catch'
     assert allowed?(cr, vm, 'C:\\VMs\\LEAH\\disk.vhdx'), 'the folder name matches case-insensitively'
   end
 
