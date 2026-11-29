@@ -104,11 +104,6 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     end
   end
 
-  # The same fog one release older: the write request simply is not there.
-  class LegacyOwnersFog < OwnersFog
-    undef_method :set_cluster_virtual_machine_role_owner_nodes
-  end
-
   def leah
     VmDouble.new(id: VM_ID, name: VM_NAME)
   end
@@ -125,49 +120,6 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
     cr
-  end
-
-  # The capability constant is the installed gem's, and after the PLG-36 fog
-  # deploy it really carries the write entry; these two helpers swap it so the
-  # constant's halves are pinned too, not just respond_to?.
-  def without_capabilities
-    old = Fog::Hyperv.send(:remove_const, :CAPABILITIES)
-    Fog::Hyperv.const_set(:CAPABILITIES, [])
-    yield
-  ensure
-    Fog::Hyperv.send(:remove_const, :CAPABILITIES)
-    Fog::Hyperv.const_set(:CAPABILITIES, old)
-  end
-
-  def without_write_capability
-    old = Fog::Hyperv.const_defined?(:CAPABILITIES) ? Fog::Hyperv.send(:remove_const, :CAPABILITIES) : nil
-    Fog::Hyperv.const_set(:CAPABILITIES, old - [:cluster_role_owner_nodes_write]) if old
-    yield
-  ensure
-    Fog::Hyperv.send(:remove_const, :CAPABILITIES) if Fog::Hyperv.const_defined?(:CAPABILITIES)
-    Fog::Hyperv.const_set(:CAPABILITIES, old) if old
-  end
-
-  # ---- the gate -----------------------------------------------------------------
-
-  def test_the_write_gate_is_the_constant_AND_the_client_method
-    cr = build_cr(OwnersFog.new(RolesDouble.new([])))
-    assert cr.send(:cluster_owner_nodes_write_supported?),
-           'the deployed partner answers both, so the gate must be open'
-
-    legacy = build_cr(LegacyOwnersFog.new(RolesDouble.new([])))
-    assert_not legacy.send(:cluster_owner_nodes_write_supported?),
-               'a constant alone would bless a partner whose client cannot send the request'
-
-    without_write_capability do
-      assert_not cr.send(:cluster_owner_nodes_write_supported?),
-                 'a method name alone would bless a partner that never promised the contract'
-    end
-
-    without_capabilities do
-      assert_not cr.send(:cluster_owner_nodes_write_supported?),
-                 'a fog without the constant at all gets every fork behaviour treated as absent'
-    end
   end
 
   # ---- the public write path ------------------------------------------------------
@@ -320,15 +272,6 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
                              'with nothing to configure must not brick every later save'
   end
 
-  def test_a_key_on_an_older_fog_refuses_rather_than_drops
-    fog = LegacyOwnersFog.new(RolesDouble.new([]))
-    cr, = edit_cr(fog)
-
-    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(['hv-node1'])) }
-
-    assert_empty fog.writes
-  end
-
   def test_a_refused_owners_write_fails_the_save
     fog = OwnersFog.new(RolesDouble.new([]),
                         write_error: Fog::Hyperv::Errors::RolePropertyWriteRefused.new(
@@ -360,20 +303,13 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     assert_equal [], cr.cluster_preferred_owners_for(leah)
   end
 
-  def test_the_control_hides_when_the_owner_read_failed_or_the_fog_cannot_write
+  def test_the_control_hides_when_the_owner_read_failed
     nil_read = build_cr(OwnersFog.new(RolesDouble.new([owners_role(preferred: nil)])))
     assert_nil nil_read.cluster_preferred_owners_for(leah),
                'unknown current owners offer no honest selection'
 
     no_role = build_cr(OwnersFog.new(RolesDouble.new([])))
     assert_nil no_role.cluster_preferred_owners_for(leah), 'no role, nothing to offer'
-
-    legacy = build_cr(LegacyOwnersFog.new(RolesDouble.new([owners_role])))
-    assert_nil legacy.cluster_preferred_owners_for(leah)
-
-    without_write_capability do
-      assert_nil build_cr(OwnersFog.new(RolesDouble.new([owners_role]))).cluster_preferred_owners_for(leah)
-    end
   end
 
   def test_the_node_choices_are_sorted_and_survive_a_failed_read

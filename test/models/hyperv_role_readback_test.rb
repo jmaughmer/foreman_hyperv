@@ -206,13 +206,9 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
   end
 
   # A compute resource whose whole fog world is the double, with the create
-  # path's non-role steps stubbed out: NIC, volume and placement behaviour is
-  # pinned by the PLG-15 suite, and this file is about the role write and its
-  # readback. create_allowed? is stubbed true because PLG-15b keeps the gate
-  # closed on the stand-alone reads this double cannot answer — and the
-  # cluster create path stays refused until PLG-15c anyway — so only the
-  # stub keeps these tests on the role-write contract itself; enablement is
-  # not what they pin.
+  # path's non-role steps stubbed out: this file is about the role write and
+  # its readback, and the stubs keep these tests on that contract and out of
+  # the NIC, volume and placement paths the sibling suites pin.
   def build_cr(fog: FogDouble.new, vm: VmDouble.new, log: LogRecorder.new, add_defined: true)
     fog.servers_default = ServersDouble.new(vm)
     fog.define_add if add_defined
@@ -224,7 +220,6 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     cr.stubs(:hypervisor).returns(
       stub('hypervisor', name: 'hv-node1.lab.maughmer.net', virtual_machine_path: 'C:\\VMs')
     )
-    cr.stubs(:create_allowed?).returns(true)
     cr.stubs(:cluster_named).returns(stub('cluster'))
     cr.stubs(:placement_storage).returns(nil)
     cr.stubs(:validate_interfaces)

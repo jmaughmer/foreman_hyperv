@@ -50,14 +50,6 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 # URL is computed BEFORE anything is written, so a blank unattended URL cannot
 # orphan a served ISO.
 #
-# Capability gates, never versions (the fork's rule): the pull is refused when
-# the fog answers neither the :file_pull constant nor fetch_url_to_path, and
-# the scoped delete likewise for :contained_file_removal/remove_file — the
-# gate copies the cluster-role style, and these words sit on the plugin's
-# opt-in side, never the enablement six (fog pairs no supports_*? predicate
-# with them, and a predicate-less entry on the enablement side would answer
-# "missing" and refuse every unlocked operation).
-#
 # fog is a recording stub here (the fork's Fog.mock! ban); every refusal is
 # asserted to happen BEFORE any fog call. The machine stub answers in the
 # shapes fog's server model MEASURES (state/generation are hypervenum symbols,
@@ -172,15 +164,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
             "Refusing to connect to #{computer_name}: this client serves #{@host_name} only"
     end
 
-    # The enablement six, answered true (the era partnership the pull and the
-    # attach ride; see HypervEnablementTest for what they mean).
-    def supports_clusters? = true
-    def supports_exact_host_connections? = true
-    def supports_literal_path_destructive? = true
-    def supports_stdout_json_hygiene? = true
-    def supports_input_hardening? = true
-    def supports_cluster_capacity_projection? = true
-
     def get_vm_dvd_drive(vm_id:, **rest)
       gate_host!(rest[:computer_name])
       @calls << [:get_vm_dvd_drive, vm_id]
@@ -225,31 +208,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       raise Fog::Hyperv::Errors::PSError, 'remove failed (test)' if @raise_remove_paths.include?(path)
 
       !!remove_answers[path.downcase]
-    end
-  end
-
-  # A fog that cannot send the pull (older partner: no request method — the
-  # respond_to? half of the gate is all a constant cannot bless).
-  class FogNoPull < FogBootdisk
-    undef_method :fetch_url_to_path if method_defined?(:fetch_url_to_path)
-  end
-
-  class FogNoRemove < FogBootdisk
-    undef_method :remove_file if method_defined?(:remove_file)
-  end
-
-  class FogNoBootOrder < FogBootdisk
-    undef_method :set_vm_boot_order if method_defined?(:set_vm_boot_order)
-  end
-
-  # An era fog missing one enablement predicate: the pull and attach refuse.
-  # The pre-era fog for this suite. PLG-38: the era check PROVIDE-checks the
-  # fingerprints (respond_to?) and never calls them, so the pre-era shape is
-  # the ABSENCE of the input_hardening fingerprint — answering false is no
-  # longer what drops a fog out of the era (cluster state, not build state).
-  class FogNoEra < FogBootdisk
-    def respond_to?(name, *include_all)
-      name.to_sym == :supports_input_hardening? ? false : super
     end
   end
 
@@ -420,40 +378,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID, storage_id: 'C:\VMs') }
     assert_empty Dir.children(@served), 'the ensure deletes even on failure — a leaked served ISO is a leak forever'
-  end
-
-  test 'iso_upload refuses naming :file_pull when the fog cannot send the pull, and touches nothing' do
-    iso = make_iso(Dir.mktmpdir('bd-iso'))
-    cr, fog = build_cr(FogNoPull.new)
-
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, 'file_pull'
-    assert_empty fog.calls
-    assert_empty Dir.children(@served), 'a refused upload stages nothing'
-  end
-
-  test 'iso_upload still refuses without the enablement era, naming the missing behaviour' do
-    iso = make_iso(Dir.mktmpdir('bd-iso'))
-    cr, fog = build_cr(FogNoEra.new)
-
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, 'input_hardening'
-    assert_empty fog.calls
-  end
-
-  test 'iso_upload answers the gate refusals before reading roots or the machine at all' do
-    iso = make_iso(Dir.mktmpdir('bd-iso'))
-    cr, fog = build_cr(FogNoPull.new)
-    # Both reads would CRASH if attempted: the refusal must be decided by the
-    # gates alone (round 17 verified storage_roots used to make WinRM reads
-    # before the era gate — the tests only saw "no fog calls" because it was
-    # stubbed to answer politely).
-    cr.stubs(:storage_roots).raises(StandardError, 'roots must not be read before the gates')
-    cr.stubs(:find_vm_by_uuid).raises(StandardError, 'the machine must not be read before the gates')
-
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, 'file_pull'
-    assert_empty fog.calls
   end
 
   test 'iso_upload refuses a machine that is not Off before staging anything — a refused rebuild pulls no 245 MB' do
@@ -635,14 +559,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty fog.calls
   end
 
-  test 'iso_attach refuses a fog that cannot send the boot-order write, naming what is missing' do
-    cr, fog = build_cr(FogNoBootOrder.new)
-
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_attach('x.iso', UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, 'set_vm_boot_order'
-    assert_empty fog.calls
-  end
-
   test 'iso_attach refuses a path-shaped or traversing name with ArgumentError' do
     cr, fog = build_cr(FogBootdisk.new)
 
@@ -743,14 +659,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_nothing_raised { assert_equal true, cr.iso_detach(UUID) }
   end
 
-  test 'iso_detach answers TRUE on a fog too old to send the eject: cleanup never wedges a build in build mode' do
-    cr, fog = build_cr(FogNoEra.new)
-    cr.stubs(:logger).returns(stub(warn: nil, info: nil, debug: nil, error: nil))
-
-    assert_equal true, cr.iso_detach(UUID)
-    assert_empty fog.calls
-  end
-
   test 'iso_detach refuses a blank uuid before any fog call' do
     cr, fog = build_cr(FogBootdisk.new)
 
@@ -791,14 +699,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_equal true, cr.iso_delete('/tmp/foreman-d0x/host.example.com.iso', UUID)
     assert(fog.calls.any? { |c| c.first == :remove_file && c[2] == 'C:\ClusterStorage\Volume1' },
            'one root refusing must not stop the sweep of the rest')
-  end
-
-  test 'iso_delete answers TRUE and logs when the fog cannot scope a delete' do
-    cr, fog = build_cr(FogNoRemove.new)
-    cr.stubs(:logger).returns(stub(warn: nil, info: nil, debug: nil, error: nil))
-
-    assert_equal true, cr.iso_delete('/tmp/x/host.example.com.iso', UUID)
-    assert_empty fog.calls
   end
 
   test 'iso_delete answers TRUE and logs when the host reports no roots rather than failing the save' do
@@ -854,18 +754,4 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
                     'iso_detach already names the machine in its rescue line; delete does too'
   end
 
-  # ---- the capability split -----------------------------------------------------
-
-  test 'the bootdisk capabilities sit on the opt-in side: predicate-less words, gated on constant plus method' do
-    # The pin in HypervEnablementTest owns the split itself; what belongs HERE
-    # is the proof that the two bootdisk words are usable with no supports_*?
-    # predicate anywhere (the enablement side is predicate-paired — putting
-    # these there would refuse every unlocked operation against the deployed
-    # fog, which defines neither predicate).
-    # fog pairs no predicate with the bootdisk words (checked against the deployed gem).
-    assert_not Fog::Hyperv::Compute::Real.method_defined?(:supports_file_pull?)
-    assert_not Fog::Hyperv::Compute::Real.method_defined?(:supports_contained_file_removal?)
-    assert_includes Fog::Hyperv::CAPABILITIES, :file_pull
-    assert_includes Fog::Hyperv::CAPABILITIES, :contained_file_removal
-  end
 end

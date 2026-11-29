@@ -20,7 +20,7 @@ require 'test_helper'
 #      setting the operator asked for — the whole fork refuses rather than
 #      pretends);
 #   3. a refused write is not a warning: it fails the create, and the existing
-#      post-enablement rollback (the role this strand provably added, then the
+#      strand rollback (the role this strand provably added, then the
 #      machine) runs, because a machine delivered without the HA setting it
 #      was ordered with is exactly the silent half-success this codebase
 #      refuses everywhere else;
@@ -59,7 +59,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
 
   # The machine fog builds — same identity trap as the PLG-27 suite: the host's
   # create answer merges ComputerName (the node's own name) back over the model.
-  # This one also records the rollback calls the post-enablement rescue makes,
+  # This one also records the rollback calls the failed-create rescue makes,
   # so "the refused write rolled the strand back" is an observable fact.
   class FailbackVm
     attr_accessor :switch_name_resolver
@@ -152,17 +152,10 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     end
   end
 
-  # The same client on an older gem: the failback request does not exist. This
-  # is the vocabulary the plugin gates on (respond_to? plus the capability
-  # constant), and its absence must refuse a checked box, not drop it.
-  class LegacyFog < CapableFog
-    undef_method :set_cluster_virtual_machine_role_auto_failback
-  end
-
-  def build_cr(answer_name: NODE, failback_error: nil, fog_class: CapableFog, clusterized: true)
+  def build_cr(answer_name: NODE, failback_error: nil, clusterized: true)
     log = WriteLog.new
-    endpoint = fog_class.new(:endpoint, log, answer_name)
-    node = fog_class.new(:node, log, answer_name, failback_error: failback_error)
+    endpoint = CapableFog.new(:endpoint, log, answer_name)
+    node = CapableFog.new(:node, log, answer_name, failback_error: failback_error)
 
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     cr.hyperv_node_overrides = "#{NODE.downcase} = #{NODE_IP}"
@@ -178,7 +171,6 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
-    cr.stubs(:enablement_supported?).returns(true)
     cr.stubs(:validate_placement!)
     cr.stubs(:clusterize?).returns(clusterized)
     cr.stubs(:readback_finds_role?).returns([true, nil])
@@ -272,16 +264,6 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
                  'checked is a contradiction, refused, not one of them silently dropped'
   end
 
-  def test_a_checked_create_on_an_older_fog_is_refused_before_anything_is_built
-    cr, log, = build_cr(fog_class: LegacyFog)
-
-    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(auto_failback: 'true')) }
-
-    assert_empty log.entries,
-                 'the plugin does not silently drop a setting the operator asked for: a fog ' \
-                 'without the failback request refuses the box before building the machine'
-  end
-
   # ---- the refused write fails the create, with the proven rollback -------------
 
   def test_a_refused_failback_fails_the_create_and_rolls_back_the_role_and_machine
@@ -305,7 +287,6 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   # ---- the Registration column: what the cluster reports ----------------------
 
   RoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :auto_failback, keyword_init: true)
-  LegacyRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, keyword_init: true)
 
   class RolesDouble
     def initialize(roles)
@@ -336,10 +317,6 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     end
   end
 
-  class LegacyDisplayFog < DisplayFog
-    undef_method :set_cluster_virtual_machine_role_auto_failback
-  end
-
   VmDouble = Struct.new(:id, :name, :path, keyword_init: true)
 
   def display_cr(fog)
@@ -352,12 +329,9 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     VmDouble.new(id: ELENA, name: 'elena-smolen.maughmer.net', path: "#{CSV}\\elena-smolen.maughmer.net")
   end
 
-  def role_with(auto_failback, role_class = RoleDouble)
-    attrs = { name: "Virtual Machine #{clustered_vm.name}", virtual_machine_id: ELENA, owner_node: 'HV-NODE2' }
-    # The legacy role model predates the field entirely — that is the point of
-    # the respond_to? arm, so it gets a struct without the member at all.
-    attrs[:auto_failback] = auto_failback if role_class == RoleDouble
-    role_class.new(**attrs)
+  def role_with(auto_failback)
+    RoleDouble.new(name: "Virtual Machine #{clustered_vm.name}", virtual_machine_id: ELENA,
+                   owner_node: 'HV-NODE2', auto_failback: auto_failback)
   end
 
   def test_a_clustered_machine_with_failback_on_says_so
@@ -387,24 +361,6 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
                'model answers with'
     assert_equal 'Clustered — owner HV-NODE2', registration.label,
                  'with nothing reported the column is byte-identical to the pre-PLG-30 answer'
-  end
-
-  def test_the_column_stays_silent_on_an_older_fog_even_if_a_role_happens_to_carry_the_field
-    role = role_with(true)
-    registration = display_cr(LegacyDisplayFog.new(RolesDouble.new([role]))).vm_registration(clustered_vm)
-
-    assert_nil registration.auto_failback,
-               'the display is gated on the same capability as the write: on a fog that never ' \
-               'promised the contract, a stray field is not a claim the plugin will print'
-    assert_not_includes registration.label, 'failback'
-  end
-
-  def test_a_role_model_without_the_method_at_all_is_asked_about_safely
-    role = role_with(nil, LegacyRoleDouble)
-    registration = display_cr(DisplayFog.new(RolesDouble.new([role]))).vm_registration(clustered_vm)
-
-    assert_nil registration.auto_failback
-    assert_equal :clustered, registration.state, 'the role itself still reads as clustered'
   end
 
   # ---- the form object: the checkbox is answered without a wire -----------------

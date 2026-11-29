@@ -90,9 +90,9 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     end
   end
 
-  # A fog partner with everything iso_upload's own path calls: the enablement
-  # six (the era the pull rides) and the pull itself. The store and the ride
-  # checks are the subject here; the fog surface is the partner.
+  # A fog partner with everything iso_upload's own path calls, the pull
+  # included. The store and the ride checks are the subject here; the fog
+  # surface is the partner.
   class FogBootdisk
     attr_reader :calls
 
@@ -101,11 +101,6 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     end
 
     def supports_clusters? = true
-    def supports_exact_host_connections? = true
-    def supports_literal_path_destructive? = true
-    def supports_stdout_json_hygiene? = true
-    def supports_input_hardening? = true
-    def supports_cluster_capacity_projection? = true
 
     def fetch_url_to_path(url:, path:, sha256:, size:)
       @calls << [:fetch_url_to_path, url, path, sha256, size]

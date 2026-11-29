@@ -129,7 +129,6 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
-    cr.stubs(:enablement_supported?).returns(true)
     cr.stubs(:validate_placement!)
     cr.stubs(:clusterize?).returns(true)
     # The readback proof is PLG-21a's own contract (pinned in the role-readback

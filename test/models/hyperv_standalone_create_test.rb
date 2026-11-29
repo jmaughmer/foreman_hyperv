@@ -3,15 +3,17 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# PLG-15b + PLG-21b: the standalone create unlock. The create path answers
-# stand-alone now — arm (a) must read not-clustered on the endpoint, BOTH
-# configured markers (the ClusSvc PARAMS registry key and the cluster
-# database file) must answer the not-found exception through a server-side
-# typed try/catch token, and the machine's computer name must be the name the
-# endpoint gives itself. Every unknown — a clustered row, a denied read, an
-# unparsable token, an endpoint that cannot name itself — refuses, and the
-# rollback on a deterministic failure detaches drives and Remove-VMs only:
-# no file deletes, no folder deletes, no underlying store. These need a
+# The cluster classification reads that stand under every Hyper-V decision:
+# arm (a)'s membership query (1359 and the feature-absent wire code read
+# not-clustered, every other answer indeterminate), the dual-marker reads
+# (the ClusSvc PARAMS registry key and the cluster database file must both
+# answer the not-found exception through a server-side typed try/catch
+# token), and the self rung — the machine's computer name must be the name
+# the endpoint gives itself. Every unknown — a clustered row, a denied read,
+# an unparsable token, an endpoint that cannot name itself — decides nothing
+# and refuses, and the rollback on a deterministic create failure detaches
+# drives and Remove-VMs, deleting files and folders only where this strand
+# provably created them. These need a
 # booted Foreman (compute resources are Active Record), so the file looks for
 # the app around the plugin — the Foreman tree's rake test:plugins task, or a
 # development install — and says so out loud where none exists, rather than
@@ -274,7 +276,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   def test_arm_a_pins_the_query_string_and_the_namespace
     cr, fog, _vm = build_cr(fog: allow_standalone(GateFog.new))
 
-    assert cr.send(:create_allowed?)
+    assert_equal :not_clustered, cr.send(:cluster_membership_state)
     assert_equal [['SELECT Name FROM MSCluster_Cluster', 'root/mscluster']], fog.wql_calls,
                  'arm (a) is exactly the reviewed query on the reviewed namespace, fog appending the /* itself'
   end
@@ -288,7 +290,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     cr, _fog, _vm = build_cr(fog: fog)
 
     before = ForemanHyperv::ClusterSighting.count
-    assert_not cr.send(:create_allowed?)
+    assert_equal :clustered, cr.send(:cluster_membership_state)
     assert_equal before + 1, ForemanHyperv::ClusterSighting.count, 'every cluster-row sighting appends'
     row = ForemanHyperv::ClusterSighting.order(:id).last
     assert_equal 'sighting', row.kind
@@ -304,7 +306,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     )
     cr, _fog, _vm = build_cr(fog: fog)
 
-    assert cr.send(:create_allowed?)
+    assert_equal :not_clustered, cr.send(:cluster_membership_state)
   end
 
   def test_other_wire_codes_and_other_error_classes_are_indeterminate
@@ -318,7 +320,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       EOFError.new('the WinRM receive died')
     ].each do |error|
       fog.wql_error = error
-      assert_not cr.send(:create_allowed?), "#{error.class} says nothing about membership"
+      assert_equal :indeterminate, cr.send(:cluster_membership_state), "#{error.class} says nothing about membership"
       assert_empty fog.cmd_calls, 'an unreadable classifier is refused before the markers'
     end
   end
@@ -350,7 +352,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     fog.wql_rows = { name: '' }
     cr, _fog, _vm = build_cr(fog: fog)
 
-    assert_not cr.send(:create_allowed?)
+    assert_equal :indeterminate, cr.send(:cluster_membership_state)
   end
 
   # --- B2: the dual-marker read ---------------------------------------------------
@@ -418,18 +420,20 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     denied = tok('denied', 'System.Security.SecurityException')
 
     fog = allow_standalone(GateFog.new)
-    cr, _fog, _vm = build_cr(fog: fog)
-    assert cr.send(:create_allowed?), 'both absent opens the gate'
+    cr, _fog, vm = build_cr(fog: fog)
+    assert_equal :standalone, cr.send(:standalone_destroy_state, vm), 'both absent proves stand-alone'
 
     fog.clusdb_out = present
-    assert_not cr.send(:create_allowed?), 'a concordant not-clustered classifier does not outrank a present marker'
+    assert_equal :clustered, cr.send(:standalone_destroy_state, vm),
+                 'a concordant not-clustered classifier does not outrank a present marker'
 
     fog.clusdb_out = denied
-    assert_not cr.send(:create_allowed?), 'a denied read is not an absent read'
+    assert_equal :indeterminate, cr.send(:standalone_destroy_state, vm), 'a denied read is not an absent read'
 
     fog.clusdb_out = absent
     fog.params_out = present
-    assert_not cr.send(:create_allowed?), 'the same holds mirrored on the registry marker'
+    assert_equal :clustered, cr.send(:standalone_destroy_state, vm),
+                 'the same holds mirrored on the registry marker'
   end
 
   # --- N6: the self rung -----------------------------------------------------------
@@ -482,7 +486,6 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_equal VM_NAME, fog.servers.new_calls.first[:name]
     assert_includes vm.calls, :start
     assert(vm.calls.any? { |call| call.is_a?(Array) && call.first == :create }, 'the machine was created')
-    assert_equal 2, fog.cmd_calls.size, 'both markers were read'
     assert_empty fog.fog_calls_named(:remove_item, :remove_vm), 'nothing destructive went out'
   end
 
@@ -508,19 +511,6 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     end
   end
 
-  def test_a_cluster_create_is_refused_before_anything_is_asked
-    fog = GateFog.new
-    cr, _fog, _vm = build_cr(fog: fog)
-
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.create_vm(create_attrs(cluster_name: 'hv-cluster'))
-    end
-    assert_includes error.message, 'refused in code until FOG-10, PLG-15b and PLG-21b have merged'
-    assert_empty fog.wql_calls
-    assert_empty fog.cmd_calls
-    assert_empty fog.fog_calls, 'the cluster create refusal lands before any fog call'
-  end
-
   # --- B6: the ledger -------------------------------------------------------------
 
   def test_a_sighting_recorded_without_a_parseable_endpoint_is_a_refusal
@@ -529,7 +519,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     fog.wql_rows = { name: 'hv-cluster' }
     cr, _fog, _vm = build_cr(fog: fog, url: 'not a uri at all')
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:create_allowed?) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:cluster_membership_state) }
     assert_includes error.message, 'the sightings record could not be written'
   end
 

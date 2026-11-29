@@ -398,9 +398,9 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     assert_nil storage_id
 
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'https://host.example:5985', user: 'u', password: 'p')
-    # __FILE__ stands in for the generated ISO: the blank-arg checks run FIRST
-    # (hyperv.rb:902-904), so this raises before any enablement gate, fog dial,
-    # or byte — the refusal is the documented one, not an environmental accident.
+    # __FILE__ stands in for the generated ISO: the blank-arg checks run
+    # FIRST, so this raises before any fog dial or byte — the refusal is the
+    # documented one, not an environmental accident.
     err = assert_raises(ArgumentError) { cr.iso_upload(__FILE__, EXISTING_UUID, storage_id: storage_id) }
     assert_match(/iso_upload requires a storage id/, err.message)
   end

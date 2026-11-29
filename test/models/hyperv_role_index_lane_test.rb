@@ -26,8 +26,7 @@ require 'test_helper'
 #      all — with the counts pinned so the fallback cannot quietly become
 #      the fast path or lose its retry;
 #   5. a stand-alone gate never taxes the speculative read (PLG-33b's
-#      honored-not-taxed rule), and a legacy fog is answered :unsupported
-#      before the lane is consumed — the discarded lane dies quietly;
+#      honored-not-taxed rule;
 #   6. with no pipeline there is no lane, and the PLG-35 sync path runs
 #      untouched: exactly one confirmation probe and one read;
 #   7. the lane is start-once and take-once, like every other hop;
@@ -228,12 +227,6 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     end
   end
 
-  # A fog whose model predates the role listing entirely: build_cluster_role_
-  # index's respond_to? guard answers :unsupported off exactly this absence.
-  class LegacyFog < EndpointFog
-    undef_method :cluster_virtual_machine_roles
-  end
-
   # The RESOURCE's own client and the PIPELINE's fresh clients are DISTINCT
   # fakes: every count below is a claim about which client paid the read.
   class LaneCr < ForemanHyperv::Hyperv
@@ -259,17 +252,12 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     VmDouble.new(id: LEAH, name: 'leah-navia.maughmer.net', path: 'C:\ClusterStorage\CSV1\leah.vhdx')
   end
 
-  def build_cr(overlap:, roles: [leah_role], supports: true, roles_error: nil, legacy_client: false)
+  def build_cr(overlap:, roles: [leah_role], supports: true, roles_error: nil)
     nodes = %w[HV-NODE1 HV-NODE2]
     machines = [VmDouble.new(id: LEAH, name: 'leah-navia.maughmer.net'),
                 VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.maughmer.net')]
-    @client_fog = if legacy_client
-                    LegacyFog.new(overlap: overlap, machines: machines, node_names: nodes, roles: roles,
+    @client_fog = EndpointFog.new(overlap: overlap, machines: machines, node_names: nodes, roles: roles,
                                   supports: supports)
-                  else
-                    EndpointFog.new(overlap: overlap, machines: machines, node_names: nodes, roles: roles,
-                                    supports: supports)
-                  end
     @pipeline_fog = EndpointFog.new(overlap: overlap, machines: machines, node_names: nodes, roles: roles,
                                     supports: supports, roles_error: roles_error)
     node_fogs = {
@@ -380,7 +368,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     assert_equal 1, @client_fog.roles_calls, '...and PLG-35 read-retry read, on the resource client'
   end
 
-  # ---- 5: stand-alone is honored; legacy fog is answered before the lane ----
+  # ---- 5: stand-alone is honored ----
 
   def test_a_stand_alone_gate_never_taxed_the_speculative_role_read
     overlap = Overlap.new
@@ -393,23 +381,6 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     assert_equal 0, @pipeline_fog.roles_calls,
                  'PLG-33b rule transplanted: an endpoint the gate disproved is never ' \
                  'dialled for cluster roles it cannot have'
-  end
-
-  def test_a_legacy_resource_client_is_answered_before_the_lane_is_consumed
-    overlap = Overlap.new
-    cr = build_cr(overlap: overlap, legacy_client: true)
-
-    index = nil
-    warns = capture_warns do
-      cr.vms # the pipeline's fresh fog DOES answer roles: the lane runs speculatively...
-      index = cr.send(:cluster_role_index)
-    end
-    sleep 0.05 # ...and dies unreaped; give the 0.01 s hop time to prove it died quietly
-
-    assert_equal :unsupported, index, 'the respond_to? guard answers first, exactly as before'
-    assert_equal 1, @pipeline_fog.roles_calls, 'one speculative read, discarded — a legacy ' \
-                                              'resource under a modern fresh client is a transient upgrade state'
-    assert_equal [], warns, 'the discarded lane is not an error the operator needs to see'
   end
 
   # ---- 6: no pipeline, no lane: PLG-35's sync path untouched ----

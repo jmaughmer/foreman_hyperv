@@ -122,7 +122,6 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
     # node's: the base tree answers the routed create with THIS one.
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: ENDPOINT, virtual_machine_path: ENDPOINT_ROOT,
                                                      virtual_hard_disk_path: 'C:\EndpointVMs\Disks'))
-    cr.stubs(:enablement_supported?).returns(true)
     cr.stubs(:validate_placement!)
     cr.stubs(:self_rung_name?).with(NODE).returns(false)
     cr.stubs(:validate_interfaces)

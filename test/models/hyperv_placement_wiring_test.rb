@@ -126,7 +126,6 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
-    cr.stubs(:enablement_supported?).returns(true)
     cr.stubs(:validate_placement!)
     cr.stubs(:clusterize?).returns(false)
 
@@ -151,7 +150,6 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
   def test_a_standalone_create_names_no_placement_and_keeps_the_host_default
     fog = PlacementFog.new
     cr, = build_cr(fog: fog)
-    cr.stubs(:create_allowed?).returns(true)
 
     cr.create_vm(name: 'plg16-standalone', start: '0', generation: 2,
                  memory_startup: '512', processor_count: '1',

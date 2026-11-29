@@ -176,7 +176,6 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
-    cr.stubs(:enablement_supported?).returns(true)
     cr.stubs(:validate_placement!)
     cr.stubs(:clusterize?).returns(true)
     cr.stubs(:readback_finds_role?).returns([true, nil])

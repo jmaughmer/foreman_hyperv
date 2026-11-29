@@ -46,26 +46,6 @@ class HypervRefusalsTest < ActiveSupport::TestCase
       @calls = calls
     end
 
-    # PLG-22: the enablement's era check is a static exchange (a respond_to?
-    # on the client object, never a call — PLG-38), not endpoint traffic, and
-    # this suite asserts that nothing was ASKED OF THE HOST. A pre-enablement
-    # fog neither lists the behaviours nor ships their fingerprints: the spy
-    # does not provide them, so respond_to? says no without logging a call,
-    # and answering false when a live reader does ask stays faithful to the
-    # old era's answers.
-    PRE_ERA_FINGERPRINTS = ForemanHyperv::Hyperv::ENABLEMENT_CAPABILITIES.values.freeze
-
-    def respond_to?(name, *include_all)
-      PRE_ERA_FINGERPRINTS.include?(name.to_sym) ? false : super
-    end
-
-    def supports_clusters? = false
-    def supports_exact_host_connections? = false
-    def supports_literal_path_destructive? = false
-    def supports_stdout_json_hygiene? = false
-    def supports_input_hardening? = false
-    def supports_cluster_capacity_projection? = false
-
     def method_missing(name, *args)
       @calls << [name, args]
       FogSpy.new(@calls)
@@ -141,55 +121,8 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     assert_empty @fog.calls
   end
 
-  # PLG-15c opened destroys for machines on endpoints PROVEN stand-alone.
-  # Here the machine fog reports answers with a cluster role, which is the
-  # one gate reading that decides before a single membership, marker, or
-  # service-state command is asked — the refusal still raises (never a silent
-  # success that would drop the host record), it quotes the enablement
-  # contract, and the fog spy still never sees a command.
-  def test_destroy_refuses_a_machine_that_reports_a_cluster_role
-    vm = stub('vm', clustered?: true)
-    @cr.stubs(:find_vm_by_uuid).returns(vm)
-
-    error = assert_raises(ForemanHyperv::OperationRefused) { @cr.destroy_vm(VALID_GUID) }
-    assert_includes error.message, 'refused in code until FOG-10, PLG-15b and PLG-21b have merged'
-    assert_empty @fog.calls
-  end
-
-  # PLG-15b opened creates for stand-alone machines only. A fog that answers
-  # the membership query with anything but a row is unreadable, and
-  # unreadable is refused before a single marker is asked, before any fog
-  # command goes out, and with none of the user's strings on the wire.
-  def test_create_is_refused_when_the_endpoint_does_not_read_as_standalone
-    error = assert_raises(ForemanHyperv::OperationRefused) { @cr.create_vm(name: 'lab-vm01') }
-    assert_includes error.message, 'did not read as a stand-alone Hyper-V host'
-    assert_not_includes @fog.strings, 'lab-vm01'
-    assert_empty @fog.calls.select { |(name, _args)| name == :run_cmd },
-                 'the markers are only asked when the classifier already answered not-clustered'
-    assert_empty @fog.calls.select { |(name, _args)| %i[servers run_cmdlist].include?(name) },
-                 'a refused create sends nothing: no servers collection, no fog command'
-  end
-
-  # The cluster path stayed locked exactly where PLG-15 left it: refused as
-  # the very first act, before the membership read, quoting the canonical
-  # enablement sentence.
-  def test_cluster_create_is_refused_before_anything_is_asked
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      @cr.create_vm(name: 'lab-vm01', cluster_name: 'hv-cluster')
-    end
-    assert_includes error.message, 'refused in code until FOG-10, PLG-15b and PLG-21b have merged'
-    assert_empty @fog.calls
-  end
-
   def test_create_reports_the_string_before_the_refusal_when_both_apply
     assert_raises(ForemanHyperv::UnsafeIdentifier) { @cr.create_vm(name: "vm';whoami;'") }
-    assert_empty @fog.calls
-  end
-
-  def test_disk_removal_is_refused_on_the_edit_path
-    attrs = { volumes_attributes: { '0' => { id: OTHER_GUID, _delete: '1' } } }
-    error = assert_raises(ForemanHyperv::OperationRefused) { @cr.save_vm(VALID_GUID, attrs) }
-    assert_includes error.message, 'Removing disks from a virtual machine is refused'
     assert_empty @fog.calls
   end
 

@@ -179,8 +179,6 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   def standalone_create(cr)
-    cr.stubs(:enablement_supported?).returns(true)
-    cr.stubs(:create_allowed?).returns(true)
     cr.stubs(:cluster_named).returns(nil)
     cr.stubs(:placement_storage).returns(nil)
   end

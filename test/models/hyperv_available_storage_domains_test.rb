@@ -336,10 +336,6 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     blank_domain = ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume2', nil, nil, nil, nil)
     cr.stubs(:placement_storage).returns(blank_domain)
 
-    # The enablement era carries the membership rule; stub it to stay out of
-    # this test's way — the blank-id gate is about what the create DOES with
-    # an accepted storage, not about how it was accepted.
-    cr.stubs(:enablement_supported?).returns(true)
     cr.stubs(:validate_placement!)
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
@@ -407,7 +403,6 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     fog = RecordingFog.new(RecordingServers.new(vm))
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
-    cr.stubs(:create_allowed?).returns(true)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: HOST, virtual_machine_path: 'C:\VMs',
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
     cr.stubs(:validate_interfaces)

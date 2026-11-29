@@ -89,8 +89,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
   end
 
   # The cluster-answering fog. The contract fog additionally answers the
-  # failback WRITE method, which is what cluster_failback_supported? keys
-  # on alongside fog's CAPABILITIES constant.
+  # failback WRITE method.
   class FogDouble
     def initialize(roles_collection)
       @roles_collection = roles_collection

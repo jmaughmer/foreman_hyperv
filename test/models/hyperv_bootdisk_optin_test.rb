@@ -126,7 +126,6 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
   # F5), so the negative tests assert THIS tripwire's message.
   def create_cr
     cr = build_cr
-    cr.stubs(:enablement_supported?).returns(true)
     cr.stubs(:hypervisor).raises(RuntimeError, 'fog reads started: hypervisor was reached')
     cr
   end
