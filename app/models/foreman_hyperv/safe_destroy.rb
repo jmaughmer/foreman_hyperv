@@ -253,7 +253,7 @@ module ForemanHyperv
     # folder must keep the folder, or Remove-Item -Recurse takes exactly the
     # disk — including a shared, reserved one — that the survivor rule just
     # refused. A same-spelling-prefix that is not under the folder (a sibling
-    # "lab-vm2-backup") does NOT count: containment is by path level.
+    # "vm02-backup") does NOT count: containment is by path level.
     def file_lives_in?(hdd, folder)
     # Normalize BEFORE splitting: drive_deletion_allowed? (the neighbor that
     # just refused this file) reads slash paths as the same path, so

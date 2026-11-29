@@ -23,6 +23,17 @@ module ForemanHyperv
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
 
+    validates :url, :user, :password, presence: true
+    validate :hyperv_node_overrides_shape
+    validate :hyperv_ca_trust_path_shape
+    validate :hyperv_transport_choice
+    validate :hyperv_transport_identities
+    validate :hyperv_wire_waits
+    validate :hyperv_cache_ttl
+    after_validation :validate_connectivity unless Rails.env.test?
+
+    delegate :servers, to: :client
+
     # PLG-30: the two shapes of "you asked for failback where failback cannot
     # land". Automatic failback is a property of a cluster ROLE — a stand-alone
     # machine, or a cluster create that opted out of the role (ha_enabled=0),

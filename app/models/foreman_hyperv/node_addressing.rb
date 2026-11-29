@@ -418,7 +418,7 @@ module ForemanHyperv
     # REPORTED for itself at connect when an endpoint dial answered them
     # (note_endpoint_self_names) — those are the only names that survive an
     # IP or CNAME URL, because matched as a node name the URL host of
-    # 10.0.0.5 reduces to its first label, '10' — and, always, against the
+    # 192.0.2.5 reduces to its first label, '192' — and, always, against the
     # URL host itself and that first label, the documented fallback that is
     # the whole rule when fog reports nothing. A first-label collision
     # across two domains answers TRUE — the rule itself does not reject the

@@ -124,8 +124,6 @@ module ForemanHyperv
       associate_by('mac', vm.network_adapters.map(&:mac))
     end
 
-    delegate :servers, to: :client
-
     def available_storage_domains(cluster_id = nil)
       return [] if cluster_id.blank?
 
@@ -228,7 +226,7 @@ module ForemanHyperv
     # (client_for_node, /5b), because fog's exact_host_connection capability
     # refuses to dial any name the resource's own client has not already spoken to,
     # and node.host would ride that client for every non-endpoint node (: the
-    # VM tab's first load, refused on hv-node2). A node that cannot be reached stays
+    # VM tab's first load, refused on host02). A node that cannot be reached stays
     # in the list with only its name: the machine form leans on this listing, and one
     # node being down is a thing to report, not a reason to hide the node or to fail
     # the page.

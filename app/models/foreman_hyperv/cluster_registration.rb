@@ -111,7 +111,7 @@ module ForemanHyperv
     # "Any node") is a claim the read never made. The maps and the window
     # sentinel are grounded against the live cluster, not folklore, and
     # the owner row's three states — names, the unset [], and a failed read —
-    # are three different claims measured on HV-CL01, kept that far
+    # are three different claims measured on CLUSTER01, kept that far
     # apart here. Nothing destructive reads any of this: the knobs are
     # changed in Failover Cluster Manager until a failover-safe write path
     # exists.
@@ -167,7 +167,7 @@ module ForemanHyperv
       end
 
     # The cluster's preferred owners for this role. The three
-    # states HV-CL01 answers are three different claims, and the
+    # states CLUSTER01 answers are three different claims, and the
     # label keeps them that far apart: a list of names is a restricted
     # preference and says the names; [] is the cluster's own POSITIVE "no
     # restricted list — any node may own" answer; and nil means this

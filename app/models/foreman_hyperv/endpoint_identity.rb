@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# hygiene: size-exempt
+
 module ForemanHyperv
   # What the endpoint actually is, read from the host rather than from settings.
   #
@@ -112,15 +114,6 @@ module ForemanHyperv
          'gives itself did not match, and no node→endpoint override and no cluster ' \
          'address read routed the target. Nothing was asked of the host and nothing ' \
          'was created.')
-
-    validates :url, :user, :password, presence: true
-    validate :hyperv_node_overrides_shape
-    validate :hyperv_ca_trust_path_shape
-    validate :hyperv_transport_choice
-    validate :hyperv_transport_identities
-    validate :hyperv_wire_waits
-    validate :hyperv_cache_ttl
-    after_validation :validate_connectivity unless Rails.env.test?
 
     # -- the stand-alone create gate -----------------------------------
 
