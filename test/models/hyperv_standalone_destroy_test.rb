@@ -114,6 +114,16 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     def fog_calls_named(*names)
       fog_calls.select { |(name, _args)| names.include?(name) }
     end
+
+    # The destroy pre-flight's chain reads, separated from the gate's marker
+    # scripts so the marker-counting assertions stay about markers.
+    def chain_reads
+      cmd_calls.select { |script| script.include?('Get-VMSnapshot') }
+    end
+
+    def marker_cmd_calls
+      cmd_calls - chain_reads
+    end
   end
 
   # fog's servers collection, including the get the destroy path starts from.
@@ -264,7 +274,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # storage root was named to attribute them to), and the folder kept because
   # its pre-flight could not run through a machine fog read without a service.
   def assert_un_clustered_then_deleted(vm, fog)
-    refute_empty fog.fog_calls_named(:run_cmdlist), 'the clustered role is released before the machine dies'
+    assert_not_empty fog.fog_calls_named(:run_cmdlist), 'the clustered role is released before the machine dies'
     assert_includes vm.calls, [:stop, { turn_off: true }]
     vm.hard_drives_under_test.each do |hdd|
       assert_includes hdd.calls, [:destroy, false], 'no file rides a delete the endpoint could not attribute'
@@ -317,7 +327,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     # The machine's own role is the first classification leg: nothing of the
     # endpoint's gate reads is asked once the machine has spoken.
     assert_empty fog.wql_calls
-    assert_empty fog.cmd_calls
+    assert_empty fog.marker_cmd_calls
     assert_un_clustered_then_deleted(vm, fog)
   end
 
@@ -329,7 +339,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     cr.destroy_vm(VM_GUID)
 
-    assert_empty fog.cmd_calls, 'a clustered reading decides before any marker is asked'
+    assert_empty fog.marker_cmd_calls, 'a clustered reading decides before any marker is asked'
     assert_un_clustered_then_deleted(vm, fog)
   end
 
@@ -355,7 +365,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     # compute resource, and the destroy takes the clustered path.
     cr.destroy_vm(VM_GUID)
 
-    assert_un_clustered_then_deleted(vm, _fog)
+    assert_un_clustered_then_deleted(vm, fog)
   end
 
   def test_a_denied_or_unreadable_marker_refuses_as_an_unknown
@@ -543,7 +553,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       assert_includes hdd.calls, [:destroy, false], 'the destroy detaches; it does not delete the VHDX'
       assert_not_includes hdd.calls, [:destroy, true]
     end
-    assert_equal 3, fog.cmd_calls.size, 'both markers and the service-state read were asked'
+    assert_equal 3, fog.marker_cmd_calls.size, 'both markers and the service-state read were asked'
+    assert_equal 1, fog.chain_reads.size, 'and the destroy pre-flight asked the chain question once'
     assert_empty fog.fog_calls_named(:remove_item, :remove_vm)
   end
 

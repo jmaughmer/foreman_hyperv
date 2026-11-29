@@ -76,19 +76,22 @@ class HypervW6ListingCacheTest < ActiveSupport::TestCase
       value
     end
 
-    def delete(key)
-      @store.delete(key)
-    end
+    delegate :delete, to: :@store
   end
 
   def build_cr
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:cache).returns(FakeCache.new)
+    # The cache keys are scoped by the endpoint's cluster; the key's scope is
+    # not what these tests assert, and an unstubbed read would dial.
+    cr.stubs(:endpoint_cluster).returns(nil)
     cr
   end
 
+  # One stub per test: a fresh stub('cluster') per call would leave the
+  # stubbed nodes() on an object the code never sees.
   def cluster
-    stub('cluster', name: 'HV-C1')
+    @cluster ||= stub('cluster', name: 'HV-C1')
   end
 
   def test_the_node_listing_dials_once_across_reads
@@ -99,8 +102,8 @@ class HypervW6ListingCacheTest < ActiveSupport::TestCase
     first = cr.send(:cached_cluster_nodes, cluster)
     second = cr.send(:cached_cluster_nodes, cluster)
 
-    assert_equal ['HV-N1', 'HV-N2'], first.map(&:name)
-    assert_equal ['HV-N1', 'HV-N2'], second.map(&:name)
+    assert_equal %w[HV-N1 HV-N2], first.map(&:name)
+    assert_equal %w[HV-N1 HV-N2], second.map(&:name)
     assert_equal 1, collection.all_calls, 'the second read rode the cache'
   end
 
