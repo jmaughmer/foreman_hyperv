@@ -59,7 +59,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   # A cluster role exactly as fog's ClusterVirtualMachineRole answers it: the
   # group name the cluster builds ("Virtual Machine <machine name>", measured
   # prefix), the documented virtual_machine_id, and the node that owns it now.
-  RoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, keyword_init: true)
+  RoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :auto_failback, keyword_init: true)
 
   # The roles collection, counting every read so the batch claim is observable.
   class RolesDouble

@@ -51,8 +51,19 @@ module ContractHelper
     # throwaway construction, whose connect builds the WinRM object without
     # dialing anything until a command runs.
     unless Fog::Hyperv::Compute::Real.public_method_defined?(:servers)
-      Fog::Hyperv::Compute.new(hyperv_endpoint: 'http://contract.invalid:5985/wsman',
-                               hyperv_username: 'contract', hyperv_password: 'contract')
+      # The awakening runs fog's service .new, which takes the MOCK branch
+      # whenever anything earlier called Fog.mock! — and the mock branch
+      # never materializes the readers onto Real. Step out of mocking for
+      # the one throwaway construction, then put the coat back on: the
+      # suite's mocked world must not notice this helper ran.
+      was_mocking = Fog.mocking?
+      Fog.unmock! if was_mocking
+      begin
+        Fog::Hyperv::Compute.new(hyperv_endpoint: 'http://contract.invalid:5985/wsman',
+                                 hyperv_username: 'contract', hyperv_password: 'contract')
+      ensure
+        Fog.mock! if was_mocking
+      end
     end
     verify_public_contract!(Fog::Hyperv::Compute::Real, *FOG_CLIENT_CONTRACT)
     FOG_CLIENT_CONTRACT.each do |m|

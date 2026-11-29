@@ -60,7 +60,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   # scripted and recorded, servers.new hands back the VmDouble, and anything
   # else would be a surprise the recorded fog_calls make visible as a failure.
   class GateFog
-    attr_accessor :wql_rows, :wql_error, :params_out, :clusdb_out, :servers_default
+    attr_accessor :wql_rows, :wql_error, :params_out, :clusdb_out, :service_out, :servers_default
     attr_reader :wql_calls, :cmd_calls, :fog_calls
 
     def initialize
@@ -78,7 +78,13 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
     def run_cmd(script, _skip_json: false)
       @cmd_calls << script
-      out = script.include?('ClusSvc') ? params_out : clusdb_out
+      out = if script.include?('GetNodeClusterState')
+              @service_out
+            elsif script.include?('ClusSvc')
+              params_out
+            else
+              clusdb_out
+            end
       raise out if out.is_a?(Exception)
 
       out
@@ -242,6 +248,18 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     [cr, fog, vm]
   end
 
+  def leg(result, type = nil)
+    { 'result' => result, 'type' => type }
+  end
+
+  def clusapi_ok(rc, state)
+    { 'result' => 'ok', 'rc' => rc, 'state' => state, 'type' => nil }
+  end
+
+  def service_tok(clusapi:, svc: leg('present'), cdir: leg('present'))
+    ShellOut.new(Fog::JSON.encode('clusapi' => clusapi, 'svc' => svc, 'cdir' => cdir), '', 0)
+  end
+
   def tok(result, type = nil)
     type_json = type ? "\"#{type}\"" : 'null'
     ShellOut.new(%({"result":"#{result}","type":#{type_json}}), '', 0)
@@ -268,6 +286,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     )
     fog.params_out = ABSENT
     fog.clusdb_out = ABSENT
+    fog.service_out = service_tok(clusapi: clusapi_ok(0, ForemanHyperv::Hyperv::CLUSAPI_NOT_CONFIGURED))
     fog
   end
 
@@ -464,12 +483,14 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     cr, _fog, vm = build_cr(fog: fog)
     cr.stubs(:hypervisor).raises(Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'gone', 1), 'Get-VMHost'))
 
-    # computer_name is carried in the attrs so the only hypervisor read on
-    # the path is the self rung's — and the one the endpoint cannot answer.
+    # computer_name is carried in the attrs, and an endpoint that cannot name
+    # itself cannot answer the membership read that PROTECTS placement either:
+    # the refusal is the fail-closed placement one — before the self rung can
+    # even be consulted — and nothing reaches the host either way.
     error = assert_raises(ForemanHyperv::OperationRefused) do
       cr.create_vm(create_attrs(computer_name: vm.computer_name))
     end
-    assert_includes error.message, 'other than this compute resource'
+    assert_includes error.message, 'Refusing to choose a placement target'
     assert_not_includes vm.calls.map { |call| call.is_a?(Array) ? call.first : call }, :create
   end
 

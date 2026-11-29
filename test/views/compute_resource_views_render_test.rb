@@ -33,7 +33,6 @@ end
 ActionView::Base.prepend(AssetTolerantRender)
 
 class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
-  PLUGIN_VIEWS = File.expand_path('../../app/views', __dir__)
 
   setup do
     skip 'needs a booted Foreman test app (run via hyperv-sandbox/bin/test-plugin.sh)' \
@@ -85,7 +84,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     # The dead-handler class: <select> never fires onload, so dimming never runs on
     # first load. Checked on the RENDERED html and on the ERB source (`onload:` option).
     refute_match(/<select[^>]*\bonload=/, html['base'], 'rendered _base still carries <select onload=...>')
-    base_src = File.read(File.join(PLUGIN_VIEWS, 'compute_resources_vms/form/hyperv/_base.html.erb'))
+    base_src = File.read(ForemanHyperv::Engine.root.join('app/views/compute_resources_vms/form/hyperv/_base.html.erb'))
     refute_match(/\bonload:/, base_src, 'dead onload: select option back in _base.html.erb')
   end
 end

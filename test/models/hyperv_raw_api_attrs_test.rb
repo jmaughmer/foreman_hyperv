@@ -432,7 +432,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     # (the form's fields were simply absent) — completeness now rides the
     # machine's own map, and the machine's memory, CPUs and dynamic-memory
     # setting stand untouched because the submission named none of them.
-    call_save_vm(cr, { notes: 'one field' })
+    call_save_vm(cr, { vm: vm, notes: 'one field' })
 
     assert_equal 'one field', vm.notes
   end
@@ -441,7 +441,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     vm = RawApiVm.new({ name: 'partial-b', generation: 1 }, persisted: true)
     cr, = build_cr
 
-    error = assert_raises(Foreman::Exception) { call_save_vm(cr, { notes: 'x' }) }
+    error = assert_raises(Foreman::Exception) { call_save_vm(cr, { vm: vm, notes: 'x' }) }
     assert_includes error.message, 'VM lacks memory',
                     'the merge closes the absent-field gap, not the completeness rule: what the ' \
                     'machine cannot vouch for still refuses rather than boots at zero'
@@ -456,7 +456,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     # The submission turns the switch ON (it already was) and names no band:
     # the machine's own minimum/maximum flow through the gate instead of the
     # to_i of nil — the form would have round-tripped the same numbers.
-    call_save_vm(cr, { dynamic_memory_enabled: '1' })
+    call_save_vm(cr, { vm: vm, dynamic_memory_enabled: '1' })
 
     assert vm.dynamic_memory_enabled
     assert_equal 1_073_741_824, vm.memory_minimum

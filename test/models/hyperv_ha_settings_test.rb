@@ -47,9 +47,8 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
   SENTINEL = 4_294_967_295
 
   # A role as the installed fog's ClusterVirtualMachineRole answers it: the
-  # attributes hash carrying the HA knobs verbatim, plus the
-  # auto_failback_type method the plugin gates the failback rows on and the
-  # preferred_node_names method the PLG-31b owner row is gated on.
+  # attributes hash carrying the HA knobs verbatim, plus the derived readers
+  # fog's own role model publishes alongside it.
   HaRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :attributes, keyword_init: true) do
     def auto_failback_type
       attributes[:auto_failback_type]
@@ -58,19 +57,12 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     def preferred_node_names
       attributes[:preferred_node_names]
     end
-  end
 
-  # A role from a fog whose model predates the failback contract: the
-  # methods themselves are absent, which is not the same as nil.
-  LegacyHaRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :attributes, keyword_init: true)
-
-  # PLG-31b's gate-relevant shape: a fog WITH the failback contract whose
-  # role model predates the owner-node contract. The capability constant can
-  # say yes (the installed gem carries it) while the role in hand cannot
-  # answer — respond_to? is the part of the gate that catches this partner.
-  OwnerlessHaRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :attributes, keyword_init: true) do
-    def auto_failback_type
-      attributes[:auto_failback_type]
+    # The same derivation fog's own role model publishes: the raw type, or
+    # nil when the cluster never reported it — never a silent false.
+    def auto_failback
+      type = attributes[:auto_failback_type]
+      type.nil? ? nil : !type.to_i.zero?
     end
   end
 
@@ -217,22 +209,6 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
                  'a failed owner read is not the unset []: §76 keeps the two answers apart'
   end
 
-  def test_a_fog_without_the_failback_contract_stays_silent_about_failback
-    # PLG-30\'s rule transplanted: an unanswerable question prints nothing,
-    # because "off" would be a claim the read never made. Priority survives:
-    # it predates the failback contract and the old model carries it.
-    role = LegacyHaRoleDouble.new(name: 'leah-navia.maughmer.net', virtual_machine_id: LEAH, owner_node: 'HV-NODE1',
-                                  attributes: { priority: 2_000 })
-    cr = build_cr(FogDouble.new(RolesDouble.new([role])))
-
-    ha = cr.cluster_ha_settings(leah)
-
-    assert_predicate ha, :found?
-    assert_equal 'Medium (2000)', ha.priority_label
-    assert_nil ha.auto_failback_label, 'no contract, no word — silence, never "Off"'
-    assert_nil ha.failback_window_label
-  end
-
   # -- PLG-31b: the preferred-owners row ---------------------------------------
 
   # The restricted shape: the cluster keeps this machine on the named nodes
@@ -256,26 +232,6 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
     assert_equal 'hv-node2', cr.cluster_ha_settings(leah).preferred_owners_label
-  end
-
-  # PLG-30's silence rule again, one contract later: the capability constant
-  # says yes (the installed gem carries it) but the role model in hand has no
-  # preferred_node_names to ask — respond_to? is the gate that catches the
-  # mismatched partner. "Any node" would be a claim this read never made, so
-  # the row prints nothing while failback, this role's own contract, survives.
-  def test_a_fog_without_the_owner_nodes_contract_stays_silent_about_owners
-    role = OwnerlessHaRoleDouble.new(name: 'leah-navia.maughmer.net', virtual_machine_id: LEAH,
-                                     owner_node: 'HV-NODE1',
-                                     attributes: { priority: 2_000, auto_failback_type: 1,
-                                                   failback_window_start: SENTINEL, failback_window_end: SENTINEL })
-    cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
-
-    ha = cr.cluster_ha_settings(leah)
-
-    assert_predicate ha, :found?
-    assert_equal 'Medium (2000)', ha.priority_label
-    assert_equal 'On (1)', ha.auto_failback_label
-    assert_nil ha.preferred_owners_label, 'no owner contract, no word — silence, never "Any node"'
   end
 
   # The owners row rides the listing the page already pays for: the role read

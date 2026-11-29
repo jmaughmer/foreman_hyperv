@@ -45,7 +45,7 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
   VmDouble = Struct.new(:id, :name, keyword_init: true)
 
   # The role the cluster's index carries, to the shape vm_registration reads.
-  RoleDoubleLike = Struct.new(:owner_node)
+  RoleDoubleLike = Struct.new(:owner_node, :auto_failback)
 
   # A fog Servers collection, counting every read so liveness and the
   # one-read-per-node claims are observable, and able to stand in for a node

@@ -52,7 +52,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   # A role as the installed fog answers it: the group name the cluster builds
   # ("Virtual Machine <name>", measured) and the machine id it reports
   # upper-case on ClusterGroup.
-  RoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, keyword_init: true)
+  RoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :auto_failback, keyword_init: true)
 
   # Rails.logger is Foreman::SilencedLogger (a SimpleDelegator over the
   # Logging gem's logger), and neither a Mocha stub on it nor one on its

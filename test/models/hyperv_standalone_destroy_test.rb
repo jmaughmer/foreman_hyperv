@@ -3,22 +3,20 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# PLG-15c: the stand-alone destroy unlock. A destroy is now allowed when, and
-# only when, every one of these answers on this attempt: the endpoint carries
-# NO sticky cluster sighting in the insert-only ledger; arm (a) reads
-# not-clustered; BOTH configured markers (the ClusSvc PARAMS registry key and
-# the cluster database file) answer the not-found exception; the clusapi
-# service-state read (GetNodeClusterState) is one of the measured stand-alone
-# shapes — state 1 with the service record present, or state 0 with the
-# service record AND the cluster directory also answering not-found — and the
-# machine's computer name re-read at destroy time is the name the endpoint
-# gives itself. rc≠0 or a raising P-Invoke is ALWAYS indeterminate (N2), never
-# a feature-absent reading; joined (19) and maintenance (3) states refuse with
-# the canonical sentence, and so does a sticky sighting, a present marker or a
-# role the machine reports. An allowed destroy detaches drives and Remove-VMs
-# only: no VHDX deletes, no folder deletes — those belong to PLG-22. These
-# need a booted Foreman (compute resources are Active Record), so the file
-# looks for the app around the plugin and says so out loud where none exists.
+# The destroy gate, era-free. A destroy is refused when, and only when, the
+# classification reads say INDETERMINATE (a membership, marker, or service-state
+# read that did not answer is not a license to delete) or the machine lives on
+# another node (the self rung — per-node addressing belongs to the routed
+# create, not to a destroy wearing a UUID). A clustered answer is no longer a
+# refusal: the machine is un-clustered first — its role released — and then
+# deleted, with files and folders kept unless their attribution and the folder
+# pre-flight license the delete (those live in the folder/drive suites). rc!=0
+# or a raising P-Invoke is ALWAYS indeterminate, never a feature-absent
+# reading; joined and maintenance service states answer clustered, and so do a
+# sticky ledger sighting, a present marker, and a role the machine reports.
+# These need a booted Foreman (compute resources are Active Record), so the
+# file looks for the app around the plugin and says so out loud where none
+# exists.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -39,7 +37,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   VM_NAME = 'plg15c-vm'
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
-  HOST = 'hv-node1.lab.maughmer.net'
+  HOST = 'node-a.example.com'
 
   ShellOut = Struct.new(:stdout, :stderr, :exitcode)
 
@@ -95,6 +93,19 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       name == :servers || super
     end
 
+    # The role-removal transport: the guard and the removal script ride ONE
+    # call, and fog's contract is an empty body on every path. The default
+    # answer is that success; a test that means a dirty answer overwrites it.
+    attr_accessor :removal_out
+
+    def run_cmdlist(steps, **kwargs)
+      @fog_calls << [:run_cmdlist, steps, kwargs]
+      out = @removal_out || ShellOut.new('', '', 0)
+      raise out if out.is_a?(Exception)
+
+      out
+    end
+
     def fog_calls_named(*names)
       fog_calls.select { |(name, _args)| names.include?(name) }
     end
@@ -126,10 +137,11 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   end
 
   class HddDouble
-    attr_reader :calls
+    attr_reader :calls, :path
 
-    def initialize
+    def initialize(name = 'disk')
       @calls = []
+      @path = "C:\\VMs\\#{VM_NAME}\\#{name}.vhdx"
     end
 
     def destroy(underlying: false)
@@ -141,7 +153,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # every destroy-side argument recorded — including the underlying flags the
   # gate must never set true and the role flag the belt reads.
   class VmDouble
-    attr_accessor :id, :name, :computer_name, :path, :clustered
+    attr_accessor :id, :name, :computer_name, :path, :clustered, :is_clustered
     attr_reader :calls
 
     def initialize
@@ -150,8 +162,17 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @computer_name = HOST
       @path = "C:\\VMs\\#{VM_NAME}"
       @clustered = false
+      @is_clustered = true
       @calls = []
-      @hard_drives = [HddDouble.new, HddDouble.new]
+      @hard_drives = [HddDouble.new('disk-1'), HddDouble.new('disk-2')]
+    end
+
+    # fog's payload claim about a role (the destroy role stage reads this one,
+    # while the state machine asks the live #clustered? question above).
+    attr_reader :hard_drives_under_test
+
+    def service
+      nil
     end
 
     def clustered?
@@ -241,6 +262,19 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     fog
   end
 
+  # What a clustered answer costs now: the role released through the removal
+  # transport, the machine stopped, drives detached without touching files (no
+  # storage root was named to attribute them to), and the folder kept because
+  # its pre-flight could not run through a machine fog read without a service.
+  def assert_un_clustered_then_deleted(vm, fog)
+    refute_empty fog.fog_calls_named(:run_cmdlist), 'the clustered role is released before the machine dies'
+    assert_includes vm.calls, [:stop, { turn_off: true }]
+    vm.hard_drives_under_test.each do |hdd|
+      assert_includes hdd.calls, [:destroy, false], 'no file rides a delete the endpoint could not attribute'
+    end
+    assert_includes vm.calls, [:destroy, false], 'the folder stays: no pre-flight answered through it'
+  end
+
   def destroy_refused(cr, message_fragment)
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
     assert_includes error.message, message_fragment
@@ -249,14 +283,17 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   # --- the gate's reading order ----------------------------------------------------
 
-  def test_a_sticky_sighting_refuses_before_anything_is_asked_of_the_host
+  def test_a_sticky_sighting_answers_clustered_without_a_single_read
     cr, fog, vm = build_cr(fog: allow_standalone(GateFog.new))
     cr.stubs(:sticky_cluster_sighting?).returns(true)
 
-    destroy_refused(cr, 'refused in code until FOG-10, PLG-15b and PLG-21b have merged')
+    cr.destroy_vm(VM_GUID)
+
+    # The ledger alone decides the classification — no membership, no marker,
+    # no service read — and the destroy then takes the clustered path.
     assert_empty fog.wql_calls
     assert_empty fog.cmd_calls
-    assert_empty vm.calls, 'a sticky endpoint is refused before its machine is touched'
+    assert_un_clustered_then_deleted(vm, fog)
   end
 
   def test_a_stored_sighting_for_the_endpoint_makes_it_sticky
@@ -282,19 +319,22 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert cr.send(:sticky_cluster_sighting?), 'an unnamed endpoint cannot be proven clean'
   end
 
-  def test_a_machine_that_reports_a_cluster_role_is_refused_before_the_wire
+  def test_a_machine_that_reports_a_cluster_role_is_un_clustered_before_it_is_deleted
     fog = allow_standalone(GateFog.new)
     vm = VmDouble.new
     vm.clustered = true
     cr, fog, vm = build_cr(fog: fog, vm: vm)
 
-    destroy_refused(cr, 'refused in code until FOG-10, PLG-15b and PLG-21b have merged')
+    cr.destroy_vm(VM_GUID)
+
+    # The machine's own role is the first classification leg: nothing of the
+    # endpoint's gate reads is asked once the machine has spoken.
     assert_empty fog.wql_calls
     assert_empty fog.cmd_calls
-    assert_empty vm.calls
+    assert_un_clustered_then_deleted(vm, fog)
   end
 
-  def test_a_clustered_membership_reading_refuses_and_appends_the_sighting
+  def test_a_clustered_membership_reading_answers_clustered_and_appends_the_sighting
     skip 'the sightings table has not been migrated in this test database' unless sightings_table?
     fog = allow_standalone(GateFog.new)
     fog.wql_error = nil
@@ -302,10 +342,12 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     cr, fog, vm = build_cr(fog: fog)
 
     before = ForemanHyperv::ClusterSighting.count
-    destroy_refused(cr, 'refused in code until FOG-10, PLG-15b and PLG-21b have merged')
-    assert_equal before + 1, ForemanHyperv::ClusterSighting.count
-    assert_empty fog.cmd_calls, 'a clustered reading is refused before any marker is asked'
-    assert_empty vm.calls
+    cr.destroy_vm(VM_GUID)
+
+    assert_equal before + 1, ForemanHyperv::ClusterSighting.count,
+                 'a clustered reading lands on the ledger with the read that made it'
+    assert_empty fog.cmd_calls, 'a clustered reading decides before any marker is asked'
+    assert_un_clustered_then_deleted(vm, fog)
   end
 
   def test_an_unreadable_membership_read_refuses_before_the_markers
@@ -313,23 +355,24 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     fog.wql_error = WinRM::WinRMAuthorizationError.new
     cr, fog, vm = build_cr(fog: fog)
 
-    destroy_refused(cr, 'did not read as a stand-alone Hyper-V host')
+    destroy_refused(cr, 'cluster classification reads did not answer')
     assert_empty fog.cmd_calls
     assert_empty vm.calls
   end
 
   # --- the dual markers, destroy side ------------------------------------------------
 
-  def test_a_present_marker_refuses_as_a_cluster_compute_resource
+  def test_a_present_marker_answers_as_a_cluster_compute_resource
     fog = allow_standalone(GateFog.new)
     fog.clusdb_out = tok('present')
     cr, _fog, vm = build_cr(fog: fog)
 
     # Concordant markers are exactly the d22 maintenance shape: the membership
-    # read can answer 1359 while CLUSDB and PARAMS stay present. Not proven
-    # stand-alone is the definition of a cluster compute resource.
-    destroy_refused(cr, 'refused in code until FOG-10, PLG-15b and PLG-21b have merged')
-    assert_empty vm.calls
+    # read can answer 1359 while CLUSDB and PARAMS stay present. A cluster
+    # compute resource, and the destroy takes the clustered path.
+    cr.destroy_vm(VM_GUID)
+
+    assert_un_clustered_then_deleted(vm, _fog)
   end
 
   def test_a_denied_or_unreadable_marker_refuses_as_an_unknown
@@ -338,7 +381,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       fog.params_out = tok(result, 'System.Security.SecurityException')
       cr, _fog, vm = build_cr(fog: fog)
 
-      destroy_refused(cr, 'did not read as a stand-alone Hyper-V host')
+      destroy_refused(cr, 'cluster classification reads did not answer')
       assert_empty vm.calls
     end
   end
@@ -367,14 +410,15 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_includes script, 'ConvertTo-Json -Compress'
   end
 
-  def test_joined_and_maintenance_states_refuse_with_the_canonical_sentence
+  def test_joined_and_maintenance_states_answer_clustered
     [ForemanHyperv::Hyperv::CLUSAPI_RUNNING, ForemanHyperv::Hyperv::CLUSAPI_NOT_RUNNING].each do |state|
       fog = allow_standalone(GateFog.new)
       fog.service_out = service_tok(clusapi: clusapi_ok(0, state))
-      cr, _fog, vm = build_cr(fog: fog)
+      cr, fog, vm = build_cr(fog: fog)
 
-      destroy_refused(cr, 'refused in code until FOG-10, PLG-15b and PLG-21b have merged')
-      assert_empty vm.calls, "state #{state} refused before the machine was touched"
+      cr.destroy_vm(VM_GUID)
+
+      assert_un_clustered_then_deleted(vm, fog)
     end
   end
 
@@ -386,7 +430,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
                                   cdir: leg('absent', ITEM_NOT_FOUND))
     cr, _fog, vm = build_cr(fog: fog)
 
-    destroy_refused(cr, 'did not read as a stand-alone Hyper-V host')
+    destroy_refused(cr, 'cluster classification reads did not answer')
     assert_empty vm.calls
   end
 
@@ -397,7 +441,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
                                   cdir: leg('absent', ITEM_NOT_FOUND))
     cr, _fog, vm = build_cr(fog: fog)
 
-    destroy_refused(cr, 'did not read as a stand-alone Hyper-V host')
+    destroy_refused(cr, 'cluster classification reads did not answer')
     assert_empty vm.calls
   end
 
@@ -409,7 +453,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     # clusapi=1 with the record missing is a shape the plan names as
     # indeterminate, and it is not one of the measured cells either.
-    destroy_refused(cr, 'did not read as a stand-alone Hyper-V host')
+    destroy_refused(cr, 'cluster classification reads did not answer')
     assert_empty vm.calls
   end
 
@@ -436,7 +480,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     ].each_with_index do |out, index|
       fog.service_out = out
       cr2, _fog2, vm2 = build_cr(fog: fog)
-      destroy_refused(cr2, 'did not read as a stand-alone Hyper-V host')
+      destroy_refused(cr2, 'cluster classification reads did not answer')
       assert_empty vm2.calls, "branch #{index}"
     end
   end
@@ -447,7 +491,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       fog.service_out = service_tok(clusapi: clusapi_ok(0, state))
       cr, _fog, vm = build_cr(fog: fog)
 
-      destroy_refused(cr, 'did not read as a stand-alone Hyper-V host')
+      destroy_refused(cr, 'cluster classification reads did not answer')
       assert_empty vm.calls
     end
   end
@@ -464,7 +508,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       fog.service_out = out
       cr, _fog, vm = build_cr(fog: fog)
 
-      destroy_refused(cr, 'did not read as a stand-alone Hyper-V host')
+      destroy_refused(cr, 'cluster classification reads did not answer')
       assert_empty vm.calls, "branch #{index}"
     end
   end
