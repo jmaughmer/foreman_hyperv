@@ -15,12 +15,12 @@ Gem::Specification.new do |spec|
   spec.homepage      = 'https://github.com/ananace/foreman_hyperv'
   spec.license       = 'GPL-3.0'
 
-  spec.files         = Dir['{app,config,db,lib,locale}/**/*'] + %w[LICENSE.txt Rakefile README.md]
+  spec.files         = Dir['{app,config,db,docs,lib,locale}/**/*'] + %w[LICENSE.txt Rakefile README.md]
   spec.require_paths = ['lib']
 
   spec.required_ruby_version = '>= 3.0'
 
-  spec.add_dependency 'fog-hyperv', '~> 0.2'
+  spec.add_dependency 'fog-hyperv', '~> 0.3' # N1: the fork's 0.3 line is the capability floor
   spec.add_dependency 'logging', '~> 2'
 
   spec.add_development_dependency 'bundler'
