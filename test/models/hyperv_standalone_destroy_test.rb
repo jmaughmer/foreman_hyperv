@@ -167,9 +167,11 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @hard_drives = [HddDouble.new('disk-1'), HddDouble.new('disk-2')]
     end
 
-    # fog's payload claim about a role (the destroy role stage reads this one,
-    # while the state machine asks the live #clustered? question above).
-    attr_reader :hard_drives_under_test
+    # The drive doubles without the call-recording side effect, for tests
+    # that assert on what each disk was asked.
+    def hard_drives_under_test
+      @hard_drives
+    end
 
     def service
       nil

@@ -446,6 +446,14 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_equal :clustered, cr.send(:standalone_destroy_state, vm),
                  'a concordant not-clustered classifier does not outrank a present marker'
 
+    # The clustered answer just persisted a sighting, and stickiness is a
+    # one-way latch: wipe the ledger before asking what the markers alone say.
+    begin
+      ForemanHyperv::ClusterSighting.delete_all
+    rescue ActiveRecord::ActiveRecordError
+      nil
+    end
+
     fog.clusdb_out = denied
     assert_equal :indeterminate, cr.send(:standalone_destroy_state, vm), 'a denied read is not an absent read'
 
