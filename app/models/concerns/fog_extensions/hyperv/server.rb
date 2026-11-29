@@ -51,9 +51,10 @@ module FogExtensions
       # fog's Clusters#get interpolated the name into a Get-Cluster filter
       # remote PowerShell — a create-time hash naming a cluster executed script
       # text on the host before any create had happened. Membership in what the
-      # endpoint itself reported is the only answer, checked character-first;
-      # a name that is not a member, or a listing that will not read, refuses
-      # the assignment rather than asking the host about the string.
+      # endpoint itself reported is the only answer: the listing read is
+      # unfiltered and the comparison is Ruby string equality, so no user text
+      # reaches the wire here and a name that is not a member, or a listing
+      # that will not read, refuses the assignment without asking the host.
       def cluster_name=(name)
         if name.blank?
           @cluster = nil
@@ -61,7 +62,6 @@ module FogExtensions
         end
 
         wanted = name.to_s
-        ForemanHyperv::InputValidation.refuse_text!(:cluster_name, wanted)
         found = service.clusters.all.detect do |candidate|
           candidate.name.to_s.casecmp?(wanted) || candidate.id.to_s.casecmp?(wanted)
         end

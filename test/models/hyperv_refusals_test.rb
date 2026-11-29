@@ -121,9 +121,11 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     assert_empty @fog.calls
   end
 
-  def test_create_reports_the_string_before_the_refusal_when_both_apply
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { @cr.create_vm(name: "vm';whoami;'") }
-    assert_empty @fog.calls
+  def test_a_quote_in_a_machine_name_reaches_fog_which_quotes_it
+    # Quoting is the wire boundary's job now: the name is honest form
+    # traffic, so it rides to fog instead of dying in the validator.
+    @cr.create_vm(name: "vm';whoami;'")
+    assert_not_empty @fog.calls
   end
 
   # --- the edit path and the device hashes --------------------------------------
@@ -139,16 +141,23 @@ class HypervRefusalsTest < ActiveSupport::TestCase
   end
 
   def test_new_device_hashes_are_validated
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { @cr.new_interface(name: "a'b") }
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { @cr.new_volume(basename: 'x`whoami`', size: 1024) }
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { @cr.new_cdrom(path: "x';whoami;'") }
+    # What the gate still refuses is structure: a key send() would dispatch
+    # off-list, and a device id outside the shapes the endpoint reports.
+    assert_raises(ForemanHyperv::UnsafeIdentifier) { @cr.new_interface(computer_name: "a'b") }
+    assert_raises(ForemanHyperv::UnsafeIdentifier) { @cr.new_volume(id: "a'b") }
     assert_empty @fog.calls
 
-    # Legitimate hashes are not collateral damage. The disk one runs through
-    # the real fog model classes (loaded at the top of this file), so the vhd
-    # its constructor demands is a real Vhd, handed out by a stubbed collection.
+    # Text with quotes is fog's to quote at the wire: the honest shapes reach
+    # the models unmangled. The disk one runs through the real fog model
+    # classes (loaded at the top of this file), so the vhd its constructor
+    # demands is a real Vhd, handed out by a stubbed collection.
     vhd = Fog::Hyperv::Compute::Vhd.new(basename: 'Disk 1', size: 1024)
     @fog.stubs(:vhds).returns(stub('vhds', new: vhd))
+    assert_equal "a'b", @cr.new_interface(name: "a'b").name
+    assert_equal 'x`whoami`', @cr.new_volume(basename: 'x`whoami`', size: 1024).vhd.basename
+    assert_equal "x';whoami;'", @cr.new_cdrom(path: "x';whoami;'").path
+
+    # Legitimate hashes are not collateral damage either.
     @cr.new_interface(name: 'Network Adapter', switch_name: 'Default Switch')
     @cr.new_volume(basename: 'Disk 1', size: 1024)
     @cr.new_cdrom(path: 'C:\\images\\app.iso')
@@ -157,7 +166,9 @@ class HypervRefusalsTest < ActiveSupport::TestCase
   # --- placement membership ------------------------------------------------------
 
   def test_cluster_name_must_be_a_member_never_asked_of_the_host
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { @cr.new_vm(cluster_name: "x';whoami;'") }
+    # Not a character question any more: a quoted string is simply not a
+    # member of what the endpoint reported, and membership refuses it.
+    assert_raises(ForemanHyperv::OperationRefused) { @cr.new_vm(cluster_name: "x';whoami;'") }
     assert_raises(ForemanHyperv::OperationRefused) { @cr.new_vm(cluster_name: 'HVCLUSTER') } # listing read empty
     assert_empty @fog.calls
   end

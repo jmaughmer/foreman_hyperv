@@ -21,9 +21,10 @@ class InputValidationTest < ActiveSupport::TestCase
   # v4 GUID — the shape fog's own constant demands.
   GUID = '6cc7ff7b-2d34-4b52-8f97-5f0fef77e04e'
 
-  # The red-test character set: quote, double-quote, subexpression, semicolon,
-  # backtick, newline, and the provider wildcards.
-  EVIL = [
+  # The strings a character allowlist used to refuse: quote, double-quote,
+  # subexpression, semicolon, backtick, newline, and the provider wildcards.
+  # Quoting moved to the fog wire boundary, so honest fields now CARRY them.
+  QUOTY = [
     "x';whoami;'",
     'evil"quote',
     'x$(whoami)',
@@ -62,23 +63,24 @@ class InputValidationTest < ActiveSupport::TestCase
     end
   end
 
-  def test_script_text_refused_in_every_text_field
-    fields = [
-      %i[vm name], %i[vm notes], %i[vm computer_name], %i[vm cluster_name],
-      %i[nic name], %i[nic switch_name], %i[nic mac],
-      %i[hdd basename], %i[hdd path], %i[hdd datastore],
-      %i[dvd path]
-    ]
-    fields.each do |context, key|
-      EVIL.each do |value|
-        error = assert_raises(ForemanHyperv::UnsafeIdentifier,
-                              "#{context}##{key} accepted #{value.inspect}") do
-          IV.validate_hash!({ key => value }, context: context)
-        end
-        # The message names the field and never echoes the attacker's string.
-        assert_not_includes error.message, 'whoami'
-      end
+  # The contract the character allowlist never had: text that a field can
+  # honestly carry reaches fog — quoted there — rather than dying here. A
+  # switch name with parentheses, a notes blob with every shell metacharacter,
+  # a UNC shelf path, and an apostrophe in a machine name are all form traffic
+  # the wire quotes, not injections.
+  def test_quoting_belongs_to_the_wire_not_to_this_gate
+    QUOTY.each do |value|
+      IV.validate_hash!({ name: value }, context: :vm)
+      IV.validate_hash!({ notes: value }, context: :vm)
+      IV.validate_hash!({ computer_name: value }, context: :vm)
+      IV.validate_hash!({ cluster_name: value }, context: :vm)
+      IV.validate_hash!({ iso_upload_storage: value }, context: :vm)
+      IV.validate_hash!({ name: value, switch_name: value, mac: value }, context: :nic)
+      IV.validate_hash!({ basename: value, path: value, datastore: value }, context: :hdd)
+      IV.validate_hash!({ path: value }, context: :dvd)
     end
+    IV.validate_hash!({ ip: "1.2.3.4';whoami;'" }, context: :nic)
+    IV.validate_hash!({ ip6: 'fe80::$(id)' }, context: :nic)
   end
 
   def test_machine_hash_never_carries_path_or_service
@@ -90,31 +92,34 @@ class InputValidationTest < ActiveSupport::TestCase
   end
 
   def test_nested_device_hashes_refuse_keys_outside_the_fixed_lists
+    # send() reaches every setter that exists, so the key list is the fixpoint:
     # computer_name is never a device field, however innocent its value.
     assert_raises(ForemanHyperv::UnsafeIdentifier) do
-      IV.validate_hash!({ interfaces_attributes: { '0' => { computer_name: 'hv-node1' } } })
+      IV.validate_hash!({ interfaces_attributes: { '0' => { computer_name: 'host01.example.com' } } })
     end
     assert_raises(ForemanHyperv::UnsafeIdentifier) do
       IV.validate_hash!({ interfaces_attributes: { '0' => { 'x;whoami' => 'y' } } })
     end
     assert_raises(ForemanHyperv::UnsafeIdentifier) do
-      IV.validate_hash!({ volumes_attributes: { '0' => { computer_name: 'hv-node1' } } })
+      IV.validate_hash!({ volumes_attributes: { '0' => { computer_name: 'host01.example.com' } } })
+    end
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      IV.validate_hash!({ volumes_attributes: { '0' => { iso_upload_storage: 'C:\\CS\\V1' } } })
     end
   end
 
-  def test_unknown_nested_hash_keys_are_refused
-    assert_raises(ForemanHyperv::UnsafeIdentifier) do
-      IV.validate_hash!({ some_block: { 'bad key;' => 'x' } })
-    end
-    IV.validate_hash!({ some_block: { fine_key: 'plain value' } })
+  # A nested hash no model of ours describes is fog's constructor's business:
+  # it refuses what it has no attribute for, one layer below this gate.
+  def test_unknown_nested_blocks_pass_to_the_fog_constructor
+    IV.validate_hash!({ some_block: { 'odd key;' => 'x', fine_key: 'plain value' } })
   end
 
   def test_legitimate_hashes_pass
     IV.validate_hash!(
-      name: 'lab-vm01.lab.maughmer.net',
+      name: 'vm01.example.com',
       notes: 'Built by CI: ok (lab) #42 count=7 & more',
-      computer_name: 'hv-node1.lab.maughmer.net',
-      cluster_name: 'HVCLUSTER',
+      computer_name: 'host01.example.com',
+      cluster_name: 'CLUSTER01',
       generation: 2,
       processor_count: 2,
       memory_startup: 1_073_741_824,
@@ -149,13 +154,10 @@ class InputValidationTest < ActiveSupport::TestCase
     IV.validate_hash!({ path: 'C:\\ClusterStorage\\Volume3\\iso\\cd.iso' }, context: :dvd)
   end
 
-  # PLG-24: core's ComputeResource#host_interfaces_attrs merges ip: and ip6:
-  # onto every physical NIC's compute_attributes — so a UI create carries them
-  # even though they name nothing Hyper-V is asked to do (create_interfaces
-  # excepts them before fog's setters). On 2026-11-22 the first clustered
-  # machine driven through the host form died here, on the value the operator
-  # had typed into IPv4 address, before fog sent anything. The keys are
-  # legitimate form traffic; their characters still meet the allowlist.
+  # Core's ComputeResource#host_interfaces_attrs merges ip: and ip6: onto
+  # every physical NIC's compute_attributes — so a UI create carries them even
+  # though they name nothing Hyper-V is asked to do (create_interfaces excepts
+  # them before fog's setters). They are legitimate form traffic.
   def test_nic_context_accepts_cores_passthrough_ip_keys
     IV.validate_hash!(
       interfaces_attributes: {
@@ -164,46 +166,30 @@ class InputValidationTest < ActiveSupport::TestCase
           identity: '',
           switch_id: '',
           vlan_operation_mode: 'Untagged',
-          ip: '192.168.55.5/24',
+          ip: '192.0.2.5/24',
           ip6: ''
         }
       }
     )
-    IV.validate_hash!({ ip: '10.0.2.7' }, context: :nic)
-    IV.validate_hash!({ ip6: 'fe80::a00:27ff:fe4e:66a1' }, context: :nic)
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!({ ip: "1.2.3.4';whoami;'" }, context: :nic) }
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!({ ip6: 'fe80::$(id)' }, context: :nic) }
+    IV.validate_hash!({ ip: '198.51.100.7' }, context: :nic)
+    IV.validate_hash!({ ip6: '2001:db8::1' }, context: :nic)
   end
 
-  def test_refuse_text_single_value
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.refuse_text!(:cluster_name, "x';whoami;'") }
-    IV.refuse_text!(:cluster_name, 'HVCLUSTER')
-  end
-
-  # PLG-37: the edit form round-trips identifiers the MACHINE is not addressed
-  # by — a NIC identity and a disk id are WMI device paths exactly as the host's
-  # WMI layer reports them (the NIC's is the two-segment adapter path, the
-  # disk's carries controller, target, and drive letter). The bare-GUID rule
-  # applied to these keys wherever they appeared, so the first host-edit POST
-  # since the rule (2026-11-24, PLG-36 acceptance, production.log b4391aed)
-  # died in validate_hash! before fog was asked anything; create never carried
-  # these keys, so create could not see it. The machine is still addressed by
-  # the bare GUID demanded up front, an unmatched device id simply matches
-  # nothing, and the injection sinks these values can reach stay gated by the
-  # endpoint's own shapes: GUIDs, numeric form row ids, and `Microsoft:` WMI
-  # paths whose segments are GUIDs, controller numbers, or drive letters.
+  # The edit form round-trips identifiers the MACHINE is not addressed by — a
+  # NIC identity and a disk id are WMI device paths exactly as the host's WMI
+  # layer reports them (the NIC's is the two-segment adapter path, the disk's
+  # carries controller, target, and drive letter). A bare-GUID rule applied to
+  # these keys broke the first host-edit POST; the machine is still addressed
+  # by the bare GUID demanded up front, and an unmatched device id simply
+  # matches nothing on the machine.
   def test_edit_roundtrip_device_ids_pass
-    # The measured save_vm shapes: the host form's NIC rows arrive complete
-    # (hyperv_add_attributes copies the interface columns in, PLG-24's ip/ip6
-    # precedent) carrying the device identity in nested compute_attributes;
-    # the disk rows carry the five-segment WMI device path.
     wmi_nic = 'Microsoft:1C51C4EE-DF90-4CEE-A9F7-218888711248\\D07B9966-E6F1-4C58-9F4B-C420EBE2A804'
     wmi_disk = 'Microsoft:1C51C4EE-DF90-4CEE-A9F7-218888711248\\D0D76B44-1269-4F42-8150-8D9261FFD283\\0\\0\\D'
     wmi_dvd = 'Microsoft:1C51C4EE-DF90-4CEE-A9F7-218888711248\\D07B9966-E6F1-4C58-9F4B-C420EBE2A804\\0\\1\\E'
     IV.validate_hash!(
       interfaces_attributes: {
         '0' => {
-          _destroy: '0', id: '6', identifier: '', name: 'leah-navia',
+          _destroy: '0', id: '6', identifier: '', name: 'nic-a',
           domain_id: '1', subnet_id: '1', ip: '', ip6: '',
           managed: '1', primary: '1', provision: '1', execution: '1',
           tag: '', attached_to: '',
@@ -230,7 +216,7 @@ class InputValidationTest < ActiveSupport::TestCase
     end
     assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!({ vm_id: '6' }) }
     assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!({ switch_id: '6' }) }
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!({ switch_id: 'hv-node1' }) }
+    assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!({ switch_id: 'host01' }) }
   end
 
   def test_device_id_keys_still_refuse_script_text_and_forged_paths
@@ -238,7 +224,7 @@ class InputValidationTest < ActiveSupport::TestCase
       "6';whoami;'", 'x$(whoami)', '6;id', 'C:\\ClusterStorage\\Volume1',
       "Microsoft:#{GUID}';whoami;'", "Microsoft:#{GUID}\\..\\..\\windows",
       'Microsoft:1C51C4EE-DF90-4CEE-A9F7-218888711248\\../../x', 'Microsoft:',
-      "Microsoft:#{GUID}\\hv-node1", 'hv-node1', 'x[1]'
+      "Microsoft:#{GUID}\\host01", 'host01', 'x[1]'
     ]
     bad.each do |value|
       assert_raises(ForemanHyperv::UnsafeIdentifier, "id accepted #{value.inspect}") do

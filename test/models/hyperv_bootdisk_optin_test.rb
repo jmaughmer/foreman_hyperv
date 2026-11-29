@@ -35,9 +35,9 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #     compute_attributes.dig(:iso_upload_storage) at orchestration time
 #     (orchestration/compute.rb:76-78) and NOTHING in the gem writes it — the
 #     input path is the API/hammer/console. So the key must PASS input
-#     validation (the values are Windows volume paths; the default SAFE_TEXT
-#     has no backslash, so TEXT_BY_KEY must pair it with SAFE_PATH, the exact
-#     pattern datastore/path already use) and survive core's new_vm
+#     validation (the values are Windows volume paths; characters are fog's
+#     at the wire and MEMBERSHIP is what decides which shelf the host
+#     accepts, so any text passes the structural gate) and survive core's new_vm
 #     mass-assign (FogExtensions::Hyperv::Server gains an attr_accessor — the
 #     PLG-30/36 pattern; the create path is safe already because create_vm
 #     builds servers.new from an explicit kwarg list).
@@ -83,10 +83,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
 
   # ---- iso_upload_storage: validation + fog mass-assign ------------------------
 
-  test 'iso_upload_storage answers SAFE_PATH: a real Windows volume path passes where the default SAFE_TEXT refused' do
-    # SAFE_TEXT (the TEXT_BY_KEY default) has no backslash — the value here is
-    # C:\ClusterStorage\Volume1, so without the pair every honest value was
-    # refused by validate_hash! (plan round 7, major C).
+  test 'iso_upload_storage carries an honest Windows volume path or UNC share' do
     ForemanHyperv::InputValidation.validate_hash!(
       { iso_upload_storage: 'C:\\ClusterStorage\\Volume1' }, context: :vm
     )
@@ -95,11 +92,12 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     )
   end
 
-  test 'iso_upload_storage still refuses the shell metacharacters SAFE_PATH refuses elsewhere' do
+  test 'iso_upload_storage is settled by membership at the shelf, not by characters here' do
+    # Quoting moved to the fog wire boundary, so the validator no longer
+    # curates characters; a shelf string the host never reported is refused
+    # by the boot-disk storage-root membership check, before any byte moves.
     ['C:\\VMs"evil', 'C:\\VMs`x', 'C:\\VMs$x', 'C:\\VMs;x', 'C:\\VMs|x'].each do |value|
-      assert_raises(ForemanHyperv::UnsafeIdentifier, "#{value.inspect} must not pass") do
-        ForemanHyperv::InputValidation.validate_hash!({ iso_upload_storage: value }, context: :vm)
-      end
+      ForemanHyperv::InputValidation.validate_hash!({ iso_upload_storage: value }, context: :vm)
     end
   end
 

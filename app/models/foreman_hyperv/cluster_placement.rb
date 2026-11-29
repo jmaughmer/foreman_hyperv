@@ -63,7 +63,7 @@ module ForemanHyperv
     # itself, or a name on the cluster's unfiltered Get-ClusterNode list;
     # cluster_name must be a member of the cached cluster listing; a volume's
     # datastore must be one of that cluster's shared volumes. The character
-    # allowlist already ran (InputValidation is the first act at every site),
+    # structural gate already ran (InputValidation is the first act at every site),
     # so the strings reaching the fog reads below are ours, not the user's, and
     # every read is unfiltered — a membership read IS a fog call, and it is the
     # one the user's string never enters.
