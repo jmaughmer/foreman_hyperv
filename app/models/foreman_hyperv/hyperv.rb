@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# hygiene: size-exempt
+
 # fog-hyperv's Utils module autoloads six members and PsQuote is not one of
 # them — fog's own consumers require the file by path, and so does this site,
 # rather than relying on which of fog's internals happened to load first.
@@ -440,18 +442,6 @@ module ForemanHyperv
       true
     end
 
-    # bootdisk PR-5: the OPT-IN word. Appended after :build, never prepended:
-    # core's provision_method DEFAULT is capabilities.first
-    # (host/managed.rb:749), so a first-position :bootdisk would silently
-    # move every host that never set a provision_method onto the bootdisk
-    # flow. The word is derived from static facts ONLY — no setting, no fog
-    # CAPABILITIES, no endpoint read — because
-    # provision_method_in_capabilities (managed.rb:330, body :945-952)
-    # validates on EVERY managed save including /unattended/built: a dynamic
-    # word would strand in-flight hosts the moment an operator flipped its
-    # source, and an endpoint read would join that every-save hot path (plan
-    # round 7, blocking A). The precedent is foreman_bootdisk's own proxmox
-    # ext, verbatim: `def capabilities; super + [:bootdisk]; end`.
     def capabilities
       %i[build bootdisk]
     end
