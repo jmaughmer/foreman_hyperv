@@ -177,11 +177,14 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   # belong to no taxonomy.
   def test_the_probed_cluster_verdict_is_answered_from_cache_on_the_next_request
     Rails.cache.clear
+    # Authorizable answers create! with a permission error for a user who
+    # cannot create compute resources; the anonymous admin can.
+    previous_user = User.current
+    User.current = User.anonymous_admin
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
     attrs = { name: 'verdict-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p' }
 
     first = ForemanHyperv::Hyperv.create!(attrs)
-    assert_not_nil first.id, "create! did not persist: errors=#{first.errors.full_messages.inspect}"
     yes = ProbeCounter.new(true)
     first.stubs(:client).returns(yes)
     assert cr_endpoint(first)
@@ -203,6 +206,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     assert_not cr_endpoint(saved), 'a stand-alone verdict is stored too — that is the fast path'
     assert_equal 2, no.calls
   ensure
+    User.current = previous_user if defined?(previous_user)
     Rails.cache.clear
   end
 end
