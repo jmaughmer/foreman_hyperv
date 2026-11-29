@@ -227,9 +227,12 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
   end
 
   def test_a_bare_api_nic_refuses_to_choose_between_two_adapters
-    second = adapter(id: 'Microsoft:SECOND', mac: '00:15:5d:01:42:11')
+    # Real adapters always answer their switch GUID; the networking rung may
+    # not rescue a bare NIC by comparing two unknowns either.
+    first = adapter(switch_id: NODE_GUID)
+    second = adapter(id: 'Microsoft:SECOND', mac: '00:15:5d:01:42:11', switch_id: NODE_GUID)
 
-    assert_nil vm_model.select_nic([adapter, second], NicDouble.new(mac: nil, compute_attributes: {})),
+    assert_nil vm_model.select_nic([first, second], NicDouble.new(mac: nil, compute_attributes: {})),
                'two adapters and a NIC that never said which one is a guess the match will not make'
   end
 
@@ -241,5 +244,22 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
 
     assert_equal 'Microsoft:SECOND', matched&.id,
                  'a stored MAC (rebuild, edit) is stated intent and outranks positional matching'
+  end
+
+  def test_a_switch_only_nic_rides_the_untagged_default_it_created
+    n = NicDouble.new(mac: nil, compute_attributes: { 'switch_id' => ENDPOINT_GUID })
+
+    assert_not_nil vm_model.select_nic([adapter(switch_id: ENDPOINT_GUID)], n),
+                   'an API NIC may state the switch and no VLAN mode — the create rode the ' \
+                   'Untagged default and the adapter answers it; requiring a stated mode here ' \
+                   'would kill the same create one rung later than the bare-NIC case'
+  end
+
+  def test_a_switch_only_nic_does_not_claim_an_adapter_wearing_a_vlan
+    trunk = adapter(switch_id: ENDPOINT_GUID, vlan_operation_mode: :Trunk)
+
+    assert_nil vm_model.select_nic([trunk], NicDouble.new(mac: nil, compute_attributes: { 'switch_id' => ENDPOINT_GUID })),
+               'a NIC that never spoke VLAN does not take an adapter someone explicitly dressed ' \
+               'for a trunk — silence means the default, not any adapter'
   end
 end

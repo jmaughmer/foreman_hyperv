@@ -250,7 +250,10 @@ module FogExtensions
             fn.switch_name == nic_attrs['switch_name'].presence ||
             (endpoint_name.present? && fn.switch_name == endpoint_name)
         end
-        potential.select! { |fn| fn.vlan_operation_mode.to_s == nic_attrs['vlan_operation_mode'] }
+        # A NIC that never stated a VLAN mode rides the default exactly like the
+        # create did — an Untagged adapter (an explicit Untagged in the form says
+        # the same thing; only a typed mode narrows the match).
+        potential.select! { |fn| fn.vlan_operation_mode.to_s == (nic_attrs['vlan_operation_mode'].presence || 'Untagged') }
         case nic_attrs['vlan_operation_mode']
         when 'Access'
           potential.select! { |fn| fn.access_vlan_id.to_s == nic_attrs['access_vlan_id'] }
