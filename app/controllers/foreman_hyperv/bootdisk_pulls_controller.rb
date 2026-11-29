@@ -36,6 +36,9 @@ module ForemanHyperv
       offset = resume_offset
       return serve_partial(path, offset) if offset
 
+      # The shelf IS a static file: promise the partial answer resume_offset
+      # composes, whatever acceleration the deployment layers on top.
+      response.headers['Accept-Ranges'] = 'bytes'
       send_file(path,
                 type: 'application/octet-stream',
                 disposition: 'attachment',
@@ -66,6 +69,8 @@ module ForemanHyperv
         return head(:range_not_satisfiable)
       end
 
+      response.headers['Accept-Ranges'] = 'bytes'
+      response.content_type = 'application/octet-stream'
       response.headers['Content-Range'] = "bytes #{offset}-#{size - 1}/#{size}"
       response.headers['Content-Length'] = (size - offset).to_s
       response.headers['Content-Disposition'] =
@@ -87,7 +92,14 @@ module ForemanHyperv
           yield chunk
         end
       ensure
-        @io.close
+        @io.close unless @io.closed?
+      end
+
+      # Rack calls close when the client disconnects mid-stream: releasing
+      # the descriptor here (and tolerating a double close, since each's
+      # ensure may have run already) keeps no leaked file descriptor.
+      def close
+        @io.close unless @io.closed?
       end
     end
   end

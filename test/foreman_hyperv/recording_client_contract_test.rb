@@ -48,6 +48,24 @@ class RecordingClientContractTest < ActiveSupport::TestCase
     verify_fog_double!(TestSupport::RecordingFogDouble.new)
   end
 
+  # ---- C1: the destroy seam is keyword-only --------------------------------
+
+  # Fog's Server#destroy takes the folder/file flag as the :underlying KEYWORD.
+  # A positional call used to sail into that method and be swallowed by its
+  # default (or the reverse drift after a fog change), silently un-deleting —
+  # or deleting — the very file the caller decided on. Pinning the parameter
+  # shape here turns any positional/keyword drift between the plugin's call
+  # sites and fog into a red test rather than a wrong destroy.
+  def test_the_server_model_destroy_takes_underlying_as_a_keyword
+    params = Fog::Hyperv::Compute::Server.instance_method(:destroy).parameters
+
+    assert_includes params, [:key, :underlying],
+                    'the plugin calls vm.destroy(underlying: …); fog must answer that keyword'
+    positional = params.select { |(kind, _name)| %i[req opt rest].include?(kind) }
+    assert_empty positional,
+                 'a positional parameter would re-open the silent positional/keyword drift this pins'
+  end
+
   # ---- S13: the listing cost is a pinned constant --------------------------
 
   # One cluster listing is two client calls at this seam — the read inside

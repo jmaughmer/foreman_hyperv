@@ -43,10 +43,14 @@ class SwitchHostsProviderGuardTest < ActiveSupport::TestCase
     other.stubs(:is_a?).with(ForemanHyperv::Hyperv).returns(false)
 
     controller = controller_for(other)
-    controller.expects(:render_error).with do |message, options|
-      message.include?('other-cr') && message.include?('not a Hyper-V') &&
-        options == { status: :unprocessable_entity }
-    end
+    # Core's render_error takes an error NAME plus options whose :locals carry
+    # the message; the exact-string locals assert is the pin that the message
+    # arrives as text, never as the literal Hash format once produced.
+    controller.expects(:render_error).with(
+      :custom_error,
+      status: :unprocessable_entity,
+      locals: { message: 'other-cr is not a Hyper-V compute resource.' }
+    )
     controller.expects(:render).never
 
     controller.send(:switch_hosts)

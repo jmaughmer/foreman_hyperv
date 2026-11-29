@@ -104,7 +104,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       []
     end
 
-    def destroy(_folder)
+    def destroy(underlying: false)
       @destroyed = true
     end
   end

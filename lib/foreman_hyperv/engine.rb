@@ -167,8 +167,11 @@ module ForemanHyperv
           # request, not a crash: the bare switch_hosts_map used to answer it
           # with a NoMethodError 500.
           unless @compute_resource.is_a?(ForemanHyperv::Hyperv)
-            render_error format(_('%s is not a Hyper-V compute resource.'), name: @compute_resource.name),
-                         status: :unprocessable_entity
+            render_error :custom_error,
+                         status: :unprocessable_entity,
+                         locals: {
+                           message: format(_('%<name>s is not a Hyper-V compute resource.'), name: @compute_resource.name)
+                         }
             return
           end
 

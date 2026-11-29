@@ -151,6 +151,8 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     assert_equal 'BOOTDISK', body
     assert_includes headers['Content-Type'].to_s, 'application/octet-stream'
     assert_match(/attachment/, headers['Content-Disposition'].to_s)
+    assert_equal 'bytes', headers['Accept-Ranges'],
+                 'the puller resumes with a Range header: the whole answer must promise the partial one'
   end
 
   test 'a well-shaped nonce with no file behind it is a plain 404' do
@@ -184,6 +186,10 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     assert_equal '12', headers['Content-Length'],
                  'fog refuses a resume that offers any count other than size minus written'
     assert_equal 'bytes 4-15/16', headers['Content-Range']
+    assert_equal 'bytes', headers['Accept-Ranges'],
+                 'a resume must keep promising the next resume: the socket may die again'
+    assert_includes headers['Content-Type'].to_s, 'application/octet-stream',
+                    'a partial answer wearing no content type is answered with whatever default creeps in'
   end
 
   test 'an offset at or past EOF is 416 with the total size' do
@@ -224,5 +230,34 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     assert_equal 206, status
     assert_equal payload[131070..], body
     assert_equal (payload.bytesize - 131070).to_s, headers['Content-Length']
+  end
+
+  test 'the streaming body releases its descriptor when Rack closes it' do
+    payload = 'AB' * 200_000
+    stage_file(bytes: payload)
+
+    # The raw Rack answer (body NOT iterated): an early client disconnect
+    # has Rack call close on the body instead of draining each, and the
+    # file descriptor must not leak.
+    _status, _headers, body = pull(headers: { 'RANGE' => 'bytes=131070-' })
+    assert body.respond_to?(:close),
+           'Rack calls close on the response body when the client disconnects mid-stream'
+
+    body.close
+    assert_nothing_raised { body.close },
+                         'each already closes in its ensure: a second close must be answer-free, not an IOError'
+    assert body.instance_variable_get(:@io).closed?, 'no leaked file descriptor behind a closed ride'
+  end
+
+  test 'close after a full drain is answer-free' do
+    payload = 'AB' * 200_000
+    stage_file(bytes: payload)
+
+    _status, _headers, body = pull(headers: { 'RANGE' => 'bytes=131070-' })
+    drained = 0
+    body.each { |chunk| drained += chunk.bytesize }
+
+    assert_nothing_raised { body.close }
+    assert_equal payload.bytesize - 131070, drained
   end
 end

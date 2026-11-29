@@ -78,7 +78,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
     def run_cmd(script, _skip_json: false)
       @cmd_calls << script
-      out = if script.include?('GetNodeClusterState')
+      out = if script.include?('Get-Service')
               @service_out
             elsif script.include?('ClusSvc')
               params_out
@@ -238,12 +238,14 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     { 'result' => result, 'type' => type }
   end
 
-  def clusapi_ok(code, state)
-    { 'result' => 'ok', 'rc' => code, 'state' => state, 'type' => nil }
+  # The service-probe leg: the Get-Service answer with its status and start
+  # type, exactly the shape ConvertTo-Json produces from the script's token.
+  def service_probe(result, status = nil, start_type = 'Manual', type = nil)
+    { 'result' => result, 'status' => status, 'startType' => start_type, 'type' => type }
   end
 
-  def service_tok(clusapi:, svc: leg('present'), cdir: leg('present'))
-    ShellOut.new(Fog::JSON.encode('clusapi' => clusapi, 'svc' => svc, 'cdir' => cdir), '', 0)
+  def service_tok(service:, svc: leg('present'), cdir: leg('present'))
+    ShellOut.new(Fog::JSON.encode('service' => service, 'svc' => svc, 'cdir' => cdir), '', 0)
   end
 
   def tok(result, type = nil)
@@ -272,7 +274,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     )
     fog.params_out = ABSENT
     fog.clusdb_out = ABSENT
-    fog.service_out = service_tok(clusapi: clusapi_ok(0, ForemanHyperv::Hyperv::CLUSAPI_NOT_CONFIGURED))
+    fog.service_out = service_tok(service: service_probe('present', 'Stopped'))
     fog
   end
 

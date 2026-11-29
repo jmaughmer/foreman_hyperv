@@ -41,6 +41,10 @@ module ForemanHyperv
     # Rails.cache entry under this key names it. Four hours is the same
     # patience the janitor grants a crashed ride.
     BOOTDISK_TICKET_PREFIX = 'foreman_hyperv/bootdisk_pull/'
+    # The deferred power-on rides its own cache entry, written by the power
+    # step WHILE the pull runs: a read-modify-write of the ticket itself
+    # would race the task's own release and silently lose the request.
+    BOOTDISK_POWER_PREFIX = 'foreman_hyperv/bootdisk_power/'
     BOOTDISK_TICKET_TTL = 4.hours
 
     # foreman_bootdisk before_build prio 6: put the generated ISO on the
@@ -100,15 +104,25 @@ module ForemanHyperv
 
     # The BootdiskPull task's whole side of an async ride: pull the staged
     # file to the target, release the ride claim, run the normal attach under
-    # it, and power on ONLY if a power step deferred itself to the ticket. A
-    # failed pull discards the staged bytes and raises into the task: the
-    # machine stays off, the claim expires, and the operator retries the build.
+    # it, and power on ONLY if a power step deferred itself to the ride. The
+    # pull consumes the staged bytes on BOTH outcomes — the shelf copy is
+    # discarded whether the host answered the full count or died mid-flight —
+    # and a failed pull ALSO releases the claim (a stranded claim would stand
+    # every later attach/power/detach/delete down for the ticket's whole
+    # TTL), then raises into the task; the operator retries the build.
     def bootdisk_finish_pull(ticket_key) # rubocop:disable Naming/PredicateMethod
       raw = Rails.cache.read(ticket_key)
       return true if raw.blank? # a retried task after a finished ride: nothing left to do
 
       ticket = raw.with_indifferent_access
-      server = find_vm_by_uuid(ticket[:vm_id])
+      vm_id = ticket[:vm_id]
+      server = find_vm_by_uuid(vm_id)
+      if server.nil?
+        ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
+        Rails.cache.delete(ticket_key)
+        Rails.cache.delete(bootdisk_power_key(vm_id))
+        raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: vm_id)
+      end
       node_client = bootdisk_node_client(server)
       begin
         received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target],
@@ -118,27 +132,56 @@ module ForemanHyperv
           raise ForemanHyperv::OperationRefused,
                 format(BOOTDISK_TRANSFER_FAILED, requested: ticket[:bytes], received: received.inspect)
         end
+      rescue StandardError
+        # The claim is not single-use like the bytes: leave it behind and the
+        # ride stands every later attach/power/detach/delete down until the
+        # TTL expires.
+        Rails.cache.delete(ticket_key)
+        Rails.cache.delete(bootdisk_power_key(vm_id))
+        raise
       ensure
+        # The staged bytes are single-use: this pull consumed them whether it
+        # answered the full count or died mid-flight, so the shelf copy is
+        # discarded on BOTH paths — a success that leaves the ISO on the
+        # shelf is a leak the janitor must later chase for nothing.
         ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
       end
+      # The claim is released BEFORE the attach: iso_attach answers true
+      # without mounting while a claim is live, so the attach must ride an
+      # already-released ride.
       Rails.cache.delete(ticket_key)
       # split, not File.basename: the target is a Windows path and Foreman
       # runs on Linux, where basename never sees the backslash.
-      iso_attach(ticket[:target].to_s.split('\\').last.to_s, ticket[:vm_id], storage_id: ticket[:root])
-      find_vm_by_uuid(ticket[:vm_id]).start if ticket[:power]
+      iso_attach(ticket[:target].to_s.split('\\').last.to_s, vm_id, storage_id: ticket[:root])
+      # Read the power key AFTER the pull: a power step that landed while
+      # the bytes moved wrote the key rather than the already-stale ticket
+      # copy this task read at entry. The ticket check keeps any ride that
+      # still carries the mark on its ticket.
+      power_requested = Rails.cache.read(bootdisk_power_key(vm_id)) || ticket[:power]
+      Rails.cache.delete(bootdisk_power_key(vm_id))
+      find_vm_by_uuid(vm_id)&.start if power_requested
       true
     end
 
     # Core's power steps (creations setComputePowerUp at prio 1000, rebuilds
     # the seams 901) land while an async pull still owns the ride: booting
-    # now would boot with no media mounted, so the step marks the ticket and
-    # the task powers the machine once the ISO is attached.
+    # now would boot with no media mounted, so the step marks the ride and
+    # the task powers the machine once the ISO is attached. The mark is its
+    # own key, not a ticket rewrite: the task may release the ticket between
+    # reading it here and writing it back, and a mark written onto a
+    # released ticket is a machine left off forever.
     def start_vm(uuid)
-      ticket = Rails.cache.read(bootdisk_ticket_key(uuid))
-      return super if ticket.blank?
+      return super if Rails.cache.read(bootdisk_ticket_key(uuid)).blank?
 
-      Rails.cache.write(bootdisk_ticket_key(uuid), ticket.merge(power: true),
-                        expires_in: BOOTDISK_TICKET_TTL)
+      Rails.cache.write(bootdisk_power_key(uuid), true, expires_in: BOOTDISK_TICKET_TTL)
+      if Rails.cache.read(bootdisk_ticket_key(uuid)).blank?
+        # The task released the claim right before this write: whoever
+        # released it never saw the mark, so this step powers on itself
+        # rather than leave the machine off.
+        Rails.cache.delete(bootdisk_power_key(uuid))
+        return super
+      end
+
       logger.info "Hyperv #{name}: the boot disk transfer owns #{uuid}; it answers for the power-on"
       true
     end
@@ -148,7 +191,10 @@ module ForemanHyperv
     # (measured); the call rides the holding node.
     def iso_attach(filename, vm_id, options = {}) # rubocop:disable Naming/PredicateMethod
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
-      name = bootdisk_filename!(filename, 'iso_attach')
+      # NOT named `name`: a local by that word shadows ComputeResource#name
+      # for the whole method body, so the log line below would print the ISO
+      # filename where the compute resource name belongs.
+      disk_name = bootdisk_filename!(filename, 'iso_attach')
       raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
       if bootdisk_ticket(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; it attaches under itself"
@@ -165,7 +211,7 @@ module ForemanHyperv
       node = reading_node(server)
       node_client = bootdisk_node_client(server)
 
-      node_client.attach_vm_boot_dvd(vm_id: vm_id, path: bootdisk_host_path(root, name),
+      node_client.attach_vm_boot_dvd(vm_id: vm_id, path: bootdisk_host_path(root, disk_name),
                                      secure_boot_template: bootdisk_secure_boot_template(server),
                                      computer_name: node)
       true
@@ -221,7 +267,14 @@ module ForemanHyperv
       # NOT named `name`: a local by that word shadowed ComputeResource#name
       # for the whole method body, so every log line printed the ISO basename
       # where the compute resource name belongs (measured).
-      disk_name = bootdisk_filename!(isofile.nil? ? nil : File.basename(isofile.to_s), 'iso_delete')
+      # A blank isofile is nothing to sweep: after_build has no file to name
+      # for a non-bootdisk build, and an ArgumentError here would fail the
+      # built save and wedge the host in build mode — so answer true.
+      if isofile.blank?
+        logger.info "Hyperv #{name}: bootdisk iso_delete received no file for #{vm_id}; nothing to sweep"
+        return true
+      end
+      disk_name = bootdisk_filename!(File.basename(isofile.to_s), 'iso_delete')
       raise ArgumentError, _('iso_delete requires a virtual machine id') if vm_id.blank?
       if bootdisk_ticket(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the sweep waits for it"
@@ -351,6 +404,9 @@ module ForemanHyperv
       return false if limit <= 0 || staged.bytes <= limit.megabytes
 
       key = bootdisk_ticket_key(vm_id)
+      # A new ride claims a clean slate: a power mark left by an earlier
+      # ride would boot THIS build's machine before its own power step asks.
+      Rails.cache.delete(bootdisk_power_key(vm_id))
       Rails.cache.write(key, { vm_id: vm_id, url: staged.url, nonce: staged.nonce,
                                sha256: staged.sha256, bytes: staged.bytes,
                                target: target, root: root, node: node },
@@ -368,6 +424,10 @@ module ForemanHyperv
 
     def bootdisk_ticket_key(vm_id)
       "#{BOOTDISK_TICKET_PREFIX}#{vm_id}"
+    end
+
+    def bootdisk_power_key(vm_id)
+      "#{BOOTDISK_POWER_PREFIX}#{vm_id}"
     end
 
     def bootdisk_ticket(vm_id)

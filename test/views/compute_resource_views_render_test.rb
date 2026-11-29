@@ -156,6 +156,52 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_includes html, 'web1'
   end
 
+  # The compute-resource show partial shows the non-secret transport settings
+  # with their honest defaults, and never renders the key passphrase (or the
+  # password) — the show page is a display surface, not a secrets reader.
+  test 'the show partial renders the non-secret settings and never the key passphrase' do
+    @cr.hyperv_transport = 'kerberos'
+    @cr.hyperv_realm = 'LAB.EXAMPLE'
+    @cr.hyperv_service = 'WSMAN'
+    @cr.hyperv_ca_trust_path = '/etc/pki/ca-trust/ca.pem'
+    @cr.hyperv_client_cert = '/etc/pki/client.crt'
+    @cr.hyperv_client_key = '/etc/pki/client.key'
+    @cr.hyperv_key_pass = 's3cr3t-passphrase'
+    @cr.hyperv_node_overrides = "hv-node2 = 192.0.2.2\n"
+    @cr.hyperv_operation_timeout = 100
+    @cr.hyperv_receive_timeout = 130
+    @cr.hyperv_cache_ttl_seconds = 600
+
+    html = render_partial('compute_resources/show/hyperv', locals: { compute_resource: @cr })
+
+    [
+      'WinRM Transport', 'kerberos',
+      'Kerberos Realm', 'LAB.EXAMPLE',
+      'Kerberos Service', 'WSMAN',
+      'Verify TLS Certificate',
+      'CA Trust Path', '/etc/pki/ca-trust/ca.pem',
+      'Client Certificate', '/etc/pki/client.crt',
+      'Client Key', '/etc/pki/client.key',
+      'Cluster Node Overrides', 'hv-node2 = 192.0.2.2',
+      'WinRM Operation Timeout', '100',
+      'WinRM Receive Timeout', '130',
+      'Cache TTL (seconds)', '600'
+    ].each { |fragment| assert_includes html, fragment }
+    assert_not_includes html, 's3cr3t-passphrase', 'the key passphrase is a secret and stays unrendered'
+    assert_not_includes html, 'x</', 'the password is a secret and stays unrendered'
+  end
+
+  test 'the show partial answers unset settings with their defaults' do
+    html = render_partial('compute_resources/show/hyperv', locals: { compute_resource: @cr })
+
+    assert_includes html, 'Automatic (chosen from the other settings)'
+    assert_includes html, 'Yes', 'an unset TLS verification reads the verified default'
+    assert_includes html, "#{ForemanHyperv::TransportSettings::WINRM_OPERATION_TIMEOUT}</td>"
+    assert_includes html, "#{ForemanHyperv::TransportSettings::WINRM_RECEIVE_TIMEOUT}</td>"
+    assert_includes html, "#{ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY.to_i}</td>"
+    assert_not_includes html, 's3cr3t'
+  end
+
   # A failed registration read must not let the page look complete: it names
   # the computers it did not hear from, says the missing set is unknown when
   # the cluster's computer list itself failed, and stays quiet on a listing

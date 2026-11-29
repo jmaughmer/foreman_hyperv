@@ -149,7 +149,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       @calls << :stop
     end
 
-    def destroy(underlying = nil)
+    def destroy(underlying: false)
       @calls << [:destroy, underlying]
     end
 
