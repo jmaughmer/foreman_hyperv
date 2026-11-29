@@ -1113,7 +1113,7 @@ module ForemanHyperv
       drive_id = drive.is_a?(Hash) ? drive['id'] || drive[:id] : drive
       if drive_id.blank?
         raise ForemanHyperv::OperationRefused,
-              'The boot disk cannot be attached: the host answered no DVD-drive id. Nothing was changed.'
+              _('The boot disk cannot be attached: the host answered no DVD-drive id. Nothing was changed.')
       end
       client.set_vm_dvd_drive(id: drive_id, vm_id: vm_id, computer_name: node,
                               path: bootdisk_host_path(root, name))
@@ -1867,13 +1867,16 @@ module ForemanHyperv
           # arrived, the row is the exact pre-PLG-30 text. nil is not "off",
           # and a column that operators trust never prints a claim it did
           # not read.
-          parts = ['Clustered', cluster_name.presence, owner_node.presence && "owner #{owner_node}"]
-          parts << "automatic failback #{auto_failback ? 'on' : 'off'}" unless auto_failback.nil?
+          parts = [_('Clustered'), cluster_name.presence,
+                   owner_node.presence && format(_('owner %{node}'), node: owner_node)]
+          unless auto_failback.nil?
+            parts << format(_('automatic failback %{state}'), state: auto_failback ? _('on') : _('off'))
+          end
           parts.compact.join(' — ')
-        when :clustered_storage_without_role then 'Cluster storage, no cluster role'
-        when :standalone then "Stand-alone on #{owner_node}"
-        when :standalone_no_cluster then 'Stand-alone'
-        else 'Unknown'
+        when :clustered_storage_without_role then _('Cluster storage, no cluster role')
+        when :standalone then format(_('Stand-alone on %{node}'), node: owner_node)
+        when :standalone_no_cluster then _('Stand-alone')
+        else _('Unknown')
         end
       end
     end
@@ -1937,11 +1940,11 @@ module ForemanHyperv
         return nil unless found?
 
         case priority
-        when nil then 'Unknown'
-        when 0 then 'None (0)'
-        when 1_000 then 'Low (1000)'
-        when 2_000 then 'Medium (2000)'
-        when 3_000 then 'High (3000)'
+        when nil then _('Unknown')
+        when 0 then _('None (0)')
+        when 1_000 then _('Low (1000)')
+        when 2_000 then _('Medium (2000)')
+        when 3_000 then _('High (3000)')
         else priority.to_s
         end
       end
@@ -1950,14 +1953,14 @@ module ForemanHyperv
         return nil unless found?
 
         case auto_failback_type
-        when nil then 'Unknown'
-        when 0 then 'Off (0)'
-        when 1 then 'On (1)'
-        when 2 then 'On, in failback window (2)'
+        when nil then _('Unknown')
+        when 0 then _('Off (0)')
+        when 1 then _('On (1)')
+        when 2 then _('On, in failback window (2)')
         # fog's own rule for this property: 0 is off, any other value is
         # some flavour of on — so an unmapped nonzero says On, with its raw
         # value beside it for the operator to see the map did not know it.
-        else "On (#{auto_failback_type})"
+        else format(_('On (%{type})'), type: auto_failback_type)
         end
       end
 
@@ -1965,14 +1968,15 @@ module ForemanHyperv
         return nil unless found?
 
         if failback_window_start.nil? || failback_window_end.nil?
-          'Unknown'
+          _('Unknown')
         elsif failback_window_start == ForemanHyperv::Hyperv::FAILBACK_WINDOW_DISABLED ||
               failback_window_end == ForemanHyperv::Hyperv::FAILBACK_WINDOW_DISABLED
-          'None'
+          _('None')
         else
           # The sentinel's meaning is measured; the pair's UNIT is not —
           # so a real window renders exactly what the cluster said.
-          "#{failback_window_start}\u2013#{failback_window_end} (raw cluster values)"
+          format(_('%{start}–%{end} (raw cluster values)'),
+                 start: failback_window_start, end: failback_window_end)
         end
       end
 
@@ -2046,8 +2050,9 @@ module ForemanHyperv
       doubled = names.map(&:downcase).tally.select { |_node, count| count > 1 }.keys
       if doubled.any?
         raise ForemanHyperv::OperationRefused,
-              "preferred owners name the same node more than once (#{doubled.join(', ')} matched " \
-              'case-insensitively); the cluster keeps one entry per node, so list each node once'
+              format(_('preferred owners name the same node more than once (%{nodes}) matched ' \
+                       'case-insensitively); the cluster keeps one entry per node, so list each node once'),
+                     nodes: doubled.join(', '))
       end
 
       # An empty list names no node, so membership has nothing to check —
@@ -2060,8 +2065,8 @@ module ForemanHyperv
           nodes = cluster_node_names
           if nodes.nil?
             raise ForemanHyperv::OperationRefused,
-                  'the cluster node list could not be read, so no owner name could be checked against it; ' \
-                  'unknown nodes are not permission to write'
+                  _('the cluster node list could not be read, so no owner name could be checked against it; ' \
+                    'unknown nodes are not permission to write')
           end
 
           names.map do |node|
@@ -2502,15 +2507,15 @@ module ForemanHyperv
       computer = attr[:computer_name].presence
       if computer && placement_target_names.none? { |host| host == computer.to_s.downcase }
         raise ForemanHyperv::OperationRefused,
-              'Refusing to place a machine on a computer this compute resource has not seen its own ' \
-              'host or cluster report; nothing was asked of the host with that name'
+              _('Refusing to place a machine on a computer this compute resource has not seen its own ' \
+                'host or cluster report; nothing was asked of the host with that name')
       end
 
       cluster_name = attr[:cluster_name].presence
       if cluster_name && cluster_named(cluster_name).nil?
         raise ForemanHyperv::OperationRefused,
-              'Refusing to place a machine in a cluster this compute resource has not read from its ' \
-              'endpoint; nothing was asked of the host with that name'
+              _('Refusing to place a machine in a cluster this compute resource has not read from its ' \
+                'endpoint; nothing was asked of the host with that name')
       end
 
       # PLG-59 (option B): the switch ask is placement too — the name must live
@@ -2540,8 +2545,8 @@ module ForemanHyperv
         end
 
         raise ForemanHyperv::OperationRefused,
-              'Refusing to place a disk on a shared volume this compute resource has not read from ' \
-              'its cluster; nothing was asked of the host with that name'
+              _('Refusing to place a disk on a shared volume this compute resource has not read from ' \
+                'its cluster; nothing was asked of the host with that name')
       end
     end
 
@@ -2609,7 +2614,7 @@ module ForemanHyperv
         # logged as its class only and never quoted back to the user.
         logger.warn "Refusing to read placement targets: the membership read answered #{e.class}"
         raise ForemanHyperv::OperationRefused,
-              'Refusing to choose a placement target while the hypervisor could not report its own nodes'
+              _('Refusing to choose a placement target while the hypervisor could not report its own nodes')
       end
       names.compact.map { |host| host.to_s.downcase }
     end
@@ -3495,8 +3500,8 @@ module ForemanHyperv
 
         listing = excluded.map { |volume, reason| "#{volume.name} — #{reason}" }.join('; ')
         raise Foreman::Exception,
-              "Cluster #{cluster.name} has no placeable shared volume to place a virtual machine on " \
-              "(excluded: #{listing})"
+            format(_('%{cluster} has no placeable shared volume to place a virtual machine on ' \
+                     '(excluded: %{excluded})'), cluster: cluster.name, excluded: listing)
       end
 
       # PLG-60: presence, not compact — the form's blank option submits '',
@@ -3512,7 +3517,8 @@ module ForemanHyperv
       hit = excluded.detect { |volume, _reason| volume.name == asked || volume.volume_path == asked }
       if hit
         raise Foreman::Exception,
-              "Cluster #{cluster.name} has no placeable shared volume named #{asked}: #{hit.last}"
+              format(_('%{cluster} has no placeable shared volume named %{volume}: %{reason}'),
+                     cluster: cluster.name, volume: asked, reason: hit.last)
       end
 
       raise Foreman::Exception,
@@ -3884,7 +3890,7 @@ module ForemanHyperv
         unless out.stdout.to_s.strip.empty?
           logger.warn 'The clustered role removal answered with a result body; it emits none'
           raise Foreman::Exception,
-                'Refusing to delete a clustered virtual machine while its role removal did not answer cleanly'
+                _('Refusing to delete a clustered virtual machine while its role removal did not answer cleanly')
         end
       rescue StandardError => e
         # A fog failure's own text can carry the remote command line, including
@@ -3892,7 +3898,7 @@ module ForemanHyperv
         # it renders: the class is quoted, the text is not.
         logger.warn "The Hyper-V cluster would not release the role: #{e.class}"
         raise Foreman::Exception,
-              'Refusing to delete a clustered virtual machine while the cluster still holds its role'
+              _('Refusing to delete a clustered virtual machine while the cluster still holds its role')
       end
     end
 
@@ -3911,8 +3917,8 @@ module ForemanHyperv
       candidates.each do |candidate|
         unless candidate.match?(NODE_NAME_SHAPE)
           raise ForemanHyperv::OperationRefused,
-                'Refusing to remove a cluster role while the target node name is not a name this ' \
-                'plugin can put through its identity guard; nothing was asked of the host with that name'
+                _('Refusing to remove a cluster role while the target node name is not a name this ' \
+                  'plugin can put through its identity guard; nothing was asked of the host with that name')
         end
       end
       terms = candidates.flat_map { |c| [c, c[0, NETBIOS_MAX_LENGTH]] }.map(&:downcase).uniq
@@ -4228,7 +4234,7 @@ module ForemanHyperv
 
       if parsed['clusterName'].to_s.strip.empty?
         raise ForemanHyperv::OperationRefused,
-              'the answer names no answering cluster, so its interface list proves nothing.'
+              _('the answer names no answering cluster, so its interface list proves nothing.')
       end
 
       rows = case parsed['interfaces']
@@ -4238,8 +4244,9 @@ module ForemanHyperv
              end
       if rows.empty?
         raise ForemanHyperv::OperationRefused,
-              "#{parsed['clusterName']} answered with no cluster network interfaces at all — a cluster " \
-              'that answers and names no interface is a contradiction, not an empty directory.'
+              format(_('%{cluster} answered with no cluster network interfaces at all — a cluster ' \
+                       'that answers and names no interface is a contradiction, not an empty directory.'),
+                     cluster: parsed['clusterName'])
       end
 
       rows.each_with_object({}) do |row, map|
@@ -4317,7 +4324,7 @@ module ForemanHyperv
 
         node, value = line.split('=', 2)
         if node.nil? || value.nil? || node.strip.empty? || value.strip.empty?
-          errors.add(:hyperv_node_overrides, "line #{line.inspect} is not NODE = host[:port]")
+          errors.add(:hyperv_node_overrides, format(_('line %{line} is not NODE = host[:port]'), line: line.inspect))
           next
         end
 
@@ -4327,8 +4334,9 @@ module ForemanHyperv
                 (port.nil? || (NODE_OVERRIDE_PORT.match?(port) && port.to_i <= 65_535))
 
         errors.add(:hyperv_node_overrides,
-                   "for node #{node.strip}: #{value.strip.inspect} is not a bare host or host:port " \
-                   '(no scheme, no path, port 1-65535) — refused, not repaired')
+                   format(_('for node %{node}: %{value} is not a bare host or host:port ' \
+                            '(no scheme, no path, port 1-65535) — refused, not repaired'),
+                          node: node.strip, value: value.strip.inspect))
       end
     end
 
@@ -4343,8 +4351,8 @@ module ForemanHyperv
       return if CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
 
       errors.add(:hyperv_ca_trust_path,
-                 "#{value.inspect} is not a plain absolute path (no spaces, no backticks, no " \
-                 'subshell characters, no .. segments) — refused, not repaired')
+                 format(_('%{value} is not a plain absolute path (no spaces, no backticks, no ' \
+                          'subshell characters, no .. segments) — refused, not repaired'), value: value.inspect))
     end
 
     # The transport pin is one of fog's names or nothing; free text here would
@@ -4353,8 +4361,9 @@ module ForemanHyperv
       return if TRANSPORT_CHOICES.include?(hyperv_transport.to_s)
 
       errors.add(:hyperv_transport,
-                 "#{hyperv_transport.inspect} is not one of: negotiate, kerberos, ssl " \
-                 '(blank means the transport is chosen from what else is configured)')
+                 format(_('%{transport} is not one of: negotiate, kerberos, ssl ' \
+                          '(blank means the transport is chosen from what else is configured)'),
+                        transport: hyperv_transport.inspect))
     end
 
     # The identities that name a transport partner: a realm and a service
@@ -4365,8 +4374,8 @@ module ForemanHyperv
       [[hyperv_realm, :hyperv_realm], [hyperv_service, :hyperv_service]].each do |value, field|
         next if value.nil? || REALM_SHAPE.match?(value)
 
-        errors.add(field, "#{value.inspect} carries characters a realm or service class " \
-                          'does not carry (letters, digits, dots and hyphens only)')
+        errors.add(field, format(_('%{value} carries characters a realm or service class ' \
+                                   'does not carry (letters, digits, dots and hyphens only)'), value: value.inspect))
       end
 
       [[hyperv_client_cert, :hyperv_client_cert], [hyperv_client_key, :hyperv_client_key]].each do |value, field|
@@ -4374,8 +4383,8 @@ module ForemanHyperv
         next if CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
 
         errors.add(field,
-                   "#{value.inspect} is not a plain absolute path (no spaces, no backticks, no " \
-                   'subshell characters, no .. segments) — refused, not repaired')
+                   format(_('%{value} is not a plain absolute path (no spaces, no backticks, no ' \
+                            'subshell characters, no .. segments) — refused, not repaired'), value: value.inspect))
       end
     end
 
@@ -4387,8 +4396,8 @@ module ForemanHyperv
        [hyperv_receive_timeout, :hyperv_receive_timeout]].each do |value, field|
         next if value.nil? || WIRE_WAIT_RANGE.cover?(value)
 
-        errors.add(field, "#{value} is not a wait in seconds between " \
-                          "#{WIRE_WAIT_RANGE.min} and #{WIRE_WAIT_RANGE.max}")
+        errors.add(field, format(_('%{value} is not a wait in seconds between %{min} and %{max}'),
+                                 value: value, min: WIRE_WAIT_RANGE.min, max: WIRE_WAIT_RANGE.max))
       end
       return if errors[:hyperv_operation_timeout].any? || errors[:hyperv_receive_timeout].any?
 
@@ -4397,16 +4406,18 @@ module ForemanHyperv
       return if receive > operation
 
       errors.add(:hyperv_receive_timeout,
-                 "#{receive} does not exceed the operation wait #{operation} — a receive that " \
-                 'ties or loses its operation cuts commands off mid-flight')
+                 format(_('%{receive} does not exceed the operation wait %{operation} — a receive that ' \
+                          'ties or loses its operation cuts commands off mid-flight'),
+                        receive: receive, operation: operation))
     end
 
     def hyperv_cache_ttl
       value = hyperv_cache_ttl_seconds
       return if value.nil? || CACHE_TTL_RANGE.cover?(value)
 
-      errors.add(:hyperv_cache_ttl_seconds, "#{value} is not a lifetime in seconds between " \
-                                            "#{CACHE_TTL_RANGE.min} and #{CACHE_TTL_RANGE.max}")
+      errors.add(:hyperv_cache_ttl_seconds,
+                 format(_('%{value} is not a lifetime in seconds between %{min} and %{max}'),
+                        value: value, min: CACHE_TTL_RANGE.min, max: CACHE_TTL_RANGE.max))
     end
 
     def validate_vm(attr, new: false)
@@ -4485,12 +4496,12 @@ module ForemanHyperv
           when 'Promiscuous'
             if compute[:secondary_vlan_ids].blank?
               raise Foreman::Exception,
-                    'Interface is missing secondary VLANs'
+                    _('Interface is missing secondary VLANs')
             end
           else
             unless compute[:secondary_vlan_id].to_i.positive?
               raise Foreman::Exception,
-                    'Interface is missing secondary VLAN'
+                    _('Interface is missing secondary VLAN')
             end
           end
         else

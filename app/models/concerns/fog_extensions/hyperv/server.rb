@@ -67,8 +67,8 @@ module FogExtensions
         end
         unless found
           raise ForemanHyperv::OperationRefused,
-                'Refusing to bind a machine to a cluster this compute resource has not read from ' \
-                'its endpoint; nothing was asked of the host with that name'
+                _('Refusing to bind a machine to a cluster this compute resource has not read from ' \
+                  'its endpoint; nothing was asked of the host with that name')
         end
 
         @cluster = found

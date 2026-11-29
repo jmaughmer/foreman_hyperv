@@ -3,7 +3,7 @@
   def memory_prop(method)
     content_tag :tr do
       result = content_tag(:td) do
-        method.to_s.humanize
+        _(method.to_s.humanize)
       end
       result += content_tag(:td) do
         value = @vm.send(method) rescue nil
@@ -27,12 +27,13 @@
       <%#= prop :cluster %>
       <%= prop :id %>
       <tr>
-        <td>Generation</td>
-        <td>Generation <%= @vm.generation_num %> (<%= @vm.generation %>)</td>
+        <td><%= _('Generation') %></td>
+        <td><%= format(_('Generation %<number>s (%<firmware>s)'),
+                       number: @vm.generation_num, firmware: @vm.generation) %></td>
       </tr>
       <% if @vm.generation == :UEFI %>
         <tr>
-          <td>SecureBoot</td>
+          <td><%= _('SecureBoot') %></td>
           <td><%= @vm.firmware.secure_boot %></td>
         </tr>
       <% end %>
@@ -52,9 +53,11 @@
         <tr>
           <td><%= _('Disk') %></td>
           <% if hdd.vhd? %>
-          <td><%= hdd.name %> - VHD (<%= hdd.vhd.basename %> <%= number_to_human_size(hdd.size_bytes) %>)</td>
+          <td><%= format(_('%<name>s - VHD (%<file>s %<size>s)'), name: hdd.name, file: hdd.vhd.basename,
+                          size: number_to_human_size(hdd.size_bytes)) %></td>
           <% else %>
-          <td><%= hdd.name %> - Physical (<%= hdd.controller_type %>)</td>
+          <td><%= format(_('%<name>s - Physical (%<controller>s)'), name: hdd.name,
+                          controller: hdd.controller_type) %></td>
           <% end %>
         </tr>
       <% end %>

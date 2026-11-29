@@ -467,8 +467,8 @@ module ForemanHyperv
         base = Setting[:unattended_url].to_s.strip
         if base.empty?
           raise ForemanHyperv::OperationRefused,
-                'The bootdisk transfer is refused: the unattended URL setting is blank, so the host ' \
-                'could not be told where to fetch from. Nothing was staged.'
+                _('The bootdisk transfer is refused: the unattended URL setting is blank, so the host ' \
+                  'could not be told where to fetch from. Nothing was staged.')
         end
 
         "#{base.chomp('/')}/bootdisk-pull"

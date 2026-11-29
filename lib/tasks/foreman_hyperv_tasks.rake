@@ -52,11 +52,21 @@ end
 # plugin hook (core's own registrations sit right under that comment; each
 # task's failure is rescued into one logged line, so a fault here cannot take
 # the platform's other hourly work down). Hourly + the 24 h age caps a crashed
-# ride's ~245 MB at roughly 25 h. NO existence guard: if Foreman::Cron ever
-# disappears, a loud NameError at every rake load beats a silent
-# registered-by-hope. The janitor test loads THIS file and asserts both the
-# task and this registration.
-require 'foreman/cron'
-Foreman::Cron.register(:hourly, 'foreman_hyperv:bootdisk_janitor')
+# ride's ~245 MB at roughly 25 h. The LoadError guard exists for one case: this
+# file is also loaded by a plain `rake test` / `rake rubocop` on a checkout,
+# where foreman/cron.rb is simply not on the load path and the crash took every
+# task the plugin defines down with it. A LoadError there is a missing host, not
+# a missing hook — so it is reported and skipped. If foreman/cron.rb IS on the
+# path and Foreman::Cron is not the class the docs name, the NameError still
+# rings at every rake load: registered-by-hope stays loud. The janitor test
+# loads THIS file inside a booted Foreman and asserts both the task and this
+# registration.
+begin
+  require 'foreman/cron'
+  Foreman::Cron.register(:hourly, 'foreman_hyperv:bootdisk_janitor')
+rescue LoadError => e
+  warn "foreman_hyperv: bootdisk janitor not registered with Foreman::Cron (#{e.class}); " \
+       'the rake task itself is defined and runs when cron loads it'
+end
 
 Rake::Task[:test].enhance ['test:foreman_hyperv']
