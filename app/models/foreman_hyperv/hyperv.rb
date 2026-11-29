@@ -1303,36 +1303,51 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
-      # Placement strings the edit form round-trips (computer_name, cluster_name
-      # and per-volume datastore) must still be members of what the hypervisor
-      # reports, character allowlist first, membership read unfiltered.
+      # Placement strings the SUBMISSION names (computer_name, cluster_name and
+      # per-volume datastore) must still be members of what the hypervisor
+      # reports, character allowlist first, membership read unfiltered. The
+      # merged set below always carries the machine's own placement, so this
+      # gate reads the submission only — an edit that names no placement asks
+      # the endpoint for no membership.
       validate_placement!(attr)
       attr.delete :start
 
-      validate_vm(attr)
-      validate_interfaces(attr)
-      validate_volumes(attr)
-
+      # N9: the machine's own fog attribute map, with the submission merged
+      # over it. Completeness (validate_vm) is decided on the whole, so a
+      # raw-API edit that names one setting carries the machine's memory and
+      # CPUs instead of raising "VM lacks memory"; every WRITE below still
+      # happens only for keys the submission actually named, so an omitted
+      # notes or dynamic_memory_enabled keeps its value rather than taking the
+      # blank of an absent form field. The merge source is the model
+      # find_vm_by_uuid already fetched — a save adds no endpoint read.
       vm = find_vm_by_uuid(uuid)
-      # logger.debug "Updating VM #{vm} with arguments; #{attr}"
+      merged = vm.attributes.merge(attr)
+      merged.delete(:start)
 
-      vm.processor_count = attr[:processor_count].to_i
-      vm.notes = attr[:notes].presence
-      vm.dynamic_memory_enabled = Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
-      if vm.dynamic_memory_enabled
-        vm.memory_minimum = attr[:memory_minimum].to_i
-        vm.memory_maximum = attr[:memory_maximum].to_i
+      validate_vm(merged)
+      validate_interfaces(merged)
+      validate_volumes(merged)
+      # logger.debug "Updating VM #{vm} with arguments; #{merged}"
+
+      vm.processor_count = merged[:processor_count].to_i if attr.key?(:processor_count)
+      vm.notes = merged[:notes].presence if attr.key?(:notes)
+      if attr.key?(:dynamic_memory_enabled)
+        vm.dynamic_memory_enabled = Foreman::Cast.to_bool(merged[:dynamic_memory_enabled])
+        if vm.dynamic_memory_enabled
+          vm.memory_minimum = merged[:memory_minimum].to_i
+          vm.memory_maximum = merged[:memory_maximum].to_i
+        end
       end
-      if vm.generation == :UEFI && attr[:tpm_enabled].present?
+      if vm.generation == :UEFI && merged[:tpm_enabled].present? && attr.key?(:tpm_enabled)
         security = vm.security
-        security.tpm_enabled = attr[:tpm_enabled] == '1'
+        security.tpm_enabled = merged[:tpm_enabled] == '1'
         security.change_key_protector :new if security.tpm_enabled && security.key_protector.nil?
         security.save
       end
-      if attr[:foreman_firmware].present?
+      if merged[:foreman_firmware].present? && attr.key?(:foreman_firmware)
         # The generation of an existing VM can not be changed, only its secure boot setting
-        apply_firmware_attributes(attr, set_generation: false)
-        vm.secure_boot_enabled = attr[:secure_boot_enabled]
+        apply_firmware_attributes(merged, set_generation: false)
+        vm.secure_boot_enabled = merged[:secure_boot_enabled]
       elsif attr.key?(:secure_boot_enabled)
         # PLG-58: a raw-API edit that names Secure Boot without the form's
         # firmware selector used to answer 200 and change nothing (measured
@@ -1354,11 +1369,11 @@ module ForemanHyperv
         # edit that names the flag and no selector: a host re-submitting a
         # persisted false after its machine was turned on out-of-band now
         # converges it back instead of silently leaving it on.
-        vm.secure_boot_enabled = attr[:secure_boot_enabled]
+        vm.secure_boot_enabled = merged[:secure_boot_enabled]
       end
 
-      update_interfaces(vm, attr)
-      update_volumes(vm, attr)
+      update_interfaces(vm, merged) if attr.key?(:interfaces_attributes)
+      update_volumes(vm, merged) if attr.key?(:volumes_attributes)
       vm.save if vm.dirty?
       # PLG-36: the Preferred owners list the edit form submitted, applied
       # after the machine's own save and with its own honest silences and

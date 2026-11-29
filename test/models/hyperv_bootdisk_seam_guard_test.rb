@@ -34,19 +34,16 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #     own gate or it is dead code. Per Decision 6 a blank MAC itself NEVER
 #     refuses: Hyper-V always answers compute_provides?(:mac) true.
 #
-# (2) The iso_upload_storage carry: the bootdisk gem ships NO widget for the
-#     key (grepped 24.1.0 views/lib/helpers: zero writers), so it is set via
-#     API/hammer and lives in host.compute_attributes. A UI edit re-renders
-#     only what the form draws, and Host::Managed#vm_compute_attributes
-#     (managed.rb:720) reads the LIVE fog model, which has no such attribute —
-#     so a UI save would otherwise WIPE the operator's ISO destination. The
-#     plugin's update seam carries the stored value into the submitted hash
-#     unless the submission itself names the key (API '' clears stay
-#     possible). (PLG-48 probe 2026-11-26: there is NO hosts column for
-#     compute_attributes — "lives"/"stored" above can only mean the
-#     request's own accessor; see the F1 section header at the tail.) The
-#     API controller never crosses #update — that recorded asymmetry
-#     (PR-5, F1) and where the loss surfaces are pinned at the tail.
+# (2) The iso_upload_storage key: the bootdisk gem ships NO widget for it
+#     (grepped 24.1.0 views/lib/helpers: zero writers), so it is set via
+#     API/hammer and rides host.compute_attributes. Core stores that hash in
+#     NO hosts column (probe: assigning the key marks no dirty column, and
+#     columns_hash['compute_attributes'] is nil), so its only home is the
+#     CURRENT request's accessor — a submission that omits the key leaves the
+#     request without a destination on BOTH entrypoints, and no seam can
+#     invent one. What the plugin guarantees is pass-through: a submission
+#     that names the key keeps it through #update untouched. Where the loss
+#     of an omitted key surfaces is pinned at the tail.
 class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
   alias assert_not refute
 
@@ -248,7 +245,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     assert_not host.bootdisk_payload_would_go_stale?
   end
 
-  # ---- the iso_upload_storage carry ----------------------------------------------
+  # ---- the iso_upload_storage pass-through ---------------------------------------
 
   def carrying_host(stored)
     host = Host::Managed.new(name: 'bd5.example.com')
@@ -256,82 +253,32 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     host
   end
 
-  test 'a UI update that never renders the key carries the stored iso_upload_storage forward' do
-    host = carrying_host('iso_upload_storage' => 'C:\\ClusterStorage\\Volume1')
-    submitted = { 'compute_attributes' => { 'memory_startup' => '1024' } }
-
-    host.send(:hyperv_preserve_iso_upload_storage, submitted)
-
-    assert_equal 'C:\\ClusterStorage\\Volume1', submitted['compute_attributes']['iso_upload_storage']
-  end
-
-  test 'a submitted key wins, including the explicit empty clear: the carry never overrides an intent' do
-    host = carrying_host('iso_upload_storage' => 'C:\\ClusterStorage\\Volume1')
-    submitted = { 'compute_attributes' => { 'iso_upload_storage' => '' } }
-    host.send(:hyperv_preserve_iso_upload_storage, submitted)
-    assert_equal '', submitted['compute_attributes']['iso_upload_storage'].to_s
-
-    submitted2 = { 'compute_attributes' => { 'iso_upload_storage' => 'C:\\VMs' } }
-    host.send(:hyperv_preserve_iso_upload_storage, submitted2)
-    assert_equal 'C:\\VMs', submitted2['compute_attributes']['iso_upload_storage']
-  end
-
-  test 'with nothing stored the carry adds no key at all' do
+  test 'a submission that names iso_upload_storage rides #update untouched' do
     host = carrying_host({})
-    submitted = { 'compute_attributes' => { 'memory_startup' => '1024' } }
-
-    host.send(:hyperv_preserve_iso_upload_storage, submitted)
-
-    assert_not submitted['compute_attributes'].key?('iso_upload_storage')
-  end
-
-  # The tests above call the private method directly — the exact class of
-  # blind spot this file already documents once (a method that exists but is
-  # not WIRED, round 23, F6). These two pin the wiring itself: the prepended
-  # HostManagedExtensions#update is what runs the carry, before the interface
-  # reconciliation that sees the same hash.
-
-  test 'Host#update dispatches the carry BEFORE hyperv_add_attributes' do
-    host = Host::Managed.new(name: 'bd5.example.com')
-    host.stubs(:provider).returns('Hyper-V')
-    # save is NOT the subject — and it must not depend on test-DB state (a
-    # shuffle left this host VALID once, which both flipped the return value
-    # and LEAKED a row). The dispatch and its ORDER are the subject: both
-    # expectations must be met before update returns. Dropping engine.rb's
-    # prepend of HostManagedExtensions fails this test while every
-    # direct-call test above stays green.
-    host.stubs(:save).returns(false)
-    seq = sequence('carry')
-    host.expects(:hyperv_preserve_iso_upload_storage).in_sequence(seq)
-    host.expects(:hyperv_add_attributes).in_sequence(seq)
-
-    assert_not host.update('compute_attributes' => { 'memory_startup' => '1024' })
-  end
-
-  test 'the REAL carry has run by the time hyperv_add_attributes sees the hash' do
-    host = Host::Managed.new(name: 'bd5.example.com')
     host.stubs(:provider).returns('Hyper-V')
     host.stubs(:save).returns(false)
-    host.compute_attributes = { 'iso_upload_storage' => 'C:\\ClusterStorage\\Volume1' }
-    # Only the interface reconciliation is stubbed — the carry itself is the
-    # real method, and the with-block proves its output arrived first.
-    host.expects(:hyperv_add_attributes).with do |attrs|
-      attrs['compute_attributes']['iso_upload_storage'] == 'C:\\ClusterStorage\\Volume1'
-    end
+    submitted = { 'compute_attributes' => { 'memory_startup' => '1024',
+                                           'iso_upload_storage' => 'C:\\ClusterStorage\\Volume1' },
+                  'interfaces_attributes' => { '0' => { 'ip' => '192.0.2.10' } } }
 
-    host.update('compute_attributes' => { 'memory_startup' => '1024' })
+    host.update(submitted)
+
+    # The injection DID run (the rows landed nested where fog reads them),
+    # and the key the plugin does not own came through byte-identical.
+    assert_equal({ '0' => { 'ip' => '192.0.2.10' } },
+                 submitted['compute_attributes']['interfaces_attributes'])
+    assert_equal 'C:\\ClusterStorage\\Volume1',
+                 submitted['compute_attributes']['iso_upload_storage'],
+                 'the interface injection must not touch keys it does not own'
   end
 
-  # ---- F1: the API path never crosses #update (asymmetry recorded at merge) -------
+  # ---- the omitted key on both entrypoints (probe-recorded state) -----------------
   #
   # Api::V2::HostsController#update (installed core, hosts_controller.rb:
   # 158-164 — def at 158, attributes= at 162, save at 164, verified line-wise
-  # 2026-11-26) does @host.attributes = host_attributes(...) +
-  # @host.save — #update is NEVER called. The UI controller DOES call it
-  # (hosts_controller.rb:120 @host.update(attributes), read the same day),
-  # and that is the asymmetry PR-5 recorded at merge (round-23 fold) as
-  # documented-not-fixed: the carry lives in #update, and the lower seam
-  # that would cover both paths was deferred out of the one-feature scope.
+  # 2026-11-26) does @host.attributes = host_attributes(...) + @host.save —
+  # #update is NEVER called; the UI controller DOES call it
+  # (hosts_controller.rb:120 @host.update(attributes), read the same day).
   # compute_attributes is the plain attr_accessor Orchestration::Compute
   # declares (installed orchestration/compute.rb:9, inside included do — the
   # raw accessor is owned by Host::Managed itself; probe 2026-11-26), and
@@ -339,21 +286,15 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
   # marks no dirty column — changes stayed name/type — and
   # columns_hash['compute_attributes'] is nil), so attributes= writes the
   # hash WHOLE and the save's own orchestration reads whatever THIS request
-  # put on the accessor. A hammer/API update that omits iso_upload_storage
-  # therefore leaves the hash that request builds from without a
-  # destination — and no carry can rescue it, because the carry lives in
-  # the method the API path skips. (Today's probe also corrects the TODO's
-  # "stored destination" framing — with no column the key's only home is
-  # the request's accessor; the correction is recorded in the sandbox.)
-  # These tests pin the RECORDED state, not new behavior: test-only, green
-  # on the base tree by design (no runtime line exists for them to be red
-  # about — recorded green-on-both-trees like the PLG-47 pin). The third
+  # put on the accessor. An update that omits iso_upload_storage therefore
+  # proceeds without a destination on BOTH entrypoints — symmetric, and a
+  # caller that wants the ISO somewhere must name the key. The third test
   # pins WHERE the loss surfaces: installed bootdisk 24.1.0 reads
   # compute_attributes&.with_indifferent_access&.dig(:iso_upload_storage) at
   # orchestration time (its orchestration/compute.rb:76-77) and hands it to
-  # iso_upload as storage_id (:61), whose blank-id refusal (hyperv.rb:904)
-  # names the failure at the queued build instead of writing an ISO toward
-  # an undefined destination.
+  # iso_upload as storage_id (:61), whose blank-id refusal names the failure
+  # at the queued build instead of writing an ISO toward an undefined
+  # destination.
 
   test 'the API controller shape (attributes= then save) REPLACES compute_attributes ' \
        'whole: the omitted iso_upload_storage is gone' do
@@ -367,23 +308,19 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     assert_equal({ 'memory_startup' => '2048' }, host.compute_attributes)
   end
 
-  test 'the SAME submission through #update keeps the destination: the F1 asymmetry is the entrypoint, not the carry' do
+  test 'the SAME submission through #update loses it too: with the carry gone both entrypoints are symmetric' do
     host = Host::Managed.new(name: 'bd5.example.com')
     host.stubs(:provider).returns('Hyper-V')
     host.stubs(:save).returns(false)
-    host.stubs(:hyperv_add_attributes)
     host.compute_attributes = { 'memory_startup' => '1024', 'iso_upload_storage' => 'C:\\ClusterStorage\\Volume1' }
 
     host.update('compute_attributes' => { 'memory_startup' => '2048' })
 
-    # The UI path's hash arrives at the same accessor write the API path uses,
-    # but the prepended #update carried the key into it first (the wiring the
-    # dispatch tests above pin): whole-hash replace, yet the destination rides.
-    # Rides WHEN the accessor already holds it — no fresh request does on
-    # today's column-less core (F1 header above), so this pins the seam's
-    # behavior for a held accessor, not a proven production precondition.
-    assert_equal({ 'memory_startup' => '2048', 'iso_upload_storage' => 'C:\\ClusterStorage\\Volume1' },
-                 host.compute_attributes)
+    # #update injects the interface rows and saves through the SAME whole-hash
+    # accessor write the API path uses; with no key in the submission there is
+    # no destination to carry, and the accessor ends exactly as bare core
+    # would leave it — the entrypoints no longer differ on this key.
+    assert_equal({ 'memory_startup' => '2048' }, host.compute_attributes)
   end
 
   test 'the loss surfaces at the queued build: bootdisk digs nil and iso_upload ' \

@@ -53,6 +53,14 @@ require 'fog/hyperv/compute/models/vhd'
 #      is answered from the request hash, and fog never persists the key —
 #      it is not a declared fog attribute, so it stays out of every request
 #      the model composes (the iso_upload_storage pattern on Server).
+#
+#   4. save_vm validated the SUBMITTED hash whole, so a raw-API edit naming
+#      one setting raised "VM lacks memory" (the form's untouched fields were
+#      simply absent), and an edit omitting a field overwrote the machine's
+#      value with the blank of a field never sent. save_vm now validates the
+#      machine's own attribute map merged with the submission, and writes
+#      only the keys the submission named; the merge source is the model
+#      find_vm_by_uuid already fetched, so a save adds no endpoint read.
 class HypervRawApiAttrsTest < ActiveSupport::TestCase
   HOST = 'hv-node1'
   VOL1 = 'C:\ClusterStorage\Volume1'
@@ -109,6 +117,21 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
     def service
       nil
+    end
+
+    # Fog::Model#attributes: the machine's current state as save_vm's merge
+    # source. The construction arguments ARE this machine's read in the
+    # double's world, normalised the way the declared fog attributes type them.
+    def attributes
+      {
+        id: @new_attributes[:id], name: name, computer_name: computer_name,
+        memory_startup: @new_attributes[:memory_startup].to_i,
+        memory_minimum: @new_attributes[:memory_minimum].to_i,
+        memory_maximum: @new_attributes[:memory_maximum].to_i,
+        processor_count: @new_attributes[:processor_count].to_i,
+        dynamic_memory_enabled: @new_attributes[:dynamic_memory_enabled],
+        notes: @new_attributes[:notes]
+      }
     end
 
     def persisted?
@@ -390,5 +413,53 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_not_includes Fog::Hyperv::Compute::HardDrive.attributes, :datastore,
                         'not a declared fog attribute: it stays out of every request the model composes'
     assert_not_includes disk.attributes.keys, :datastore, 'and out of the model own attributes hash'
+  end
+
+  # ---- 5. a partial edit merges with the machine, not with absence ------------
+
+  def test_a_partial_edit_validates_against_the_machine_and_writes_only_what_it_names
+    vm = RawApiVm.new({ name: 'partial-a', generation: 1, memory_startup: 2_147_483_648,
+                        processor_count: 4, dynamic_memory_enabled: true,
+                        memory_minimum: 1_073_741_824, memory_maximum: 4_294_967_296,
+                        notes: 'keep me' }, persisted: true)
+    cr, = build_cr
+    vm.expects(:processor_count=).never
+    vm.expects(:dynamic_memory_enabled=).never
+    vm.expects(:memory_minimum=).never
+    vm.expects(:memory_maximum=).never
+
+    # One named field, nothing else: the old code raised "VM lacks memory"
+    # (the form's fields were simply absent) — completeness now rides the
+    # machine's own map, and the machine's memory, CPUs and dynamic-memory
+    # setting stand untouched because the submission named none of them.
+    call_save_vm(cr, { notes: 'one field' })
+
+    assert_equal 'one field', vm.notes
+  end
+
+  def test_a_partial_edit_still_refuses_when_the_machine_itself_cannot_answer_for_memory
+    vm = RawApiVm.new({ name: 'partial-b', generation: 1 }, persisted: true)
+    cr, = build_cr
+
+    error = assert_raises(Foreman::Exception) { call_save_vm(cr, { notes: 'x' }) }
+    assert_includes error.message, 'VM lacks memory',
+                    'the merge closes the absent-field gap, not the completeness rule: what the ' \
+                    'machine cannot vouch for still refuses rather than boots at zero'
+  end
+
+  def test_a_partial_edit_naming_the_dynamic_memory_switch_reads_the_machine_for_its_band
+    vm = RawApiVm.new({ name: 'partial-c', generation: 1, memory_startup: 2_147_483_648,
+                        processor_count: 2, dynamic_memory_enabled: true,
+                        memory_minimum: 1_073_741_824, memory_maximum: 4_294_967_296 }, persisted: true)
+    cr, = build_cr
+
+    # The submission turns the switch ON (it already was) and names no band:
+    # the machine's own minimum/maximum flow through the gate instead of the
+    # to_i of nil — the form would have round-tripped the same numbers.
+    call_save_vm(cr, { dynamic_memory_enabled: '1' })
+
+    assert vm.dynamic_memory_enabled
+    assert_equal 1_073_741_824, vm.memory_minimum
+    assert_equal 4_294_967_296, vm.memory_maximum
   end
 end

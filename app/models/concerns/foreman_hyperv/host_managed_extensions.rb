@@ -5,12 +5,7 @@ module ForemanHyperv
     extend ActiveSupport::Concern
 
     def update(attributes = {})
-      if provider == 'Hyper-V' && attributes.key?('compute_attributes')
-        # bootdisk PR-5: carry the ISO destination across the save FIRST, so
-        # the interface injection below sees the whole submitted intent.
-        hyperv_preserve_iso_upload_storage(attributes)
-        hyperv_add_attributes(attributes)
-      end
+      hyperv_add_attributes(attributes) if provider == 'Hyper-V' && attributes.key?('compute_attributes')
 
       super
     end
@@ -29,39 +24,6 @@ module ForemanHyperv
     end
 
     private
-
-    # bootdisk PR-5: the carry. foreman_bootdisk ships NO widget for
-    # iso_upload_storage (grepped 24.1.0's views, lib and helpers: zero
-    # writers) — the key is set through the API/hammer and lands on the
-    # request's compute_attributes accessor (the included-do attr_accessor at
-    # compute.rb:9), which is exactly where the orchestration reads it at the
-    # queued build (compute.rb:76-78). There is no storing to speak of: hosts
-    # has no compute_attributes column on the installed core (measured
-    # 2026-11-26 — columns_hash answers nil, the packaged migrations only
-    # ever added the old compute-profile KV table and the nics column, and
-    # assigning the key marks no dirty column), so the compute_attributes
-    # this carry reads can only be what the current request's own assignment
-    # put there. What the carry is therefore worth: within one request that
-    # submits the key, #update re-injects a key the accessor already holds
-    # (the no-op PLG-48 pins); in a fresh request it finds nothing, form
-    # prefill included — the form seeds from the LIVE fog model
-    # (vm_compute_attributes, managed.rb:720-722), which holds no such
-    # property. Round 52 RULED no shipped production flow presents #update a
-    # non-nil accessor in a fresh request, so TODAY this carries nothing
-    # there; whether it earns its keep or simplifies out is the open design
-    # question for the bootdisk activation window (production is opt-in and
-    # dormant). The mechanical contract stays: a submission that NAMES the
-    # key always wins (the API's explicit '' clear stays possible); this only
-    # replaces absence.
-    def hyperv_preserve_iso_upload_storage(attributes)
-      compute = attributes['compute_attributes']
-      return unless compute.is_a?(Hash)
-      return if compute.key?(:iso_upload_storage) || compute.key?('iso_upload_storage')
-
-      stored = (compute_attributes || {}).with_indifferent_access
-      carried = stored[:iso_upload_storage]
-      compute['iso_upload_storage'] = carried if carried.present?
-    end
 
     # Reconcile the mapping between Hyper-V and Foreman interfaces
     def hyperv_sync_interfaces
@@ -92,6 +54,11 @@ module ForemanHyperv
 
     # Inject interface attributes into the compute values, to allow modifying Hyper-V configuration on hosts
     def hyperv_add_attributes(attributes)
+      # Direct Host#update callers (scripts, console) may carry no interface
+      # rows at all; there is nothing to inject then, and NoMethodError on nil
+      # is not an answer to a partial update.
+      return unless attributes['interfaces_attributes'].respond_to?(:each)
+
       compute = attributes['compute_attributes'] ||= {}
       compute['interfaces_attributes'] ||= {}
 

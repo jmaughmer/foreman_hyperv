@@ -220,7 +220,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     cr = build_cr(fog)
     vm = stub('vm',
               id: VM_ID, name: VM_NAME, computer_name: 'hv-node2', generation: :BIOS,
-              dynamic_memory_enabled: false, dirty?: false)
+              dynamic_memory_enabled: false, dirty?: false, attributes: {})
     vm.stubs(:processor_count=)
     vm.stubs(:notes=)
     vm.stubs(:dynamic_memory_enabled=)
