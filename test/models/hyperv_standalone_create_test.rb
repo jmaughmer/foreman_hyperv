@@ -43,7 +43,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
   VM_NAME = 'plg15b-vm'
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
-  HOST = 'hv-node1.lab.maughmer.net'
+  HOST = 'node1.lab.example.com'
 
   # What fog's run_cmd hands back (the same three fields fog's own shell
   # return struct carries): the marker read answers in stdout.
@@ -140,7 +140,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   # argument the rollback must never set true.
   class VmDouble
     attr_accessor :id, :name, :computer_name, :path, :generation
-    # PLG-28: the plugin's fog extension gives every fog server this accessor;
+    # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
     attr_reader :calls
@@ -218,7 +218,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   end
 
   # A CR whose gate is fully live: nothing between create_vm and the fog
-  # double is stubbed except the form-path validations (pinned by the PLG-15
+  # double is stubbed except the form-path validations (pinned by the the contract
   # suite) and the name the endpoint gives itself. The hypervisor name differs
   # in case from the machine's computer name on purpose: the self rung is
   # case-insensitive, and every green create in this file proves it.
@@ -441,7 +441,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   def test_a_target_that_is_not_the_endpoint_itself_is_refused_before_anything_is_sent
     fog = allow_standalone(GateFog.new)
     vm = VmDouble.new
-    vm.computer_name = 'hv-node2.lab.maughmer.net'
+    vm.computer_name = 'node2.lab.example.com'
     cr, _fog, vm = build_cr(fog: fog, vm: vm)
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs) }

@@ -3,7 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# PLG-26: the switch the machine form names is a per-node GUID, and a machine
+# the switch the machine form names is a per-node GUID, and a machine
 # placed on another node dials it on the wrong host. The form's switch value
 # is the id from the compute resource's own network list — a list read from
 # the endpoint — and a virtual switch is per-node: the same name on two nodes
@@ -38,7 +38,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervSwitchTranslationTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_URL = 'http://hv-node1.lab.maughmer.net:5985/wsman'
+  CR_URL = 'http://node1.lab.example.com:5985/wsman'
   ENDPOINT_SWITCH_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603'
   FOREIGN_SWITCH_GUID = '05a9ea44-0000-4000-8000-000000000000'
 
@@ -64,7 +64,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(
       name: 'lab-hyperv',
       url: CR_URL,
-      user: 'hvforeman@lab.maughmer.net',
+      user: 'admin@lab.example.com',
       password: 'password'
     )
     cr.stubs(:client)

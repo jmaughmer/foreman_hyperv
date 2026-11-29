@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-# PLG-55: the switch listing of a clustered compute resource reads its nodes
+# the switch listing of a clustered compute resource reads its nodes
 # CONCURRENTLY.
 #
 # The measured reason (whole-fork review 2026-11-26): one cold node switch
@@ -13,9 +13,8 @@ require 'test_helper'
 # cluster_backed_hosts already composed onto their node's client
 # (client_for_node), and the node_only fallbacks of down nodes, which
 # cluster_backed_hosts binds to the shared endpoint client, are handed
-# fresh endpoint clients before they are queued (PLG-33b: never two
-# threads on one client) — so the fix adds no plumbing: it runs the same
-# reads on the bounded pool the PLG-33 instance listing uses.
+# fresh endpoint clients before they are queued  — so the fix adds no plumbing: it runs the same
+# reads on the bounded pool the the contract instance listing uses.
 #
 # What this suite pins, in the order the claims get stronger:
 #
@@ -38,10 +37,10 @@ require 'test_helper'
 #   6. two nodes being down never means two threads on one fog client:
 #      cluster_backed_hosts binds those name-only fallbacks to the SHARED
 #      endpoint client, and the pool hands each a fresh endpoint client
-#      before queueing (PLG-33b) — while the endpoint-redirect reads still
+#      before queueing  — while the endpoint-redirect reads still
 #      answer the full union with the same logged warnings.
 class HypervParallelSwitchListingTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   CLUSTER = 'lab-cluster'
   GUID_A = 'aaaa1111-2222-3333-4444-555566667777'
@@ -58,7 +57,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   NodeDouble = Struct.new(:name)
   ClusterDouble = Struct.new(:name, :nodes)
 
-  # The overlap/barrier witness of the PLG-33 suite, same rules: who is
+  # The overlap/barrier witness of the the contract suite, same rules: who is
   # active RIGHT NOW, the high-water mark, and an optional start barrier that
   # a sequential loop — one read at a time — cannot assemble in time.
   class Overlap
@@ -252,7 +251,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   end
 
   # CR whose per-node ladder resolves to staged fakes; composition still runs
-  # on the caller's path (the same rule the PLG-33 suite states: the missing-
+  # on the caller's path (the same rule the the contract suite states: the missing-
   # node raise stays a composition-time event, not thread magic).
   class CrWithNodeFogs < ForemanHyperv::Hyperv
     attr_accessor :node_fogs
@@ -269,7 +268,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(MainFog.new)
     # The cache OBJECT is built from this answer, and an unpersisted CR caches
     # nothing either way; what this suite pins is the reads, not their
-    # lifetime (FOG-35 territory).
+    # lifetime .
     cr.stubs(:cluster_endpoint?).returns(false)
     cr
   end
@@ -290,7 +289,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
         models,
         overlap: overlap,
         sleep_s: sleeps.fetch(name, 0.0),
-        raise_error: name == 'HV-NODE2' ? node2_raise : nil
+        raise_error: name == 'NODE2' ? node2_raise : nil
       )
       trackers[name] = tracker
       fogs[name.downcase] = NodeFog.new(HostDouble.new(name, tracker))
@@ -305,9 +304,9 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   # claims are about the same answer.
   def node_switch_answers
     {
-      'HV-NODE1' => [switch_model('LAN', GUID_A), switch_model('SRV-1', GUID_A)],
-      'HV-NODE2' => [switch_model('LAN', GUID_B), switch_model('SRV-2', GUID_B)],
-      'HV-NODE3' => [switch_model('LAN', GUID_C), switch_model('SRV-3', GUID_C)]
+      'NODE1' => [switch_model('LAN', GUID_A), switch_model('SRV-1', GUID_A)],
+      'NODE2' => [switch_model('LAN', GUID_B), switch_model('SRV-2', GUID_B)],
+      'NODE3' => [switch_model('LAN', GUID_C), switch_model('SRV-3', GUID_C)]
     }
   end
 
@@ -315,7 +314,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   # real failure the cluster_backed_hosts rescue catches): they land in the
   # listing as name-only fallbacks BOUND TO THE SHARED ENDPOINT CLIENT.
   # That is a routine cluster failure, and it is the one way two workers
-  # could meet on one fog client, which PLG-33b forbids. node 1 rides its
+  # could meet on one fog client, which the contract forbids. node 1 rides its
   # own node client as usual; the two fallbacks must be swapped onto fresh
   # endpoint clients before they are queued.
   def two_down_nodes(overlap)
@@ -327,17 +326,17 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     cr.stubs(:cluster_endpoint?).returns(false)
     cr.stubs(:fresh_endpoint_client).returns(fresh[0], fresh[1])
     cr.node_fogs = {
-      'hv-node1' => NodeFog.new(
-        HostDouble.new('HV-NODE1', TrackingSwitches.new(answers['HV-NODE1'], overlap: overlap, sleep_s: 0.2))
+      'node1' => NodeFog.new(
+        HostDouble.new('NODE1', TrackingSwitches.new(answers['NODE1'], overlap: overlap, sleep_s: 0.2))
       )
     }
     cr.stubs(:cluster_named).returns(
-      ClusterDouble.new(CLUSTER, %w[HV-NODE1 HV-NODE2 HV-NODE3].map { |n| NodeDouble.new(n) })
+      ClusterDouble.new(CLUSTER, %w[NODE1 NODE2 NODE3].map { |n| NodeDouble.new(n) })
     )
     [cr, shared, fresh]
   end
 
-  # The boot-disk janitor suite's round-22 lesson, learned again the hard way
+  # The boot-disk janitor suite's review lesson, learned again the hard way
   # (seed 24444 of the first battery: mocha does NOT reliably execute a block
   # passed to stubs, so a block-capture silently records nothing on some
   # seeds). A plain recording object behind Rails.stubs(:logger) — the same
@@ -370,7 +369,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
 
   def test_the_three_node_switch_reads_run_concurrently
     overlap = Overlap.new
-    cr, = three_node_cluster(overlap, sleeps: { 'HV-NODE1' => 0.3, 'HV-NODE2' => 0.3, 'HV-NODE3' => 0.3 })
+    cr, = three_node_cluster(overlap, sleeps: { 'NODE1' => 0.3, 'NODE2' => 0.3, 'NODE3' => 0.3 })
 
     names = cr.available_networks(CLUSTER).map(&:name)
 
@@ -394,7 +393,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
 
   def test_the_fanout_costs_the_slowest_node_not_the_sum
     overlap = Overlap.new
-    cr, = three_node_cluster(overlap, sleeps: { 'HV-NODE1' => 0.5, 'HV-NODE2' => 0.5, 'HV-NODE3' => 0.5 })
+    cr, = three_node_cluster(overlap, sleeps: { 'NODE1' => 0.5, 'NODE2' => 0.5, 'NODE3' => 0.5 })
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     names = cr.available_networks(CLUSTER).map(&:name)
@@ -409,7 +408,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     fogs = {}
     nodes = []
     10.times do |i|
-      name = "HV-NODE#{i + 1}"
+      name = "NODE#{i + 1}"
       tracker = TrackingSwitches.new([switch_model("SW-#{i + 1}", GUID_A)], overlap: overlap, sleep_s: 0.05)
       fogs[name.downcase] = NodeFog.new(HostDouble.new(name, tracker))
       nodes << NodeDouble.new(name)
@@ -455,8 +454,8 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     assert_includes names, 'SRV-3'
     missing = warnings.grep(/SRV-3 is missing from/)
     assert_equal 1, missing.size
-    assert_includes missing.first, 'HV-NODE1'
-    assert_includes missing.first, 'HV-NODE2'
+    assert_includes missing.first, 'NODE1'
+    assert_includes missing.first, 'NODE2'
   end
 
   def test_a_node_that_cannot_answer_costs_only_its_own_switches
@@ -469,7 +468,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     assert_not_includes names, 'SRV-2', 'the failed node loses its own switch and nothing else'
     assert_includes names, 'SRV-1'
     assert_includes names, 'SRV-3'
-    assert warnings.any? { |msg| msg.include?('could not be read') && msg.include?('HV-NODE2') },
+    assert warnings.any? { |msg| msg.include?('could not be read') && msg.include?('NODE2') },
            'the same loud line the sequential loop logged'
   end
 
@@ -477,7 +476,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     overlap = Overlap.new
     # Node 3 answers first, node 1 last: the answers must still land in the
     # order the cluster names its nodes, so the first-wins id is node 1's.
-    cr, = three_node_cluster(overlap, sleeps: { 'HV-NODE1' => 0.3, 'HV-NODE2' => 0.1 })
+    cr, = three_node_cluster(overlap, sleeps: { 'NODE1' => 0.3, 'NODE2' => 0.1 })
 
     networks = cr.available_networks(CLUSTER)
 
@@ -494,10 +493,10 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
 
     assert_equal %w[LAN SRV-1 SRV-2 SRV-3], names, 'endpoint-routed fallback reads keep the union whole'
     assert_empty shared.dialled,
-                 'PLG-33b forbids two threads on one client: the node_only fallbacks must be ' \
+                 'the contract forbids two threads on one client: the node_only fallbacks must be ' \
                  're-dialled onto fresh endpoint clients before queueing ' \
                  '(the sequential base read them on the shared client)'
-    assert_equal [['HV-NODE2'], ['HV-NODE3']], fresh.map { |client| client.dialled.sort },
+    assert_equal [['NODE2'], ['NODE3']], fresh.map { |client| client.dialled.sort },
                  'each fallback rides its own fresh client, once'
     assert_equal 3, overlap.max_active, 'the fallbacks fan out too, each on its own connection'
   end
@@ -509,8 +508,8 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
 
     names = cr.available_networks(CLUSTER).map(&:name)
 
-    assert_equal 1, warnings.grep(/HV-NODE2.*not reachable over WinRM/).size
-    assert_equal 1, warnings.grep(/HV-NODE3.*not reachable over WinRM/).size
+    assert_equal 1, warnings.grep(/NODE2.*not reachable over WinRM/).size
+    assert_equal 1, warnings.grep(/NODE3.*not reachable over WinRM/).size
     assert_includes names, 'SRV-2', 'the endpoint redirect answers for the down node, so its switch is still offered'
     assert_includes names, 'SRV-3'
     assert_equal 1, warnings.grep(/SRV-1 is missing from/).size,

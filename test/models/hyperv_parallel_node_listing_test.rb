@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-# PLG-33: the cross-node listing runs its WinRM reads CONCURRENTLY.
+# the cross-node listing runs its WinRM reads CONCURRENTLY.
 #
 # The measured reason (evidence §65 window, operator report): the VM tab of a
 # clustered resource costs ~13.5 s at idle, ~10 s of it in
@@ -28,9 +28,9 @@ require 'test_helper'
 #   4. concurrency is BOUNDED (MAX_CONCURRENT_NODE_READS): a large cluster
 #      must not stampede WinRM's per-user shell limits.
 class HypervParallelNodeListingTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  ELENA = '3323c48a-a1bb-4609-b25d-b02013bc701f'
+  VM_WEB01 = '3323c48a-a1bb-4609-b25d-b02013bc701f'
   PLAIN = 'cccc1111-2222-3333-4444-555566667777'
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
   NODE3_VM = '88881111-2222-3333-4444-555566667777'
@@ -154,7 +154,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     cr = CrWithNodes.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     cr.node_fogs = node_fogs
     cr.stubs(:client).returns(fog)
-    # PLG-33b: the pipeline composes its own endpoint clients; in these faked
+    # the pipeline composes its own endpoint clients; in these faked
     # suites it must arrive at the SAME fog double, or the speculative reads
     # dial real fog while every assertion watches this one. The read-count,
     # order and bound assertions are untouched — the pipeline only changes
@@ -164,24 +164,24 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
   end
 
   def endpoint_machines
-    [VmDouble.new(id: ELENA, name: 'elena.maughmer.net'),
-     VmDouble.new(id: PLAIN, name: 'plain.maughmer.net')]
+    [VmDouble.new(id: VM_WEB01, name: 'user1.example.com'),
+     VmDouble.new(id: PLAIN, name: 'plain.example.com')]
   end
 
   def node2_machines
-    [VmDouble.new(id: NODE2_VM.upcase, name: 'on-node2.maughmer.net'),
-     VmDouble.new(id: ELENA, name: 'elena.maughmer.net')]
+    [VmDouble.new(id: NODE2_VM.upcase, name: 'on-node2.example.com'),
+     VmDouble.new(id: VM_WEB01, name: 'user1.example.com')]
   end
 
   def three_node_cluster(overlap:, endpoint_sleep: 0.2, node_sleep: 0.2, node2_raise: nil)
     endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, sleep_s: endpoint_sleep)
-    fog = TrackingFog.new(endpoint, %w[HV-NODE1 HV-NODE2 HV-NODE3])
+    fog = TrackingFog.new(endpoint, %w[NODE1 NODE2 NODE3])
     node_fogs = {
-      'hv-node2' => TrackingFog.new(
+      'node2' => TrackingFog.new(
         TrackingServers.new(node2_machines, overlap: overlap, sleep_s: node_sleep, raise_error: node2_raise), fog.cluster_nodes
       ),
-      'hv-node3' => TrackingFog.new(
-        TrackingServers.new([VmDouble.new(id: NODE3_VM, name: 'on-node3.maughmer.net')], overlap: overlap, sleep_s: node_sleep), fog.cluster_nodes
+      'node3' => TrackingFog.new(
+        TrackingServers.new([VmDouble.new(id: NODE3_VM, name: 'on-node3.example.com')], overlap: overlap, sleep_s: node_sleep), fog.cluster_nodes
       )
     }
     [build_cr(fog, node_fogs), endpoint, node_fogs]
@@ -202,7 +202,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     assert_includes ids, NODE2_VM
     assert_includes ids, NODE3_VM
     assert_operator overlap.max_active, :>=, 3,
-                    'three sources (endpoint + HV-NODE2 + HV-NODE3) must be in flight together; ' \
+                    'three sources (endpoint + NODE2 + NODE3) must be in flight together; ' \
                     'a sequential ladder measures exactly 1 — that is the ~10 s the operator waits'
   end
 
@@ -218,7 +218,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
 
     ids = listed_ids(cr)
 
-    assert_equal [ELENA, PLAIN, NODE2_VM, NODE3_VM].sort, ids.sort
+    assert_equal [VM_WEB01, PLAIN, NODE2_VM, NODE3_VM].sort, ids.sort
     assert_operator overlap.max_active, :>=, 3
   end
 
@@ -231,7 +231,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     overlap = Overlap.new
     cr, = three_node_cluster(overlap: overlap, endpoint_sleep: 0.5, node_sleep: 0.05)
 
-    assert_equal [ELENA, PLAIN, NODE2_VM, NODE3_VM], listed_ids(cr),
+    assert_equal [VM_WEB01, PLAIN, NODE2_VM, NODE3_VM], listed_ids(cr),
                  'order is a pinned contract, not an artifact of read timing'
   end
 
@@ -241,7 +241,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
 
     ids = listed_ids(cr)
 
-    assert_equal 1, ids.count(ELENA), 'the same GUID reported by two nodes is one row'
+    assert_equal 1, ids.count(VM_WEB01), 'the same GUID reported by two nodes is one row'
   end
 
   def test_every_source_is_read_exactly_once_per_listing
@@ -251,8 +251,8 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     cr.vms.all
 
     assert_equal 1, endpoint.calls
-    assert_equal 1, node_fogs['hv-node2'].servers_collection.calls
-    assert_equal 1, node_fogs['hv-node3'].servers_collection.calls
+    assert_equal 1, node_fogs['node2'].servers_collection.calls
+    assert_equal 1, node_fogs['node3'].servers_collection.calls
   end
 
   def test_a_node_that_fails_mid_flight_costs_only_its_own_rows
@@ -262,17 +262,17 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     ids = listed_ids(cr)
 
     assert_includes ids, NODE3_VM, 'the answering nodes still print'
-    assert_includes ids, ELENA
+    assert_includes ids, VM_WEB01
     assert_not_includes ids, NODE2_VM, 'the failed node costs its rows and nothing else'
   end
 
   def test_the_endpoint_own_failure_still_raises_and_is_not_swallowed
     overlap = Overlap.new
     endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, raise_error: SocketError)
-    fog = TrackingFog.new(endpoint, %w[HV-NODE1 HV-NODE2 HV-NODE3])
+    fog = TrackingFog.new(endpoint, %w[NODE1 NODE2 NODE3])
     node_fogs = {
-      'hv-node2' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes),
-      'hv-node3' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes)
+      'node2' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes),
+      'node3' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes)
     }
     cr = build_cr(fog, node_fogs)
 
@@ -295,7 +295,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
 
       node_fogs[n.downcase] = TrackingFog.new(
         TrackingServers.new([VmDouble.new(id: format('9999000%d-0000-0000-0000-000000000000', i),
-                                          name: "#{n.downcase}.maughmer.net")],
+                                          name: "#{n.downcase}.example.com")],
                             overlap: overlap, sleep_s: 0.15),
         fog.cluster_nodes
       )
@@ -320,7 +320,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
 
     listed_ids(cr)
 
-    assert_equal ['HV-NODE2'], cr.unreachable_cluster_computers
+    assert_equal ['NODE2'], cr.unreachable_cluster_computers
   end
 
   # A node whose client cannot even be composed never performs a read, and
@@ -328,15 +328,15 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
   def test_a_node_whose_client_cannot_compose_is_named_too
     overlap = Overlap.new
     endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, sleep_s: 0.15)
-    fog = TrackingFog.new(endpoint, %w[HV-NODE1 HV-NODE2])
-    node_fogs = { 'HV-NODE2'.downcase => TrackingFog.new(TrackingServers.new([], overlap: overlap, sleep_s: 0.15),
+    fog = TrackingFog.new(endpoint, %w[NODE1 NODE2])
+    node_fogs = { 'NODE2'.downcase => TrackingFog.new(TrackingServers.new([], overlap: overlap, sleep_s: 0.15),
                                                          fog.cluster_nodes) }
     cr = build_cr(fog, node_fogs)
-    node_fogs.delete('HV-NODE2'.downcase)
+    node_fogs.delete('NODE2'.downcase)
 
     listed_ids(cr)
 
-    assert_equal ['HV-NODE2'], cr.unreachable_cluster_computers
+    assert_equal ['NODE2'], cr.unreachable_cluster_computers
   end
 
   # A listing every node answered reports nothing dropped — an empty list,
@@ -356,13 +356,13 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
   def test_a_failed_node_list_reports_the_missing_set_as_unknown
     overlap = Overlap.new
     endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, sleep_s: 0.15)
-    fog = TrackingFog.new(endpoint, %w[HV-NODE1 HV-NODE2])
+    fog = TrackingFog.new(endpoint, %w[NODE1 NODE2])
     fog.stubs(:cluster_nodes).raises(Timeout::Error)
     cr = build_cr(fog, {})
 
     ids = listed_ids(cr)
 
-    assert_equal [ELENA, PLAIN], ids
+    assert_equal [VM_WEB01, PLAIN], ids
     assert_equal :unreadable, cr.unreachable_cluster_computers
   end
 
@@ -371,11 +371,11 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
   def test_dropped_nodes_are_reported_per_listing_not_sticky
     overlap = Overlap.new
     cr, = three_node_cluster(overlap: overlap)
-    node2 = cr.node_fogs['HV-NODE2'.downcase].servers_collection
+    node2 = cr.node_fogs['NODE2'.downcase].servers_collection
     node2.stubs(:all).raises(Timeout::Error).then.returns(node2_machines)
 
     cr.vms.all
-    assert_equal ['HV-NODE2'], cr.unreachable_cluster_computers
+    assert_equal ['NODE2'], cr.unreachable_cluster_computers
 
     cr.vms.all
     assert_equal [], cr.unreachable_cluster_computers

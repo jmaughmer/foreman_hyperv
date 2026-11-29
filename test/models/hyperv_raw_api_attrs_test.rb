@@ -9,7 +9,7 @@ require 'test_helper'
 # others (mirrors lib/foreman_hyperv/engine.rb).
 require 'fog/hyperv/compute/models/vhd'
 
-# PLG-58: the raw API's compute attributes say what they did.
+# the raw API's compute attributes say what they did.
 #
 # The forms and the raw API do not send the same hashes. The compute form
 # (compute_resources_vms/form/hyperv/_base.html.erb) carries a firmware radio
@@ -43,7 +43,7 @@ require 'fog/hyperv/compute/models/vhd'
 #      uefi_secure_boot). The key's presence is now the request: a bare
 #      secure_boot_enabled write reaches the endpoint, and the
 #      foreman_firmware branch — whose merged boolean wins over a stale
-#      companion flag, round 23's F3 truth — is pinned unchanged.
+#      companion flag, review's F3 truth — is pinned unchanged.
 #
 #   3. volumes_attributes datastore died in new_vm's volume assignment with
 #      NoMethodError (undefined method `datastore=' for
@@ -62,7 +62,7 @@ require 'fog/hyperv/compute/models/vhd'
 #      only the keys the submission named; the merge source is the model
 #      find_vm_by_uuid already fetched, so a save adds no endpoint read.
 class HypervRawApiAttrsTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   VOL1 = 'C:\ClusterStorage\Volume1'
   VOL2 = 'C:\ClusterStorage\Volume2'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
@@ -336,7 +336,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
   def test_the_firmware_selector_path_still_decides_secure_boot
     # The form path, byte-unchanged: the merged boolean from the firmware
-    # name wins over any stale companion flag (round 23's F3), so a
+    # name wins over any stale companion flag (review's F3), so a
     # plain-UEFI edit turns Secure Boot off even carrying the stale On flag,
     # and the Secure-Boot flavour turns it on even carrying the stale off one.
     plain = RawApiVm.new({ generation: 2 }, persisted: true)

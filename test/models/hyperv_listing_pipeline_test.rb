@@ -2,13 +2,13 @@
 
 require 'test_helper'
 
-# PLG-33b: the listing's endpoint-side reads run CONCURRENTLY, and the page
+# the listing's endpoint-side reads run CONCURRENTLY, and the page
 # consumes exactly what it started.
 #
 # The measured reason (production.log + stage probe): the VM tab runs FIVE
 # hops before its fan-out even begins — cluster probe (0.67 s warm, 22–44 s
 # cold), cluster node list (2.6 s), endpoint Get-VM (0.7 s), then the
-# already-parallel other-node reads (PLG-33). Cold loads pay the SUM of the
+# already-parallel other-node reads . Cold loads pay the SUM of the
 # cold hops (measured 172.9 s = 44 s probe + 124 s listing); fusing the
 # endpoint-side hops into the fan-out window turns a page into its SLOWEST
 # single hop instead.
@@ -27,19 +27,19 @@ require 'test_helper'
 #   4. the safety valves: non-default filters never ride a speculative read;
 #      a pipeline that cannot compose degrades to today's sequential path
 #      verbatim; ClusterNodeServers built directly knows nothing of the
-#      pipeline; a failed probe hop is RE-ASKED on the thread (PLG-44),
+#      pipeline; a failed probe hop is RE-ASKED on the thread ,
 #      named once, and only a re-ask that itself raises folds to
 #      stand-alone with the established text;
 #   5. the unbounded Future#value pop (the page thread's wait) is only safe
-#      because EVERY pipeline hop client carries the PLG-16 WinRM waits —
+#      because EVERY pipeline hop client carries the the contract WinRM waits —
 #      pinned so a future wire-option change cannot silently strip them and
-#      leave the hops riding the gem's own timeout guesses (what PLG-16
+#      leave the hops riding the gem's own timeout guesses (what the contract
 #      refused), a stalled cold hop holding a page thread past any bound
 #      this plugin guarantees.
 class HypervListingPipelineTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  ELENA = '3323c48a-a1bb-4609-b25d-b02013bc701f'
+  VM_WEB01 = '3323c48a-a1bb-4609-b25d-b02013bc701f'
   PLAIN = 'cccc1111-2222-3333-4444-555566667777'
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
 
@@ -76,7 +76,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   end
 
   # Overlap accounting shared by the fakes of one listing (same shape as the
-  # PLG-33 suite: max active readers at any instant; sequential measures 1).
+  # the contract suite: max active readers at any instant; sequential measures 1).
   class Overlap
     require 'monitor'
     def initialize
@@ -103,7 +103,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
   # One fake fog answering the three endpoint-side reads, each tracked
   # (overlap + call counts + optional sleep/raise), plus the same per-node
-  # endpoint read the PLG-33 suite tracks.
+  # endpoint read the the contract suite tracks.
   class EndpointFog
     attr_reader :probe_calls, :nodes_calls, :rows_calls
 
@@ -209,17 +209,17 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   end
 
   def endpoint_machines
-    [VmDouble.new(id: ELENA, name: 'elena.maughmer.net'),
-     VmDouble.new(id: PLAIN, name: 'plain.maughmer.net')]
+    [VmDouble.new(id: VM_WEB01, name: 'user1.example.com'),
+     VmDouble.new(id: PLAIN, name: 'plain.example.com')]
   end
 
   def node2_machines
-    [VmDouble.new(id: NODE2_VM.upcase, name: 'on-node2.maughmer.net')]
+    [VmDouble.new(id: NODE2_VM.upcase, name: 'on-node2.example.com')]
   end
 
   def build_cr(overlap:, supports: true, nodes_error: nil, probe_error: nil,
                sleep_s: 0.15, fresh_client_error: nil, kill_probe: false)
-    nodes = %w[HV-NODE1 HV-NODE2]
+    nodes = %w[NODE1 NODE2]
     @client_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
                                   node_names: nodes, sleep_s: sleep_s, supports: supports,
                                   nodes_error: nodes_error, probe_error: probe_error)
@@ -228,7 +228,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
                                     nodes_error: nodes_error, probe_error: probe_error,
                                     kill_probe: kill_probe)
     node_fogs = {
-      'hv-node2' => EndpointFog.new(overlap: overlap, machines: node2_machines,
+      'node2' => EndpointFog.new(overlap: overlap, machines: node2_machines,
                                     node_names: nodes, sleep_s: sleep_s)
     }
     cr = PipelineCr.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
@@ -244,7 +244,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     cr.vms.all(filters).map { |vm| vm.id.to_s.downcase }
   end
 
-  # PLG-44: the stand-alone leg here answers the gate no, which is now
+  # the stand-alone leg here answers the gate no, which is now
   # re-asked once across a pause; the suite stubs the pause so the doctrine
   # runs without the clock.
   setup do
@@ -314,7 +314,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     warns = capture_warns { ids = listed_ids(cr) }
 
-    assert_equal [ELENA, PLAIN], ids, 'a node list that cannot answer degrades to the endpoint rows'
+    assert_equal [VM_WEB01, PLAIN], ids, 'a node list that cannot answer degrades to the endpoint rows'
     assert_equal 1, warns.count { |m| m.include?('could not be read') && m.include?('lab-cr') },
                  "the deferred warn fires exactly once, on consumption, with the known text; got: #{warns.inspect}"
   end
@@ -327,7 +327,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     ids = listed_ids(cr, host: 'somewhere')
 
-    assert_equal [ELENA, PLAIN, NODE2_VM], ids, 'the union still forms from a filtered call'
+    assert_equal [VM_WEB01, PLAIN, NODE2_VM], ids, 'the union still forms from a filtered call'
     assert_equal 1, @pipeline_fog.rows_calls, 'the speculative read happened...'
     assert_equal 1, @client_fog.rows_calls,
                  '...but the filtered listing re-read through the resource client, fresh'
@@ -340,7 +340,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     warns = capture_warns { ids = listed_ids(cr) }
 
-    assert_equal [ELENA, PLAIN, NODE2_VM], ids, "the answer is today's answer, verbatim"
+    assert_equal [VM_WEB01, PLAIN, NODE2_VM], ids, "the answer is today's answer, verbatim"
     assert_equal 0, @pipeline_fog.probe_calls + @pipeline_fog.nodes_calls + @pipeline_fog.rows_calls,
                  'with no hop clients able to compose, the resource client answers every read'
     assert_equal 1, @client_fog.probe_calls
@@ -356,9 +356,9 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     ids = ForemanHyperv::ClusterNodeServers.new(cr).all.map { |vm| vm.id.to_s.downcase }
 
-    assert_equal [ELENA, PLAIN, NODE2_VM], ids
+    assert_equal [VM_WEB01, PLAIN, NODE2_VM], ids
     assert_equal 0, @pipeline_fog.probe_calls + @pipeline_fog.nodes_calls + @pipeline_fog.rows_calls,
-                 'direct instantiation reads exactly as PLG-33 left it'
+                 'direct instantiation reads exactly as the contract left it'
     assert_equal 1, @client_fog.nodes_calls
     assert_equal 1, @client_fog.rows_calls
   end
@@ -366,7 +366,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   def test_a_failing_probe_asked_directly_yes_keeps_the_cluster_page
     overlap = Overlap.new
     cr = build_cr(overlap: overlap, probe_error: Timeout::Error)
-    # PLG-44: the failed hop is a could-not-answer, not a no. Asked directly
+    # the failed hop is a could-not-answer, not a no. Asked directly
     # ONCE (a yes pays no re-ask), the endpoint stays a cluster and the page
     # keeps the listing it should always have had — the fold this replaces
     # cached an empty one for up to three hours (review F12).
@@ -386,7 +386,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     overlap = Overlap.new
     cr = build_cr(overlap: overlap, probe_error: Timeout::Error)
     # The re-ask is the doctrine: ONE more ask, and two consistent noes are
-    # the verdict — the stand-alone collection exactly as before PLG-44.
+    # the verdict — the stand-alone collection exactly as before the contract.
     @client_fog.expects(:supports_clusters?).twice.returns(false)
     result = nil
 
@@ -458,14 +458,14 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   # The pop in ListingPipeline::Future#value carries NO timeout of its own —
   # the operator accepted it (review observation 3, 2026-11-25) on the
   # invariant that no hop can run unbounded, because every client the pipeline
-  # rides carries the PLG-16 waits. (Queue#pop's own timeout keyword is not on
+  # rides carries the the contract waits. (Queue#pop's own timeout keyword is not on
   # this runtime either — the suite's ruby is 3.0.7, the keyword is 3.2+ — so
   # even a defensive pop would be a second guess on top of the waits' one.)
   # The four clients all come through fresh_endpoint_client ->
   # fog_client_options; this pins that the wire the pipeline speculates on is
   # the SAME waited wire the sequential page dials, so the pop-site comment can
   # keep its promise and a factory that ever drops a wait fails HERE, not as
-  # a page thread held past every bound this plugin guarantees (round-51
+  # a page thread held past every bound this plugin guarantees (review
   # ruling on this tail: absent the plugin's waits it is the gem's own
   # measured 60/70 s defaults that cap such a thread — held past every
   # guarantee this file pins, but not hung forever).

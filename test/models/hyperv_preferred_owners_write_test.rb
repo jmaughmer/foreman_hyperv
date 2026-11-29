@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-# PLG-36: preferred owners get their WRITE surface. Fog PR #13 shipped the
+# preferred owners get their WRITE surface. Fog PR #13 shipped the
 # measured write (evidence §76: Set-ClusterOwnerNode -Owners sticks; the clear
 # is -Owners '' because @() and $null are refused); this suite pins the
 # plugin's half:
@@ -25,16 +25,16 @@ require 'test_helper'
 #     (cluster_preferred_owners_for) answers nil whenever it cannot honestly
 #      offer the control.
 class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VM_ID = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
-  VM_NAME = 'leah-navia.maughmer.net'
+  VM_NAME = 'leah-navia.example.com'
 
   NodeDouble = Struct.new(:name, keyword_init: true)
   VmDouble = Struct.new(:id, :name, keyword_init: true)
 
   # A role exactly as the installed fog's model answers it, carrying the
-  # PLG-31b preferred_node_names field the write's change-detect reads.
+  # the contract preferred_node_names field the write's change-detect reads.
   OwnersRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :attributes, keyword_init: true) do
     def auto_failback_type
       attributes[:auto_failback_type]
@@ -59,7 +59,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     end
   end
 
-  # A cluster-answering fog on the PLG-36 gem: it carries the failback and
+  # A cluster-answering fog on the the contract gem: it carries the failback and
   # owner-READ contract (this is the same partner the read shipped with), the
   # node list the membership check asks, and the owner WRITE the whole PR is
   # about. The write records what it was given so "exactly once, canonical,
@@ -68,7 +68,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   class OwnersFog
     attr_reader :writes, :nodes_calls
 
-    def initialize(roles_collection, nodes: %w[hv-node1 hv-node2], nodes_error: nil, write_error: nil)
+    def initialize(roles_collection, nodes: %w[node1 node2], nodes_error: nil, write_error: nil)
       @roles_collection = roles_collection
       @nodes = nodes
       @nodes_error = nodes_error
@@ -109,8 +109,8 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   end
 
   def owners_role(preferred: [], id: VM_ID)
-    OwnersRoleDouble.new(name: VM_NAME, virtual_machine_id: id, owner_node: 'HV-NODE1',
-                         attributes: { name: VM_NAME, owner_node: 'HV-NODE1', priority: 2000,
+    OwnersRoleDouble.new(name: VM_NAME, virtual_machine_id: id, owner_node: 'NODE1',
+                         attributes: { name: VM_NAME, owner_node: 'NODE1', priority: 2000,
                                        auto_failback_type: 1, failback_window_start: nil,
                                        failback_window_end: nil, preferred_node_names: preferred })
   end
@@ -128,19 +128,19 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]))
     cr = build_cr(fog)
 
-    assert cr.set_cluster_vm_preferred_owners(leah, ['HV-NODE2'])
+    assert cr.set_cluster_vm_preferred_owners(leah, ['NODE2'])
 
     assert_equal 1, fog.writes.size
     write = fog.writes.first
     assert_equal VM_ID, write[:id]
-    assert_equal ['hv-node2'], write[:owner_nodes],
+    assert_equal ['node2'], write[:owner_nodes],
                  'names arrive canonical-cased from the cluster\'s own list, so the stored value ' \
                  'and the read-back stay the strings the form offers — the cluster is not measured ' \
                  'to preserve case'
     assert_nil write[:computer_name],
                'the owners are pure cluster state: any node\'s cluster service answers (measured, ' \
                'the role read runs this same way every listing) — routing on a node name would hit ' \
-               'the PLG-27 trap the endpoint client refuses names its set never dialled'
+               'the the contract trap the endpoint client refuses names its set never dialled'
   end
 
   def test_the_clear_needs_no_membership
@@ -160,9 +160,9 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]))
     cr = build_cr(fog)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['hv-node9']) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['node9']) }
 
-    assert_includes error.message, 'hv-node9'
+    assert_includes error.message, 'node9'
     assert_empty fog.writes, 'the plugin does not dial with a node the cluster may not have'
   end
 
@@ -170,7 +170,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]), nodes_error: Timeout::Error)
     cr = build_cr(fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['hv-node1']) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['node1']) }
 
     assert_empty fog.writes, 'unknown nodes are not permission to write'
   end
@@ -179,7 +179,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]))
     cr = build_cr(fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, %w[hv-node1 HV-NODE1]) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, %w[node1 NODE1]) }
 
     assert_empty fog.writes
   end
@@ -191,7 +191,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
                         ))
     cr = build_cr(fog)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['hv-node1']) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['node1']) }
 
     assert_includes error.message, 'Server Update Failed',
                     'the operator sees what the cluster actually said, not a paraphrase'
@@ -204,7 +204,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
                         ))
     cr = build_cr(fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['hv-node1']) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['node1']) }
   end
 
   # ---- save_vm: only a clustered machine, only on change ---------------------------
@@ -219,7 +219,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   def edit_cr(fog, roles: [owners_role])
     cr = build_cr(fog)
     vm = stub('vm',
-              id: VM_ID, name: VM_NAME, computer_name: 'hv-node2', generation: :BIOS,
+              id: VM_ID, name: VM_NAME, computer_name: 'node2', generation: :BIOS,
               dynamic_memory_enabled: false, dirty?: false, attributes: {})
     vm.stubs(:processor_count=)
     vm.stubs(:notes=)
@@ -236,19 +236,19 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]))
     cr, = edit_cr(fog, roles: [owners_role(preferred: [])])
 
-    cr.save_vm(VM_ID, edit_attr(['hv-node2']))
+    cr.save_vm(VM_ID, edit_attr(['node2']))
 
     assert_equal 1, fog.writes.size
-    assert_equal ['hv-node2'], fog.writes.first[:owner_nodes]
+    assert_equal ['node2'], fog.writes.first[:owner_nodes]
   end
 
   def test_a_selection_equal_to_the_cluster_answer_writes_nothing
     # Case is the one thing the cluster is measured not to preserve; an
     # operator who touched nothing must not spend a write on it.
     fog = OwnersFog.new(RolesDouble.new([]))
-    cr, = edit_cr(fog, roles: [owners_role(preferred: %w[hv-node1 HV-NODE2])])
+    cr, = edit_cr(fog, roles: [owners_role(preferred: %w[node1 NODE2])])
 
-    cr.save_vm(VM_ID, edit_attr(%w[HV-NODE1 hv-node2]))
+    cr.save_vm(VM_ID, edit_attr(%w[NODE1 node2]))
 
     assert_empty fog.writes
   end
@@ -279,16 +279,16 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
                         ))
     cr, = edit_cr(fog, roles: [owners_role(preferred: [])])
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(['hv-node2'])) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(['node2'])) }
   end
 
   # ---- the form surface -------------------------------------------------------------
 
   def test_the_edit_form_offers_the_current_list_sorted
-    fog = OwnersFog.new(RolesDouble.new([owners_role(preferred: %w[hv-node2 hv-node1])]))
+    fog = OwnersFog.new(RolesDouble.new([owners_role(preferred: %w[node2 node1])]))
     cr = build_cr(fog)
 
-    assert_equal %w[hv-node1 hv-node2], cr.cluster_preferred_owners_for(leah),
+    assert_equal %w[node1 node2], cr.cluster_preferred_owners_for(leah),
                  'sorted, because the option DOM order is what the form submits and what the ' \
                  'core change-detect compares against — both sides must agree without the cluster ' \
                  'having preserved anything'
@@ -314,7 +314,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
 
   def test_the_node_choices_are_sorted_and_survive_a_failed_read
     cr = build_cr(OwnersFog.new(RolesDouble.new([])))
-    assert_equal %w[hv-node1 hv-node2], cr.cluster_node_names
+    assert_equal %w[node1 node2], cr.cluster_node_names
 
     broken = build_cr(OwnersFog.new(RolesDouble.new([]), nodes_error: Timeout::Error))
     assert_nil broken.cluster_node_names, 'a list that cannot be read offers nothing; the page does not die'
@@ -340,8 +340,8 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     # joins make. A real fog Server cannot be built bare — its hard_drives
     # key builds a service-backed collection — so the shape is stubbed, the
     # way every other suite here stubs a listed machine.
-    stub('vm', id: VM_ID, name: VM_NAME, computer_name: 'hv-node1',
-               attributes: { id: VM_ID, name: VM_NAME, computer_name: 'hv-node1',
+    stub('vm', id: VM_ID, name: VM_NAME, computer_name: 'node1',
+               attributes: { id: VM_ID, name: VM_NAME, computer_name: 'node1',
                              generation: 2, dynamic_memory_enabled: false,
                              memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,
                              memory_startup: 536_870_912, notes: 'plg36', processor_count: 1 },
@@ -350,12 +350,12 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   end
 
   def test_compute_attributes_carry_the_current_list_for_change_detect
-    fog = OwnersFog.new(RolesDouble.new([owners_role(preferred: %w[hv-node2 hv-node1])]))
+    fog = OwnersFog.new(RolesDouble.new([owners_role(preferred: %w[node2 node1])]))
     cr = build_cr(fog)
 
     attrs = cr.vm_compute_attributes(server_vm)
 
-    assert_equal %w[hv-node1 hv-node2], attrs[:preferred_owners],
+    assert_equal %w[node1 node2], attrs[:preferred_owners],
                  'core compares the fresh read against the submitted form to decide whether to ' \
                  'call save_vm at all; without this key an owners-only change never triggers'
   end
@@ -379,7 +379,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     server = Fog::Hyperv::Compute::Server.new
     assert_nil server.preferred_owners
 
-    assigned = Fog::Hyperv::Compute::Server.new(preferred_owners: ['hv-node1'])
-    assert_equal ['hv-node1'], assigned.preferred_owners
+    assigned = Fog::Hyperv::Compute::Server.new(preferred_owners: ['node1'])
+    assert_equal ['node1'], assigned.preferred_owners
   end
 end

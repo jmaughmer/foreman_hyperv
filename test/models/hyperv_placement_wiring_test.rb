@@ -2,9 +2,9 @@
 
 require 'test_helper'
 
-# PLG-16: the placement becomes fog's, and the WinRM waits become said.
+# the placement becomes fog's, and the WinRM waits become said.
 #
-# FOG-17 (fog PR #8, evidence §51) made fog the ONE place that composes a
+# the contract (fog PR #8, evidence §51) made fog the ONE place that composes a
 # machine's disk folder: the declared placement_path replaces the node's disk
 # root outright when absolute, and every shape that used to answer a RELATIVE
 # join — a relative placement folder, a host answering no disk/config root, an
@@ -19,12 +19,12 @@ require 'test_helper'
 #      named in the servers.new attributes, before the machine is built —
 #      and re-asserted exactly once when the host create answer merges back
 #      over the model and erases it (measured: without the re-assert the
-#      first PLG-16 live row put the disk at the host's own disk root);
+#      first the contract live row put the disk at the host's own disk root);
 #   2. the plugin shim answers NOTHING for placement: no accessor, no
 #      build_vhd_path override, and the build_vhd_path a prepended server
 #      carries is fog's own method again;
 #   3. the stand-alone machine names no placement and keeps fog's host-root
-#      default (and the hypervisor-path config fallback) exactly as PLG-14
+#      default (and the hypervisor-path config fallback) exactly as the contract
 #      left it;
 #   4. every Fog::Compute the resource composes — its own client and each
 #      per-node client — says the WinRM waits fog only ever sends when
@@ -33,21 +33,21 @@ require 'test_helper'
 #      worst case, and a stalled cold cluster read must END (partial, and
 #      then refused) at this cap rather than at whatever the gem guesses.
 class HypervPlacementWiringTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   VOL1 = 'C:\ClusterStorage\Volume1'
   VM_NAME = 'plg16-row'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
 
   # The machine fog's servers.new builds. It records the CONSTRUCTOR
-  # attributes exactly as they arrived (that is the PLG-16 claim), carries
+  # attributes exactly as they arrived (that is the the contract claim), carries
   # placement the way fog-core does (a declared attribute merged at
-  # construction), has create() answer the way FOG-17's really does — the
+  # construction), has create() answer the way really does — the
   # host's New-VM reply merges back over the model and knows no placement,
-  # so the merge erases it (measured by the first PLG-16 live row: the disk
+  # so the merge erases it (measured by the first the contract live row: the disk
   # fell to the host's own disk root) — and records every placement_path=
   # writer call after construction.
   class PlacementVm
-    # PLG-28: the plugin's fog extension gives every fog server this accessor;
+    # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
     attr_reader :new_attributes, :create_kwargs, :placement_writes, :generation, :placement_path
@@ -76,7 +76,7 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
       @create_kwargs = attrs
       # fog's create merges the host answer over the model by return fields,
       # and the host answers placement as an EMPTY STRING (measured by the
-      # PLG-16 trace row) — empty is fog's own "no placement", so the merge
+      # the contract trace row) — empty is fog's own "no placement", so the merge
       # erases the named folder.
       @placement_path = ''
     end
@@ -160,7 +160,7 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     assert_empty fog.servers.built.placement_writes,
                  'nothing writes placement onto a stand-alone machine'
     assert_equal 'C:\VMs', fog.servers.built.create_kwargs[:path],
-                 'the stand-alone config fallback rides exactly as PLG-14 left it'
+                 'the stand-alone config fallback rides exactly as the contract left it'
   end
 
   # ---- 2. the plugin shim answers nothing for placement ----
@@ -169,7 +169,7 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     shim = FogExtensions::Hyperv::Server
     %i[placement_path placement_path= build_vhd_path].each do |answered|
       assert_not_includes shim.instance_methods(false), answered,
-                          "the prepended shim must not answer #{answered}: FOG-17 made fog the one " \
+                          "the prepended shim must not answer #{answered}: the contract made fog the one " \
                           'place that composes and refuses a disk folder'
     end
   end
@@ -177,7 +177,7 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
   def test_the_prepended_server_carries_fogs_own_disk_path_join
     fog_class = Fog::Hyperv::Compute::Server
     assert_includes fog_class.attributes, :placement_path,
-                    'the deployed fog declares placement_path (FOG-17) — the pin this retirement stands on'
+                    'the deployed fog declares placement_path  — the pin this retirement stands on'
     assert_equal fog_class, fog_class.instance_method(:build_vhd_path).owner,
                  'a prepended server must run fog own refused join, not a plugin override'
   end
@@ -199,13 +199,13 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
 
   def test_the_per_node_client_sets_the_same_waits
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
-    cr.hyperv_node_overrides = 'hv-node2 = 192.168.1.67'
+    cr.hyperv_node_overrides = 'node2 = 192.0.2.67'
     Fog::Compute.expects(:new).once.with do |options|
-      options[:hyperv_endpoint] == 'http://192.168.1.67:5985/wsman' &&
+      options[:hyperv_endpoint] == 'http://192.0.2.67:5985/wsman' &&
         options[:hyperv_operation_timeout] == 90 &&
         options[:hyperv_receive_timeout] == 120
     end.returns(Object.new)
 
-    cr.send(:client_for_node, 'HV-NODE2')
+    cr.send(:client_for_node, 'NODE2')
   end
 end

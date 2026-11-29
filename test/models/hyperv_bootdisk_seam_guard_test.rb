@@ -111,7 +111,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
       when :none_blank
         [primary_nic(mac_based_subnet, mac_based_subnet6, subnet: stub(ipam: IPAM_NONE))]
       when :dhcp_filled
-        [primary_nic(mac_based_subnet, mac_based_subnet6, subnet: stub(ipam: 'dhcp'), ip: '10.0.0.7')]
+        [primary_nic(mac_based_subnet, mac_based_subnet6, subnet: stub(ipam: 'dhcp'), ip: '192.0.2.7')]
       when :unmanaged_blank
         [primary_nic(mac_based_subnet, mac_based_subnet6, managed: false, subnet6: stub(ipam: 'eui-64'))]
       else
@@ -214,7 +214,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     # Core only ever calls the delegate from after_validation/orchestration;
     # this guard runs INSIDE the validation cycle, where a NoMethodError
     # would 500 the save instead of letting check_interfaces (managed.rb:691)
-    # report the missing primary (round 23, F2). The predicate is UNSTUBBED
+    # report the missing primary (review, F2). The predicate is UNSTUBBED
     # here on purpose: the real delegate must be the thing that used to blow.
     host = Host::Managed.new(name: 'bd5.example.com', provision_method: 'bootdisk')
     host.build = true
@@ -229,7 +229,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
   end
 
   test 'a SECONDARY blank behind EUI-64 with a non-mac-based primary is NOT refused: gate primary, fill all' do
-    # Documented scope (round 23, F7): core's setComputeIPAM GATE is
+    # Documented scope (review, F7): core's setComputeIPAM GATE is
     # primary-only (orchestration/compute.rb:80-83 — mac_based_ipam? reads
     # the primary's subnet), while the FILL walks every managed nic
     # (managed.rb:600-606). So with a DHCP primary, core never queues the
@@ -237,7 +237,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     # stale, no refusal. A test with two nics is the only place this split
     # is expressible at all.
     nics = [
-      NicStub.new(primary: true, subnet: stub(ipam: 'dhcp'), ip: '10.0.0.7'),
+      NicStub.new(primary: true, subnet: stub(ipam: 'dhcp'), ip: '192.0.2.7'),
       NicStub.new(subnet6: stub(ipam: 'eui-64'), ip6: nil)
     ]
     host = guard_host(nics: nics)

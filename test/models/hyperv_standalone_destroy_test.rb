@@ -602,7 +602,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_a_machine_on_another_node_is_refused_by_the_self_rung
     fog = allow_standalone(GateFog.new)
     vm = VmDouble.new
-    vm.computer_name = 'hv-node2.lab.example.net'
+    vm.computer_name = 'node2.lab.example.net'
     cr, _fog, vm = build_cr(fog: fog, vm: vm)
 
     destroy_refused(cr, 'other than this compute resource')

@@ -104,7 +104,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
       processor_count: 2, memory_startup: 2.gigabytes, memory_maximum: 4.gigabytes,
       memory_minimum: 1.gigabyte, dynamic_memory_enabled: false,
       network_adapters: [], hard_drives: [],
-      computer_name: 'HV-NODE1', state: 'Running', status: 'Ok', notes: ''
+      computer_name: 'NODE1', state: 'Running', status: 'Ok', notes: ''
     )
   end
 
@@ -167,7 +167,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     @cr.hyperv_client_cert = '/etc/pki/client.crt'
     @cr.hyperv_client_key = '/etc/pki/client.key'
     @cr.hyperv_key_pass = 's3cr3t-passphrase'
-    @cr.hyperv_node_overrides = "hv-node2 = 192.0.2.2\n"
+    @cr.hyperv_node_overrides = "node2 = 192.0.2.2\n"
     @cr.hyperv_operation_timeout = 100
     @cr.hyperv_receive_timeout = 130
     @cr.hyperv_cache_ttl_seconds = 600
@@ -182,7 +182,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
       'CA Trust Path', '/etc/pki/ca-trust/ca.pem',
       'Client Certificate', '/etc/pki/client.crt',
       'Client Key', '/etc/pki/client.key',
-      'Cluster Node Overrides', 'hv-node2 = 192.0.2.2',
+      'Cluster Node Overrides', 'node2 = 192.0.2.2',
       'WinRM Operation Timeout', '100',
       'WinRM Receive Timeout', '130',
       'Cache TTL (seconds)', '600'
@@ -213,9 +213,9 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                      assigns: { vms: [], compute_resource: @cr })
     end
 
-    @cr.unreachable_cluster_computers = ['HV-NODE2']
+    @cr.unreachable_cluster_computers = ['NODE2']
     html = render_index.call
-    assert_includes html, 'HV-NODE2'
+    assert_includes html, 'NODE2'
     assert_includes html, 'read failure'
     assert_includes html, 'alert-warning'
 

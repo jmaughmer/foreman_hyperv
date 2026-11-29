@@ -79,17 +79,17 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     rescue LoadError
       skip 'mocha is not available outside the Foreman bundle.'
     end
-    # PLG-44: a stand-alone fake answers the cluster gate no, and the gate
+    # a stand-alone fake answers the cluster gate no, and the gate
     # now re-asks once across a pause — the pause is stubbed suite-wide here
     # so the flap doctrine is exercised without the suite clock running it.
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
 
     @fog = FogSpy.new
     @cr = ForemanHyperv::Hyperv.new(
-      name: 'lab-cr', url: 'http://hv-node1.lab.maughmer.net:5985/wsman', user: 'u', password: 'p'
+      name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman', user: 'u', password: 'p'
     )
     @cr.stubs(:client).returns(@fog)
-    @cr.stubs(:hypervisor).returns(stub('hypervisor', name: 'hv-node1.lab.maughmer.net'))
+    @cr.stubs(:hypervisor).returns(stub('hypervisor', name: 'node1.lab.example.com'))
     @cr.stubs(:endpoint_cluster).returns(nil)
     @cr.stubs(:clusters).returns([])
   end
@@ -187,16 +187,16 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     # Not a PSError instance: fog's PSError takes a parsed command output, and
     # what matters to the placement gate is only that a membership read failed.
     @cr.stubs(:hypervisor).raises(Fog::Errors::Error, 'membership read did not answer')
-    assert_raises(ForemanHyperv::OperationRefused) { @cr.new_vm(computer_name: 'hv-node1.lab.maughmer.net') }
+    assert_raises(ForemanHyperv::OperationRefused) { @cr.new_vm(computer_name: 'node1.lab.example.com') }
     assert_empty @fog.calls
   end
 
   def test_placement_names_are_read_unfiltered_and_matched_case_insensitively
-    @cr.stubs(:endpoint_cluster).returns(stub('cluster', nodes: [stub('node', name: 'HV-NODE2')]))
+    @cr.stubs(:endpoint_cluster).returns(stub('cluster', nodes: [stub('node', name: 'NODE2')]))
 
     names = @cr.send(:placement_target_names)
-    assert_includes names, 'hv-node2'
-    assert_includes names, 'hv-node1.lab.maughmer.net' # endpoint host from the URL and Get-VMHost
+    assert_includes names, 'node2'
+    assert_includes names, 'node1.lab.example.com' # endpoint host from the URL and Get-VMHost
     # No fog call carried a user string, because none was involved: the reads
     # are the unfiltered Get-VMHost and Get-ClusterNode paths.
     @fog.strings.each { |s| assert_not_includes s, '$(' }

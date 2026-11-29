@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-# PLG-59: which switches a NODE answers is a per-node fact, said early, and
+# which switches a NODE answers is a per-node fact, said early, and
 # never by silence.
 #
 # The three paths that answer "what switches are there" answered three
@@ -23,7 +23,7 @@ require 'test_helper'
 #   * switch_hosts_map keeps the membership the union already computed, and
 #     the plugin's first API route serves it (the endpoint read comes with it
 #     as {id, name} pairs, because the dropdown carries GUIDs and only NAMES
-#     survive to fog — PLG-26);
+#     survive to fog — the contract);
 #   * validate_nic_switches_on_node! refuses, before any machine exists, an
 #     attach to a switch the named owner node's COMPLETED read proves absent,
 #     naming switch, node, and what the node does answer. Every silence —
@@ -49,7 +49,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
   # Fog switch-model stand-in: switches(host) maps #attributes on these
   # inside its cache block, and the endpoint loader below turns the hashes
   # into the name/id pair every consumer actually reads. (Same shapes the
-  # PLG-55 suite proves out against the real read path.)
+  # the contract suite proves out against the real read path.)
   SwitchModel = Struct.new(:attributes)
   ReadModel = Struct.new(:name, :id)
   NodeDouble = Struct.new(:name)
@@ -171,7 +171,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     end
   end
 
-  # Same staged-fog subclass the PLG-55 suite uses: cluster_backed_hosts'
+  # Same staged-fog subclass the the contract suite uses: cluster_backed_hosts'
   # per-node ladder resolves to the fogs named here, nothing else faked.
   class CrWithNodeFogs < ForemanHyperv::Hyperv
     attr_accessor :node_fogs
@@ -189,7 +189,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
 
   # The endpoint's list — the exact pairs hyperv_networks builds the
   # dropdown from. GUIDs per name here; the nodes answer the SAME names with
-  # their OWN GUIDs (PLG-26), which is why the gate maps GUID->name through
+  # their OWN GUIDs , which is why the gate maps GUID->name through
   # this listing and matches the nodes by name.
   def endpoint_models
     [switch_model('LAN', GUID_LAN), switch_model('SRV-1', GUID_1),
@@ -198,9 +198,9 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
 
   def build_cr(node_raise: nil, endpoint_raise: nil, cluster: true)
     answers = {
-      'HV-NODE1' => [switch_model('LAN', 'n1-lan'), switch_model('SRV-1', 'n1-srv')],
-      'HV-NODE2' => [switch_model('LAN', 'n2-lan'), switch_model('SRV-2', 'n2-srv')],
-      'HV-NODE3' => [switch_model('LAN', 'n3-lan'), switch_model('SRV-3', 'n3-srv')]
+      'NODE1' => [switch_model('LAN', 'n1-lan'), switch_model('SRV-1', 'n1-srv')],
+      'NODE2' => [switch_model('LAN', 'n2-lan'), switch_model('SRV-2', 'n2-srv')],
+      'NODE3' => [switch_model('LAN', 'n3-lan'), switch_model('SRV-3', 'n3-srv')]
     }
     fogs = {}
     answers.each do |name, models|
@@ -220,7 +220,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     cr
   end
 
-  # The PLG-55 suite's logger seam, same lesson: mocha block-capture is not
+  # The the contract suite's logger seam, same lesson: mocha block-capture is not
   # reliable on every seed, so warnings land in a plain recording object.
   class RecordingLogger
     attr_reader :warnings
@@ -256,7 +256,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     logger.warnings
   end
 
-  def nic_attr(switch_guid:, computer: 'HV-NODE1', cluster: CLUSTER, nested: false)
+  def nic_attr(switch_guid:, computer: 'NODE1', cluster: CLUSTER, nested: false)
     iface = { switch_id: switch_guid }
     iface = { compute_attributes: iface } if nested
     { computer_name: computer, cluster_name: cluster, interfaces_attributes: { '0' => iface } }
@@ -265,30 +265,30 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
   # --- the three-state read -------------------------------------------------
 
   def test_a_node_whose_read_raises_holds_nil_in_the_map_never_an_empty_list
-    cr = build_cr(node_raise: 'HV-NODE2')
+    cr = build_cr(node_raise: 'NODE2')
 
     map = cr.switch_hosts_map(CLUSTER)
 
-    assert_equal %w[LAN SRV-1], map['HV-NODE1']
-    assert_nil map['HV-NODE2'], 'a silent node must hold nil, never the [] that poses as "no switches"'
-    assert_equal %w[LAN SRV-3], map['HV-NODE3']
+    assert_equal %w[LAN SRV-1], map['NODE1']
+    assert_nil map['NODE2'], 'a silent node must hold nil, never the [] that poses as "no switches"'
+    assert_equal %w[LAN SRV-3], map['NODE3']
   end
 
   def test_a_complete_read_answers_names_even_when_the_node_has_no_switches
     # Only reachable by making one node answer [] legitimately: stage an
     # empty model list for node 3.
     cr = build_cr
-    cr.node_fogs['hv-node3'].host.switches = Switches.new([])
+    cr.node_fogs['node3'].host.switches = Switches.new([])
 
     map = cr.switch_hosts_map(CLUSTER)
 
-    assert_equal [], map['HV-NODE3'], 'a completed empty read is emptiness, and says so'
+    assert_equal [], map['NODE3'], 'a completed empty read is emptiness, and says so'
   end
 
   # --- the union fixes ------------------------------------------------------
 
   def test_a_silent_node_no_longer_shrinks_the_offered_union
-    cr = build_cr(node_raise: 'HV-NODE2')
+    cr = build_cr(node_raise: 'NODE2')
     silence_warnings
 
     names = cr.available_networks(CLUSTER).map(&:name)
@@ -302,20 +302,20 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     # The old honesty bug stated as its negative: folding silence into []
     # made the down node share every missing-where warning, rewriting the
     # cluster's facts for the outage's duration.
-    cr = build_cr(node_raise: 'HV-NODE2')
+    cr = build_cr(node_raise: 'NODE2')
     warnings = silence_warnings
 
     cr.available_networks(CLUSTER)
 
     srv1 = warnings.grep(/SRV-1 is missing from/).first
     assert srv1, 'SRV-1 is still truthfully missing from the nodes that answered without it'
-    assert_includes srv1, 'HV-NODE3'
-    assert_not_includes srv1, 'HV-NODE2', 'a node that never answered cannot be proven to lack it'
+    assert_includes srv1, 'NODE3'
+    assert_not_includes srv1, 'NODE2', 'a node that never answered cannot be proven to lack it'
 
     srv3 = warnings.grep(/SRV-3 is missing from/).first
     assert srv3
-    assert_includes srv3, 'HV-NODE1'
-    assert_not_includes srv3, 'HV-NODE2'
+    assert_includes srv3, 'NODE1'
+    assert_not_includes srv3, 'NODE2'
   end
 
   # --- the new model answers --------------------------------------------------
@@ -357,11 +357,11 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     silence_warnings
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'HV-NODE1'))
+      cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'NODE1'))
     end
 
     assert_includes error.message, 'SRV-3'
-    assert_includes error.message, 'HV-NODE1'
+    assert_includes error.message, 'NODE1'
     assert_includes error.message, 'LAN, SRV-1', 'the refusal names what the node DOES answer'
   end
 
@@ -369,11 +369,11 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     # The empty-completed-list arm of the refusal: absence is proven, and the
     # sentence must not trail off into "(that node answers: )".
     cr = build_cr
-    cr.node_fogs['hv-node3'].host.switches = Switches.new([])
+    cr.node_fogs['node3'].host.switches = Switches.new([])
     silence_warnings
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'HV-NODE3'))
+      cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'NODE3'))
     end
 
     assert_includes error.message, 'no switches at all'
@@ -384,19 +384,19 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     cr = build_cr
     silence_warnings
 
-    cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_2, computer: 'HV-NODE2'))
+    cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_2, computer: 'NODE2'))
   end
 
   def test_the_gate_passes_every_silence_and_lets_fog_keep_the_last_word
     # Node silent: the map holds nil and absence cannot be proven.
-    silent_node = build_cr(node_raise: 'HV-NODE2')
+    silent_node = build_cr(node_raise: 'NODE2')
     silence_warnings
-    silent_node.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'HV-NODE2'))
+    silent_node.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'NODE2'))
 
     # Endpoint list silent: GUIDs cannot be named at all.
     silent_endpoint = build_cr(endpoint_raise: SocketError)
     silence_warnings
-    silent_endpoint.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'HV-NODE1'))
+    silent_endpoint.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'NODE1'))
 
     # No named owner node (a plain API create onto the cluster).
     build_cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: nil))
@@ -405,11 +405,11 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     build_cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, cluster: nil))
 
     # A GUID the endpoint list does not hold: it escapes name evaluation and
-    # the loud fog error stays its honest answer (PLG-26 doctrine).
-    build_cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: 'no-such-guid', computer: 'HV-NODE1'))
+    # the loud fog error stays its honest answer .
+    build_cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: 'no-such-guid', computer: 'NODE1'))
 
     # No switch asked (a blank selection).
-    build_cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: nil, computer: 'HV-NODE1'))
+    build_cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: nil, computer: 'NODE1'))
   end
 
   def test_the_gate_reads_the_compute_attributes_shape_too
@@ -420,7 +420,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     silence_warnings
 
     assert_raises(ForemanHyperv::OperationRefused) do
-      cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'HV-NODE1', nested: true))
+      cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'NODE1', nested: true))
     end
   end
 
@@ -432,7 +432,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     silence_warnings
 
     assert_raises(ForemanHyperv::OperationRefused) do
-      cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'hv-node1'))
+      cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_3, computer: 'node1'))
     end
   end
 
@@ -441,16 +441,16 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     # return after the membership checks — a create with zero disks still
     # hears the switch refusal, so the gate runs before that return.
     cr = build_cr
-    cr.stubs(:placement_target_names).returns(['hv-ep01', 'hv-node1', 'hv-node2', 'hv-node3'])
+    cr.stubs(:placement_target_names).returns(['hv-ep01', 'node1', 'node2', 'node3'])
     silence_warnings
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.send(:validate_placement!, nic_attr(switch_guid: GUID_3, computer: 'HV-NODE1'))
+      cr.send(:validate_placement!, nic_attr(switch_guid: GUID_3, computer: 'NODE1'))
     end
     assert_includes error.message, 'SRV-3'
 
     # And the same create with a deliverable switch passes placement untouched
     # (no volumes, so the early return is the end of the road).
-    cr.send(:validate_placement!, nic_attr(switch_guid: GUID_1, computer: 'HV-NODE1'))
+    cr.send(:validate_placement!, nic_attr(switch_guid: GUID_1, computer: 'NODE1'))
   end
 end

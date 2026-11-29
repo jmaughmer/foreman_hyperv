@@ -66,7 +66,7 @@ class SwitchHostsProviderGuardTest < ActiveSupport::TestCase
 
   def test_a_hyperv_resource_still_walks_the_map
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
-    cr.stubs(:switch_hosts_map).with(nil).returns({ 'HV-NODE1' => ['LAN'] })
+    cr.stubs(:switch_hosts_map).with(nil).returns({ 'NODE1' => ['LAN'] })
     cr.stubs(:endpoint_switch_list).returns([{ id: 'g', name: 'LAN' }])
 
     controller = controller_for(cr)
@@ -75,7 +75,7 @@ class SwitchHostsProviderGuardTest < ActiveSupport::TestCase
 
     controller.send(:switch_hosts)
 
-    assert_equal({ 'HV-NODE1' => ['LAN'] }, controller.instance_variable_get(:@switch_hosts))
+    assert_equal({ 'NODE1' => ['LAN'] }, controller.instance_variable_get(:@switch_hosts))
     assert_equal [{ id: 'g', name: 'LAN' }], controller.instance_variable_get(:@endpoint_switches)
   end
 end

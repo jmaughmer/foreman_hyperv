@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-# PLG-14: placement storage from fog's capacity projection (FOG-8). The old
+# placement storage from fog's capacity projection . The old
 # nested read arrived on the measured build with a type-name string where the
 # volume object should have been (evidence §30, §33.1) — nil path, nil size,
 # nil free space on a healthy cluster — and the fields this surface reads
@@ -14,21 +14,19 @@ require 'test_helper'
 #      available_storage_domains.rabl contract and rides unchanged;
 #   2. the STATE FILTER — only cluster resource state 2 (Online, measured)
 #      is placement storage; offline (3), an unmeasured state, and a silence
-#      are each EXCLUDED WITH A REASON naming the volume (FOG-8's own rule:
-#      unmeasured states are excluded with a reason, never treated as
-#      either), and a volume that answers no mount path on the node is
+#      are each EXCLUDED WITH A REASON naming the volume , and a volume that answers no mount path on the node is
 #      excluded even when online (the path is never synthesised);
 #   3. the BLANK-ID GATE on the create — a chosen storage whose id (mount
 #      path) is blank refuses the create by name. It must never fall through
 #      to the node's own virtual_machine_path (a clustered machine's config
 #      off the CSV) and never join a relative placement_path that lands the
-#      disks at C:\<name> (the FOG-17 shape on the read side).
+#      disks at C:\<name> (the the contract shape on the read side).
 #
-# The stand-alone semantics PLG-14 must NOT move: a blank cluster id and a
+# The stand-alone semantics the contract must NOT move: a blank cluster id and a
 # host with no cluster answer [] (the UI's honest "no datastores"), and the
 # stand-alone create keeps falling back to the hypervisor's own VM path.
 class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   VOL1 = 'C:\ClusterStorage\Volume1'
   VOL2 = 'C:\ClusterStorage\Volume2'
   VOL3 = 'C:\ClusterStorage\Volume3'
@@ -75,13 +73,13 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
 
   def online_volume(name, path, size: 100_000, free: 50_000)
     VolDouble.new(name: name, id: 'a49ab1ad-0000-0000-0000-000000000001', state: 2,
-                  owner_node: 'hv-node3', volume_path: path, size: size, free_space: free,
+                  owner_node: 'node3', volume_path: path, size: size, free_space: free,
                   percent_free: 98.12914, fault_state: 'NoFaults')
   end
 
   def offline_volume(name)
     VolDouble.new(name: name, id: 'a49ab1ad-0000-0000-0000-000000000002', state: 3,
-                  owner_node: 'hv-node2', volume_path: nil, size: nil, free_space: nil,
+                  owner_node: 'node2', volume_path: nil, size: nil, free_space: nil,
                   percent_free: nil, fault_state: '')
   end
 
@@ -120,7 +118,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     # An online volume whose partition sizes are nil answers nil here: the
     # plugin must not zero them, and must not read fog's old nested hash
     # (the projected model has no shared_volume attribute at all).
-    bare = VolDouble.new(name: 'Bare', id: 'x', state: 2, owner_node: 'hv-node1',
+    bare = VolDouble.new(name: 'Bare', id: 'x', state: 2, owner_node: 'node1',
                          volume_path: VOL3, size: nil, free_space: nil,
                          percent_free: nil, fault_state: 'NoFaults')
     cr, cluster, = build_cr(volumes: [bare])
@@ -139,9 +137,9 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   def test_only_online_volumes_are_offered_and_the_rest_are_excluded_naming_themselves
     volumes = [online_volume('Cluster Volume1', VOL1),
                offline_volume('Cluster Volume2'),
-               VolDouble.new(name: 'Weird', id: 'w', state: 7, owner_node: 'hv-node1',
+               VolDouble.new(name: 'Weird', id: 'w', state: 7, owner_node: 'node1',
                              volume_path: VOL2, size: 1, free_space: 1, percent_free: 1, fault_state: 'X'),
-               VolDouble.new(name: 'Silent', id: 's', state: nil, owner_node: 'hv-node1',
+               VolDouble.new(name: 'Silent', id: 's', state: nil, owner_node: 'node1',
                              volume_path: VOL3, size: 1, free_space: 1, percent_free: 1, fault_state: '')]
     cr, cluster, log = build_cr(volumes: volumes)
 
@@ -160,7 +158,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
 
   def test_an_online_volume_answering_no_mount_path_is_excluded_even_when_online
     [nil, ''].each do |path|
-      pathless = VolDouble.new(name: 'Pathless', id: 'p', state: 2, owner_node: 'hv-node1',
+      pathless = VolDouble.new(name: 'Pathless', id: 'p', state: 2, owner_node: 'node1',
                                volume_path: path, size: 10, free_space: 5,
                                percent_free: 50.0, fault_state: 'NoFaults')
       cr, cluster, log = build_cr(volumes: [pathless])
@@ -183,7 +181,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     assert_raises(ForemanHyperv::OperationRefused) { cr.available_storage_domains('c') }
   end
 
-  # ---- the semantics PLG-14 must not move --------------------------------------
+  # ---- the semantics the contract must not move --------------------------------------
 
   def test_a_blank_cluster_id_and_a_host_with_no_cluster_still_answer_empty
     cr, = build_cr
@@ -225,7 +223,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   end
 
   def test_placement_storage_reads_a_blank_datastore_as_no_instruction_not_a_volume_named_blank
-    # The PLG-60 volume select's blank option submits ''; Rails keeps it in
+    # The the contract volume select's blank option submits ''; Rails keeps it in
     # the nested-attributes hash. An emptied instruction is the absence of an
     # instruction — placement chooses — and never a volume whose name is ''.
     cr, cluster, = placement_cr([online_volume('Cluster Volume1', VOL1), online_volume('Cluster Volume3', VOL3)])
@@ -300,7 +298,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   end
 
   def test_validate_placement_reads_the_forms_blank_datastore_as_no_instruction
-    # The PLG-60 volume select's blank option submits ''; the membership
+    # The the contract volume select's blank option submits ''; the membership
     # check must not treat it as a volume named '' and refuse a create the
     # form made with the field left alone.
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
@@ -358,7 +356,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   # client — the same surface the stand-alone suite's VmDouble carries.
   class VmRecorder
     attr_accessor :id, :name, :computer_name, :path, :generation, :hard_drives, :placement_path
-    # PLG-28: the plugin's fog extension gives every fog server this accessor;
+    # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
     attr_reader :create_kwargs
@@ -402,7 +400,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
 
   def test_a_standalone_create_keeps_falling_back_to_the_hypervisor_path
     # No cluster, no storage: the stand-alone machine's config still goes to
-    # the node's own virtual_machine_path — PLG-14 changes nothing here.
+    # the node's own virtual_machine_path — the contract changes nothing here.
     vm = VmRecorder.new(HOST)
     fog = RecordingFog.new(RecordingServers.new(vm))
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
@@ -422,7 +420,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     assert_nil vm.placement_path, 'a stand-alone machine gets no shared-volume disk folder'
   end
 
-  # PLG-61: the view/helper read contract. Every name here is called with an
+  # the view/helper read contract. Every name here is called with an
   # explicit receiver on the compute resource from a plugin view or helper:
   # the volume partial (endpoint_cluster, available_storage_domains), the
   # base partial (clusters, form_computers, cluster_preferred_owners_for,
@@ -432,7 +430,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   # costs nothing and gates the one way the plugin could break it: a shadow
   # below private. The unit suite reaches private reads through send, so a
   # visibility move reddens no test there while every form page touching the
-  # read NoMethodErrors at render — exactly how the PLG-60 volume select
+  # read NoMethodErrors at render — exactly how the the contract volume select
   # shipped against a method that has sat below private since it entered the
   # codebase, caught post-merge by a rails-runner reproduction (this fork
   # has no view harness). respond_to? is the one gate for the view's call

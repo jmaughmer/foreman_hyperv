@@ -22,7 +22,7 @@ require 'test_helper'
 # RAISE keeps the established fold but is no verdict: it answers the
 # failed-read nil and caches nothing either.
 class HypervClusterCacheFlapTest < ActiveSupport::TestCase
-  CR_URL = 'http://hv-node1.lab.example:5985/wsman'
+  CR_URL = 'http://node1.lab.example:5985/wsman'
 
   # A cluster as fog reports it: only the attributes hop matters here.
   ClusterDouble = Struct.new(:name) do
@@ -237,7 +237,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
 
     assert_nil cr.send(:_clusters),
                'nil is "the read failed" — the answer that keeps it out of the cache; [] is a VERDICT'
-    assert_equal 2, fog.listing_calls, 'the listing rides PLG-35 read-retry: one pause, one re-read'
+    assert_equal 2, fog.listing_calls, 'the listing rides the contract read-retry: one pause, one re-read'
   end
 
   # Cold miss + transport down: base's fold cached its [] (truthy in Ruby —

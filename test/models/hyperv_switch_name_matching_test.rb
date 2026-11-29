@@ -2,31 +2,31 @@
 
 require 'test_helper'
 
-# PLG-28: the query-side NIC match crosses nodes too — the endpoint's GUID is
-# resolved to the shared switch name it names, exactly as the write side (PLG-26)
+# the query-side NIC match crosses nodes too — the endpoint's GUID is
+# resolved to the shared switch name it names, exactly as the write side 
 # resolves it before fog dials the target.
 #
 # The acceptance row proved the shape end to end (evidence §57): the machine was
-# built on HV-NODE2, NIC connected, disks on Volume1, the role Add landed — and
+# built on NODE2, NIC connected, disks on Volume1, the role Add landed — and
 # core's own "Query instance details" step then died with "Could not find virtual
-# machine network interface matching 192.168.1.161". setComputeDetails asks the
+# machine network interface matching 192.0.2.161". setComputeDetails asks the
 # created machine (select_nic) for the MAC of every physical Foreman NIC, and the
 # match runs on mac (the Foreman NIC has none yet on create), then on switch
 # identity. A virtual switch is a per-node resource: the NIC record carries the
 # ENDPOINT's GUID for "External" (908ed04b-… measured on the lab form), while the
 # queried adapter answers the node's own GUID for the same switch
-# (Get-VMNetworkAdapter on HV-NODE2), under switch_name "External" (measured on
+# (Get-VMNetworkAdapter on NODE2), under switch_name "External" (measured on
 # both rungs). Neither GUID matches the other off the endpoint node, the stored
 # compute_attributes carry no switch_name, and the existing name fallback had
 # nothing to compare — so the match fell through to nothing and the orchestration
 # rolled the machine back. The endpoint's own switch listing is the one table
 # that knows "this GUID IS that name", and the compute resource already reads it
-# (PLG-26's resolve_nic_switch); the created machine now carries that
+# ; the created machine now carries that
 # translation, and select_nic uses it as the last cross-node identity both sides
 # can answer to.
 class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
-  ENDPOINT_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603' # HV-NODE1's GUID for "External" (measured)
-  NODE_GUID = '0f4f2b6d-2f77-4715-82a2-64881a921f57'     # HV-NODE2's GUID, same "External"
+  ENDPOINT_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603' # NODE1's GUID for "External" (measured)
+  NODE_GUID = '0f4f2b6d-2f77-4715-82a2-64881a921f57'     # NODE2's GUID, same "External"
   ADAPTER_ID = 'Microsoft:47BCF071-75B6-495B-A1C2-0A77622D482B\\84B39840-3455-4A56-A585-D84556520B89'
 
   # The Foreman NIC as core hands it to select_nic mid-orchestration: no MAC yet
@@ -66,7 +66,7 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
     matched = vm.select_nic([adapter(switch_id: NODE_GUID)], n)
 
     assert_not_nil matched,
-                   'the adapter on HV-NODE2 carries the node GUID for the very switch the NIC record ' \
+                   'the adapter on NODE2 carries the node GUID for the very switch the NIC record ' \
                    'names by the ENDPOINT GUID; the endpoint listing already proves both GUIDs are ' \
                    'named "External", and matching may throw away a machine over the mismatch that ' \
                    'translation resolves'
@@ -105,15 +105,15 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
 
   # ---- the attach: create hands the translation to the machine core reads back ----
 
-  # The PLG-27 harness, kept whole: this test rides the same create_vm path to
+  # The the contract harness, kept whole: this test rides the same create_vm path to
   # prove the machine RETURNED TO CORE carries the endpoint translation.
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VOL1 = 'C:\ClusterStorage\Volume1'
   VM_NAME = 'plg28-row'
   VM_ID = '47bcf071-75b6-495b-a1c2-0a77622d482b'
-  NODE = 'HV-NODE2'
-  NODE_IP = '192.168.1.67'
+  NODE = 'NODE2'
+  NODE_IP = '192.0.2.67'
 
   class AttachVm
     attr_accessor :switch_name_resolver
@@ -121,7 +121,7 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
 
     def initialize(attributes)
       @new_attributes = (attributes || {}).dup
-      @computer_name = 'HV-NODE2'
+      @computer_name = 'NODE2'
       @id = VM_ID
       @name = @new_attributes[:name]
     end
@@ -172,7 +172,7 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
     cr.stubs(:validate_volumes)
     cr.stubs(:create_interfaces)
     cr.stubs(:create_volumes)
-    cr.stubs(:cluster_named).returns(stub('cluster', name: 'HV-CL01'))
+    cr.stubs(:cluster_named).returns(stub('cluster', name: 'CLUSTER1'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
@@ -187,7 +187,7 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
 
   def test_a_created_machine_carries_the_endpoint_translation_of_its_switch_guids
     cr = build_cr
-    vm = cr.create_vm(name: VM_NAME, cluster_name: 'HV-CL01', computer_name: NODE, start: '0',
+    vm = cr.create_vm(name: VM_NAME, cluster_name: 'CLUSTER1', computer_name: NODE, start: '0',
                       generation: 2, memory_startup: '512', processor_count: '1',
                       dynamic_memory_enabled: '0', notes: 'plg28')
 

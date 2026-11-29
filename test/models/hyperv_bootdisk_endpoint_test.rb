@@ -60,7 +60,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     attr_reader :id, :state, :generation, :computer_name
 
     def initialize(id = HypervBootdiskEndpointTest::UUID, state: :Off, generation: :UEFI,
-                   computer_name: 'HV-NODE1', secure_boot: false)
+                   computer_name: 'NODE1', secure_boot: false)
       @id = id
       @state = state
       @generation = generation

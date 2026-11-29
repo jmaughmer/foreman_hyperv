@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-# PLG-29a: the compute resource's VM list must say HOW a machine is registered —
+# the compute resource's VM list must say HOW a machine is registered —
 # held by the cluster, or a bare registration on a node — because the two need
 # opposite cleanups, and the list currently prints neither.
 #
@@ -10,7 +10,7 @@ require 'test_helper'
 # through Failover Cluster Manager, which released the cluster role and left the
 # VM registration behind on the node. Foreman's instance list — a live fog read,
 # this provider caches nothing — kept showing a machine that looked exactly like
-# a healthy one. "Computer: HV-NODE1" describes which node answered the read,
+# a healthy one. "Computer: NODE1" describes which node answered the read,
 # not who owns the machine, so nothing on the row distinguished a clustered VM
 # from an unhosted leftover sitting on C:\ClusterStorage.
 #
@@ -30,11 +30,11 @@ require 'test_helper'
 #   3. the leftover signature — no role, and config on a Cluster Shared Volume
 #      — is called what it is, because that combination cannot be produced by a
 #      healthy lifecycle: a machine created by this plugin on cluster storage
-#      gets a role (PLG-22/27), and a machine the cluster released without being
+#      gets a role , and a machine the cluster released without being
 #      deleted keeps the path and loses the role;
 #   4. one page renders one cluster read, not one per row (a per-VM role probe
 #      costs 2–8 s here, and the page lists every machine the node answers);
-#   5. PLG-35: a FLAPPED read is retried before it becomes a verdict.
+#   5. a FLAPPED read is retried before it becomes a verdict.
 #      fog's supports_clusters? swallows every transport error into false,
 #      so one WinRM hiccup used to print "Stand-alone" for a clustered
 #      machine (§66-era evidence: a fresh instance read correctly). Two
@@ -42,9 +42,9 @@ require 'test_helper'
 #      a flap. The roles read retries once on a raise for the same reason,
 #      and the tri-state (nil = "could not answer") survives the retry.
 class HypervRegistrationColumnTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  ELENA = '3323c48a-a1bb-4609-b25d-b02013bc701f'
+  VM_WEB01 = '3323c48a-a1bb-4609-b25d-b02013bc701f'
   NICK = '55fa093f-1d2e-413c-a945-a505b8f4a46e'
   CSV = 'C:\ClusterStorage\Volume1'
 
@@ -102,7 +102,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
 
-  # PLG-35: a probe whose answers are scripted in order. A flap IS this
+  # a probe whose answers are scripted in order. A flap IS this
   # shape from the plugin's seat: fog's Real#supports_clusters? rescues
   # every transport error into false, so a WinRM hiccup and a genuinely
   # stand-alone host are the SAME answer — only the sequence tells them
@@ -122,7 +122,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     end
   end
 
-  # PLG-35: the roles read raising a SCRIPTED number of times before it
+  # the roles read raising a SCRIPTED number of times before it
   # answers (a raising-forever read stays on RolesDouble#raise_error).
   class FlappingRolesDouble
     attr_reader :calls
@@ -154,31 +154,31 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
 
   # The machine the acceptance row created: a role, and the node that owns it.
   def clustered_vm
-    VmDouble.new(id: ELENA, name: 'elena-smolen.maughmer.net', path: "#{CSV}\\elena-smolen.maughmer.net")
+    VmDouble.new(id: VM_WEB01, name: 'web-vm01.example.com', path: "#{CSV}\\web-vm01.example.com")
   end
 
   # The machine the operator released from the cluster and never deleted: same
   # storage class, no role (measured: the cluster answered with only its core
   # WMI resource while Get-VM on the node still answered this VM).
   def leftover_vm
-    VmDouble.new(id: NICK, name: 'nick-abril.maughmer.net', path: "#{CSV}\\nick-abril.maughmer.net")
+    VmDouble.new(id: NICK, name: 'nick-abril.example.com', path: "#{CSV}\\nick-abril.example.com")
   end
 
   def standalone_vm
-    VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.maughmer.net',
+    VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.example.com',
                  path: 'C:\Users\Public\Documents\Hyper-V\Virtual hard disks')
   end
 
   def test_a_machine_the_cluster_names_by_guid_reads_as_clustered_with_its_owner
     # The cluster reports ids upper-case (measured: 'Microsoft:47BCF071-75B6-…');
     # the plugin holds lower-case GUIDs, so the join must not be case-sensitive.
-    roles = [RoleDouble.new(name: 'Virtual Machine elena-smolen.maughmer.net',
-                            virtual_machine_id: ELENA.upcase, owner_node: 'HV-NODE2')]
+    roles = [RoleDouble.new(name: 'Virtual Machine web-vm01.example.com',
+                            virtual_machine_id: VM_WEB01.upcase, owner_node: 'NODE2')]
     registration = build_cr(FogDouble.new(RolesDouble.new(roles))).vm_registration(clustered_vm)
 
     assert_equal :clustered, registration.state,
                  'the cluster holds a role for this exact GUID: the machine fails over with the cluster'
-    assert_equal 'HV-NODE2', registration.owner_node,
+    assert_equal 'NODE2', registration.owner_node,
                  'the column must name the node that OWNS the machine, not the node that answered the read ' \
                  '(computer_name is the reader and goes stale on a live move)'
   end
@@ -187,7 +187,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     # fog's own readback accepts this shape: the id field is reported on
     # ClusterGroup but undocumented, so it may be empty on a real host.
     roles = [RoleDouble.new(name: "Virtual Machine #{clustered_vm.name}", virtual_machine_id: nil,
-                            owner_node: 'HV-NODE1')]
+                            owner_node: 'NODE1')]
     registration = build_cr(FogDouble.new(RolesDouble.new(roles))).vm_registration(clustered_vm)
 
     assert_equal :clustered, registration.state,
@@ -241,8 +241,8 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
   def test_one_page_render_reads_the_cluster_once_not_once_per_machine
-    roles = RolesDouble.new([RoleDouble.new(name: 'Virtual Machine elena-smolen.maughmer.net',
-                                            virtual_machine_id: ELENA, owner_node: 'HV-NODE2')])
+    roles = RolesDouble.new([RoleDouble.new(name: 'Virtual Machine web-vm01.example.com',
+                                            virtual_machine_id: VM_WEB01, owner_node: 'NODE2')])
     cr = build_cr(FogDouble.new(roles))
 
     [clustered_vm, leftover_vm, standalone_vm].each { |vm| cr.vm_registration(vm) }
@@ -253,14 +253,14 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
   def test_the_labels_say_what_the_operator_can_do_with_each_row
-    elenas_role = RoleDouble.new(name: 'Virtual Machine elena-smolen.maughmer.net',
-                                 virtual_machine_id: ELENA, owner_node: 'HV-NODE2')
-    clustered = build_cr(FogDouble.new(RolesDouble.new([elenas_role]))).vm_registration(clustered_vm)
+    user1s_role = RoleDouble.new(name: 'Virtual Machine web-vm01.example.com',
+                                 virtual_machine_id: VM_WEB01, owner_node: 'NODE2')
+    clustered = build_cr(FogDouble.new(RolesDouble.new([user1s_role]))).vm_registration(clustered_vm)
     leftover = build_cr(FogDouble.new(RolesDouble.new([]))).vm_registration(leftover_vm)
     standalone = build_cr(FogDouble.new(RolesDouble.new([]))).vm_registration(standalone_vm)
     unknown = build_cr(FogDouble.new(RolesDouble.new([], raise_error: Timeout::Error))).vm_registration(standalone_vm)
 
-    assert_includes clustered.label, 'owner HV-NODE2',
+    assert_includes clustered.label, 'owner NODE2',
                     'the clustered row names the OWNING node: the Computer column already prints the ' \
                     'node that answered, and two columns agreeing on the reader is how a live move ' \
                     'goes unnoticed'
@@ -273,12 +273,12 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     assert unknown.warning?, 'an unreadable cluster must not read as a healthy verdict'
   end
 
-  # ---- PLG-35: the role index survives a WinRM flap ----
+  # ---- the role index survives a WinRM flap ----
 
   def test_a_single_flapped_cluster_probe_never_prints_stand_alone_for_a_clustered_machine
-    elenas_role = RoleDouble.new(name: 'Virtual Machine elena-smolen.maughmer.net',
-                                 virtual_machine_id: ELENA, owner_node: 'HV-NODE2')
-    roles = RolesDouble.new([elenas_role])
+    user1s_role = RoleDouble.new(name: 'Virtual Machine web-vm01.example.com',
+                                 virtual_machine_id: VM_WEB01, owner_node: 'NODE2')
+    roles = RolesDouble.new([user1s_role])
     fog = FlappingProbeFogDouble.new(roles, [false, true])
     cr = build_cr(fog)
     cr.expects(:flap_pause).once
@@ -308,9 +308,9 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
   def test_a_roles_read_that_raises_once_answers_with_the_retry_not_unknown
-    elenas_role = RoleDouble.new(name: 'Virtual Machine elena-smolen.maughmer.net',
-                                 virtual_machine_id: ELENA, owner_node: 'HV-NODE2')
-    roles = FlappingRolesDouble.new([elenas_role], raise_times: 1)
+    user1s_role = RoleDouble.new(name: 'Virtual Machine web-vm01.example.com',
+                                 virtual_machine_id: VM_WEB01, owner_node: 'NODE2')
+    roles = FlappingRolesDouble.new([user1s_role], raise_times: 1)
     cr = build_cr(FogDouble.new(roles))
     cr.expects(:flap_pause).once
 
@@ -335,9 +335,9 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
   def test_a_healthy_endpoint_pays_the_flap_retry_nothing
-    elenas_role = RoleDouble.new(name: 'Virtual Machine elena-smolen.maughmer.net',
-                                 virtual_machine_id: ELENA, owner_node: 'HV-NODE2')
-    roles = RolesDouble.new([elenas_role])
+    user1s_role = RoleDouble.new(name: 'Virtual Machine web-vm01.example.com',
+                                 virtual_machine_id: VM_WEB01, owner_node: 'NODE2')
+    roles = RolesDouble.new([user1s_role])
     fog = FlappingProbeFogDouble.new(roles, [true])
     cr = build_cr(fog)
     cr.expects(:flap_pause).never

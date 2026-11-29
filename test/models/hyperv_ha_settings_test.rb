@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-# PLG-31: what the cluster will DO about a machine becomes visible in the
+# what the cluster will DO about a machine becomes visible in the
 # VM detail page — failover priority, automatic failback, and the failback
 # window — read from the role object the page ALREADY pays to fetch, at no
 # additional cluster cost.
@@ -23,7 +23,7 @@ require 'test_helper'
 #      a guess), except failback, where fog's own rule is nonzero-is-on;
 #   3. a cluster that answered nothing answers Unknown — never a word;
 #   4. a fog without the failback contract says NOTHING about failback
-#      (the PLG-30 silence rule), while still showing priority, which
+#      (the the contract silence rule), while still showing priority, which
 #      predates that contract;
 #   5. a machine the cluster does not own, a cluster that could not answer,
 #      and a machine with no id get NO section at all — the Registration
@@ -31,16 +31,16 @@ require 'test_helper'
 #   6. the rows cost the page EXACTLY ONE role read, shared with the
 #      Registration column's join.
 #
-# PLG-31b adds the fourth row the same listing already carries: the cluster's
-# preferred owners for this role. Measured on HV-CL01 (evidence §76), the
+# the contract adds the fourth row the same listing already carries: the cluster's
+# preferred owners for this role. Measured on CLUSTER1 (evidence §76), the
 # three arrived states are three different claims — a list of node names is a
 # restricted preference, [] is the cluster's own positive "no restricted list,
 # any node may own" answer, and nil means the group's owner read FAILED, which
 # must never render as "no restriction". A fog without the owner-node contract
-# says NOTHING about owners: the PLG-30 silence rule again, because "any node"
+# says NOTHING about owners: the the contract silence rule again, because "any node"
 # would be a claim the read never made.
 class HypervHaSettingsTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   LEAH = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
   OTHER = '3323c48a-a1bb-4609-b25d-b02013bc701f'
@@ -120,20 +120,20 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
 
   setup do
     # The stand-alone confirmation probe really sleeps between attempts
-    # (PLG-35); this suite pins the calls, never the clock.
+    # ; this suite pins the calls, never the clock.
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
   end
 
   def leah
-    VmDouble.new(id: LEAH, name: 'leah-navia.maughmer.net', path: 'http://hyperv/scim/v2/Machines/leah')
+    VmDouble.new(id: LEAH, name: 'leah-navia.example.com', path: 'http://hyperv/scim/v2/Machines/leah')
   end
 
   # The default preferred: [] is the state the lab cluster answers for every
   # group today (evidence §76: unset reads []), so the pre-existing rows keep
   # facing exactly what the page faces.
   def ha_role(priority:, auto_failback_type:, window_start:, window_end:, id: LEAH, preferred: [])
-    HaRoleDouble.new(name: 'leah-navia.maughmer.net', virtual_machine_id: id, owner_node: 'HV-NODE1',
-                     attributes: { name: 'leah-navia.maughmer.net', owner_node: 'HV-NODE1',
+    HaRoleDouble.new(name: 'leah-navia.example.com', virtual_machine_id: id, owner_node: 'NODE1',
+                     attributes: { name: 'leah-navia.example.com', owner_node: 'NODE1',
                                    priority: priority, auto_failback_type: auto_failback_type,
                                    failback_window_start: window_start, failback_window_end: window_end,
                                    preferred_node_names: preferred })
@@ -209,29 +209,29 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
                  'a failed owner read is not the unset []: §76 keeps the two answers apart'
   end
 
-  # -- PLG-31b: the preferred-owners row ---------------------------------------
+  # -- the preferred-owners row ---------------------------------------
 
   # The restricted shape: the cluster keeps this machine on the named nodes
   # when it can. The row is the names exactly as the cluster answered them —
   # there is no documented word to ride beside them, the names ARE the value.
   def test_a_restricted_owner_list_shows_the_node_names_the_cluster_named
     role = ha_role(priority: 2_000, auto_failback_type: 1, window_start: SENTINEL, window_end: SENTINEL,
-                   preferred: %w[hv-node1 hv-node3])
+                   preferred: %w[node1 node3])
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
     ha = cr.cluster_ha_settings(leah)
 
-    assert_equal 'hv-node1, hv-node3', ha.preferred_owners_label
+    assert_equal 'node1, node3', ha.preferred_owners_label
   end
 
-  # A one-node preference is the shape Set-ClusterOwnerNode -Owners hv-node1
+  # A one-node preference is the shape Set-ClusterOwnerNode -Owners node1
   # leaves behind (§76's write proof) — the row must read it without padding.
   def test_a_single_preferred_node_shows_alone
     role = ha_role(priority: 2_000, auto_failback_type: 1, window_start: SENTINEL, window_end: SENTINEL,
-                   preferred: ['hv-node2'])
+                   preferred: ['node2'])
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
-    assert_equal 'hv-node2', cr.cluster_ha_settings(leah).preferred_owners_label
+    assert_equal 'node2', cr.cluster_ha_settings(leah).preferred_owners_label
   end
 
   # The owners row rides the listing the page already pays for: the role read
@@ -239,7 +239,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
   # so a fourth HA row costs zero additional cluster round trips.
   def test_the_owner_row_rides_the_same_single_role_read
     role = ha_role(priority: 2_000, auto_failback_type: 1, window_start: SENTINEL, window_end: SENTINEL,
-                   preferred: ['hv-node1'])
+                   preferred: ['node1'])
     roles = RolesDouble.new([role])
     cr = build_cr(ContractFogDouble.new(roles))
 
@@ -247,7 +247,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     ha = cr.cluster_ha_settings(leah)
 
     assert_equal :clustered, registration.state
-    assert_equal 'hv-node1', ha.preferred_owners_label
+    assert_equal 'node1', ha.preferred_owners_label
     assert_equal 1, roles.calls,
                  'the owner row adds a field to the read the page already makes, not a read of its own'
   end

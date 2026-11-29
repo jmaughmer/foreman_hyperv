@@ -3,7 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# PLG-25: the machine form's cluster/computer listing. cluster_backed_hosts is
+# the machine form's cluster/computer listing. cluster_backed_hosts is
 # the listing the form leans on, and its per-node detail read must go through
 # the SAME per-node client (client_for_node, N4) every other node operation
 # uses: fog's exact_host_connection capability refuses to dial any name the
@@ -12,7 +12,7 @@ require 'active_support/test_case'
 # WinRM is down there, but because the plugin itself refuses to point its
 # credentials at a host it did not compose. On 2026-11-22 the first clustered
 # machine driven through the host form met exactly this: the VM tab died on
-# `Refusing to connect to "hv-node2"`, the Cluster and Computer selects
+# `Refusing to connect to "node2"`, the Cluster and Computer selects
 # vanished with it, and the submitted machine carried no cluster_name.
 # A node that is genuinely unreachable must still stay in the listing with
 # only its name — the form lists the cluster's nodes whatever one of them is
@@ -33,7 +33,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_URL = 'http://hv-node1.lab.maughmer.net:5985/wsman'
+  CR_URL = 'http://node1.lab.example.com:5985/wsman'
 
   # A cluster node exactly as fog hands it over. #host is the fog read that
   # dials the node THROUGH THE CLIENT THAT OWNS THE CLUSTER READ — the
@@ -103,7 +103,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   end
 
   def test_per_node_reads_route_through_the_per_node_client
-    nodes = %w[HV-NODE1 HV-NODE2 HV-NODE3].map { |name| FakeNode.new(name) }
+    nodes = %w[NODE1 NODE2 NODE3].map { |name| FakeNode.new(name) }
     answered = {}
     nodes.each do |node|
       host = FakeHost.new(node.name.downcase)
@@ -116,18 +116,18 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     # The listing is the nodes' own hosts — the objects the per-node clients
     # answered — and the resource client's node-dialing fog read (node.host)
     # was never reached for any of them.
-    assert_equal %w[hv-node1 hv-node2 hv-node3], hosts.map(&:name)
-    assert_same answered['HV-NODE1'], hosts.first
-    assert_same answered['HV-NODE2'], hosts[1]
-    assert_same answered['HV-NODE3'], hosts[2]
+    assert_equal %w[node1 node2 node3], hosts.map(&:name)
+    assert_same answered['NODE1'], hosts.first
+    assert_same answered['NODE2'], hosts[1]
+    assert_same answered['NODE3'], hosts[2]
     assert_equal [0, 0, 0], nodes.map(&:host_calls)
   end
 
   def test_a_node_that_will_not_answer_stays_in_the_listing_name_only
-    nodes = [FakeNode.new('HV-NODE1'), FakeNode.new('HV-NODE2')]
-    cr.expects(:client_for_node).with('HV-NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-host1')))
+    nodes = [FakeNode.new('NODE1'), FakeNode.new('NODE2')]
+    cr.expects(:client_for_node).with('NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-host1')))
     # A real failure this time — the node client dialed and WinRM did not answer.
-    cr.expects(:client_for_node).with('HV-NODE2').raises(
+    cr.expects(:client_for_node).with('NODE2').raises(
       Fog::Hyperv::Errors::PSError.new(
         Fog::Hyperv::Utils::Winrm::LocalExecOutput.new('', 'WinRM cannot complete the request', 1), 'wsman'
       )
@@ -135,7 +135,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
 
     hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
 
-    assert_equal %w[hv-host1 HV-NODE2], hosts.map(&:name)
+    assert_equal %w[hv-host1 NODE2], hosts.map(&:name)
   end
 
   # The form's entry point: the named cluster gets the resilient listing, no
@@ -144,7 +144,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   # and takes the whole listing down with the first refusal — is not what the
   # form renders.
   def test_form_computers_routes_by_cluster_name
-    cluster = FakeCluster.new('HV-CL9', [FakeNode.new('HV-NODE1')])
+    cluster = FakeCluster.new('HV-CL9', [FakeNode.new('NODE1')])
     cr.stubs(:cluster_named).with('HV-CL9').returns(cluster)
     cr.expects(:cluster_backed_hosts).with(cluster).returns([FakeHost.new('hv-host1'), FakeHost.new('hv-host2')])
     assert_equal %w[hv-host1 hv-host2], cr.form_computers('HV-CL9').map(&:name)

@@ -26,8 +26,8 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #     answered from static facts only, because the capability validation runs
 #     on EVERY managed save — including /unattended/built — so a setting- or
 #     endpoint-derived word strands in-flight hosts the moment an operator
-#     flips it (plan round 7, blocking A). The precedent is foreman_bootdisk's
-#     own proxmox ext, verbatim: `def capabilities; super + [:bootdisk]; end`.
+#     flips it (plan review, blocking A). The precedent is foreman_bootdisk's
+#     own compute-resource extension, verbatim: `def capabilities; super + [:bootdisk]; end`.
 #     The old-fog case needs NO gate here: the quartet's own PR-2 gates refuse
 #     the ride with BOOTDISK_CAPABILITY_REFUSAL at build time — loud, and
 #     never a validation that flaps.
@@ -39,7 +39,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #     at the wire and MEMBERSHIP is what decides which shelf the host
 #     accepts, so any text passes the structural gate) and survive core's new_vm
 #     mass-assign (FogExtensions::Hyperv::Server gains an attr_accessor — the
-#     PLG-30/36 pattern; the create path is safe already because create_vm
+#     the contract/36 pattern; the create path is safe already because create_vm
 #     builds servers.new from an explicit kwarg list).
 # (3) Decision 5's create-time Secure-Boot refusal, DELETED by PR 4: the
 #     first pass refused a bootdisk create or ride whose firmware resolved
@@ -74,7 +74,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     # The validation provision_method_in_capabilities runs on EVERY managed
     # save including /unattended/built; a capabilities that dialed the WinRM
     # endpoint would put the endpoint on that path, and a setting-derived word
-    # would refuse in-flight hosts the moment an operator removed it (round 7
+    # would refuse in-flight hosts the moment an operator removed it (review
     # blocking A). Any client touch must therefore be a loud failure here.
     cr.stubs(:client).raises(RuntimeError, 'capabilities reached the endpoint')
 
@@ -106,7 +106,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     # the key travels inside the hash core mass-assigns onto the fog model in
     # new_vm (core Host#vm / build-attribute rendering), and fog's
     # merge_attributes raises UnknownAttributeError for a key the model does
-    # not know. The PLG-30/36 pattern: an accessor that exists so the form
+    # not know. The the contract/36 pattern: an accessor that exists so the form
     # value rides the model without fog ever persisting it.
     server = Fog::Hyperv::Compute::Server.new(iso_upload_storage: 'C:\\ClusterStorage\\Volume1')
 
@@ -126,7 +126,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
   # endpoint self-name — reached from create_vm via the computer/hypervisor
   # line before servers.new; measured as a SocketError backtrace through
   # create_vm before the stub existed). build_client is a LOCAL in create_vm
-  # (hyperv.rb:1113), not a method — stubbing it stubs nothing (round 23,
+  # (hyperv.rb:1113), not a method — stubbing it stubs nothing (review,
   # F5), so the negative tests assert THIS tripwire's message.
   def create_cr
     cr = build_cr

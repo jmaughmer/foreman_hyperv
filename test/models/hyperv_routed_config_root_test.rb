@@ -2,35 +2,33 @@
 
 require 'test_helper'
 
-# PLG-46 (review observation 1): the config root of a create ROUTED to a named
+# the contract (review observation 1): the config root of a create ROUTED to a named
 # node is that NODE's own answer. create_vm took its config path from
 # `storage&.id || hypervisor.virtual_machine_path`, and the hypervisor half is
 # the ENDPOINT's host read — Get-VMHost through the endpoint's client. On the
-# self rung that is the machine's own host and the fallback is honest (PLG-14
-# left it untouched); on a machine routed to another node the endpoint's root
+# self rung that is the machine's own host and the fallback is honest ; on a machine routed to another node the endpoint's root
 # may be the endpoint's LOCAL disk, and the config files named on it land off
 # the node that owns and runs the machine — the same one-machine-local-disk
-# fact PLG-14 refuses for a blank volume path, arriving from the route instead
+# fact the contract refuses for a blank volume path, arriving from the route instead
 # of from the volume. This suite pins the three answers a create may take, and
 # the one it may never take again:
 #
 #   1. a routed create with no placed volume takes the routed node's OWN
 #      config root, read through the same client the machine rides;
-#   2. a node that answers no root REFUSES (PLG-14 doctrine — refuse, do not
-#      guess), and nothing is asked of the host;
+#   2. a node that answers no root REFUSES , and nothing is asked of the host;
 #   3. a node read that cannot answer at all travels up untouched — an
 #      unanswered read is no answer either, and base never hears the node at
 #      all, so base creates on the endpoint's root instead of failing;
 #   4. the routed create that DOES place a volume keeps the volume as its
-#      config root and dials the node's host read ZERO times — PLG-46 widens
+#      config root and dials the node's host read ZERO times — the contract widens
 #      reads on the routed no-volume path only (green on both trees, a pin).
 #
-# The stand-alone (self-rung) fallback is pinned by the PLG-16 suite
+# The stand-alone (self-rung) fallback is pinned by the the contract suite
 # (hyperv_placement_wiring_test.rb, 'C:\VMs') and is not repeated here.
 class HypervRoutedConfigRootTest < ActiveSupport::TestCase
-  ENDPOINT = 'hv-node1'
-  NODE = 'hv-node2'
-  NODE_IP = '192.168.1.67'
+  ENDPOINT = 'node1'
+  NODE = 'node2'
+  NODE_IP = '192.0.2.67'
   VOL1 = 'C:\ClusterStorage\Volume1'
   ENDPOINT_ROOT = 'C:\EndpointVMs'
   NODE_ROOT = 'C:\NodeVMs'
@@ -40,7 +38,7 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
   # kwargs exactly as they arrived — the config root the create shipped is the
   # fact under test — and answers the post-create surface (placement_path,
   # generation, start) so create_vm runs its steps without fog, the way the
-  # PLG-16 suite's double does. persisted? follows fog-core: FALSE until
+  # the contract suite's double does. persisted? follows fog-core: FALSE until
   # create has been sent — which is exactly why a refusal raised before the
   # create tears nothing down: the rescue's rollback asks persisted? first.
   class RootedVm
@@ -165,7 +163,7 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
                     'the refusal is decided before vm.create — servers.new sent nothing, so ' \
                     'there is nothing to tear down'
     assert_nil node.servers.built.create_kwargs,
-               'a node that answers no root hears no create: PLG-14 refuses, it does not guess'
+               'a node that answers no root hears no create: the contract refuses, it does not guess'
   end
 
   # ---- 3. a node read that cannot answer travels up untouched ----
@@ -198,7 +196,7 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
                  dynamic_memory_enabled: '0', notes: 'plg46')
 
     assert_equal VOL1, node.servers.built.create_kwargs[:path],
-                 'a placed create’s config root is the placed volume — PLG-46 changes only the ' \
+                 'a placed create’s config root is the placed volume — the contract changes only the ' \
                  'routed create that placed no volume'
     assert_equal 0, node.hosts.reads,
                  'a placed create does not widen reads: the volume already answers, the node’s ' \

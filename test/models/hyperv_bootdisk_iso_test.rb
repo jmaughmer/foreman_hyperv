@@ -35,7 +35,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 # iso_attach and iso_delete receive that basename and no nonce, so the nonce
 # protects the URL, never the path.
 #
-# Round 17 (REQUEST_CHANGES) folded three semantics back in, all of them
+# This suite folds three semantics back in, all of them
 # proven by core code, not taste: (1) the after_build steps run INSIDE the
 # /unattended/built save and core fails the whole save on a falsy step answer
 # (evidence/core-orchestration.rb:149), so detach and delete — cleanup steps
@@ -53,7 +53,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 # fog is a recording stub here (the fork's Fog.mock! ban); every refusal is
 # asserted to happen BEFORE any fog call. The machine stub answers in the
 # shapes fog's server model MEASURES (state/generation are hypervenum symbols,
-# computer_name is the node that answered) — round 17's point #2 was that the
+# computer_name is the node that answered) — review's point #2 was that the
 # previous stub answered a power_state no Hyper-V server has.
 class HypervBootdiskIsoTest < ActiveSupport::TestCase
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
@@ -74,14 +74,14 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     attr_reader :id, :state, :generation, :computer_name, :service, :path, :starts
 
     def initialize(id = HypervBootdiskIsoTest::UUID, state: :Off, generation: :UEFI,
-                   computer_name: 'HV-NODE1', secure_boot: false, service: nil, path: nil)
+                   computer_name: 'NODE1', secure_boot: false, service: nil, path: nil)
       @id = id
       @state = state
       @generation = generation
       @computer_name = computer_name
       @secure_boot = secure_boot
       @path = path
-      # fog models carry the client they were read through; PLG-40 sends the
+      # fog models carry the client they were read through; the contract sends the
       # detach over it. nil pins the belt: a model without one falls back to
       # the endpoint client.
       @service = service
@@ -148,7 +148,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # Hash (the VM has one drive), an Array of Hashes (several).
     def initialize(dvd_rows: { id: 'dvd-1', vm_id: HypervBootdiskIsoTest::UUID, path: nil },
                    fetch_answer: nil, remove_answers: {},
-                   host_name: 'HV-NODE1')
+                   host_name: 'NODE1')
       @calls = []
       @dvd_rows = dvd_rows
       @fetch_answer = fetch_answer
@@ -161,7 +161,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       @refuses_foreign_hosts = false
     end
 
-    # FOG-11's exact-host gate, the shape PLG-40 rides: this client dials
+    # exact-host gate, the shape the contract rides: this client dials
     # ONLY its own host, and a request carrying another node's
     # computer_name raises the measured "Refusing to connect" PSError
     # before the call is even recorded. Deliberately STRICTER than fog:
@@ -229,7 +229,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   # Captures log lines so a test can pin WHAT a line says, not just that the
-  # step logged at all (the round-55 iso_delete shadow made the words a
+  # step logged at all (the review iso_delete shadow made the words a
   # correctness surface).
   class LogCapture
     attr_reader :lines
@@ -272,7 +272,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
                                     sha256: staged.sha256, bytes: staged.bytes,
                                     target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs',
-                                    node: 'HV-NODE1' }.merge(extra), expires_in: 60)
+                                    node: 'NODE1' }.merge(extra), expires_in: 60)
     staged
   end
 
@@ -344,7 +344,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   test 'a cross-filesystem flip that fails mid-copy leaves NO partial file in the served root' do
     src = make_iso(Dir.mktmpdir('bd-src'))
     # A cross-device FileUtils.mv is copy-then-unlink: it writes into the REAL
-    # target name and can fail partway (round 19, finding N1). Mocha's stub
+    # target name and can fail partway (review, finding N1). Mocha's stub
     # block is not an implementation hook, so the real method is replaced for
     # the duration of the test and restored after.
     original = FileUtils.method(:mv)
@@ -399,7 +399,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
                  'the host-side name is the ISO basename — iso_attach/iso_delete receive no nonce'
     assert_equal Digest::SHA256.file(iso).hexdigest, sha256
     assert_equal File.size(iso), size
-    assert_equal 'HV-NODE1', pull[5][:computer_name], 'the pull dials the node the machine answered from'
+    assert_equal 'NODE1', pull[5][:computer_name], 'the pull dials the node the machine answered from'
     assert_empty Dir.children(@served), 'the staged copy is gone on success'
   end
 
@@ -441,17 +441,17 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   test 'iso_upload on a clustered CR pulls through the client of the node that holds the machine' do
     iso = make_iso(Dir.mktmpdir('bd-iso'))
-    owner = FogBootdisk.new(host_name: 'HV-NODE2')
+    owner = FogBootdisk.new(host_name: 'NODE2')
     owner.refuses_foreign_hosts!
     endpoint = FogBootdisk.new
     endpoint.refuses_foreign_hosts!
-    machine = MachineStub.new(UUID, computer_name: 'HV-NODE2', service: owner)
+    machine = MachineStub.new(UUID, computer_name: 'NODE2', service: owner)
     cr, = build_cr(endpoint, machine: machine, cluster: Object.new, serves: false)
 
     assert_equal File.size(iso), cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
     pull = owner.calls.find { |c| c.first == :fetch_url_to_path }
     assert_not_nil pull, 'the owning node pulls: the shared volume it lands on is only reachable there'
-    assert_equal 'HV-NODE2', pull[5][:computer_name]
+    assert_equal 'NODE2', pull[5][:computer_name]
     assert_empty endpoint.calls, 'the endpoint client dialing another node would meet fogs exact-host refusal'
   end
 
@@ -515,7 +515,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # read-back/restore live in fogs script now: the plugin rides ONE call,
     # and the call threads the machine-owning node.
     assert_equal [[:attach_vm_boot_dvd, UUID, 'C:\VMs\host.example.com.iso', nil,
-                   { computer_name: 'HV-NODE1' }]], fog.calls
+                   { computer_name: 'NODE1' }]], fog.calls
   end
 
   test 'iso_attach refuses a machine that is not powered off, rendering the state fog answered' do
@@ -561,17 +561,17 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'iso_attach on a clustered CR writes through the client of the node that holds the machine' do
-    owner = FogBootdisk.new(host_name: 'HV-NODE2')
+    owner = FogBootdisk.new(host_name: 'NODE2')
     owner.refuses_foreign_hosts!
     endpoint = FogBootdisk.new
     endpoint.refuses_foreign_hosts!
-    machine = MachineStub.new(UUID, computer_name: 'HV-NODE2', service: owner)
+    machine = MachineStub.new(UUID, computer_name: 'NODE2', service: owner)
     cr, = build_cr(endpoint, machine: machine, cluster: Object.new, serves: false)
 
     assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
     attach = owner.calls.find { |c| c.first == :attach_vm_boot_dvd }
     assert_not_nil attach, 'the media mount and reorder ride the holding nodes client together'
-    assert_equal 'HV-NODE2', attach[4][:computer_name]
+    assert_equal 'NODE2', attach[4][:computer_name]
     assert_empty endpoint.calls
   end
 
@@ -755,13 +755,13 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
                                     sha256: staged.sha256, bytes: staged.bytes, power: true,
                                     target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs',
-                                    node: 'HV-NODE1' }, expires_in: 60)
+                                    node: 'NODE1' }, expires_in: 60)
 
     assert cr.bootdisk_finish_pull(TICKET_KEY)
 
     pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
     assert_equal [staged.url, 'C:\VMs\host.example.com.iso', staged.sha256, staged.bytes], pull[1..4]
-    assert_equal 'HV-NODE1', pull[5][:computer_name], 'the pull rides the holding node like the sync path'
+    assert_equal 'NODE1', pull[5][:computer_name], 'the pull rides the holding node like the sync path'
     attach = fog.calls.find { |c| c.first == :attach_vm_boot_dvd }
     assert_equal 'C:\VMs\host.example.com.iso', attach[2]
     assert_equal 1, machine.starts, 'the deferred power step lands after the attach'
@@ -1009,7 +1009,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   # ---- iso_detach ---------------------------------------------------------------
   #
-  # after_build semantics (round 17, finding 3): the answer runs INSIDE the
+  # after_build semantics (review, finding 3): the answer runs INSIDE the
   # /unattended/built save and core fails the whole save on false — the host
   # would sit in build mode with a live token forever. Detach runs for EVERY
   # build, bootdisk or not, so "nothing to do" and "the host refused" are both
@@ -1024,21 +1024,21 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'iso_detach ejects through the client the machine was read through when the VM moved off the endpoint' do
-    # PLG-40 (review F4): the machine is built on this endpoint and
+    # the contract (review F4): the machine is built on this endpoint and
     # live-migrates before /unattended/built. find_vm_by_uuid reads it
     # through vm_from_cluster_owner — the OWNER node's client — and fog's
-    # exact-host gate (FOG-11) refuses any request carrying another node's
+    # exact-host gate  refuses any request carrying another node's
     # computer_name on the wrong client. Over the endpoint client the read
     # died, the death folded into this step's answer-true rescue, and the
     # bootdisk stayed mounted: iso_delete failed on the locked ISO and every
     # later reboot booted the disk again. Both clients here carry the gate,
     # so a request dialed on the wrong one cannot even be recorded.
     owner = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\VMs\host.example.com.iso' },
-                            host_name: 'HV-NODE2')
+                            host_name: 'NODE2')
     owner.refuses_foreign_hosts!
     endpoint = FogBootdisk.new
     endpoint.refuses_foreign_hosts!
-    machine = MachineStub.new(UUID, computer_name: 'HV-NODE2', service: owner)
+    machine = MachineStub.new(UUID, computer_name: 'NODE2', service: owner)
     cr, = build_cr(endpoint, machine: machine)
 
     assert_equal true, cr.iso_detach(UUID)
@@ -1155,7 +1155,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty fog.calls
   end
 
-  # Round 55 finding: iso_delete's local `name = bootdisk_filename!` shadowed
+  # Regression check: iso_delete's local `name = bootdisk_filename!` shadowed
   # ComputeResource#name for the whole method — Ruby binds the bare `name` in
   # every log line to the local, not the method — so the lines printed the ISO
   # basename where the compute resource name belongs, and the outer rescue

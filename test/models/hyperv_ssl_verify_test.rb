@@ -3,12 +3,12 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# PLG-32: the operator's deliberate opt-out of WinRM certificate verification,
+# the operator's deliberate opt-out of WinRM certificate verification,
 # and the transport refusals' honesty about it. The trust model is row (w)'s,
 # verbatim: http composes for any identity; https composes for a hostname a
 # certificate can be verified against, which on this platform means an
 # explicit hyperv_ca_trust_path (fog's default store does not see the system
-# anchors). PLG-5b refused to FORCE verification off on the operator; PLG-32
+# anchors). the contract refused to FORCE verification off on the operator; the contract
 # hands the choice to the operator instead — hyperv_ssl_verify defaults to
 # true and the fog wire is byte-identical until it is switched off. When it
 # is off, hostname verification — the exact thing the opt-out removes — can
@@ -33,12 +33,12 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervSslVerifyTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_HOST = 'hv-node1.lab.maughmer.net'
+  CR_HOST = 'node1.lab.example.com'
   CR_URL = "http://#{CR_HOST}:5985/wsman".freeze
   CR_URL_TLS = "https://#{CR_HOST}:5986/wsman".freeze
-  OWNER_NODE = 'HV-NODE2'
-  NODE_IP = '192.168.1.67'
-  NODE_FQDN = 'hv-node2.lab.maughmer.net'
+  OWNER_NODE = 'NODE2'
+  NODE_IP = '192.0.2.67'
+  NODE_FQDN = 'node2.lab.example.com'
   CA_FILE = '/etc/pki/hv-lab/ca.crt'
 
   def setup
@@ -63,8 +63,8 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
 
   # ---- the wire: absent unless the operator opted out ----
 
-  # PLG-32 changes NOTHING for a resource that never opted out: the option is
-  # not sent at all and fog's own verified default runs — the pre-PLG-32 wire,
+  # the contract changes NOTHING for a resource that never opted out: the option is
+  # not sent at all and fog's own verified default runs — the legacy wire,
   # byte for byte. (Runs at base too: it is the regression guard, not the
   # feature proof.)
   def test_a_resource_that_never_opted_out_reaches_fog_without_the_option
@@ -93,7 +93,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # runs test_connection and the cluster reads, so an opt-out that reached
   # only the routed clients would fail the very Test Connection it promises.
   def test_opting_out_puts_the_option_false_on_the_per_node_client
-    cr = build_cr(overrides: "hv-node2 = #{NODE_IP}", ssl_verify: false)
+    cr = build_cr(overrides: "node2 = #{NODE_IP}", ssl_verify: false)
     Fog::Compute.expects(:new).with do |options|
       options[:hyperv_ssl_verify] == false && options[:hyperv_endpoint] == "http://#{NODE_IP}:5985/wsman"
     end.returns(Object.new)
@@ -125,20 +125,20 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # was the reason for, and nothing else ----
 
   def test_opting_out_composes_https_for_an_ipv4_identity
-    cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_IP}", ssl_verify: false)
+    cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_IP}", ssl_verify: false)
     assert_equal "https://#{NODE_IP}:5986/wsman", cr.send(:node_endpoint, OWNER_NODE)
   end
 
   def test_opting_out_composes_https_without_a_trust_path
-    cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_FQDN}", ssl_verify: false)
+    cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_FQDN}", ssl_verify: false)
     assert_equal "https://#{NODE_FQDN}:5986/wsman", cr.send(:node_endpoint, OWNER_NODE)
   end
 
-  # Verification ON is the PLG-5b rule, untouched: naming the CA file does
+  # Verification ON is the the contract rule, untouched: naming the CA file does
   # NOT rescue an IPv4 identity (the refusal is hostname verification, which
   # a CA file cannot answer for).
   def test_verification_on_still_refuses_the_ipv4_identity_even_with_a_trust_path
-    cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_IP}", ca_trust_path: CA_FILE)
+    cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_IP}", ca_trust_path: CA_FILE)
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
     assert_includes error.message.downcase, 'hostname'
   end
@@ -146,7 +146,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # The opt-out is about certificate trust, not URL sanity: an unvalidated
   # scheme stays refused while verification is off.
   def test_opting_out_does_not_bend_the_scheme_sanity_refusal
-    cr = build_cr(url: 'ftp://hv-node1.example.com/wsman', overrides: "hv-node2 = #{NODE_FQDN}",
+    cr = build_cr(url: 'ftp://node1.example.com/wsman', overrides: "node2 = #{NODE_FQDN}",
                   ssl_verify: false)
     assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
   end
@@ -155,18 +155,18 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # named next to the reason, so the text never sells a dead end ----
 
   def test_the_https_ip_refusal_names_the_opt_out_next_to_the_hostname_reason
-    cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_IP}")
+    cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_IP}")
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
-    assert_includes error.message.downcase, 'hostname', 'the PLG-5b reason stays stated'
+    assert_includes error.message.downcase, 'hostname', 'the the contract reason stays stated'
     assert_includes error.message, 'hyperv_ssl_verify',
                     'the text that once called the opt-out "not this plugin\'s choice" must now ' \
                     'name it as the operator\'s lever'
   end
 
   def test_the_https_no_trust_refusal_names_the_opt_out_next_to_the_ca_attribute
-    cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_FQDN}")
+    cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_FQDN}")
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
-    assert_includes error.message, 'hyperv_ca_trust_path', 'the PLG-5b reason stays stated'
+    assert_includes error.message, 'hyperv_ca_trust_path', 'the the contract reason stays stated'
     assert_includes error.message, 'hyperv_ssl_verify',
                     'naming the CA file is not the only lever left, so the text must say so'
   end
@@ -174,7 +174,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # The scheme refusal enumerates what composes; the opt-out is now part of
   # that enumeration.
   def test_the_scheme_refusal_enumerates_the_opt_out_as_part_of_what_composes
-    cr = build_cr(url: 'ftp://hv-node1.example.com/wsman', overrides: "hv-node2 = #{NODE_FQDN}")
+    cr = build_cr(url: 'ftp://node1.example.com/wsman', overrides: "node2 = #{NODE_FQDN}")
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
     assert_includes error.message, 'hyperv_ssl_verify'
   end

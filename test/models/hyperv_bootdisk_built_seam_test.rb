@@ -54,7 +54,7 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     assert_includes Host::Managed.ancestors.map(&:to_s), 'ForemanBootdisk::Orchestration::Compute',
                     'without this module the built POST queues NOTHING for the ISO and the ride strands ' \
                     'the host in build mode — this is the drift guard for a bootdisk change'
-    # Round-21 finding 13 asked us to ALSO pin the after_validation callback
+    # Also pin the after_validation callback
     # REGISTRATION (compute.rb:10-11, wired at engine.rb:141 in a to_prepare
     # hook). We tried it: it is RED on the shipped tree — in the test-suite
     # boot, 'queue_bootdisk_compute' does NOT appear in

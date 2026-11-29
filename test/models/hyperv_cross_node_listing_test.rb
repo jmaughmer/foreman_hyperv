@@ -2,16 +2,16 @@
 
 require 'test_helper'
 
-# PLG-29b: on a cluster, the instance list must list the cluster's machines,
+# on a cluster, the instance list must list the cluster's machines,
 # not just the ones the endpoint node happens to have registered.
 #
 # The shape that started this (evidence §58, §59): Get-VM answers for the
 # machines registered on the node it ran on and NOTHING else. A clustered
 # machine owned by another node is invisible to the endpoint's read — the
-# acceptance row for PLG-28 (elena-smolen, owned by HV-NODE2) never appeared
+# acceptance row for the contract (web-vm01, owned by NODE2) never appeared
 # on the list page at all, which is also why its UI Delete had to be aimed at
 # it by hand. Actions already solve this per machine: find_vm_by_uuid asks the
-# cluster who owns the machine and reads that node (PLG-27's ladder). The list
+# cluster who owns the machine and reads that node . The list
 # never got the same treatment, so the page could only ever show a subset, and
 # "the machine is gone" was indistinguishable from "another node owns it".
 #
@@ -26,15 +26,15 @@ require 'test_helper'
 #      and stop answering with no event Foreman is told about), but the
 #      endpoint's own refusal still surfaces: a page whose one guaranteed
 #      read failed is not a listing, it is an error;
-#   3. stand-alone endpoints keep the exact pre-PLG-29b behaviour — the live
+#   3. stand-alone endpoints keep the exact legacy behaviour — the live
 #      fog collection, one read, no node vocabulary asked;
 #   4. reads are per call: the fog collection this replaces is live, and a
 #      list that cached across calls would resurrect the delete-a-row-see-a-
 #      ghost failure this page has already had once.
 class HypervCrossNodeListingTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  ELENA = '3323c48a-a1bb-4609-b25d-b02013bc701f'
+  VM_WEB01 = '3323c48a-a1bb-4609-b25d-b02013bc701f'
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
   PLAIN = 'cccc1111-2222-3333-4444-555566667777'
 
@@ -109,23 +109,23 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
   def endpoint_machines
     [
-      VmDouble.new(id: ELENA, name: 'elena-smolen.maughmer.net'),
-      VmDouble.new(id: PLAIN, name: 'plain.maughmer.net')
+      VmDouble.new(id: VM_WEB01, name: 'web-vm01.example.com'),
+      VmDouble.new(id: PLAIN, name: 'plain.example.com')
     ]
   end
 
   def node2_machines
     [
-      VmDouble.new(id: NODE2_VM.upcase, name: 'on-node2.maughmer.net'),
-      VmDouble.new(id: ELENA, name: 'elena-smolen.maughmer.net')
+      VmDouble.new(id: NODE2_VM.upcase, name: 'on-node2.example.com'),
+      VmDouble.new(id: VM_WEB01, name: 'web-vm01.example.com')
     ]
   end
 
   # The resource with its endpoint fog and the per-node ladder resolved to
-  # fakes: HV-NODE2 answers node2_machines, HV-NODE3 answers nothing.
+  # fakes: NODE2 answers node2_machines, NODE3 answers nothing.
   # The resource with its endpoint fog swapped, and the per-node ladder
-  # overridden plainly (not stubbed): HV-NODE2 answers node2_machines,
-  # HV-NODE3 refuses; a node nobody staged raises through.
+  # overridden plainly (not stubbed): NODE2 answers node2_machines,
+  # NODE3 refuses; a node nobody staged raises through.
   class CrWithNodes < ForemanHyperv::Hyperv
     attr_accessor :node_fogs
 
@@ -140,22 +140,22 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     cr = CrWithNodes.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     cr.node_fogs = node_fogs
     cr.stubs(:client).returns(fog)
-    # PLG-33b: the pipeline composes its own endpoint clients; in these faked
+    # the pipeline composes its own endpoint clients; in these faked
     # suites it must arrive at the SAME fog double (see the parallel suite for
     # the full reason). Count, order and fail-soft assertions untouched.
     cr.stubs(:fresh_endpoint_client).returns(fog)
-    # PLG-44: the stand-alone fake now pays one gate re-ask across a pause;
+    # the stand-alone fake now pays one gate re-ask across a pause;
     # pin the CALLS without running the clock.
     cr.stubs(:flap_pause)
     cr
   end
 
-  def clustered_cr(nodes: %w[HV-NODE1 HV-NODE2 HV-NODE3])
+  def clustered_cr(nodes: %w[NODE1 NODE2 NODE3])
     endpoint = ServersDouble.new(endpoint_machines)
     fog = ClusterFogDouble.new(endpoint, nodes)
     node_fogs = {
-      'hv-node2' => ClusterFogDouble.new(ServersDouble.new(node2_machines), nodes),
-      'hv-node3' => ClusterFogDouble.new(ServersDouble.new([], raise_error: Timeout::Error), nodes)
+      'node2' => ClusterFogDouble.new(ServersDouble.new(node2_machines), nodes),
+      'node3' => ClusterFogDouble.new(ServersDouble.new([], raise_error: Timeout::Error), nodes)
     }
     [build_cr(fog, node_fogs), fog, node_fogs]
   end
@@ -170,10 +170,10 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     ids = listed_ids(cr)
 
     assert_includes ids, NODE2_VM,
-                    'a machine registered on HV-NODE2 is a machine of this cluster: the endpoint node ' \
+                    'a machine registered on NODE2 is a machine of this cluster: the endpoint node ' \
                     'cannot see it and the list used to print nothing — the operator could not tell ' \
                     '"deleted" from "owned by another node"'
-    assert_includes ids, ELENA, 'the endpoint keeps its own rows: the union adds, it never displaces'
+    assert_includes ids, VM_WEB01, 'the endpoint keeps its own rows: the union adds, it never displaces'
     assert_includes ids, PLAIN
   end
 
@@ -184,14 +184,14 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
     # node2 answers the SAME machine with an upper-case GUID (measured: the
     # cluster and WMI report ids upper-case); that is one machine, one row.
-    assert_equal 1, ids.count(ELENA),
+    assert_equal 1, ids.count(VM_WEB01),
                  'the same GUID with different case is one machine, not two rows'
-    assert_equal [ELENA, PLAIN, NODE2_VM], ids,
+    assert_equal [VM_WEB01, PLAIN, NODE2_VM], ids,
                  'the endpoint node reads first, then the other nodes in the order the cluster names them'
   end
 
   def test_a_node_that_will_not_answer_costs_its_rows_and_nothing_else
-    # HV-NODE3 raises Timeout (drained, stopped, firewall): the page still
+    # NODE3 raises Timeout (drained, stopped, firewall): the page still
     # lists what every answering node reported. Nodes join and leave a cluster
     # with no event Foreman is told about; a list that blanked on one dead
     # node would tell the operator the cluster is empty.
@@ -199,13 +199,13 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
     ids = listed_ids(cr)
 
-    assert_equal [ELENA, PLAIN, NODE2_VM], ids
+    assert_equal [VM_WEB01, PLAIN, NODE2_VM], ids
   end
 
   def test_the_endpoint_s_own_read_failing_is_still_an_error_not_a_quiet_partial_page
     endpoint = ServersDouble.new([], raise_error: Timeout::Error)
-    fog = ClusterFogDouble.new(endpoint, %w[HV-NODE1 HV-NODE2])
-    cr = build_cr(fog, 'hv-node2' => ClusterFogDouble.new(ServersDouble.new(node2_machines), ['HV-NODE1']))
+    fog = ClusterFogDouble.new(endpoint, %w[NODE1 NODE2])
+    cr = build_cr(fog, 'node2' => ClusterFogDouble.new(ServersDouble.new(node2_machines), ['NODE1']))
 
     # The endpoint read is the read the page already makes today; its failure
     # is the failure the controller already reports. Silently answering only
@@ -226,8 +226,8 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     assert_same endpoint, result,
                 'the stand-alone path is untouched: the fog collection itself, no union wrapper'
     ids = listed_ids(cr)
-    assert_equal [ELENA, PLAIN], ids
-    # PLG-33b accounting: two reads of the endpoint now, and both are known.
+    assert_equal [VM_WEB01, PLAIN], ids
+    # the contract accounting: two reads of the endpoint now, and both are known.
     # The first vms() started a speculative Get-VM the stand-alone gate
     # discarded (never shown, never answered from); this second listing
     # re-reads LIVE — the claim-once rule that keeps §58's ghost out. One
@@ -243,14 +243,14 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
   def test_the_node_the_endpoint_runs_on_is_never_read_twice
     cr, fog, node_fogs = clustered_cr
-    # HV-NODE1 is the endpoint's own node (the URL names it) and is in the
+    # NODE1 is the endpoint's own node (the URL names it) and is in the
     # cluster's node list (measured shape). Reading it again would cost a
     # second WinRM round trip and a second copy of every row.
     assert_includes fog.cluster_nodes.map(&:name), HOST.upcase
 
     listed_ids(cr)
 
-    assert_not node_fogs.key?('hv-node1'),
+    assert_not node_fogs.key?('node1'),
                'the ladder must not even be asked for the node the endpoint runs on: its rows came from ' \
                'the endpoint read'
   end
@@ -274,24 +274,24 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     assert_equal 2, fog.servers_collection.calls,
                  'the fog collection this replaces is live per call; a listing that cached across ' \
                  'calls would resurrect the deleted-machine-ghost failure this page already had once'
-    assert_equal 2, node_fogs['hv-node2'].servers_collection.calls
+    assert_equal 2, node_fogs['node2'].servers_collection.calls
   end
 
   def test_a_clustered_machine_read_from_another_node_still_answers_the_registration_column
-    # The two halves of PLG-29 join up here: the row arrives through node2's
+    # The two halves of the contract join up here: the row arrives through node2's
     # read, and the column names the cluster owner — the Computer cell says
-    # HV-NODE2 because that node answered, and the Registration cell says the
+    # NODE2 because that node answered, and the Registration cell says the
     # same thing independently because the cluster's role listing owns it.
     cr, = clustered_cr
     cr.stubs(:cluster_role_index).returns(
-      NODE2_VM => RoleDoubleLike.new('HV-NODE2'),
-      ELENA => RoleDoubleLike.new('HV-NODE2')
+      NODE2_VM => RoleDoubleLike.new('NODE2'),
+      VM_WEB01 => RoleDoubleLike.new('NODE2')
     )
     foreign = cr.vms.all.find { |vm| vm.id.to_s.downcase == NODE2_VM }
 
     registration = cr.vm_registration(foreign)
 
     assert_equal :clustered, registration.state
-    assert_equal 'HV-NODE2', registration.owner_node
+    assert_equal 'NODE2', registration.owner_node
   end
 end

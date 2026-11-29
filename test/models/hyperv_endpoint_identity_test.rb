@@ -2,9 +2,9 @@
 
 require 'test_helper'
 
-# PLG-43 (review F11): one canonical rule answers "is this cluster node the
+# the contract (review F11): one canonical rule answers "is this cluster node the
 # machine behind this compute-resource URL?" — the endpoint's SELF-REPORTED
-# names (fog answers them from FOG-27) first, the URL host and its first
+# names (fog answers them from the contract) first, the URL host and its first
 # label always as the fallback. Before this PR the bootdisk ride and the
 # owner-node read compared the URL host's first label (so an IP endpoint
 # answers '10' for any node) and the cluster listing compared the URL host
@@ -18,10 +18,10 @@ require 'test_helper'
 # at all, sees them, and a listing backed by the pipeline's copies is not
 # made to dial a fifth serial client just to learn an identity.
 class HypervEndpointIdentityTest < ActiveSupport::TestCase
-  IP_URL = 'http://10.0.0.5:5985/wsman'
-  NAMES = ['hv-node1', 'hv-node1.lab.example'].freeze
+  IP_URL = 'http://192.0.2.5:5985/wsman'
+  NAMES = ['node1', 'node1.lab.example'].freeze
 
-  # A fog from FOG-27: it carries what the endpoint reported for itself.
+  # A fog from it carries what the endpoint reported for itself.
   class ReportingFog
     attr_reader :local_host_names
 
@@ -30,7 +30,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     end
   end
 
-  # A fog before FOG-27: the self-report vocabulary does not exist on it.
+  # A fog before the self-report vocabulary does not exist on it.
   SilentFog = Class.new
 
   def build_cr(url: IP_URL)
@@ -68,8 +68,8 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     stage_compositions(ReportingFog.new(NAMES))
     cr.send(:client)
 
-    assert serves?(cr, 'HV-NODE1'), 'the NETBIOS name the machine itself answered must match over an IP URL'
-    assert serves?(cr, 'hv-node1.lab.example'), 'the machine’s own FQDN is its name too'
+    assert serves?(cr, 'NODE1'), 'the NETBIOS name the machine itself answered must match over an IP URL'
+    assert serves?(cr, 'node1.lab.example'), 'the machine’s own FQDN is its name too'
   end
 
   def test_the_url_rule_still_answers_beside_the_reported_names
@@ -77,9 +77,9 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     stage_compositions(ReportingFog.new(NAMES))
     cr.send(:client)
 
-    assert serves?(cr, '10.0.0.5'), 'the URL host itself keeps matching exactly as before'
-    assert serves?(cr, '  hv-node1  '), 'surrounding whitespace is stripped before matching'
-    assert_not serves?(cr, 'HV-NODE2'), 'a node nobody reported is not the endpoint'
+    assert serves?(cr, '192.0.2.5'), 'the URL host itself keeps matching exactly as before'
+    assert serves?(cr, '  node1  '), 'surrounding whitespace is stripped before matching'
+    assert_not serves?(cr, 'NODE2'), 'a node nobody reported is not the endpoint'
     assert_not serves?(cr, ''), 'the blank name answers false'
     assert_not serves?(cr, nil), 'nil answers false'
   end
@@ -90,10 +90,10 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     cr.send(:client)
 
     assert_nil cr.instance_variable_get(:@endpoint_self_names), 'a fog with no self-report vocabulary leaves no note'
-    assert_not serves?(cr, 'HV-NODE1'),
+    assert_not serves?(cr, 'NODE1'),
                'with old fog the IP miss is kept — the capability gate degrades, it does not guess'
     assert serves?(cr, '10'), 'the first-label rule survives exactly as it was'
-    assert serves?(cr, '10.0.0.5'), 'the whole URL host matches, as it did'
+    assert serves?(cr, '192.0.2.5'), 'the whole URL host matches, as it did'
   end
 
   def test_a_report_of_no_names_leaves_the_rule_on_the_url
@@ -105,7 +105,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     cr.send(:client)
 
     assert_nil cr.instance_variable_get(:@endpoint_self_names), 'the empty report notes nothing'
-    assert_not serves?(cr, 'HV-NODE1')
+    assert_not serves?(cr, 'NODE1')
   end
 
   def test_the_rule_never_dials_to_answer
@@ -119,34 +119,34 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     end
     cr = build_cr
 
-    assert_not serves?(cr, 'HV-NODE1'), 'with no endpoint dialed yet the rule answers from the URL alone'
+    assert_not serves?(cr, 'NODE1'), 'with no endpoint dialed yet the rule answers from the URL alone'
     assert_equal 0, compositions, 'the rule composed no client to answer'
   end
 
   def test_the_pipeline_fresh_copy_records_the_names_it_composes
-    # PLG-33b: with the pipeline the resource's own client may never be
+    # with the pipeline the resource's own client may never be
     # dialed, yet the listing still must recognize the endpoint's own node.
     cr = build_cr
     stage_compositions(ReportingFog.new(NAMES))
 
     cr.send(:fresh_endpoint_client)
 
-    assert serves?(cr, 'HV-NODE1'), 'the identity a fresh endpoint copy learned belongs to the endpoint'
+    assert serves?(cr, 'NODE1'), 'the identity a fresh endpoint copy learned belongs to the endpoint'
   end
 
   def test_a_node_client_composition_is_not_an_endpoint_report
     cr = build_cr
     endpoint_fog = ReportingFog.new(NAMES)
-    node_fog = ReportingFog.new(['hv-node2'])
+    node_fog = ReportingFog.new(['node2'])
     stage_compositions(endpoint_fog, node_fog)
     cr.send(:client)
-    cr.stubs(:node_endpoint).returns('http://10.0.0.9:5985/wsman')
+    cr.stubs(:node_endpoint).returns('http://192.0.2.9:5985/wsman')
 
-    cr.send(:client_for_node, 'HV-NODE2')
+    cr.send(:client_for_node, 'NODE2')
 
     assert_equal NAMES, cr.instance_variable_get(:@endpoint_self_names),
                  'a node client’s self-report names that node, never the endpoint'
-    assert_not serves?(cr, 'HV-NODE2'), 'the endpoint does not serve a node only a NODE client reported'
+    assert_not serves?(cr, 'NODE2'), 'the endpoint does not serve a node only a NODE client reported'
   end
 
   # --- the listing consumer (the double-dial F11 names) ---------------------
@@ -204,7 +204,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
   NODE2_VM = '22222222-2222-2222-2222-222222222222'
 
   # IP URL; the endpoint fog answers names only when the caller asks for a
-  # FOG-27 endpoint. Each node's ladder entry is a fog whose servers counter
+  # the contract endpoint. Each node's ladder entry is a fog whose servers counter
   # records every read.
   def build_listing_cr(endpoint_names:)
     endpoint_servers = ServersCounter.new([VmDouble.new(id: ENDPOINT_VM, name: 'a.example')])
@@ -214,10 +214,10 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     node2 = EndpointCounterFog.new(
       ServersCounter.new([VmDouble.new(id: NODE2_VM, name: 'b.example')]), [], names: nil
     )
-    fog = EndpointCounterFog.new(endpoint_servers, %w[HV-NODE1 HV-NODE2], names: endpoint_names)
+    fog = EndpointCounterFog.new(endpoint_servers, %w[NODE1 NODE2], names: endpoint_names)
     stage_compositions(fog)
     cr = ListingCr.new(name: 'lab-cr', url: IP_URL, user: 'u', password: 'p')
-    cr.node_fogs = { 'hv-node1' => node1, 'hv-node2' => node2 }
+    cr.node_fogs = { 'node1' => node1, 'node2' => node2 }
     [cr, endpoint_servers, node1, node2]
   end
 
@@ -241,14 +241,14 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     # The gate's other leg: fog that ANSWERS local_host_names with nothing
     # (the no-method-at-all leg is SilentFog, pinned above) keeps the IP
     # miss — and the second read of the same machine — exactly as before
-    # PLG-43.
+    # the contract.
     cr, endpoint_servers, node1, node2 = build_listing_cr(endpoint_names: nil)
 
     rows = ForemanHyperv::ClusterNodeServers.new(cr).all({})
 
     assert_equal 1, endpoint_servers.calls
     assert_equal 1, node1.servers_collection.calls,
-                 'a fog that reports no names keeps the pre-PLG-43 second read'
+                 'a fog that reports no names keeps the legacy second read'
     assert_equal 1, node2.servers_collection.calls
     assert_equal [ENDPOINT_VM, NODE2_VM], listing_ids(rows)
   end

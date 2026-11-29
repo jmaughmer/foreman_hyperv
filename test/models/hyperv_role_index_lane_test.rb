@@ -2,12 +2,12 @@
 
 require 'test_helper'
 
-# PLG-33c: the LAST sequential endpoint hop of the listing — the cluster role
+# the LAST sequential endpoint hop of the listing — the cluster role
 # read the Registration column and the HA rows ask for during render — starts
 # with the listing instead of following it, on the pipeline's fourth lane.
 #
-# The measured reason (PLG-33b's stage decomposition, §66): the page runs the
-# probe, the node list and the endpoint rows together (PLG-33b) and THEN, at
+# The measured reason : the page runs the
+# probe, the node list and the endpoint rows together  and THEN, at
 # render, asks the resource's own client for the role index — a membership
 # confirmation probe (~0.67 s warm, tens cold) plus the roles read (2.2 s
 # warm). The gate that started the listing already answered the membership
@@ -22,20 +22,12 @@ require 'test_helper'
 #      pays no wait at all (the whole point: prefetch, not just overlap);
 #   3. an empty lane is the honest "no role" index, not a fall-back trigger;
 #   4. a lane that raises warns with its own words and the sequential path
-#      runs VERBATIM — PLG-35's confirm-retry probe and read-retry read and
+#      runs VERBATIM — confirm-retry probe and read-retry read and
 #      all — with the counts pinned so the fallback cannot quietly become
 #      the fast path or lose its retry;
-#   5. a stand-alone gate never taxes the speculative read (PLG-33b's
-#      honored-not-taxed rule;
-#   6. with no pipeline there is no lane, and the PLG-35 sync path runs
-#      untouched: exactly one confirmation probe and one read;
-#   7. the lane is start-once and take-once, like every other hop;
-#   8. the full page flow — listing then a clustered registration row —
-#      reads the cluster's roles exactly ONCE across every client, and the
-#      only read the resource's own client answers is endpoint_cluster's
-#      (which is not the role index and predates this PR).
+#   5. a stand-alone gate never taxes the speculative read .
 class HypervRoleIndexLaneTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   LEAH = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
@@ -83,7 +75,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     end
   end
 
-  # Overlap accounting shared by the fakes of one listing (the PLG-33b suite's).
+  # Overlap accounting shared by the fakes of one listing (the the contract suite's).
   class Overlap
     require 'monitor'
     def initialize
@@ -132,7 +124,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
       @rows_calls = 0
       @roles_calls = 0
       @servers = ServersCollection.new(self)
-      @clusters = [ClusterDouble.new(id: 'HV-CL01', name: 'HV-CL01')]
+      @clusters = [ClusterDouble.new(id: 'CLUSTER1', name: 'CLUSTER1')]
     end
 
     def servers(_attrs = {})
@@ -151,7 +143,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
 
     # The model reads clusters two ways: client.clusters.all (via _clusters)
     # and client.clusters.load(cached_attribute_rows). Answer both with the
-    # same set so endpoint_cluster&.name resolves to the measured HV-CL01.
+    # same set so endpoint_cluster&.name resolves to the measured CLUSTER1.
     def clusters
       ClustersCollection.new(@clusters)
     end
@@ -244,25 +236,25 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   end
 
   def leah_role
-    RoleDouble.new(name: "Virtual Machine leah-navia.maughmer.net",
-                   virtual_machine_id: LEAH.upcase, owner_node: 'HV-NODE1')
+    RoleDouble.new(name: "Virtual Machine leah-navia.example.com",
+                   virtual_machine_id: LEAH.upcase, owner_node: 'NODE1')
   end
 
   def leah
-    VmDouble.new(id: LEAH, name: 'leah-navia.maughmer.net', path: 'C:\ClusterStorage\CSV1\leah.vhdx')
+    VmDouble.new(id: LEAH, name: 'leah-navia.example.com', path: 'C:\ClusterStorage\CSV1\leah.vhdx')
   end
 
   def build_cr(overlap:, roles: [leah_role], supports: true, roles_error: nil)
-    nodes = %w[HV-NODE1 HV-NODE2]
-    machines = [VmDouble.new(id: LEAH, name: 'leah-navia.maughmer.net'),
-                VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.maughmer.net')]
+    nodes = %w[NODE1 NODE2]
+    machines = [VmDouble.new(id: LEAH, name: 'leah-navia.example.com'),
+                VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.example.com')]
     @client_fog = EndpointFog.new(overlap: overlap, machines: machines, node_names: nodes, roles: roles,
                                   supports: supports)
     @pipeline_fog = EndpointFog.new(overlap: overlap, machines: machines, node_names: nodes, roles: roles,
                                     supports: supports, roles_error: roles_error)
     node_fogs = {
-      'hv-node2' => EndpointFog.new(overlap: overlap,
-                                    machines: [VmDouble.new(id: NODE2_VM, name: 'on-node2.maughmer.net')],
+      'node2' => EndpointFog.new(overlap: overlap,
+                                    machines: [VmDouble.new(id: NODE2_VM, name: 'on-node2.example.com')],
                                     node_names: nodes, roles: roles)
     }
     # caching_enabled false: core's Rails.cache is shared across tests and the
@@ -278,7 +270,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   end
 
   setup do
-    # The sync path's flap pauses really sleep (PLG-35); this suite pins the
+    # The sync path's flap pauses really sleep ; this suite pins the
     # CALLS, never the clock.
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
   end
@@ -300,7 +292,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                  'the render consumed the lane: the resource client never re-read the roles'
     assert_equal 0, @client_fog.probe_calls,
                  'and never re-probed either: the gate that started the lane IS the membership ' \
-                 'answer (PLG-35 confirms a flapped NO; a YES needs no confirmation)'
+                 'answer '
   end
 
   def test_the_lane_has_landed_by_the_time_the_listing_returns
@@ -323,13 +315,13 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
 
     assert_includes ids, NODE2_VM, 'the listing itself is unaffected'
     assert_equal :clustered, registration.state
-    assert_equal 'HV-CL01', registration.cluster_name
+    assert_equal 'CLUSTER1', registration.cluster_name
     assert_equal 1, @pipeline_fog.roles_calls + @client_fog.roles_calls +
                    cr.node_fogs.values.sum { |f| f.roles_calls },
                  'one role listing answers the whole page, wherever it rode'
     assert_equal 0, @client_fog.roles_calls, 'and it was never the render re-asking'
     assert_equal 1, @client_fog.probe_calls,
-                 'the resource client answers EXACTLY endpoint_cluster\'s gate check — PLG-44 ' \
+                 'the resource client answers EXACTLY endpoint_cluster\'s gate check — the contract ' \
                  'retired the second probe _clusters used to ask by riding this confirmed answer; ' \
                  'the role index confirmed nothing again'
   end
@@ -364,8 +356,8 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     assert index.key?(LEAH), 'the fallback still answers the page'
     assert_equal 1, warns.count { |m| m.include?('pipelined') },
                  "the failed lane is named exactly once, before the fallback; got: #{warns.inspect}"
-    assert_equal 1, @client_fog.probe_calls, 'the sequential path ran VERBATIM: PLG-35 probe...'
-    assert_equal 1, @client_fog.roles_calls, '...and PLG-35 read-retry read, on the resource client'
+    assert_equal 1, @client_fog.probe_calls, 'the sequential path ran VERBATIM: the contract probe...'
+    assert_equal 1, @client_fog.roles_calls, '...and the contract read-retry read, on the resource client'
   end
 
   # ---- 5: stand-alone is honored ----
@@ -379,11 +371,11 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
 
     assert_equal :not_a_cluster, index
     assert_equal 0, @pipeline_fog.roles_calls,
-                 'PLG-33b rule transplanted: an endpoint the gate disproved is never ' \
+                 'the contract rule transplanted: an endpoint the gate disproved is never ' \
                  'dialled for cluster roles it cannot have'
   end
 
-  # ---- 6: no pipeline, no lane: PLG-35's sync path untouched ----
+  # ---- 6: no pipeline, no lane: sync path untouched ----
 
   def test_without_a_pipeline_the_sync_path_runs_verbatim
     overlap = Overlap.new
@@ -392,7 +384,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     index = cr.send(:cluster_role_index)
 
     assert index.key?(LEAH)
-    assert_equal 1, @client_fog.probe_calls, "PLG-35's confirmation probe..."
+    assert_equal 1, @client_fog.probe_calls, "confirmation probe..."
     assert_equal 1, @client_fog.roles_calls, '...and its read, exactly once each'
     assert_equal 0, @pipeline_fog.probe_calls + @pipeline_fog.nodes_calls +
                    @pipeline_fog.rows_calls + @pipeline_fog.roles_calls,

@@ -3,7 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# PLG-5b: the address the cluster gives its own nodes, and the hardened
+# the address the cluster gives its own nodes, and the hardened
 # transports row (w) finally measured. The override stays the operator's
 # word; discovery is the machine's — Get-ClusterNetworkInterface answers
 # node→address for EVERY node from any node of the cluster (measured
@@ -11,7 +11,7 @@ require 'active_support/test_case'
 # pick rule is the measured one: an interface counts for placement traffic
 # only when its cluster network carries Role = 3 (cluster AND client — the
 # lab's management net; the internal-only net answered Role = 1 and holds
-# the 10.90.x addresses no client can dial). Anything the rule cannot pick
+# the 198.51.100.x addresses no client can dial). Anything the rule cannot pick
 # is REFUSED with the node named, never guessed: no interface, no
 # client-role interface, an address that is not IPv4, or more than one
 # candidate. The composition rule is the other half of the matrix: the
@@ -38,32 +38,32 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_HOST = 'hv-node1.lab.maughmer.net'
+  CR_HOST = 'node1.lab.example.com'
   CR_URL = "http://#{CR_HOST}:5985/wsman".freeze
   CR_URL_TLS = "https://#{CR_HOST}:5986/wsman".freeze
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
-  OWNER_NODE = 'HV-NODE2'
-  DISCOVERED_IP = '192.168.1.67'
+  OWNER_NODE = 'NODE2'
+  DISCOVERED_IP = '192.0.2.67'
   CA_FILE = '/etc/pki/hv-lab/ca.crt'
 
-  # The MSI row measured on HV-CL01 on 2026-11-22, verbatim in shape: three
+  # The MSI row measured on CLUSTER1 on 2026-11-22, verbatim in shape: three
   # nodes on the client-role (3) management net, the same three on the
   # internal-only (1) net, and the answering cluster named.
   MEASURED_ANSWER = {
-    'clusterName' => 'HV-CL01',
+    'clusterName' => 'CLUSTER1',
     'interfaces' => [
-      { 'node' => 'hv-node1', 'adapter' => 'hv-node1 - vEthernet (External)',
-        'network' => 'Cluster Network 1', 'address' => '192.168.1.66', 'netRole' => 3 },
-      { 'node' => 'hv-node2', 'adapter' => 'hv-node2 - vEthernet (External)',
-        'network' => 'Cluster Network 1', 'address' => '192.168.1.67', 'netRole' => 3 },
-      { 'node' => 'hv-node3', 'adapter' => 'hv-node3 - vEthernet (External)',
-        'network' => 'Cluster Network 1', 'address' => '192.168.1.68', 'netRole' => 3 },
-      { 'node' => 'hv-node1', 'adapter' => 'hv-node1 - Ethernet 2',
-        'network' => 'Cluster Network 2', 'address' => '10.90.0.66', 'netRole' => 1 },
-      { 'node' => 'hv-node2', 'adapter' => 'hv-node2 - Ethernet 2',
-        'network' => 'Cluster Network 2', 'address' => '10.90.0.67', 'netRole' => 1 },
-      { 'node' => 'hv-node3', 'adapter' => 'hv-node3 - Ethernet 2',
-        'network' => 'Cluster Network 2', 'address' => '10.90.0.68', 'netRole' => 1 }
+      { 'node' => 'node1', 'adapter' => 'node1 - vEthernet (External)',
+        'network' => 'Cluster Network 1', 'address' => '192.0.2.66', 'netRole' => 3 },
+      { 'node' => 'node2', 'adapter' => 'node2 - vEthernet (External)',
+        'network' => 'Cluster Network 1', 'address' => '192.0.2.67', 'netRole' => 3 },
+      { 'node' => 'node3', 'adapter' => 'node3 - vEthernet (External)',
+        'network' => 'Cluster Network 1', 'address' => '192.0.2.68', 'netRole' => 3 },
+      { 'node' => 'node1', 'adapter' => 'node1 - Ethernet 2',
+        'network' => 'Cluster Network 2', 'address' => '198.51.100.66', 'netRole' => 1 },
+      { 'node' => 'node2', 'adapter' => 'node2 - Ethernet 2',
+        'network' => 'Cluster Network 2', 'address' => '198.51.100.67', 'netRole' => 1 },
+      { 'node' => 'node3', 'adapter' => 'node3 - Ethernet 2',
+        'network' => 'Cluster Network 2', 'address' => '198.51.100.68', 'netRole' => 1 }
     ]
   }.freeze
 
@@ -206,7 +206,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
 
   def test_the_measured_answer_yields_each_nodes_ipv4_on_the_client_role_network
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(measured_answer)))
-    { 'hv-node1' => '192.168.1.66', 'hv-node2' => '192.168.1.67', 'hv-node3' => '192.168.1.68' }.each do |node, ip|
+    { 'node1' => '192.0.2.66', 'node2' => '192.0.2.67', 'node3' => '192.0.2.68' }.each do |node, ip|
       assert_equal ip, cr.send(:discover_node_address, node)
     end
   end
@@ -214,53 +214,53 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   def test_names_match_case_insensitively_and_a_fqdn_is_read_by_its_first_label
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(measured_answer)))
     assert_equal DISCOVERED_IP, cr.send(:discover_node_address, OWNER_NODE)
-    assert_equal DISCOVERED_IP, cr.send(:discover_node_address, 'hv-node2.lab.maughmer.net')
+    assert_equal DISCOVERED_IP, cr.send(:discover_node_address, 'node2.lab.example.com')
   end
 
   def test_a_node_only_on_internal_networks_is_refused_by_name_and_reason
     answer = measured_answer
-    answer['interfaces'] = answer['interfaces'].reject { |i| i['node'] == 'hv-node3' && i['netRole'] == 3 }
+    answer['interfaces'] = answer['interfaces'].reject { |i| i['node'] == 'node3' && i['netRole'] == 3 }
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'HV-NODE3') }
-    assert_includes error.message, 'hv-node3', 'the refusal must name the node it could not address'
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'NODE3') }
+    assert_includes error.message, 'node3', 'the refusal must name the node it could not address'
     assert_includes error.message.downcase, 'client', 'the refusal must say the interfaces were not client-role'
   end
 
   def test_an_unknown_node_is_refused_by_name
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(measured_answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'hv-node9') }
-    assert_includes error.message, 'hv-node9'
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node9') }
+    assert_includes error.message, 'node9'
   end
 
   def test_two_client_role_addresses_refuse_the_pick_and_name_both
     answer = measured_answer
-    answer['interfaces'] << { 'node' => 'hv-node2', 'adapter' => 'hv-node2 - Backup',
-                              'network' => 'Cluster Network 3', 'address' => '172.16.5.7', 'netRole' => 3 }
-    answer['interfaces'] << { 'node' => 'hv-node2', 'adapter' => 'stale',
-                              'network' => 'Cluster Network 9', 'address' => '172.16.9.9', 'netRole' => 3 }
+    answer['interfaces'] << { 'node' => 'node2', 'adapter' => 'node2 - Backup',
+                              'network' => 'Cluster Network 3', 'address' => '203.0.113.7', 'netRole' => 3 }
+    answer['interfaces'] << { 'node' => 'node2', 'adapter' => 'stale',
+                              'network' => 'Cluster Network 9', 'address' => '203.0.113.9', 'netRole' => 3 }
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'hv-node2') }
-    assert_includes error.message, '172.16.5.7'
-    assert_includes error.message, '172.16.9.9', 'the refusal names the candidates it refused to choose between'
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    assert_includes error.message, '203.0.113.7'
+    assert_includes error.message, '203.0.113.9', 'the refusal names the candidates it refused to choose between'
   end
 
   def test_a_non_ipv4_client_role_address_is_refused_not_dialed
     answer = measured_answer
     answer['interfaces'] = answer['interfaces'].map do |i|
-      i['node'] == 'hv-node2' && i['netRole'] == 3 ? i.merge('address' => 'fe80::a1b2') : i
+      i['node'] == 'node2' && i['netRole'] == 3 ? i.merge('address' => 'fe80::a1b2') : i
     end
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'hv-node2') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
     assert_includes error.message, 'fe80::a1b2', 'the refusal names the address it could not dial'
   end
 
   def test_an_address_that_only_looks_like_a_dotted_quad_is_refused
     answer = measured_answer
     answer['interfaces'] = answer['interfaces'].map do |i|
-      i['node'].casecmp?('HV-NODE2') && i['netRole'] == 3 ? i.merge('address' => '999.999.999.999') : i
+      i['node'].casecmp?('NODE2') && i['netRole'] == 3 ? i.merge('address' => '999.999.999.999') : i
     end
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'HV-NODE2') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'NODE2') }
     assert_includes error.message, '999.999.999.999',
                     'the octets are parsed, not counted: four numbers with dots is not four octets'
   end
@@ -268,15 +268,15 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   def test_the_address_read_runs_once_per_compute_resource_instance
     fog = CrFog.new(address_answer: Fog::JSON.encode(measured_answer))
     cr, = build_cr(fog: fog)
-    cr.send(:discover_node_address, 'hv-node2')
-    cr.send(:discover_node_address, 'hv-node3')
+    cr.send(:discover_node_address, 'node2')
+    cr.send(:discover_node_address, 'node3')
     assert_equal 1, fog.run_cmd_calls.size, 'the whole cluster answers one read; two lookups are not two reads'
   end
 
   # ---- envelope refusals: the same refuse-dont-guess discipline as the capacity read ----
 
   def test_silence_and_undecodable_answers_are_refused
-    ['', '   ', 'Cluster Network 1', '{"clusterName": "HV-CL01" oops'].each do |answer|
+    ['', '   ', 'Cluster Network 1', '{"clusterName": "CLUSTER1" oops'].each do |answer|
       cr, = build_cr(fog: CrFog.new(address_answer: answer))
       assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, OWNER_NODE) }
     end
@@ -292,9 +292,9 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
 
   def test_a_cluster_answering_no_interfaces_at_all_is_a_refused_contradiction
     [
-      { 'clusterName' => 'HV-CL01', 'interfaces' => [] },
-      { 'clusterName' => 'HV-CL01', 'interfaces' => nil },
-      { 'clusterName' => 'HV-CL01' }
+      { 'clusterName' => 'CLUSTER1', 'interfaces' => [] },
+      { 'clusterName' => 'CLUSTER1', 'interfaces' => nil },
+      { 'clusterName' => 'CLUSTER1' }
     ].each do |answer|
       cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
       assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, OWNER_NODE) }
@@ -307,7 +307,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   def test_a_single_interface_answer_stays_a_list
     answer = measured_answer.merge('interfaces' => measured_answer['interfaces'].first)
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    assert_equal '192.168.1.66', cr.send(:discover_node_address, 'HV-NODE1')
+    assert_equal '192.0.2.66', cr.send(:discover_node_address, 'NODE1')
   end
 
   # ---- the composition: override wins, discovery fills, R17 now names what it refuses ----
@@ -319,19 +319,19 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
 
   def test_an_override_never_makes_the_address_read_run
     fog = CrFog.new(address_answer: nil)
-    cr, = build_cr(overrides: "hv-node2 = #{DISCOVERED_IP}", fog: fog)
+    cr, = build_cr(overrides: "node2 = #{DISCOVERED_IP}", fog: fog)
     assert_equal "http://#{DISCOVERED_IP}:5985/wsman", cr.send(:node_endpoint, OWNER_NODE)
     assert_empty fog.run_cmd_calls, 'the operator word wins without asking the cluster'
   end
 
   def test_the_https_resource_now_composes_a_named_override_endpoint
-    cr, = build_cr(overrides: 'hv-node2 = hv-node2.lab.maughmer.net', url: CR_URL_TLS,
+    cr, = build_cr(overrides: 'node2 = node2.lab.example.com', url: CR_URL_TLS,
                    fog: CrFog.new(address_answer: nil), ca_trust_path: CA_FILE)
-    assert_equal 'https://hv-node2.lab.maughmer.net:5986/wsman', cr.send(:node_endpoint, OWNER_NODE)
+    assert_equal 'https://node2.lab.example.com:5986/wsman', cr.send(:node_endpoint, OWNER_NODE)
   end
 
   def test_an_https_resource_refuses_an_ip_override_and_names_the_verification_reason
-    cr, = build_cr(overrides: "hv-node2 = #{DISCOVERED_IP}", url: CR_URL_TLS,
+    cr, = build_cr(overrides: "node2 = #{DISCOVERED_IP}", url: CR_URL_TLS,
                    fog: CrFog.new(address_answer: nil))
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
     assert_includes error.message, "https://#{DISCOVERED_IP}:5986/wsman",
@@ -398,15 +398,15 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   end
 
   def test_a_discovery_refusal_travels_up_naming_the_node_rather_than_faking_no_owner
-    fog = CrFog.new(roles: RolesDouble.new([RoleDouble.new('HV-NODE9')]), address_answer: '')
+    fog = CrFog.new(roles: RolesDouble.new([RoleDouble.new('NODE9')]), address_answer: '')
     cr, = build_cr(fog: fog)
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:vm_from_cluster_owner, VM_GUID) }
-    assert_includes error.message, 'hv-node9'
+    assert_includes error.message, 'node9'
     assert_empty fog.servers_get_calls
   end
 
   def test_the_endpoint_serving_its_own_node_never_runs_the_address_read
-    fog = CrFog.new(roles: RolesDouble.new([RoleDouble.new('HV-NODE1')]),
+    fog = CrFog.new(roles: RolesDouble.new([RoleDouble.new('NODE1')]),
                     address_answer: Fog::JSON.encode(measured_answer))
     cr, = build_cr(fog: fog)
     vm = cr.send(:vm_from_cluster_owner, VM_GUID)
@@ -416,7 +416,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     assert_empty fog.run_cmd_calls, 'a node the endpoint serves itself has nothing to discover'
   end
 
-  # ---- the trust attribute: refused at save, not sanitized (the PLG-15 discipline) ----
+  # ---- the trust attribute: refused at save, not sanitized (the the contract discipline) ----
 
   def test_the_trust_path_is_refused_at_save_unless_it_is_a_bare_absolute_path
     [CA_FILE].each do |value|

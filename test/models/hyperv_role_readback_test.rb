@@ -3,7 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# PLG-21a: the fog role write is indeterminate once it has been sent — even a
+# the fog role write is indeterminate once it has been sent — even a
 # successful Add answers with Fog::JSON::DecodeError at the pinned fog — so the
 # plugin proves success by reading the role back, keyed on the machine's id, as
 # a cluster read on the compute resource's own endpoint. Anything short of
@@ -117,7 +117,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
   # create_vm, with every lifecycle step recorded.
   class VmDouble
     attr_accessor :id, :name, :computer_name, :path, :generation
-    # PLG-28: the plugin's fog extension gives every fog server this accessor;
+    # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
     attr_reader :calls
@@ -125,7 +125,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     def initialize
       @id = STRAND_GUID
       @name = VM_NAME
-      @computer_name = 'hv-node1.lab.maughmer.net'
+      @computer_name = 'node1.lab.example.com'
       @path = "C:\\ClusterVolume\\{#{VM_NAME}}"
       @generation = :BIOS
       @calls = []
@@ -208,11 +208,11 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     fog.define_add if add_defined
 
     cr = ForemanHyperv::Hyperv.new(
-      name: 'lab-cr', url: 'http://hv-node1.lab.maughmer.net:5985/wsman', user: 'u', password: 'p'
+      name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman', user: 'u', password: 'p'
     )
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(
-      stub('hypervisor', name: 'hv-node1.lab.maughmer.net', virtual_machine_path: 'C:\\VMs')
+      stub('hypervisor', name: 'node1.lab.example.com', virtual_machine_path: 'C:\\VMs')
     )
     cr.stubs(:cluster_named).returns(stub('cluster'))
     cr.stubs(:placement_storage).returns(nil)
@@ -326,7 +326,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
 
   def test_role_found_by_id_proves_success_and_starts_the_machine
     fog = FogDouble.new
-    fog.role_values = [RoleDouble.new(STRAND_GUID.upcase, "Virtual Machine #{VM_NAME}", 'hv-node2')]
+    fog.role_values = [RoleDouble.new(STRAND_GUID.upcase, "Virtual Machine #{VM_NAME}", 'node2')]
     cr, fog, vm, log = build_cr(fog: fog)
 
     result = cr.create_vm(create_attrs)
@@ -345,7 +345,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
   # the documented role name is the fallback proof.
   def test_role_found_by_name_when_id_property_is_blank_still_proves_success
     fog = FogDouble.new
-    fog.role_values = [RoleDouble.new(nil, "virtual machine #{VM_NAME}", 'hv-node1')]
+    fog.role_values = [RoleDouble.new(nil, "virtual machine #{VM_NAME}", 'node1')]
     cr, _fog, vm, _log = build_cr(fog: fog)
 
     assert_same vm, cr.create_vm(create_attrs)
@@ -373,8 +373,8 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
   def test_unrelated_roles_do_not_prove_anything
     fog = FogDouble.new
     fog.role_values = [
-      RoleDouble.new('11b62f52-3c60-4b8e-a5d1-8f2b7c9d0e41', 'Virtual Machine other-vm', 'hv-node1'),
-      RoleDouble.new(nil, 'Cluster Group', 'hv-node1')
+      RoleDouble.new('11b62f52-3c60-4b8e-a5d1-8f2b7c9d0e41', 'Virtual Machine other-vm', 'node1'),
+      RoleDouble.new(nil, 'Cluster Group', 'node1')
     ]
     cr, fog, vm, _log = build_cr(fog: fog)
 
@@ -405,7 +405,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
 
   # fog too old to add roles raises BEFORE anything is sent: that failure is
   # deterministic, the machine certainly never joined, and the original
-  # full-teardown rollback must survive PLG-21a's indeterminate rule.
+  # full-teardown rollback must survive indeterminate rule.
   def test_pre_send_refusal_still_rolls_back_completely
     vm = VmDouble.new
     cr, _fog, _vm, _log = build_cr(vm: vm, add_defined: false)

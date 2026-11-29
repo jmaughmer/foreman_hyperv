@@ -2,17 +2,17 @@
 
 require 'test_helper'
 
-# PLG-27: the role add rides the client that built the machine, at the identity
+# the role add rides the client that built the machine, at the identity
 # the placement ladder resolved — never the endpoint client addressed by the
 # model's post-merge name.
 #
 # The first cross-node clustered create through the UI (evidence §57) built the
-# machine on HV-NODE2 through its per-node client — VM, disks, and NIC all
+# machine on NODE2 through its per-node client — VM, disks, and NIC all
 # landed where the ladder pointed — and then add_cluster_role_proven dialled
 # the ENDPOINT's fog client with computer_name: vm.computer_name. That name is
 # not the address the ladder dialled: fog's create merges the host's New-VM
 # answer back over the model with every return field, and ComputerName in that
-# answer is the node's own name (measured: "HV-NODE2", the NetBIOS name). The
+# answer is the node's own name (measured: "NODE2", the NetBIOS name). The
 # endpoint client's WinRM guard admits only its endpoint and names already
 # connected, so the bare node name was refused before the cmdlet ran — the Add
 # never executed, the readback never found a role, and the strand contract left
@@ -22,13 +22,13 @@ require 'test_helper'
 # re-derived an identity from the model instead of using the one already
 # resolved.
 class HypervRoleAddRoutingTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VOL1 = 'C:\ClusterStorage\Volume1'
   VM_NAME = 'plg27-row'
   VM_ID = 'ab0cdba7-6c16-41a0-819c-352a9b08aeb0'
-  NODE = 'HV-NODE2'
-  NODE_IP = '192.168.1.67'
+  NODE = 'NODE2'
+  NODE_IP = '192.0.2.67'
 
   # One shared log so a test can see WHICH client received the add, not just
   # that some client did.
@@ -50,7 +50,7 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
   # model the moment the machine exists. That overwrite is the whole trap this
   # suite pins.
   class RoutingVm
-    # PLG-28: the plugin's fog extension gives every fog server this accessor;
+    # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
     attr_reader :new_attributes, :id, :name, :computer_name
@@ -131,7 +131,7 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
     )
     cr.stubs(:validate_placement!)
     cr.stubs(:clusterize?).returns(true)
-    # The readback proof is PLG-21a's own contract (pinned in the role-readback
+    # The readback proof is own contract (pinned in the role-readback
     # suite, endpoint-based, unchanged here); the role is found on the first
     # pass so the ONLY variable in these two tests is where the Add was sent.
     cr.stubs(:readback_finds_role?).returns([true, nil])

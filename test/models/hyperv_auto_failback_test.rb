@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-# PLG-30: automatic failback — the one High Availability setting the measured
+# automatic failback — the one High Availability setting the measured
 # cluster build accepts as a WRITE on a virtual machine role (fog evidence
 # section 60: AutoFailbackType sticks; priority, window and owners refuse or
 # silently no-op). The plugin surface is deliberately as wide as that contract
@@ -10,7 +10,7 @@ require 'test_helper'
 #
 #   1. the create form can ASK for it (a checkbox); when asked, the plugin
 #      writes it once, after the proven role add, on the client the machine was
-#      built on at the identity the ladder resolved — the exact PLG-27 routing
+#      built on at the identity the ladder resolved — the exact the contract routing
 #      rule the role Add itself obeys, because the failback write is the same
 #      class of cluster write against the same owner;
 #   2. asking when the cluster answer says the setting cannot land refuses
@@ -29,14 +29,14 @@ require 'test_helper'
 #      property never arrived, because an absent field is not an "off" (the
 #      same nil-is-not-false rule fog's own model answers with).
 class HypervAutoFailbackTest < ActiveSupport::TestCase
-  HOST = 'hv-node1'
+  HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VOL1 = 'C:\ClusterStorage\Volume1'
   VM_NAME = 'plg30-row'
   VM_ID = 'ab0cdba7-6c16-41a0-819c-352a9b08aeb0'
-  NODE = 'HV-NODE2'
-  NODE_IP = '192.168.1.67'
-  ELENA = '3323c48a-a1bb-4609-b25d-b02013bc701f'
+  NODE = 'NODE2'
+  NODE_IP = '192.0.2.67'
+  VM_WEB01 = '3323c48a-a1bb-4609-b25d-b02013bc701f'
   CSV = 'C:\ClusterStorage\Volume1'
 
   # One shared log so a test can see WHICH client received which cluster write,
@@ -57,7 +57,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     end
   end
 
-  # The machine fog builds — same identity trap as the PLG-27 suite: the host's
+  # The machine fog builds — same identity trap as the the contract suite: the host's
   # create answer merges ComputerName (the node's own name) back over the model.
   # This one also records the rollback calls the failed-create rescue makes,
   # so "the refused write rolled the strand back" is an observable fact.
@@ -125,7 +125,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     attr_reader :built
   end
 
-  # A fog client on the PLG-30 gem: records the role add and the failback write
+  # A fog client on the the contract gem: records the role add and the failback write
   # under its own service tag. failback_error makes the write answer the way a
   # refusing cluster does, with fog's own error class.
   class CapableFog
@@ -311,7 +311,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       true
     end
 
-    # Present: this fog answers the PLG-30 contract, so the column may display it.
+    # Present: this fog answers the the contract contract, so the column may display it.
     def set_cluster_virtual_machine_role_auto_failback(**_kwargs)
       true
     end
@@ -326,12 +326,12 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   end
 
   def clustered_vm
-    VmDouble.new(id: ELENA, name: 'elena-smolen.maughmer.net', path: "#{CSV}\\elena-smolen.maughmer.net")
+    VmDouble.new(id: VM_WEB01, name: 'web-vm01.example.com', path: "#{CSV}\\web-vm01.example.com")
   end
 
   def role_with(auto_failback)
-    RoleDouble.new(name: "Virtual Machine #{clustered_vm.name}", virtual_machine_id: ELENA,
-                   owner_node: 'HV-NODE2', auto_failback: auto_failback)
+    RoleDouble.new(name: "Virtual Machine #{clustered_vm.name}", virtual_machine_id: VM_WEB01,
+                   owner_node: 'NODE2', auto_failback: auto_failback)
   end
 
   def test_a_clustered_machine_with_failback_on_says_so
@@ -359,8 +359,8 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     assert_nil registration.auto_failback,
                'an unreported property is not an "off" — the same nil-is-not-false rule the fog ' \
                'model answers with'
-    assert_equal 'Clustered — owner HV-NODE2', registration.label,
-                 'with nothing reported the column is byte-identical to the pre-PLG-30 answer'
+    assert_equal 'Clustered — owner NODE2', registration.label,
+                 'with nothing reported the column is byte-identical to the legacy answer'
   end
 
   # ---- the form object: the checkbox is answered without a wire -----------------
@@ -385,12 +385,12 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   end
 
   def test_the_other_registration_states_never_mention_failback
-    standalone = VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.maughmer.net',
-                              path: 'C:\VMs\plain.maughmer.net')
+    standalone = VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.example.com',
+                              path: 'C:\VMs\plain.example.com')
     fog = DisplayFog.new(RolesDouble.new([]))
 
-    [standalone, VmDouble.new(id: 'dddd1111-2222-3333-4444-555566667777', name: 'left.maughmer.net',
-                              path: "#{CSV}\\left.maughmer.net")].each do |vm|
+    [standalone, VmDouble.new(id: 'dddd1111-2222-3333-4444-555566667777', name: 'left.example.com',
+                              path: "#{CSV}\\left.example.com")].each do |vm|
       registration = display_cr(fog).vm_registration(vm)
 
       assert_nil registration.auto_failback

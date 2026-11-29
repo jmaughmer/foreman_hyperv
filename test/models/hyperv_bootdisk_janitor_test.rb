@@ -60,7 +60,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     FileUtils.mkdir_p([@served, @staging])
     ForemanHyperv::BootdiskTransfer.served_root = @served
     ForemanHyperv::BootdiskTransfer.staging_root = @staging
-    # Second-aligned clock (round 22, finding 5): the boundary test compares a
+    # Second-aligned clock (review, finding 5): the boundary test compares a
     # utime-stamped mtime for EXACT equality with `now - max_age`, and some
     # filesystems truncate sub-second stamps — with a truncated store the
     # at-cutoff file would read as OLDER and the strict-boundary assertion
@@ -151,7 +151,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     link = File.join(@served, "#{OLD_ISO}.iso")
     File.symlink(target, link)
     # Deliberately NO File.utime on the link itself: Ruby's File.utime FOLLOWS
-    # symlinks (round 22, finding 4), so there is no portable way to age the
+    # symlinks (review, finding 4), so there is no portable way to age the
     # link's own mtime here — and none is needed. The link is rejected by the
     # lstat .file? gate BEFORE any age is consulted, so this test proves the
     # non-regular rejection, which is what actually saves it.
@@ -202,7 +202,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   test 'a per-file unlink race is swallowed, COUNTED, warned once, and the walk continues' do
     racing = aged(@served, "#{OLD_ISO}.iso", DAY + 60)
     survivor = aged(@served, "#{YOUNG_ISO}.iso", DAY + 60)
-    # Round 22, findings 1+2. The OLD version (one raise-for-everything stub,
+    # The OLD version (one raise-for-everything stub,
     # assert {0,0} + files alive) was also satisfied by an implementation that
     # ABORTED inside its first rescue. Two arg-pinned expectations are the
     # proof: each candidate must be attempted EXACTLY once (a walk that
