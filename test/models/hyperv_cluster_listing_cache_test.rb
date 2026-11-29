@@ -173,6 +173,8 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     cr.send(:cluster_endpoint?)
   end
 
+  # unscoped: core's default scope is taxonomy-scoped, and these fresh rows
+  # belong to no taxonomy.
   def test_the_probed_cluster_verdict_is_answered_from_cache_on_the_next_request
     Rails.cache.clear
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
@@ -184,7 +186,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     assert cr_endpoint(first)
     assert_equal 1, yes.calls
 
-    second = ForemanHyperv::Hyperv.find_by(id: first.id)
+    second = ForemanHyperv::Hyperv.unscoped.find_by(id: first.id)
     second.stubs(:client).returns(yes)
     assert cr_endpoint(second), 'the stored verdict answers the next request'
     assert_equal 1, yes.calls, 'the cached verdict must not re-probe'
@@ -195,7 +197,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     assert_not cr_endpoint(other)
     assert_equal 2, no.calls, 'a miss keeps the established single flap re-ask'
 
-    saved = ForemanHyperv::Hyperv.find_by(id: other.id)
+    saved = ForemanHyperv::Hyperv.unscoped.find_by(id: other.id)
     saved.stubs(:client).returns(no)
     assert_not cr_endpoint(saved), 'a stand-alone verdict is stored too — that is the fast path'
     assert_equal 2, no.calls
