@@ -181,6 +181,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     attrs = { name: 'verdict-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p' }
 
     first = ForemanHyperv::Hyperv.create!(attrs)
+    assert_not_nil first.id, "create! did not persist: errors=#{first.errors.full_messages.inspect}"
     yes = ProbeCounter.new(true)
     first.stubs(:client).returns(yes)
     assert cr_endpoint(first)
