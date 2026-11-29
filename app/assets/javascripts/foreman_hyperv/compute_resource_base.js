@@ -33,9 +33,6 @@ function hypervDynamicMemoryChange(item) {
 function hypervHostChange(item) {
   console.log('Hyper-V host changed to ' + $(item).val());
 
-  $('table.hyperv-host-info').hide();
-  $('table.hyperv-host-info[data-host="'+$(item).val()+'"]').show();
-
   // PLG-59: which switches this node answers is a per-node fact the union
   // dropdown cannot carry, so the form asks the endpoint for the map and dims
   // what the chosen node is PROVEN to lack. Fail-open everywhere: an unknown

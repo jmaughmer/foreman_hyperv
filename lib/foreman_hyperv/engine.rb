@@ -97,10 +97,6 @@ module ForemanHyperv
       app.config.assets.precompile += assets_to_precompile
     end
 
-    initializer 'foreman_hyperv.filter_parameters' do |app|
-      app.config.filter_parameters += []
-    end
-
     initializer 'foreman_hyperv.configure_assets', group: :assets do
       SETTINGS[:foreman_hyperv] = { assets: { precompile: assets_to_precompile } }
     end
@@ -157,6 +153,17 @@ module ForemanHyperv
                                               'A stand-alone resource, and a clustered one asked without this, answer their endpoint alone.'),
               allow_blank: true
         def switch_hosts
+          # The route sits on core's controller, so every compute resource
+          # core lists can be asked — but the answers live on this provider
+          # alone. A VMware resource asked for switch hosts is a wrong
+          # request, not a crash: the bare switch_hosts_map used to answer it
+          # with a NoMethodError 500.
+          unless @compute_resource.is_a?(ForemanHyperv::Hyperv)
+            render_error format(_('%s is not a Hyper-V compute resource.'), name: @compute_resource.name),
+                          status: :unprocessable_entity
+            return
+          end
+
           @switch_hosts = @compute_resource.switch_hosts_map(params[:cluster_name].presence)
           @endpoint_switches = @compute_resource.endpoint_switch_list
           # layout: false — this payload is one object's map, not a
