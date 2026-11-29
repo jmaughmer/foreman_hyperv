@@ -58,17 +58,15 @@ module ForemanHyperv
       roots = []
       begin
         host = hypervisor
-        roots << host.virtual_machine_path if host.respond_to?(:virtual_machine_path)
-        roots << host.virtual_hard_disk_path if host.respond_to?(:virtual_hard_disk_path)
+        roots << host.virtual_machine_path
+        roots << host.virtual_hard_disk_path
       rescue StandardError => e
         logger.warn "The endpoint could not name its storage roots for the delete decision: #{e.class}"
       end
       begin
         clusters.each do |cluster|
-          next unless cluster.respond_to?(:shared_volumes)
-
           cached_shared_volumes(cluster).each do |volume|
-            roots << volume.volume_path if volume.respond_to?(:volume_path)
+            roots << volume.volume_path
           end
         end
       rescue StandardError => e
@@ -137,7 +135,6 @@ module ForemanHyperv
         keep_folder(folder, 'a reparse point lives inside it, and Remove-Item -Recurse on Windows ' \
                             'PowerShell 5.1 deletes through child junctions into the target')
       when 'KEEP:HIDDEN' then keep_folder(folder, 'it is hidden')
-      when /\AFORBIDDEN:/ then keep_folder(folder, 'the remote refused the path itself')
       when /\ANAMES:/ then folder_contents_ok?(vm, folder, answer.delete_prefix('NAMES:'))
       else keep_folder(folder, 'the pre-flight answer was not the shape this rule understands')
       end
@@ -258,7 +255,7 @@ module ForemanHyperv
                      machine_named_folder?(vm, parent, roots)
       return false unless attributable
 
-      if hdd.respond_to?(:support_persistent_reservations) && hdd.support_persistent_reservations != false
+      if hdd.support_persistent_reservations != false
         logger.warn "The disk #{path} of #{vm.name} keeps its file: its sharing state reads " \
                     "#{hdd.support_persistent_reservations.inspect}, and only a proven-absent one licenses the delete"
         return false

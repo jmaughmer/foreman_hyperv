@@ -49,8 +49,12 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     end
   end
 
-  # A cluster-shaped answer from a fog too old to project at all.
-  NO_VOLUMES_CLUSTER = Struct.new(:id, :name)
+  # A cluster answer with no volume projection at all.
+  NO_VOLUMES_CLUSTER = Struct.new(:id, :name) do
+    def shared_volumes
+      []
+    end
+  end
 
   class LogDouble
     attr_reader :infos, :warnings
@@ -191,7 +195,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     assert_empty cr2.available_storage_domains('anything')
     cr3 = ForemanHyperv::Hyperv.new(name: 'old-fog', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr3.stubs(:clusters).returns([NO_VOLUMES_CLUSTER.new(id: 'c1', name: 'lab-cluster')])
-    assert_empty cr3.available_storage_domains('c1'), 'a fog that projects nothing simply has no volumes'
+    assert_empty cr3.available_storage_domains('c1'), 'a cluster with no volumes simply has none to offer'
   end
 
   def test_storage_domain_lookup_answers_from_the_offered_set_only

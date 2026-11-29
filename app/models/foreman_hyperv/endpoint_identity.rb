@@ -99,11 +99,6 @@ module ForemanHyperv
     # means membership; the two measured wire faults mean the opposite; the
     # gate treats everything else as indeterminate.
     def cluster_membership_state
-      unless client.respond_to?(:run_wql)
-        logger.warn 'The cluster membership read could not run: this fog exposes no WQL query path'
-        return :indeterminate
-      end
-
       rows = client.run_wql(CLUSTER_MEMBERSHIP_QUERY, _namespace: CLUSTER_MEMBERSHIP_NAMESPACE)
       if rows.is_a?(Hash) && rows[:name].to_s.strip.present?
         :clustered
@@ -116,11 +111,10 @@ module ForemanHyperv
       arm_a_consistent_wire_error?(e) ? :not_clustered : :indeterminate
     end
 
-    # The faults that read as not-clustered through this query path, as
-    # exceptions (WinRMWSManFault 1359, WinRMWMIError 2150858778, or the
-    # 2150858752 namespace refusal pinned by its sentence) or as a fog PSError
-    # whose captured streams quote the same wire answer — the same answer
-    # arriving as command failure. Any other error says nothing about membership.
+    # The faults that read as not-clustered through this query path:
+    # WinRMWSManFault 1359, WinRMWMIError 2150858778, or the 2150858752
+    # namespace refusal pinned by its sentence. Any other error says nothing
+    # about membership.
     def arm_a_consistent_wire_error?(error)
       if defined?(::WinRM) && error.is_a?(::WinRM::WinRMWSManFault) &&
          error.fault_code.to_i == WIRE_CODE_CLUSTER_UNAVAILABLE
@@ -132,12 +126,7 @@ module ForemanHyperv
         return namespace_refused?(error.message) && error.error_code.to_i == WIRE_CODE_NAMESPACE_REFUSED
       end
 
-      return false unless error.is_a?(Fog::Hyperv::Errors::PSError)
-
-      streams = "#{error.message}\n#{error.stderr}"
-      streams.include?("WSMAN ERROR CODE: #{WIRE_CODE_CLUSTER_UNAVAILABLE}") ||
-        streams.include?("WMI ERROR CODE: #{WIRE_CODE_FEATURE_ABSENT}") ||
-        (streams.include?("WMI ERROR CODE: #{WIRE_CODE_NAMESPACE_REFUSED}") && namespace_refused?(streams))
+      false
     end
 
     # The WSMan sentence that pins the otherwise-generic WBEM_ERR_FAILED code:
@@ -205,7 +194,7 @@ module ForemanHyperv
     def standalone_destroy_state(vm)
       # The machine's own reported role, before any gate read: a role is a claim
       # no stand-alone proof can talk anyone out of.
-      return :clustered if vm.respond_to?(:clustered?) && vm.clustered?
+      return :clustered if vm.clustered?
 
       case cluster_membership_state
       when :not_clustered
@@ -507,20 +496,17 @@ module ForemanHyperv
       nil
     end
 
-    # The endpoint's own answer, live: vocabulary first — a fog that
-    # cannot answer this question at all is not a fog that can flap —
-    # then the probe fog answers by querying the host over the wire.
+    # The endpoint's own answer, live: the probe fog answers by querying
+    # the host over the wire.
     def cluster_probe?
-      client.respond_to?(:supports_clusters?) && client.supports_clusters?
+      client.supports_clusters?
     end
 
     # The one re-ask a single no must pass through before it becomes this
     # instance's answer. The pause comes FIRST so the two asks cannot land
-    # back-to-back inside one failure window; a fog without the vocabulary is
-    # answered without a dial; a re-ask that RAISES rides the outer rescue.
+    # back-to-back inside one failure window; a re-ask that RAISES rides the
+    # outer rescue.
     def cluster_membership_reprobed?
-      return false unless client.respond_to?(:supports_clusters?)
-
       flap_pause
       client.supports_clusters?
     end

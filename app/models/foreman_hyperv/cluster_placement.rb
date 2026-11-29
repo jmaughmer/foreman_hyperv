@@ -202,8 +202,6 @@ module ForemanHyperv
     # refuses travels up untouched — rescuing it here would turn a stated
     # refusal back into silence.
     def placement_storage_domains(cluster)
-      return [[], []] unless cluster.respond_to?(:shared_volumes)
-
       offered = []
       excluded = []
       cached_shared_volumes(cluster).each do |volume|

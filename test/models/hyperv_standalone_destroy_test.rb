@@ -105,6 +105,14 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     # answer is that success; a test that means a dirty answer overwrites it.
     attr_accessor :removal_out
 
+    def remove_cluster_virtual_machine_role(id:, computer_name: nil, expected_node: nil, **_options)
+      @fog_calls << [:remove_cluster_virtual_machine_role,
+                     { id: id, computer_name: computer_name, expected_node: expected_node }]
+      raise @removal_out if @removal_out.is_a?(Exception)
+
+      true
+    end
+
     def run_cmdlist(steps, **kwargs)
       @fog_calls << [:run_cmdlist, steps, kwargs]
       out = @removal_out || ShellOut.new('', '', 0)
@@ -276,7 +284,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # storage root was named to attribute them to), and the folder kept because
   # its pre-flight could not run through a machine fog read without a service.
   def assert_un_clustered_then_deleted(vm, fog)
-    assert_not_empty fog.fog_calls_named(:run_cmdlist), 'the clustered role is released before the machine dies'
+    assert_not_empty fog.fog_calls_named(:remove_cluster_virtual_machine_role),
+                     'the clustered role is released before the machine dies'
     assert_includes vm.calls, [:stop, { turn_off: true }]
     vm.hard_drives_under_test.each do |hdd|
       assert_includes hdd.calls, [:destroy, false], 'no file rides a delete the endpoint could not attribute'

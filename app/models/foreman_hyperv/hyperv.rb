@@ -486,7 +486,7 @@ module ForemanHyperv
       # teardown would be a guess, so there is none. The strand record went out
       # with the exception's own raise.
       logger.warn 'Cluster role add ended indeterminate: the virtual machine, its disks and any role ' \
-                  "at #{strand_param(vm&.path)} were left untouched"
+                  "at #{sanitize_text(vm&.path)} were left untouched"
       raise
     rescue StandardError
       if vm&.persisted?
@@ -652,7 +652,7 @@ module ForemanHyperv
       # here too — before stop, detach, or delete.
       role_answer =
         if state == :clustered
-          answer = vm.respond_to?(:is_clustered) ? vm.is_clustered : nil
+          answer = vm.is_clustered
           raise ForemanHyperv::OperationRefused, DESTROY_ROLE_UNKNOWN_REFUSAL if answer.nil?
 
           answer
@@ -874,7 +874,7 @@ module ForemanHyperv
     # the answering node IS the owner; never called an owner elsewhere —
     # computer_name is the reader and goes stale on a live move.
     def reading_node(vm)
-      vm.respond_to?(:computer_name) ? vm.computer_name : nil
+      vm.computer_name
     end
 
     def validate_vm(attr, new: false)

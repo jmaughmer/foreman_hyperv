@@ -28,10 +28,7 @@ require 'test_helper'
 #      read failed is not a listing, it is an error;
 #   3. stand-alone endpoints keep the exact pre-PLG-29b behaviour — the live
 #      fog collection, one read, no node vocabulary asked;
-#   4. a fog without the node vocabulary degrades to the endpoint's answer
-#      rather than raising: the listing got no WORSE than the build before
-#      this one, and the degraded shape is the pinned contract, not a crash;
-#   5. reads are per call: the fog collection this replaces is live, and a
+#   4. reads are per call: the fog collection this replaces is live, and a
 #      list that cached across calls would resurrect the delete-a-row-see-a-
 #      ghost failure this page has already had once.
 class HypervCrossNodeListingTest < ActiveSupport::TestCase
@@ -109,13 +106,6 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     end
   end
 
-  # A fog with no node vocabulary at all — a build this plugin still supports,
-  # where cross-node listing cannot be asked for.
-  class LegacyFogDouble < ClusterFogDouble
-    def cluster_nodes
-      raise NoMethodError, "undefined method 'cluster_nodes' for an instance"
-    end
-  end
 
   def endpoint_machines
     [
@@ -250,17 +240,6 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     assert_equal 2, endpoint.calls
   end
 
-  def test_a_fog_without_the_node_vocabulary_lists_the_endpoint_answer_and_does_not_raise
-    endpoint = ServersDouble.new(endpoint_machines)
-    fog = LegacyFogDouble.new(endpoint, [])
-    cr = build_cr(fog)
-
-    ids = listed_ids(cr)
-
-    assert_equal [ELENA, PLAIN], ids,
-                 'a fog that cannot be asked for the node list degrades to exactly the pre-PLG-29b ' \
-                 'answer; it does not raise and does not take the page down'
-  end
 
   def test_the_node_the_endpoint_runs_on_is_never_read_twice
     cr, fog, node_fogs = clustered_cr

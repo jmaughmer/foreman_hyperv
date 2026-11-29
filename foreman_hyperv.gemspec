@@ -15,7 +15,7 @@ Gem::Specification.new do |spec|
   spec.homepage      = 'https://github.com/ananace/foreman_hyperv'
   spec.license       = 'GPL-3.0'
 
-  spec.files         = Dir['{app,config,db,docs,lib,locale}/**/*'] + %w[LICENSE.txt Rakefile README.md]
+  spec.files         = Dir['{app,config,docs,lib,locale}/**/*'] + %w[LICENSE.txt Rakefile README.md]
   spec.require_paths = ['lib']
 
   spec.required_ruby_version = '>= 3.0'
@@ -27,7 +27,6 @@ Gem::Specification.new do |spec|
   # "conflicts with fog-hyperv (~> 0.3)"). `>= 0.3.0.pre` still excludes every
   # published 0.2.x and stays correct once 0.3.0 ships.
   spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre'
-  spec.add_dependency 'logging', '~> 2'
 
   spec.add_development_dependency 'bundler'
   spec.add_development_dependency 'minitest'

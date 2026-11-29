@@ -186,7 +186,7 @@ module ForemanHyperv
       workers = [sources.size, MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
           Rails.application.executor.wrap do
-            until (item = pop_drain(queue)).nil?
+            until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
               index, source = item
               answers[index] =
                 begin
@@ -206,14 +206,6 @@ module ForemanHyperv
       workers.each(&:join)
       @dropped_nodes.concat(answers.filter_map { |answer| answer[:missing] })
       answers
-    end
-
-    # Non-blocking pop: ThreadError means drained for good, because every
-    # source is queued before the first worker starts.
-    def pop_drain(queue)
-      queue.pop(true)
-    rescue ThreadError
-      nil
     end
 
     # Fail-soft per node, and loud: the rows that exist still print, and the

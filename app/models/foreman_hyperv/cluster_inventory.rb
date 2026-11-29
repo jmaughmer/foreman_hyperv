@@ -19,7 +19,6 @@ module ForemanHyperv
     # two asks a pause apart; a read that raises through both is failed, never empty.
     CLUSTER_LISTING_READ_ATTEMPTS = 2
 
-    # TODO
     def max_cpu_count(host = nil)
       (host || hypervisor).logical_processor_count
     end
@@ -126,12 +125,10 @@ module ForemanHyperv
               .detect { |domain| domain.id == name || domain.name == name }
     end
 
-    # The cluster an endpoint belongs to, or nil for a stand-alone host (and a
-    # fog too old to have read a node list — the same nothing). PUBLIC by view
-    # contract: the VM form's volume partial reads it on the resource;
+    # The cluster an endpoint belongs to, or nil for a stand-alone host. PUBLIC
+    # by view contract: the VM form's volume partial reads it on the resource;
     # test/models/hyperv_available_storage_domains_test.rb pins that set.
     def endpoint_cluster
-      return nil unless client.respond_to?(:supports_clusters?) && client.respond_to?(:cluster_nodes)
       return nil unless client.supports_clusters?
 
       clusters.first
@@ -215,13 +212,10 @@ module ForemanHyperv
       end
     end
 
-    # Non-blocking pop, the same rule as ClusterNodeServers#pop_drain:
-    # ThreadError means drained for good, because every source is queued
-    # before the first worker starts.
+    # Kept as the single delegator for callers reached through Hyperv (the
+    # switch listing's worker loop). The drain itself lives in QueueDrain.
     def pop_drain(queue)
-      queue.pop(true)
-    rescue ThreadError
-      nil
+      ForemanHyperv::QueueDrain.pop(queue)
     end
 
     # A host still bound to the shared endpoint client is the node_only
@@ -239,8 +233,6 @@ module ForemanHyperv
     # Get-ClusterNode's list. Nil when fog cannot read it, because zero reads as an
     # empty cluster, which is a different claim from an unreadable one.
     def cluster_node_count(cluster)
-      return nil unless cluster.respond_to?(:nodes)
-
       cached_cluster_nodes(cluster).count
     rescue StandardError
       nil

@@ -55,22 +55,10 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   def build_cr(url: CR_URL, overrides: nil, ca_trust_path: nil, ssl_verify: :unset)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
     cr.hyperv_node_overrides = overrides
-    cr.hyperv_ca_trust_path = ca_trust_path if trust_column?
-    cr.hyperv_ssl_verify = ssl_verify if ssl_verify != :unset && verify_column?
+    cr.hyperv_ca_trust_path = ca_trust_path
+    cr.hyperv_ssl_verify = ssl_verify if ssl_verify != :unset
     cr.stubs(:client).returns(Object.new)
     cr
-  end
-
-  def trust_column?
-    return @trust_column unless @trust_column.nil?
-
-    @trust_column = ComputeResource.column_names.include?('hyperv_ca_trust_path')
-  end
-
-  def verify_column?
-    return @verify_column unless @verify_column.nil?
-
-    @verify_column = ComputeResource.column_names.include?('hyperv_ssl_verify')
   end
 
   # ---- the wire: absent unless the operator opted out ----
@@ -87,13 +75,11 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   end
 
   def test_the_new_resource_defaults_to_verifying
-    skip 'the hyperv_ssl_verify column has not been migrated in this test database' unless verify_column?
     assert_equal true, ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u',
                                                  password: 'p').hyperv_ssl_verify
   end
 
   def test_opting_out_puts_the_option_false_on_the_resources_own_client
-    skip 'the hyperv_ssl_verify column has not been migrated in this test database' unless verify_column?
     cr = build_cr(ssl_verify: false)
     cr.unstub(:client)
     Fog::Compute.expects(:new).with do |options|
@@ -107,7 +93,6 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # runs test_connection and the cluster reads, so an opt-out that reached
   # only the routed clients would fail the very Test Connection it promises.
   def test_opting_out_puts_the_option_false_on_the_per_node_client
-    skip 'the hyperv_ssl_verify column has not been migrated in this test database' unless verify_column?
     cr = build_cr(overrides: "hv-node2 = #{NODE_IP}", ssl_verify: false)
     Fog::Compute.expects(:new).with do |options|
       options[:hyperv_ssl_verify] == false && options[:hyperv_endpoint] == "http://#{NODE_IP}:5985/wsman"
@@ -115,12 +100,11 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
     cr.send(:client_for_node, OWNER_NODE)
   end
 
-  # The checkbox posts the STRING 'false'; the column cast is what the model
+  # The checkbox posts the STRING 'false'; the writer's cast is what the model
   # reads, and the composition decision hangs on it being the real false.
   def test_the_string_false_from_a_form_casts_to_the_opt_out
-    skip 'the hyperv_ssl_verify column has not been migrated in this test database' unless verify_column?
     cr = build_cr(ssl_verify: 'false')
-    assert_equal false, cr.hyperv_ssl_verify, 'the boolean column must cast the form string'
+    assert_equal false, cr.hyperv_ssl_verify, 'the boolean cast must turn the form string into real false'
     cr.unstub(:client)
     Fog::Compute.expects(:new).with { |options| options[:hyperv_ssl_verify] == false }.returns(Object.new)
     cr.send(:client)
@@ -129,7 +113,6 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # Opted out AND a trust file named: both ride. The opt-out wins the
   # verification decision, but the plugin does not quietly drop the file.
   def test_opting_out_still_hands_fog_the_trust_path_it_named
-    skip 'the hyperv_ssl_verify column has not been migrated in this test database' unless verify_column?
     cr = build_cr(ca_trust_path: CA_FILE, ssl_verify: false)
     cr.unstub(:client)
     Fog::Compute.expects(:new).with do |options|
@@ -142,13 +125,11 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # was the reason for, and nothing else ----
 
   def test_opting_out_composes_https_for_an_ipv4_identity
-    skip 'the hyperv_ssl_verify column has not been migrated in this test database' unless verify_column?
     cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_IP}", ssl_verify: false)
     assert_equal "https://#{NODE_IP}:5986/wsman", cr.send(:node_endpoint, OWNER_NODE)
   end
 
   def test_opting_out_composes_https_without_a_trust_path
-    skip 'the hyperv_ssl_verify column has not been migrated in this test database' unless verify_column?
     cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_FQDN}", ssl_verify: false)
     assert_equal "https://#{NODE_FQDN}:5986/wsman", cr.send(:node_endpoint, OWNER_NODE)
   end
@@ -157,7 +138,6 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # NOT rescue an IPv4 identity (the refusal is hostname verification, which
   # a CA file cannot answer for).
   def test_verification_on_still_refuses_the_ipv4_identity_even_with_a_trust_path
-    skip 'the hyperv_ca_trust_path column has not been migrated in this test database' unless trust_column?
     cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_IP}", ca_trust_path: CA_FILE)
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
     assert_includes error.message.downcase, 'hostname'
@@ -166,7 +146,6 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # The opt-out is about certificate trust, not URL sanity: an unvalidated
   # scheme stays refused while verification is off.
   def test_opting_out_does_not_bend_the_scheme_sanity_refusal
-    skip 'the hyperv_ssl_verify column has not been migrated in this test database' unless verify_column?
     cr = build_cr(url: 'ftp://hv-node1.example.com/wsman', overrides: "hv-node2 = #{NODE_FQDN}",
                   ssl_verify: false)
     assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
@@ -185,7 +164,6 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   end
 
   def test_the_https_no_trust_refusal_names_the_opt_out_next_to_the_ca_attribute
-    skip 'the hyperv_ca_trust_path column has not been migrated in this test database' unless trust_column?
     cr = build_cr(url: CR_URL_TLS, overrides: "hv-node2 = #{NODE_FQDN}")
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
     assert_includes error.message, 'hyperv_ca_trust_path', 'the PLG-5b reason stays stated'

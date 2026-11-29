@@ -136,13 +136,6 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     # PLG-44: a stand-alone CrFog now pays one gate re-ask across a pause;
     # the suite stubs the pause so the doctrine runs without the clock.
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
-    skip 'the hyperv_node_overrides column has not been migrated in this test database' unless overrides_column?
-  end
-
-  def overrides_column?
-    return @overrides_column unless @overrides_column.nil?
-
-    @overrides_column = ComputeResource.column_names.include?('hyperv_node_overrides')
   end
 
   def build_cr(overrides: nil, url: CR_URL, fog: CrFog.new(roles: nil))

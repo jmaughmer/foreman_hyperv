@@ -130,7 +130,7 @@ module ForemanHyperv
       start_hop(@probe) do
         hop_client = @compute_resource.send(:fresh_endpoint_client)
         begin
-          answer = hop_client.respond_to?(:supports_clusters?) && hop_client.supports_clusters?
+          answer = hop_client.supports_clusters?
           # PLG-33c: the gate said CLUSTER on this thread — start the roles
           # read NOW so it overlaps the node fan-out instead of following it
           # at render. Chained here rather than fired at construction because

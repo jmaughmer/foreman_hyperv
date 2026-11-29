@@ -366,7 +366,7 @@ module ForemanHyperv
     # sits under, separator-bounded so Volume1 never answers for Volume10.
     # When no root is derivable the refusal names every fact it looked at.
     def bootdisk_placement_root!(server, step, phase, roots)
-      path = server.respond_to?(:path) ? server.path.to_s : ''
+      path = server.path.to_s
       under = roots.to_a
                    .map { |root| root.to_s.chomp('\\') }
                    .select { |root| !root.empty? && path.downcase.start_with?("#{root.downcase}\\") }

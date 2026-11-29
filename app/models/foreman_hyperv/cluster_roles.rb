@@ -11,18 +11,11 @@ module ForemanHyperv
   # is a post-write read of the role keyed on the machine's id. The index built
   # here is also what ClusterRegistration joins against. Included into Hyperv.
   module ClusterRoles
-    # A node-identity name is quoted into the remote guard script only in this
-    # shape — a host or node name, nothing a shell reads as special. A name
-    # outside it is refused before anything is sent: the guard is a server-side
-    # check, not a string exercise.
+    # A node-identity name is passed to the cluster's removal guard only in
+    # this shape — a host or node name, nothing a shell reads as special. A
+    # name outside it is refused before anything is sent: the guard is a
+    # server-side check, not a string exercise.
     NODE_NAME_SHAPE = /\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z/
-
-    # $env:COMPUTERNAME answers with the NETBIOS name: up to 15 characters,
-    # uppercase. Cluster lists and overrides carry the full name, so the guard
-    # accepts the full name AND its 15-character truncation, for the node's own
-    # name and the first label of the identity host. PowerShell's -in comparison
-    # is case-insensitive, so no Ruby-side case folding rides the wire.
-    NETBIOS_MAX_LENGTH = 15
 
     # A fog write over WinRM is INDETERMINATE once sent (measured: a successful
     # Add-ClusterVirtualMachineRole raising Fog::JSON::DecodeError on the empty
@@ -35,7 +28,7 @@ module ForemanHyperv
 
     # Both templates take their values as Foreman::Exception params, sprinted
     # once at render: a percent sign in a value can never break the render, and
-    # every value passes through strand_param. The class name is bare words; the
+    # every value passes through sanitize_text. The class name is bare words; the
     # first line is fog's own text, carried sanitized, with `readback-empty`
     # where the write itself did not raise.
     ROLE_STRAND_FAILURE =
@@ -127,9 +120,9 @@ module ForemanHyperv
     # the lane and sequential indexes, so the two paths cannot drift.
     def index_cluster_roles(roles)
       roles.each_with_object({}) do |role, index|
-        role_id = role.respond_to?(:virtual_machine_id) ? role.virtual_machine_id : nil
+        role_id = role.virtual_machine_id
         index[role_id.to_s.downcase] = role if role_id.present?
-        role_name = role.respond_to?(:name) ? role.name.to_s : ''
+        role_name = role.name.to_s
         index[role_name] = role if role_name.start_with?(ROLE_NAME_PREFIX)
       end
     end
@@ -174,13 +167,8 @@ module ForemanHyperv
     # Only finding the role by the machine's id in a readback on this resource's
     # own endpoint answers yes. Anything else is indeterminate: the strand
     # record goes to the log and StrandIndeterminate stops the caller from
-    # tearing anything down. A fog too old to add roles raises before sending.
+    # tearing anything down.
     def add_cluster_role_proven(vm, service: client, target: vm.computer_name)
-      unless service.respond_to?(:add_cluster_virtual_machine_role)
-        raise Foreman::Exception,
-              _('Placing a virtual machine in a cluster needs a fog-hyperv that can add cluster roles')
-      end
-
       send_error = nil
       begin
         # Everything from here on is post-send: after this line every exception
@@ -214,13 +202,12 @@ module ForemanHyperv
 
     # One pass of the proof. A role counts as found when it carries the
     # machine's id (case-insensitively, like fog's -VMId filter), or when the
-    # undocumented id property is empty and the role's documented name is this
-    # machine's. Anything else is not this machine's role.
+    # id property is empty and the role's name matches this machine's.
     def readback_finds_role?(vm)
       roles = Array(client.cluster_virtual_machine_roles.all(vm_id: vm.id)).flatten.compact
       wanted_role_name = "#{ROLE_NAME_PREFIX}#{vm.name}"
       found = roles.any? do |role|
-        role_id = role.respond_to?(:virtual_machine_id) ? role.virtual_machine_id : nil
+        role_id = role.virtual_machine_id
         if role_id.presence
           role_id.to_s.casecmp(vm.id.to_s).zero?
         else
@@ -243,7 +230,7 @@ module ForemanHyperv
         'Hyper-V cluster role strand: virtual machine %<uuid>s (name %<name>s) at %<path>s was asked ' \
         'to join the cluster and the outcome is unproven (%<reason>s). Left untouched: machine, disks, ' \
         'role. An operator must reconcile it by hand.',
-        uuid: strand_param(vm&.id), name: strand_param(vm&.name), path: strand_param(vm&.path),
+        uuid: sanitize_text(vm&.id), name: sanitize_text(vm&.name), path: sanitize_text(vm&.path),
         reason: strand_reason(error)
       )
     end
@@ -254,7 +241,7 @@ module ForemanHyperv
     def strand_reason(error)
       return 'readback-empty' unless error
 
-      "#{strand_param(error.class.name)}: #{sanitize_text(error.message.to_s.lines.first)}"
+      "#{sanitize_text(error.class.name)}: #{sanitize_text(error.message.to_s.lines.first)}"
     end
 
     # The template and params go to Foreman::Exception, which sprintfs once at
@@ -265,26 +252,19 @@ module ForemanHyperv
 
     def strand_message_params(vm, error)
       base = {
-        uuid: strand_param(vm&.id),
-        path: strand_param(vm&.path),
-        name: strand_param(vm&.name)
+        uuid: sanitize_text(vm&.id),
+        path: sanitize_text(vm&.path),
+        name: sanitize_text(vm&.name)
       }
       if error
-        base[:error_class] = strand_param(error.class.name)
+        base[:error_class] = sanitize_text(error.class.name)
         base[:first_line] = sanitize_text(error.message.to_s.lines.first)
       end
       base
     end
 
-    # Identifiers the plugin itself holds (a GUID, a fog-reported path, a
-    # validated name) kept safe for a sprintf target: no percent sign, no
-    # control characters, bounded length.
-    def strand_param(value)
-      value.to_s.gsub(/[^[:print:]]/, '').delete('%').truncate(200)
-    end
-
-    # fog's own text, made safe the same way. Kept to one line and 200
-    # characters: this is a quotation for operators, not a transcript.
+    # Identifiers and error text kept safe for a sprintf target and the log: no
+    # percent sign, no control characters, bounded to one line's 200 characters.
     def sanitize_text(text)
       text.to_s.gsub(/[^[:print:]]/, '').delete('%').truncate(200)
     end
@@ -292,45 +272,17 @@ module ForemanHyperv
     # Takes the clustered role off a machine, leaving the machine alone. A role
     # the cluster will not give up stops the teardown: deleting a machine whose
     # role still points at its files leaves the cluster holding a claim on
-    # storage that no longer describes anything. When the enablement stands, the
-    # removal rides a two-element cmdlist whose FIRST element is the
-    # node-identity guard (every connection shell is its own shell, measured);
-    # fog's own removal script rides second, its measured readback the proof.
+    # storage that no longer describes anything. The node-identity candidates
+    # are validated against NODE_NAME_SHAPE before anything is sent; fog's own
+    # removal performs the server-side guard and readback.
     def remove_cluster_role(vm)
-      node = ((vm.respond_to?(:owner_node) && vm.owner_node.presence) || vm.computer_name).to_s.strip
+      node = (vm.owner_node.presence || vm.computer_name).to_s.strip
       service = vm.service || client
 
       # Validated before composing anything: an id that is not an id is the
       # user's bad input, not a cluster that refused.
       ForemanHyperv::InputValidation.validate_id!(vm.id)
-      # Composed before any rescue can fold it: a name that cannot be quoted
-      # into the guard is refused as itself, not as a cluster that "would not
-      # release the role" — it never reached the cluster.
-      guard = guarded_role_guard(node)
 
-      begin
-        script = Fog::Hyperv::Utils::ClusterRole.build_removal_script(vm.id)
-        out = service.run_cmdlist([[guard, {}], [script, {}]], target_computer: node, skip_json: true)
-        unless out.stdout.to_s.strip.empty?
-          logger.warn 'The clustered role removal answered with a result body; it emits none'
-          raise Foreman::Exception,
-                _('Refusing to delete a clustered virtual machine while its role removal did not answer cleanly')
-        end
-      rescue StandardError => e
-        # A fog failure's text can carry the remote command line, and
-        # Foreman::Exception sprintfs again at render: class quoted, text not.
-        logger.warn "The Hyper-V cluster would not release the role: #{e.class}"
-        raise Foreman::Exception,
-              _('Refusing to delete a clustered virtual machine while the cluster still holds its role')
-      end
-    end
-
-    # The guard script, or nil when this fog build composes none. The
-    # candidates are the node's own name and the first label of the identity
-    # that reaches it — each with its 15-character NETBIOS truncation, because
-    # $env:COMPUTERNAME caps there while cluster reads carry the full name.
-    # PowerShell's -notin is case-insensitive.
-    def guarded_role_guard(node)
       identity = node_override(node).to_s.split(':', 2).first.to_s
       candidates = [node, identity.split('.').first].reject { |c| c.to_s.empty? }
       candidates.each do |candidate|
@@ -340,9 +292,14 @@ module ForemanHyperv
                   'plugin can put through its identity guard; nothing was asked of the host with that name')
         end
       end
-      terms = candidates.flat_map { |c| [c, c[0, NETBIOS_MAX_LENGTH]] }.map(&:downcase).uniq
-      quoted = terms.map { |term| "'#{term.gsub("'", "''")}'" }.join(', ')
-      %(if ($env:COMPUTERNAME -notin @(#{quoted})) { throw "foreman_hyperv node identity mismatch: $env:COMPUTERNAME" })
+
+      begin
+        service.remove_cluster_virtual_machine_role(id: vm.id, computer_name: node, expected_node: candidates)
+      rescue StandardError => e
+        logger.warn "The Hyper-V cluster would not release the role: #{e.class}"
+        raise Foreman::Exception,
+              _('Refusing to delete a clustered virtual machine while the cluster still holds its role')
+      end
     end
 
     # The machine as the node that owns it right now sees it, or nil when no
@@ -356,8 +313,7 @@ module ForemanHyperv
       # id to fog, so GUID-only here as well (find_vm_by_uuid already refuses
       # it; this is the same gate at the second door).
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      return nil unless client.respond_to?(:cluster_virtual_machine_roles) &&
-                        client.respond_to?(:supports_clusters?) && client.supports_clusters?
+      return nil unless client.supports_clusters?
 
       role = [client.cluster_virtual_machine_roles.all(vm_id: uuid)].flatten.compact.first
       return nil unless role&.owner_node

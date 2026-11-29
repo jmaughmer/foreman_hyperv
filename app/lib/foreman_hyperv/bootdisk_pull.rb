@@ -25,7 +25,7 @@ module ForemanHyperv
     end
 
     def humanized_input
-      format(N_('boot disk transfer %<ticket_key>s'), ticket_key: input[:ticket_key])
+      format(_('boot disk transfer for compute resource %<cr_id>s'), cr_id: input[:cr_id])
     end
   end
 end

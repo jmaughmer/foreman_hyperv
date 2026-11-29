@@ -160,15 +160,9 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   def build_cr(overrides: nil, url: CR_URL, fog: CrFog.new, ca_trust_path: nil)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
     cr.hyperv_node_overrides = overrides
-    cr.hyperv_ca_trust_path = ca_trust_path if trust_column?
+    cr.hyperv_ca_trust_path = ca_trust_path
     cr.stubs(:client).returns(fog)
     [cr, fog]
-  end
-
-  def trust_column?
-    return @trust_column unless @trust_column.nil?
-
-    @trust_column = ComputeResource.column_names.include?('hyperv_ca_trust_path')
   end
 
   def measured_answer
@@ -331,7 +325,6 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   end
 
   def test_the_https_resource_now_composes_a_named_override_endpoint
-    skip 'the hyperv_ca_trust_path column has not been migrated in this test database' unless trust_column?
     cr, = build_cr(overrides: 'hv-node2 = hv-node2.lab.maughmer.net', url: CR_URL_TLS,
                    fog: CrFog.new(address_answer: nil), ca_trust_path: CA_FILE)
     assert_equal 'https://hv-node2.lab.maughmer.net:5986/wsman', cr.send(:node_endpoint, OWNER_NODE)
@@ -355,7 +348,6 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   # ---- the per-node instance: the trust the https row needed rides the fog option ----
 
   def test_the_per_node_client_carries_the_ca_trust_path_only_when_the_resource_names_one
-    skip 'the hyperv_ca_trust_path column has not been migrated in this test database' unless trust_column?
     fog = CrFog.new(address_answer: Fog::JSON.encode(measured_answer))
     with_trust, = build_cr(fog: fog, ca_trust_path: CA_FILE)
     Fog::Compute.expects(:new).with do |options|
@@ -374,7 +366,6 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   # a trust-less main client turned the designed https+IP composition refusal
   # into an SSLError before the composition was ever reached).
   def test_the_resources_own_client_carries_the_ca_trust_path_only_when_named
-    skip 'the hyperv_ca_trust_path column has not been migrated in this test database' unless trust_column?
     with_trust, = build_cr(ca_trust_path: CA_FILE)
     with_trust.unstub(:client)
     Fog::Compute.expects(:new).with do |options|
@@ -428,7 +419,6 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   # ---- the trust attribute: refused at save, not sanitized (the PLG-15 discipline) ----
 
   def test_the_trust_path_is_refused_at_save_unless_it_is_a_bare_absolute_path
-    skip 'the hyperv_ca_trust_path column has not been migrated in this test database' unless trust_column?
     [CA_FILE].each do |value|
       cr, = build_cr(ca_trust_path: value)
       assert cr.valid?, "#{value.inspect} must validate: #{cr.errors.full_messages}"
@@ -441,7 +431,6 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   end
 
   def test_a_blank_trust_path_is_valid_and_reaches_no_error
-    skip 'the hyperv_ca_trust_path column has not been migrated in this test database' unless trust_column?
     [nil, '', '   '].each do |value|
       cr, = build_cr(ca_trust_path: value)
       assert cr.valid?, "blank trust must validate (#{value.inspect}): #{cr.errors.full_messages}"

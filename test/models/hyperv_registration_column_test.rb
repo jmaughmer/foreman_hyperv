@@ -21,7 +21,7 @@ require 'test_helper'
 #      too — or, when the id field is empty as it can be on real hosts, by the
 #      group name the cluster builds from the machine's name);
 #   2. "no role" means "no role" only when the cluster ANSWERED. A cluster that
-#      raises, and a fog that cannot be asked at all, answer :unknown and never a
+#      raises answers :unknown and never a
 #      stand-alone verdict: fog keeps its own tri-state precisely because "no
 #      role" is the answer that licenses disk removal, and a display column is
 #      not the place to flatten it. An endpoint that answers the cluster question
@@ -101,13 +101,6 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     end
   end
 
-  # A fog too old to speak clusters at all — the vocabulary is absent, which is
-  # NOT the same answer as a probed "no".
-  class LegacyFogDouble
-    def supports_clusters?
-      true
-    end
-  end
 
   # PLG-35: a probe whose answers are scripted in order. A flap IS this
   # shape from the plugin's seat: fog's Real#supports_clusters? rescues
@@ -238,13 +231,6 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
                  'useful true thing to print — not a shrug over a healthy machine'
   end
 
-  def test_a_fog_without_the_cluster_vocabulary_is_unknown
-    registration = build_cr(LegacyFogDouble.new).vm_registration(standalone_vm)
-
-    assert_equal :unknown, registration.state,
-                 'a fog that cannot be asked is not a fog that answered "no cluster": an old partner ' \
-                 'has not disproven the cluster, so the column stays honest about not knowing'
-  end
 
   def test_a_machine_with_no_id_cannot_be_asked_about
     cr = build_cr(FogDouble.new(RolesDouble.new([])))
@@ -272,7 +258,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     clustered = build_cr(FogDouble.new(RolesDouble.new([elenas_role]))).vm_registration(clustered_vm)
     leftover = build_cr(FogDouble.new(RolesDouble.new([]))).vm_registration(leftover_vm)
     standalone = build_cr(FogDouble.new(RolesDouble.new([]))).vm_registration(standalone_vm)
-    unknown = build_cr(LegacyFogDouble.new).vm_registration(standalone_vm)
+    unknown = build_cr(FogDouble.new(RolesDouble.new([], raise_error: Timeout::Error))).vm_registration(standalone_vm)
 
     assert_includes clustered.label, 'owner HV-NODE2',
                     'the clustered row names the OWNING node: the Computer column already prints the ' \

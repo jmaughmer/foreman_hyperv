@@ -56,9 +56,6 @@ module ForemanHyperv
     NODE_ADDRESS_REFUSAL =
       N_('Refusing to address cluster node %<node>s: %<reason>s ' \
          'No node operation was attempted.')
-    NODE_ADDRESS_CLIENT_REFUSAL =
-      N_('the cluster’s own network interfaces could not be read through ' \
-         'this compute resource’s client, so the node has no address to dial.')
     NODE_ADDRESS_NO_ROWS =
       N_('the cluster’s network-interface read names no interface for it, so it ' \
          'has no client-reachable address to dial.')
@@ -293,8 +290,6 @@ module ForemanHyperv
     # each refuse before any node is picked; a collapsed one-element answer is
     # normalised back to a list (measured). Returns label → [addresses, saw-role?].
     def read_cluster_node_addresses
-      raise ForemanHyperv::OperationRefused, NODE_ADDRESS_CLIENT_REFUSAL unless client.respond_to?(:run_cmd)
-
       # The raw answer rides the scoped cache for one TTL — the envelope checks
       # run on every call regardless: a cached answer is re-tested, never
       # trusted, and a raised read stored nothing.
@@ -348,14 +343,11 @@ module ForemanHyperv
       end
     end
 
-    # Keep the self-reported names an ENDPOINT fog client carries; older fog
-    # answers nothing and the identity rule degrades to the URL. Written where
+    # Keep the self-reported names an ENDPOINT fog client carries. Written where
     # the endpoint itself is dialled, never by per-node clients, whose
     # self-report names that NODE. Forcing the resource's own client inside a
     # listing would add a fifth serial dial to a request already running four.
     def note_endpoint_self_names(fog_client)
-      return fog_client unless fog_client.respond_to?(:local_host_names)
-
       names = fog_client.local_host_names
       @endpoint_self_names = names.dup.freeze if names.present?
       fog_client
