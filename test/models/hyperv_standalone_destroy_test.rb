@@ -10,10 +10,12 @@ require 'active_support/test_case'
 # create, not to a destroy wearing a UUID). A clustered answer is no longer a
 # refusal: the machine is un-clustered first — its role released — and then
 # deleted, with files and folders kept unless their attribution and the folder
-# pre-flight license the delete (those live in the folder/drive suites). rc!=0
-# or a raising P-Invoke is ALWAYS indeterminate, never a feature-absent
-# reading; joined and maintenance service states answer clustered, and so do
-# a present marker and a role the machine reports.
+# pre-flight license the delete (those live in the folder/drive suites).
+# The service-state read is WDAC/CLM-safe — built-in cmdlets only
+# (Get-Service, Get-ItemProperty, Get-Item), no Add-Type and no P/Invoke — so
+# app-control hosts answer like every other host; a running or starting
+# ClusSvc answers clustered, a denied, unreadable, or unknown shape is
+# indeterminate, and so are a present marker and a role the machine reports.
 # These need a booted Foreman (compute resources are Active Record), so the
 # file looks for the app around the plugin and says so out loud where none
 # exists.
@@ -68,7 +70,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     def run_cmd(script, _skip_json: false)
       @cmd_calls << script
-      out = if script.include?('GetNodeClusterState')
+      out = if script.include?('Get-Service')
               @service_out
             elsif script.include?('CLUSDB')
               @clusdb_out
@@ -240,32 +242,32 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   # The service-state token, built through the same JSON the machine answers
   # with. The legs keep the shapes fog's ConvertTo-Json produces.
-  def service_tok(clusapi:, svc: leg('present'), cdir: leg('present'))
-    ShellOut.new(Fog::JSON.encode('clusapi' => clusapi, 'svc' => svc, 'cdir' => cdir), '', 0)
+  def service_tok(service:, svc: leg('present'), cdir: leg('present'))
+    ShellOut.new(Fog::JSON.encode('service' => service, 'svc' => svc, 'cdir' => cdir), '', 0)
   end
 
   def leg(result, type = nil)
     { 'result' => result, 'type' => type }
   end
 
-  def clusapi_ok(rc, state)
-    { 'result' => 'ok', 'rc' => rc, 'state' => state, 'type' => nil }
+  # The Get-Service probe leg: the answer's result, its status and start type
+  # exactly as the script's token strings them, and the exception class when
+  # the read did not answer.
+  def service_probe(result, status = nil, start_type = 'Manual', type = nil)
+    { 'result' => result, 'status' => status, 'startType' => start_type, 'type' => type }
   end
 
-  def clusapi_error(type)
-    { 'result' => 'error', 'rc' => nil, 'state' => nil, 'type' => type }
-  end
-
-  # The answers of a clean stand-alone host, measured shape for shape: the 1359
-  # fault, both markers not-found, clusapi state 1 with the service record
-  # present (the never-joined row of the §45.2 table).
+  # The answers of a clean stand-alone host, measured shape for shape: the
+  # 1359 fault, both markers not-found, and the ClusSvc service stopped with
+  # its service record present — the feature-installed shape the dual markers
+  # have already cleared.
   def allow_standalone(fog)
     fog.wql_error = WinRM::WinRMWSManFault.new(
       'WSMan Fault: [WSMAN ERROR CODE: 1359]', ForemanHyperv::Hyperv::WIRE_CODE_CLUSTER_UNAVAILABLE
     )
     fog.params_out = ABSENT
     fog.clusdb_out = ABSENT
-    fog.service_out = service_tok(clusapi: clusapi_ok(0, ForemanHyperv::Hyperv::CLUSAPI_NOT_CONFIGURED))
+    fog.service_out = service_tok(service: service_probe('present', 'Stopped'))
     fog
   end
 
@@ -418,12 +420,16 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     script = cr.send(:cluster_service_read_script)
 
-    assert_includes script, 'GetNodeClusterState'
-    assert_includes script, 'clusapi.dll'
-    assert_includes script, 'CharSet.Unicode', 'the W is not the char set the measured P/Invoke used'
+    assert_includes script, 'Get-Service -Name ClusSvc -ErrorAction Stop'
+    assert_not_includes script, 'Add-Type', 'no compiled code: app-control hosts must answer like every host'
+    assert_not_includes script, 'clusapi.dll', 'the P/Invoke is gone: WDAC and CLM hosts block Add-Type'
+    assert_includes script, 'Status.ToString()'
+    assert_includes script, 'StartType.ToString()'
     assert_includes script, "Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\ClusSvc'"
     assert_includes script, "Get-Item -LiteralPath 'C:\\Windows\\Cluster'"
-    assert_not_includes script, 'Test-Path', 'both stores are opened through the named primitive'
+    assert_not_includes script, 'Test-Path', 'every store is opened through the named primitive'
+    assert_includes script, 'catch [Microsoft.PowerShell.Commands.ServiceCommandException]',
+                    'absent is only ever the not-found exception the cmdlet raises'
     2.times do
       assert_includes script, 'catch [System.Management.Automation.ItemNotFoundException]',
                       'absent is only ever the not-found exception'
@@ -435,10 +441,10 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_includes script, 'ConvertTo-Json -Compress'
   end
 
-  def test_joined_and_maintenance_states_answer_clustered
-    [ForemanHyperv::Hyperv::CLUSAPI_RUNNING, ForemanHyperv::Hyperv::CLUSAPI_NOT_RUNNING].each do |state|
+  def test_a_running_or_starting_cluster_service_answers_clustered
+    ['Running', 'StartPending'].each do |status|
       fog = allow_standalone(GateFog.new)
-      fog.service_out = service_tok(clusapi: clusapi_ok(0, state))
+      fog.service_out = service_tok(service: service_probe('present', status))
       cr, fog, vm = build_cr(fog: fog)
 
       cr.destroy_vm(VM_GUID)
@@ -447,61 +453,54 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
   end
 
-  def test_a_nonzero_return_code_is_always_indeterminate
-    # The d23 cell: mid-removal, GetNodeClusterState answers rc=2. N2: rc≠0 is
-    # never a feature-absent reading, whatever else says.
+  def test_a_stopped_service_is_standalone_only_with_the_service_record_present
+    # Stopped beside its record is the feature-installed shape: the markers
+    # upstream already proved ClusSvc\Parameters and CLUSDB absent.
     fog = allow_standalone(GateFog.new)
-    fog.service_out = service_tok(clusapi: clusapi_ok(2, 0), svc: leg('absent', ITEM_NOT_FOUND),
-                                  cdir: leg('absent', ITEM_NOT_FOUND))
-    cr, _fog, vm = build_cr(fog: fog)
-
-    destroy_refused(cr, 'cluster classification reads did not answer')
-    assert_empty vm.calls
-  end
-
-  def test_a_raising_pinvoke_is_indeterminate_never_feature_absent
-    fog = allow_standalone(GateFog.new)
-    fog.service_out = service_tok(clusapi: clusapi_error('System.DllNotFoundException'),
-                                  svc: leg('absent', ITEM_NOT_FOUND),
-                                  cdir: leg('absent', ITEM_NOT_FOUND))
-    cr, _fog, vm = build_cr(fog: fog)
-
-    destroy_refused(cr, 'cluster classification reads did not answer')
-    assert_empty vm.calls
-  end
-
-  def test_state_one_is_standalone_only_with_the_service_record_present
-    fog = allow_standalone(GateFog.new)
-    fog.service_out = service_tok(clusapi: clusapi_ok(0, ForemanHyperv::Hyperv::CLUSAPI_NOT_CONFIGURED),
-                                  svc: leg('absent', ITEM_NOT_FOUND))
-    cr, _fog, vm = build_cr(fog: fog)
-
-    # clusapi=1 with the record missing is a shape the plan names as
-    # indeterminate, and it is not one of the measured cells either.
-    destroy_refused(cr, 'cluster classification reads did not answer')
-    assert_empty vm.calls
-  end
-
-  def test_state_zero_is_accepted_only_with_every_store_answered_gone
-    absent_leg = leg('absent', ITEM_NOT_FOUND)
-    fog = allow_standalone(GateFog.new)
-    zero = clusapi_ok(0, ForemanHyperv::Hyperv::CLUSAPI_NO_CLUSTER_SERVICE)
-
-    # d23g: state 0, service record absent, cluster directory absent (and both
-    # markers absent, which allow_standalone already answers) — the broken node
-    # accepted on argument.
-    fog.service_out = service_tok(clusapi: zero, svc: absent_leg, cdir: absent_leg)
     cr, _fog, vm = build_cr(fog: fog)
     cr.destroy_vm(VM_GUID)
     assert_includes vm.calls, [:stop, { turn_off: true }]
 
-    # ...but the acceptance dies on any other cdir answer, and on a present
-    # service record: state 0 with a record is not a measured shape.
+    # ...but a stopped service whose own record is not present is a shape the
+    # rule names indeterminate.
+    fog.service_out = service_tok(service: service_probe('present', 'Stopped'),
+                                  svc: leg('absent', ITEM_NOT_FOUND))
+    cr2, _fog2, vm2 = build_cr(fog: fog)
+    destroy_refused(cr2, 'cluster classification reads did not answer')
+    assert_empty vm2.calls
+  end
+
+  def test_an_unknown_service_status_is_indeterminate
+    ['Paused', 'StopPending', ''].each do |status|
+      fog = allow_standalone(GateFog.new)
+      fog.service_out = service_tok(service: service_probe('present', status))
+      cr, _fog, vm = build_cr(fog: fog)
+
+      destroy_refused(cr, 'cluster classification reads did not answer')
+      assert_empty vm.calls
+    end
+  end
+
+  def test_an_absent_service_is_accepted_only_with_every_store_answered_gone
+    absent_leg = leg('absent', ITEM_NOT_FOUND)
+    gone = service_probe('absent', nil, nil, 'Microsoft.PowerShell.Commands.ServiceCommandException')
+    fog = allow_standalone(GateFog.new)
+
+    # Feature not installed: the service, its record, and the cluster
+    # directory all answer the not-found exception (and both markers absent,
+    # which allow_standalone already answers).
+    fog.service_out = service_tok(service: gone, svc: absent_leg, cdir: absent_leg)
+    cr, _fog, vm = build_cr(fog: fog)
+    cr.destroy_vm(VM_GUID)
+    assert_includes vm.calls, [:stop, { turn_off: true }]
+
+    # ...but the acceptance dies on any other svc or cdir answer: an absent
+    # service beside a surviving store says nothing.
     [
-      service_tok(clusapi: zero, svc: absent_leg, cdir: leg('present')),
-      service_tok(clusapi: zero, svc: absent_leg, cdir: leg('denied', 'System.Security.SecurityException')),
-      service_tok(clusapi: zero, svc: leg('present'), cdir: absent_leg),
-      service_tok(clusapi: zero, svc: leg('unreadable', 'Other.Exception'), cdir: absent_leg)
+      service_tok(service: gone, svc: absent_leg, cdir: leg('present')),
+      service_tok(service: gone, svc: absent_leg, cdir: leg('denied', 'System.Security.SecurityException')),
+      service_tok(service: gone, svc: leg('present'), cdir: absent_leg),
+      service_tok(service: gone, svc: leg('unreadable', 'Other.Exception'), cdir: absent_leg)
     ].each_with_index do |out, index|
       fog.service_out = out
       cr2, _fog2, vm2 = build_cr(fog: fog)
@@ -510,10 +509,12 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
   end
 
-  def test_unknown_states_are_indeterminate
-    [2, 5, 18, 20].each do |state|
+  def test_a_denied_or_unreadable_service_probe_is_indeterminate
+    %w[denied unreadable].each do |result|
       fog = allow_standalone(GateFog.new)
-      fog.service_out = service_tok(clusapi: clusapi_ok(0, state))
+      fog.service_out = service_tok(service: service_probe(result, nil, nil, 'System.Security.SecurityException'),
+                                    svc: leg('absent', ITEM_NOT_FOUND),
+                                    cdir: leg('absent', ITEM_NOT_FOUND))
       cr, _fog, vm = build_cr(fog: fog)
 
       destroy_refused(cr, 'cluster classification reads did not answer')
@@ -524,9 +525,9 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_short_of_a_well_formed_service_token_is_always_indeterminate
     [
       ShellOut.new('', '', 0),                                    # fog's nil-on-empty-stdout shape
-      ShellOut.new('Add-Type : boom', '', 0),                     # not JSON
+      ShellOut.new('Get-Service : boom', '', 0),                  # not JSON
       ShellOut.new('{"result":"absent"}', '', 0),                 # the marker shape, not this one
-      ShellOut.new('{"clusapi":{"result":"ok","rc":0,"state":1},"svc":null,"cdir":null}', '', 0),
+      ShellOut.new('{"service":{"result":"present","status":"Stopped"},"svc":null,"cdir":null}', '', 0),
       RuntimeError.new('the WinRM receive died')                  # fog raising at all
     ].each_with_index do |out, index|
       fog = allow_standalone(GateFog.new)

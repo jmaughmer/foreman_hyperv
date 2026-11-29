@@ -48,20 +48,17 @@ module ForemanHyperv
       }.freeze
     }.freeze
 
-    # The belt-and-braces cluster-service state read. GetNodeClusterState
-    # (clusapi.dll); every value acted on is measured: a healthy member reads
-    # 19, a stopped-joined one 3, joined-and-Disabled 1 — BYTE-IDENTICAL to
-    # never-joined, which is why the dual markers carry the maintenance refusal.
-    # 0 means "no cluster service or config", indistinguishable from
-    # feature-absent, so rc≠0 and a raising P/Invoke are ALWAYS indeterminate;
-    # Add-Type-blocking hosts (CLM, WDAC) read indeterminate permanently and
-    # the runbook covers them by hand.
-    CLUSAPI_NO_CLUSTER_SERVICE = 0
-    CLUSAPI_NOT_CONFIGURED = 1
-    CLUSAPI_NOT_RUNNING = 3
-    CLUSAPI_RUNNING = 19
+    # The belt-and-braces cluster-service state read, WDAC/CLM-safe: built-in
+    # cmdlets only (Get-Service plus the two store reads below) — no Add-Type,
+    # no P/Invoke, so constrained-language and app-control hosts answer like
+    # everyone else. A present-and-Running (or StartPending) ClusSvc is
+    # membership; Stopped with its service record present is the
+    # feature-installed-never-running shape the dual markers already cleared;
+    # an absent service is stand-alone only when its record AND directory are
+    # gone too. Every denied, unreadable, or unknown shape is indeterminate.
+    CLUSTER_SERVICE_RUNNING_STATES = %w[Running StartPending].freeze
 
-    # The two stores the state-0 branch additionally asks about, same
+    # The two stores the service-state read additionally asks about, same
     # named-primitive discipline: the service record is the ClusSvc service key,
     # and the cluster directory is NOT a configured marker — an evicted node
     # keeps it as an empty husk — so the gate consults it only beside a missing
@@ -74,13 +71,6 @@ module ForemanHyperv
       cmdlet: 'Get-Item',
       path: 'C:\Windows\Cluster'
     }.freeze
-    # The reviewed P/Invoke definition, carried as a constant so the script
-    # built further below never breaks the length rule. Nothing else reaches
-    # it; it sits with the two reads it belongs to, not in the private
-    # section (Lint/UselessConstantScoping).
-    CLUSTER_API_SIGNATURE = '[DllImport("clusapi.dll", CharSet=CharSet.Unicode, SetLastError=true)] ' \
-                            'public static extern int GetNodeClusterState(' \
-                            'string pszNodeName, out uint pdwClusterState);'
 
     # The self rung's refusal: a target that is not the endpoint's own
     # machine is per-node territory, and per-node addressing needs an
@@ -209,8 +199,8 @@ module ForemanHyperv
     # The rule, in the order the measurements state it, every reading made
     # again on this attempt. :standalone (every condition provably met),
     # :clustered (a reported role, a membership row, a present marker, a
-    # joined-or-maintenance service state), :indeterminate (denied reads,
-    # unparsable tokens, rc≠0, a raising P/Invoke), :not_self (the computer name
+    # running cluster service), :indeterminate (denied reads, unparsable
+    # tokens, an unknown service state), :not_self (the computer name
     # re-read at destroy time is not the endpoint's own name).
     def standalone_destroy_state(vm)
       # The machine's own reported role, before any gate read: a role is a claim
@@ -262,11 +252,11 @@ module ForemanHyperv
       :standalone
     end
 
-    # The clusapi leg: one command, one JSON token — the P/Invoke's rc and
-    # state, the service record and the cluster directory, each through typed
-    # catches. The acceptance set is measured shapes only: state 1 with the
-    # service record present, state 0 with the record AND directory also
-    # not-found. Every other shape, every rc≠0, every raising call: indeterminate.
+    # The service-state read as one command, one JSON token — the ClusSvc
+    # service probe, its service record, and the cluster directory, each
+    # through typed catches over built-in cmdlets only. The acceptance set is
+    # measured shapes only; every denied read, unknown status, and malformed
+    # token is indeterminate.
     def cluster_service_state
       out = client.run_cmd(cluster_service_read_script, _skip_json: true)
       reply = out.stdout.to_s.strip
@@ -274,68 +264,98 @@ module ForemanHyperv
 
       token = Fog::JSON.decode(reply)
       return :indeterminate unless token.is_a?(Hash)
-      return :indeterminate unless %w[clusapi svc cdir].all? { |leg| token[leg].is_a?(Hash) }
+      return :indeterminate unless %w[service svc cdir].all? { |leg| token[leg].is_a?(Hash) }
 
-      clusapi = token['clusapi']
-      unless clusapi['result'].to_s == 'ok' && clusapi['rc'].is_a?(Integer) && clusapi['state'].is_a?(Integer)
-        logger.warn "The cluster-service state read did not answer: #{sanitize_text(clusapi['type'].to_s)}"
-        return :indeterminate
-      end
-      return :indeterminate unless clusapi['rc'].zero?
-
-      service_record = token['svc']['result'].to_s
-      case clusapi['state']
-      when CLUSAPI_RUNNING, CLUSAPI_NOT_RUNNING
-        :clustered
-      when CLUSAPI_NOT_CONFIGURED
-        # clusapi=1 beside a service record that is not present is not a cell
-        # measurement ever produced, and it is named indeterminate.
-        return :standalone if service_record == 'present'
-
-        logger.warn "Refusing to trust clusapi=1 with the service record answered #{service_record}"
-        :indeterminate
-      when CLUSAPI_NO_CLUSTER_SERVICE
-        # The measured 0 means "no cluster service or config": accepted exactly when
-        # every store says gone. Anything else under a 0 says nothing.
-        cluster_directory = token['cdir']['result'].to_s
-        return :standalone if service_record == 'absent' && cluster_directory == 'absent'
-
-        logger.warn "Refusing to trust clusapi=0 with the service record #{service_record} " \
-                    "and the cluster directory #{cluster_directory}"
-        :indeterminate
-      else
-        :indeterminate
-      end
+      classify_service_state(
+        token['service'],
+        service_record: token['svc']['result'].to_s,
+        cluster_directory: token['cdir']['result'].to_s
+      )
     rescue StandardError => e
       # fog raising at all — transport, auth, parse — says nothing.
       logger.warn "The cluster-service state read did not answer: #{e.class}"
       :indeterminate
     end
 
-    # The script the service-state read runs: three named primitives, typed
-    # catches carrying the full exception class on every token, one JSON line,
-    # the P/Invoke under its own type guard. Only the two path constants and the
-    # reviewed P/Invoke definition are interpolated.
+    # The accepted shapes over the three legs. The dual markers upstream have
+    # already answered absent, so a service that says gone is believed only
+    # when its record and directory are gone with it.
+    def classify_service_state(svc_probe, service_record:, cluster_directory:)
+      case svc_probe['result'].to_s
+      when 'present'
+        classify_present_service_state(svc_probe, service_record)
+      when 'absent'
+        return :standalone if service_record == 'absent' && cluster_directory == 'absent'
+
+        logger.warn "Refusing to trust an absent cluster service with the service record #{service_record} " \
+                    "and the cluster directory #{cluster_directory}"
+        :indeterminate
+      else
+        logger.warn "The cluster-service state read did not answer: #{sanitize_text(svc_probe['type'].to_s)}"
+        :indeterminate
+      end
+    end
+
+    # A present service: running (or starting) is membership; Stopped is the
+    # feature-installed-never-configured shape only beside its service record,
+    # and the marker gate above already proved both configured stores gone.
+    def classify_present_service_state(svc_probe, service_record)
+      status = svc_probe['status'].to_s
+      return :clustered if CLUSTER_SERVICE_RUNNING_STATES.any? { |running| status.casecmp(running).zero? }
+      return :standalone if status.casecmp('Stopped').zero? && service_record == 'present'
+
+      logger.warn "Refusing to trust a #{sanitize_text(status)} cluster service with " \
+                  "the service record answered #{service_record}"
+      :indeterminate
+    end
+
+    # The script the service-state read runs: three named built-in cmdlets —
+    # no Add-Type, no P/Invoke, so CLM/WDAC/AppLocker hosts answer like every
+    # other host — typed catches carrying the full exception class on every
+    # token, one JSON line. Only the two path constants are interpolated.
     def cluster_service_read_script
       svc = SERVICE_RECORD_READ
       cdir = CLUSTER_DIRECTORY_READ
       <<~CLUSTER_SERVICE_READ
-        $ForemanHypervServiceRead = [pscustomobject]@{ clusapi = $null; svc = $null; cdir = $null }
-        $ForemanHypervCluster = [pscustomobject]@{ result = 'error'; rc = $null; state = $null; type = $null }
-        try {
-          if (-not ('ForemanHyperv.ClusterApi' -as [type])) {
-            Add-Type -Namespace ForemanHyperv -Name ClusterApi -ErrorAction Stop `
-              -MemberDefinition '#{CLUSTER_API_SIGNATURE}'
+        $ForemanHypervServiceRead = [pscustomobject]@{ service = $null; svc = $null; cdir = $null }
+        $ForemanHypervServiceProbe = try {
+          $ForemanHypervClusSvc = Get-Service -Name ClusSvc -ErrorAction Stop
+          [pscustomobject]@{
+            result = 'present'
+            status = $ForemanHypervClusSvc.Status.ToString()
+            startType = $ForemanHypervClusSvc.StartType.ToString()
+            type = $null
           }
-          $ForemanHypervState = [uint32]0
-          $ForemanHypervRc = [ForemanHyperv.ClusterApi]::GetNodeClusterState($null, [ref]$ForemanHypervState)
-          $ForemanHypervCluster.result = 'ok'
-          $ForemanHypervCluster.rc = $ForemanHypervRc
-          $ForemanHypervCluster.state = $ForemanHypervState
+        } catch [Microsoft.PowerShell.Commands.ServiceCommandException] {
+          [pscustomobject]@{
+            result = 'absent'
+            status = $null
+            startType = $null
+            type = $_.Exception.GetType().FullName
+          }
+        } catch [System.Security.SecurityException] {
+          [pscustomobject]@{
+            result = 'denied'
+            status = $null
+            startType = $null
+            type = $_.Exception.GetType().FullName
+          }
+        } catch [System.UnauthorizedAccessException] {
+          [pscustomobject]@{
+            result = 'denied'
+            status = $null
+            startType = $null
+            type = $_.Exception.GetType().FullName
+          }
         } catch {
-          $ForemanHypervCluster.type = $_.Exception.GetType().FullName
+          [pscustomobject]@{
+            result = 'unreadable'
+            status = $null
+            startType = $null
+            type = $_.Exception.GetType().FullName
+          }
         }
-        $ForemanHypervServiceRead.clusapi = $ForemanHypervCluster
+        $ForemanHypervServiceRead.service = $ForemanHypervServiceProbe
         $ForemanHypervSvc = try {
           $null = #{svc[:cmdlet]} -LiteralPath '#{svc[:path]}' -ErrorAction Stop
           [pscustomobject]@{ result = 'present'; type = $null }
