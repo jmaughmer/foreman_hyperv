@@ -193,8 +193,8 @@ module ForemanHyperv
         return if value.present? && guid?(value)
 
         raise ForemanHyperv::UnsafeIdentifier,
-              'A virtual machine must be addressed by the GUID Hyper-V gave it; nothing was asked ' \
-              'of the host with this identifier'
+              _('A virtual machine must be addressed by the GUID Hyper-V gave it; nothing was asked ' \
+                'of the host with this identifier')
       end
 
       # One value against its field's allowlist, for callers that validate a
@@ -252,8 +252,8 @@ module ForemanHyperv
           return if text.match?(GUID_PATTERN) || text.match?(WMI_DEVICE_PATH) || text.match?(DB_ROW_ID)
 
           raise ForemanHyperv::UnsafeIdentifier,
-                'A device identifier must be the GUID, the Microsoft: device path, or the form row ' \
-                'id the endpoint reported; nothing was asked of the machine with this identifier'
+                _('A device identifier must be the GUID, the Microsoft: device path, or the form row ' \
+                  'id the endpoint reported; nothing was asked of the machine with this identifier')
         end
 
         if context == :vm
@@ -337,8 +337,8 @@ module ForemanHyperv
         # sprintf of this very message.
         field = key.to_s
         field = 'an unrecognised field' unless field.match?(/\A[A-Za-z0-9_]+\z/)
-        message = 'Refusing to send this to the Hyper-V host: the value for ' \
-                  '\'%<field>s\' is not text that field is allowed to carry'
+        message = _('Refusing to send this to the Hyper-V host: the value for ' \
+                    '\'%<field>s\' is not text that field is allowed to carry')
 
         ForemanHyperv::UnsafeIdentifier.new(format(message, field: field))
       end

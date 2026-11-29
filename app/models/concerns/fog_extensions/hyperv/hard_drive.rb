@@ -20,7 +20,7 @@ module FogExtensions
       attr_accessor :datastore
 
       def size_bytes=(new_size)
-        raise ArgumentError, "Can't modify a physical disk" if disk
+        raise ArgumentError, N_("Can't modify a physical disk") if disk
 
         self.vhd ||= Fog::Hyperv::Compute::Vhd.new unless persisted?
         vhd.size = new_size
@@ -31,7 +31,7 @@ module FogExtensions
       end
 
       def basename=(new_basename)
-        raise ArgumentError, "Can't modify a physical disk" if disk
+        raise ArgumentError, N_("Can't modify a physical disk") if disk
 
         self.vhd ||= Fog::Hyperv::Compute::Vhd.new unless persisted?
         vhd.basename = new_basename

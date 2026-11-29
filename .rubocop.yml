@@ -1,6 +1,4 @@
 ---
-inherit_from:
-  - .rubocop_todo.yml
 plugins:
   - rubocop-rails
 
@@ -41,3 +39,8 @@ Metrics/ClassLength:
     - 'test/**/*'
 Metrics/AbcSize:
   Max: 30
+
+# The codebase consistently uses guard clauses with next; this cop asks to
+# invert several of them into if-wrapped bodies.
+Style/Next:
+  Enabled: false

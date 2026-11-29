@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# hygiene: size-exempt
+
 require 'securerandom'
 require 'digest'
 require 'fileutils'
@@ -164,7 +166,7 @@ module ForemanHyperv
         served = served_root!
         staging = staging_root!
         base = File.basename(src.to_s)
-        raise ArgumentError, "#{src} is not a regular file" if base.blank? || !File.file?(src)
+        raise ArgumentError, format(_('%<src>s is not a regular file'), src: src) if base.blank? || !File.file?(src)
 
         # URL first: every failure below would otherwise orphan a file in the
         # root Apache serves, and a blank unattended_url is the one failure
@@ -441,7 +443,7 @@ module ForemanHyperv
 
       def served_root!
         root = (served_root.presence || Setting[:hyperv_bootdisk_pull_root].to_s).strip
-        raise ConfiguredRootError, 'hyperv_bootdisk_pull_root is not configured' if root.blank?
+        raise ConfiguredRootError, _('hyperv_bootdisk_pull_root is not configured') if root.blank?
 
         # chomp ONE trailing slash (the common misconfiguration) without
         # annihilating a root configured as '/' itself.
@@ -450,7 +452,7 @@ module ForemanHyperv
 
       def staging_root!
         root = (staging_root.presence || Setting[:hyperv_bootdisk_staging_root].to_s).strip
-        raise ConfiguredRootError, 'hyperv_bootdisk_staging_root is not configured' if root.blank?
+        raise ConfiguredRootError, _('hyperv_bootdisk_staging_root is not configured') if root.blank?
 
         root.length > 1 ? root.chomp('/') : root
       end

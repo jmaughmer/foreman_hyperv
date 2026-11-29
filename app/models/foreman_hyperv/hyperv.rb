@@ -18,20 +18,22 @@ module ForemanHyperv
     # has no object to set it on — and this plugin refuses the contradiction
     # before the wire rather than silently dropping the checkbox an operator
     # just ticked.
-    FAILBACK_NO_ROLE_REFUSAL = 'Automatic failback was asked for a machine that will not carry a ' \
-                               'cluster role: failback is a property of the role, so there is nothing ' \
-                               'to set it on. Choose a cluster (and keep the machine clustered), or ' \
-                               'uncheck failback. Nothing was asked of the host and nothing was ' \
-                               'created.'
+    FAILBACK_NO_ROLE_REFUSAL =
+      N_('Automatic failback was asked for a machine that will not carry a ' \
+         'cluster role: failback is a property of the role, so there is nothing ' \
+         'to set it on. Choose a cluster (and keep the machine clustered), or ' \
+         'uncheck failback. Nothing was asked of the host and nothing was ' \
+         'created.')
 
     # The destroy-side self rung: the same N6 refusal the create path answers
     # with, worded for a machine that already exists. Per-node addressing is
     # PLG-5a's; until it lands, a VM on another node stays refused — the
     # pre-registered shipping state.
-    DESTROY_SELF_RUNG_REFUSAL = 'Destroying a virtual machine on a computer other than this compute ' \
-                                'resource’s own endpoint is refused until per-node addressing lands: ' \
-                                'the name the endpoint gives itself did not match the machine’s ' \
-                                'computer name. Nothing was stopped and nothing was deleted.'
+    DESTROY_SELF_RUNG_REFUSAL =
+      N_('Destroying a virtual machine on a computer other than this compute ' \
+         'resource’s own endpoint is refused until per-node addressing lands: ' \
+         'the name the endpoint gives itself did not match the machine’s ' \
+         'computer name. Nothing was stopped and nothing was deleted.')
 
     # The WinRM waits every client this resource composes insists on (PLG-16,
     # evidence §37.6): fog sends operation_timeout/receive_timeout ONLY when
@@ -50,20 +52,22 @@ module ForemanHyperv
     # machine stays exactly as it is, with the reads made again on the next
     # attempt — the same cost the pre-enablement unknown carried, worded for
     # the era where clustered machines ARE destroyable.
-    DESTROY_INDETERMINATE_REFUSAL = 'Destroying a virtual machine on this Hyper-V compute resource is ' \
-                                    'refused: the cluster classification reads did not answer on this ' \
-                                    'attempt, and an unreadable endpoint is not a license to delete. ' \
-                                    'Nothing was stopped and nothing was deleted; the reads are made ' \
-                                    'again on the next attempt.'
+    DESTROY_INDETERMINATE_REFUSAL =
+      N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
+         'refused: the cluster classification reads did not answer on this ' \
+         'attempt, and an unreadable endpoint is not a license to delete. ' \
+         'Nothing was stopped and nothing was deleted; the reads are made ' \
+         'again on the next attempt.')
     # PLG-39 (review F1): the machine's OWN role question answered "could not
     # tell" while the endpoint classified as a cluster. The cluster may be
     # holding a role for this machine and its disks right now, and a role left
     # behind a deleted machine is the state remove_cluster_role's own contract
     # calls worse than refusing.
-    DESTROY_ROLE_UNKNOWN_REFUSAL = 'Destroying a virtual machine on this Hyper-V compute resource is ' \
-                                   'refused: the machine\'s cluster role did not answer, and a role that ' \
-                                   'cannot be checked cannot be safely left behind. Nothing was stopped ' \
-                                   'and nothing was deleted; the reads are made again on the next attempt.'
+    DESTROY_ROLE_UNKNOWN_REFUSAL =
+      N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
+         'refused: the machine\'s cluster role did not answer, and a role that ' \
+         'cannot be checked cannot be safely left behind. Nothing was stopped ' \
+         'and nothing was deleted; the reads are made again on the next attempt.')
 
     # F2's guard: a node-identity name is quoted into the remote guard script
     # only in this shape — a host or node name, nothing a shell or PowerShell
@@ -87,11 +91,12 @@ module ForemanHyperv
     # reservations are true or unread, because deleting a disk another running
     # machine reads destroys that machine's data). The whole edit refuses; no
     # part of it half-completes.
-    DISK_UNATTRIBUTED_REFUSAL = 'Removing that disk is refused: its file is not attributable to this ' \
-                                'machine’s folder or a storage root the hypervisor named, or its ' \
-                                'sharing state is not proven absent, and deleting a disk another ' \
-                                'machine may be reading destroys the wrong thing. Nothing was ' \
-                                'detached and no file was deleted; the disk stays exactly as it is.'
+    DISK_UNATTRIBUTED_REFUSAL =
+      N_('Removing that disk is refused: its file is not attributable to this ' \
+         'machine’s folder or a storage root the hypervisor named, or its ' \
+         'sharing state is not proven absent, and deleting a disk another ' \
+         'machine may be reading destroys the wrong thing. Nothing was ' \
+         'detached and no file was deleted; the disk stays exactly as it is.')
 
     # The folder pre-flight, one round trip: the folder's existence, its
     # reparse/hidden attributes, and its descendants' names (recursive — the
@@ -143,19 +148,21 @@ module ForemanHyperv
     # strand_param anyway. The class name is always bare words; the first line is
     # fog's own text and is carried sanitized, with `readback-empty` for the
     # case where the write itself did not raise.
-    ROLE_STRAND_FAILURE = 'Placing the virtual machine %<uuid>s in the cluster did not provably succeed ' \
-                          '(the request reached the cluster, its outcome is unknown): %<error_class>s — ' \
-                          '%<first_line>s. The machine at %<path>s named %<name>s has been left exactly as ' \
-                          'it is: nothing was stopped, deleted or un-clustered, because tearing down a ' \
-                          'machine the cluster may already own destroys the wrong thing. The strand is ' \
-                          'in the log for an operator to resolve by hand.'
+    ROLE_STRAND_FAILURE =
+      N_('Placing the virtual machine %<uuid>s in the cluster did not provably succeed ' \
+         '(the request reached the cluster, its outcome is unknown): %<error_class>s — ' \
+         '%<first_line>s. The machine at %<path>s named %<name>s has been left exactly as ' \
+         'it is: nothing was stopped, deleted or un-clustered, because tearing down a ' \
+         'machine the cluster may already own destroys the wrong thing. The strand is ' \
+         'in the log for an operator to resolve by hand.')
 
-    ROLE_STRAND_EMPTY = 'Placing the virtual machine %<uuid>s in the cluster did not provably succeed ' \
-                        '(the request reached the cluster, its outcome is unknown): readback-empty. ' \
-                        'The machine at %<path>s named %<name>s has been left exactly as it is: nothing ' \
-                        'was stopped, deleted or un-clustered, because tearing down a machine the ' \
-                        'cluster may already own destroys the wrong thing. The strand is in the log ' \
-                        'for an operator to resolve by hand.'
+    ROLE_STRAND_EMPTY =
+      N_('Placing the virtual machine %<uuid>s in the cluster did not provably succeed ' \
+         '(the request reached the cluster, its outcome is unknown): readback-empty. ' \
+         'The machine at %<path>s named %<name>s has been left exactly as it is: nothing ' \
+         'was stopped, deleted or un-clustered, because tearing down a machine the ' \
+         'cluster may already own destroys the wrong thing. The strand is in the log ' \
+         'for an operator to resolve by hand.')
 
     # Hyper-V names a machine's cluster role after the machine; the prefix is
     # what a readback falls back to when the role's VM-id property is not
@@ -287,53 +294,61 @@ module ForemanHyperv
     # hostname verification against an explicit CA trust (row HTTPS-NEG-FQDN,
     # OK on all three nodes once the CA file was wired). Every other
     # composition stays refused, and the refusal names it out loud.
-    NODE_ENDPOINT_REFUSAL = 'Refusing to reach a cluster node through %<endpoint>s: the composed ' \
-                            'per-node endpoint uses a transport the (w) matrix did not validate. Only ' \
-                            'http, and https with a certificate-verifiable name and a ' \
-                            'hyperv_ca_trust_path or the hyperv_ssl_verify opt-out, are composed. ' \
-                            'No node operation was attempted.'
+    NODE_ENDPOINT_REFUSAL =
+      N_('Refusing to reach a cluster node through %<endpoint>s: the composed ' \
+         'per-node endpoint uses a transport the (w) matrix did not validate. Only ' \
+         'http, and https with a certificate-verifiable name and a ' \
+         'hyperv_ca_trust_path or the hyperv_ssl_verify opt-out, are composed. ' \
+         'No node operation was attempted.')
 
     # PLG-5b, row (w): HTTPS-NEG-IP was the measured dead end — an IPv4
     # identity gives the node certificate no hostname to verify against.
     # PLG-32 hands the fix to the operator: the refusal fired while
     # verification is ON names hyperv_ssl_verify as the lever, so the text
     # never sells a dead end that a checkbox now opens.
-    NODE_TLS_IP_REFUSAL = 'Refusing to reach %<endpoint>s over https: an IPv4 identity gives the ' \
-                          'certificate no hostname to verify against (the (w) transport matrix found ' \
-                          'no hostname-verified path to an IP endpoint). A hyperv_node_overrides ' \
-                          'entry naming the node with a verifiable hostname composes, or the ' \
-                          'hyperv_ssl_verify opt-out composes it as it stands — verification off is ' \
-                          'the operator’s deliberate choice, never this plugin’s. No node operation ' \
-                          'was attempted.'
+    NODE_TLS_IP_REFUSAL =
+      N_('Refusing to reach %<endpoint>s over https: an IPv4 identity gives the ' \
+         'certificate no hostname to verify against (the (w) transport matrix found ' \
+         'no hostname-verified path to an IP endpoint). A hyperv_node_overrides ' \
+         'entry naming the node with a verifiable hostname composes, or the ' \
+         'hyperv_ssl_verify opt-out composes it as it stands — verification off is ' \
+         'the operator’s deliberate choice, never this plugin’s. No node operation ' \
+         'was attempted.')
 
     # The other half of row HTTPS-NEG-FQDN: the chain verified ONLY against
     # the explicit CA file; fog's default store does not see the system
     # anchors on this platform (measured, (w) final rows). PLG-32: naming the
     # CA file is no longer the only lever left, so the text says so.
-    NODE_TLS_TRUST_REFUSAL = 'Refusing to reach %<endpoint>s over https: hyperv_ca_trust_path is ' \
-                             'not set on this compute resource, so the node certificate has nothing ' \
-                             'to verify against — the (w) matrix validated https only with an ' \
-                             'explicit CA trust. Either name the CA file, or take the ' \
-                             'hyperv_ssl_verify opt-out — verification off is the operator’s ' \
-                             'deliberate choice, never this plugin’s. No node operation was ' \
-                             'attempted.'
+    NODE_TLS_TRUST_REFUSAL =
+      N_('Refusing to reach %<endpoint>s over https: hyperv_ca_trust_path is ' \
+         'not set on this compute resource, so the node certificate has nothing ' \
+         'to verify against — the (w) matrix validated https only with an ' \
+         'explicit CA trust. Either name the CA file, or take the ' \
+         'hyperv_ssl_verify opt-out — verification off is the operator’s ' \
+         'deliberate choice, never this plugin’s. No node operation was ' \
+         'attempted.')
 
     # PLG-5b: the address the cluster gives its own nodes is a fact with a
     # shape; anything outside the shape is REFUSED naming the node and the
     # reason (the capacity-read discipline), never guessed.
-    NODE_ADDRESS_REFUSAL = 'Refusing to address cluster node %<node>s: %<reason>s ' \
-                           'No node operation was attempted.'
-    NODE_ADDRESS_CLIENT_REFUSAL = 'the cluster’s own network interfaces could not be read through ' \
-                                  'this compute resource’s client, so the node has no address to dial.'
-    NODE_ADDRESS_NO_ROWS = 'the cluster’s network-interface read names no interface for it, so it ' \
-                           'has no client-reachable address to dial.'
-    NODE_ADDRESS_NO_CLIENT_ROLE = 'its cluster network interfaces sit on no client-role (Role 3) ' \
-                                  'cluster network, so it has no address reachable from outside the ' \
-                                  'cluster — a hyperv_node_overrides entry naming the node carries ' \
-                                  'placement traffic there.'
-    NODE_ADDRESS_AMBIGUOUS = 'more than one client-role address answered for it (%<candidates>s) — ' \
-                             'refusing to pick between them; a hyperv_node_overrides entry states ' \
-                             'the operator’s choice.'
+    NODE_ADDRESS_REFUSAL =
+      N_('Refusing to address cluster node %<node>s: %<reason>s ' \
+         'No node operation was attempted.')
+    NODE_ADDRESS_CLIENT_REFUSAL =
+      N_('the cluster’s own network interfaces could not be read through ' \
+         'this compute resource’s client, so the node has no address to dial.')
+    NODE_ADDRESS_NO_ROWS =
+      N_('the cluster’s network-interface read names no interface for it, so it ' \
+         'has no client-reachable address to dial.')
+    NODE_ADDRESS_NO_CLIENT_ROLE =
+      N_('its cluster network interfaces sit on no client-role (Role 3) ' \
+         'cluster network, so it has no address reachable from outside the ' \
+         'cluster — a hyperv_node_overrides entry naming the node carries ' \
+         'placement traffic there.')
+    NODE_ADDRESS_AMBIGUOUS =
+      N_('more than one client-role address answered for it (%<candidates>s) — ' \
+         'refusing to pick between them; a hyperv_node_overrides entry states ' \
+         'the operator’s choice.')
     NODE_ADDRESS_NOT_IPV4 = 'its client-role address %<address>s is not a plain IPv4 address, and ' \
                             'this plugin dials discovered nodes by IPv4 only.'
     NODE_IPV4 = /\A\d{1,3}(?:\.\d{1,3}){3}\z/
@@ -358,27 +373,30 @@ module ForemanHyperv
     # the operator picked a real volume and deserves to hear why the cluster
     # declined it. A volume never answered at all keeps the membership refusal
     # word for word, because that is a different fact.
-    STORAGE_EXCLUDED_REFUSAL = 'Refusing to place a disk on the shared volume %<volume>s: %<reason>s. ' \
-                               'It is a volume of this cluster but not placement storage; nothing was ' \
-                               'asked of the host.'
+    STORAGE_EXCLUDED_REFUSAL =
+      N_('Refusing to place a disk on the shared volume %<volume>s: %<reason>s. ' \
+         'It is a volume of this cluster but not placement storage; nothing was ' \
+         'asked of the host.')
     # The chosen storage answering no mount path is the one shape where the
     # create used to GUESS: `storage&.id || hypervisor.virtual_machine_path`
     # fell through to the node's local disk — off the CSV for a clustered
     # machine — and [nil, name].join('\\') named the disk folder relatively
     # (the FOG-17 read-side shape). Both guesses are refusals now.
-    STORAGE_BLANK_PATH_REFUSAL = 'Refusing to place the virtual machine on the shared volume ' \
-                                 '%<volume>s: the volume answers no mount path, and no config path ' \
-                                 'or disk folder may be guessed from its name — a guessed path lands ' \
-                                 'the files on one node’s local disk, off the cluster. Nothing was ' \
-                                 'asked of the host and nothing was created.'
+    STORAGE_BLANK_PATH_REFUSAL =
+      N_('Refusing to place the virtual machine on the shared volume ' \
+         '%<volume>s: the volume answers no mount path, and no config path ' \
+         'or disk folder may be guessed from its name — a guessed path lands ' \
+         'the files on one node’s local disk, off the cluster. Nothing was ' \
+         'asked of the host and nothing was created.')
     # PLG-59 (option B): the switch the machine asks for, named by the node that
     # would own it, WITH that node's answer — the create used to reach fog and
     # hear only "No Ethernet switch could be found matching the specified
     # criteria" after the machine already existed (measured, fog evidence E12b).
-    NIC_SWITCH_NOT_ON_NODE_REFUSAL = 'Refusing to attach the virtual machine to the switch %<switch>s: ' \
-                                     'the node %<node>s answers a completed switch read that does not ' \
-                                     'include it (that node answers: %<present>s). Nothing was asked of ' \
-                                     'the host and nothing was created.'
+    NIC_SWITCH_NOT_ON_NODE_REFUSAL =
+      N_('Refusing to attach the virtual machine to the switch %<switch>s: ' \
+         'the node %<node>s answers a completed switch read that does not ' \
+         'include it (that node answers: %<present>s). Nothing was asked of ' \
+         'the host and nothing was created.')
 
     # PLG-46 (review observation 1): a create ROUTED to a named node used to take
     # its config root from the endpoint's own hypervisor read even when no volume
@@ -388,30 +406,33 @@ module ForemanHyperv
     # answers no root is refused, not guessed — the same one-node-local-disk
     # fact STORAGE_BLANK_PATH_REFUSAL refuses for volumes, arriving from the
     # route instead of from the volume.
-    ROUTED_CONFIG_ROOT_REFUSAL = 'Refusing to create the virtual machine on the routed node ' \
-                                 '%<node>s: the node answers no virtual machine config root, and the ' \
-                                 'compute resource’s endpoint answers a different machine’s root — a ' \
-                                 'guessed root lands the config files on one machine’s local disk, off ' \
-                                 'the node that owns the machine. Nothing was asked of the host and ' \
-                                 'nothing was created.'
+    ROUTED_CONFIG_ROOT_REFUSAL =
+      N_('Refusing to create the virtual machine on the routed node ' \
+         '%<node>s: the node answers no virtual machine config root, and the ' \
+         'compute resource’s endpoint answers a different machine’s root — a ' \
+         'guessed root lands the config files on one machine’s local disk, off ' \
+         'the node that owns the machine. Nothing was asked of the host and ' \
+         'nothing was created.')
 
     # The self rung's refusal (N6): a target that is not the endpoint's own
     # machine is per-node territory, and per-node addressing needs an
     # identity. Failing closed here is the pre-registered shipping state,
     # not a bug.
-    SELF_RUNG_REFUSAL = 'Creating a virtual machine on a computer other than this compute ' \
-                        'resource’s own endpoint needs per-node addressing: the name the endpoint ' \
-                        'gives itself did not match, and no node→endpoint override and no cluster ' \
-                        'address read routed the target. Nothing was asked of the host and nothing ' \
-                        'was created.'
+    SELF_RUNG_REFUSAL =
+      N_('Creating a virtual machine on a computer other than this compute ' \
+         'resource’s own endpoint needs per-node addressing: the name the endpoint ' \
+         'gives itself did not match, and no node→endpoint override and no cluster ' \
+         'address read routed the target. Nothing was asked of the host and nothing ' \
+         'was created.')
 
     # B6: a cluster reading the ledger could not hold is a reading no future
     # decision may lean on, so the write failing is itself a refusal.
-    SIGHTING_WRITE_REFUSAL = 'Refusing to act on this cluster reading because the sightings record ' \
-                             'could not be written: the ledger is what keeps a later destroy from ' \
-                             'trusting a host that once answered as a cluster, and an unreadable ' \
-                             'ledger is not a safe one. Nothing was asked of the host and nothing ' \
-                             'was created.'
+    SIGHTING_WRITE_REFUSAL =
+      N_('Refusing to act on this cluster reading because the sightings record ' \
+         'could not be written: the ledger is what keeps a later destroy from ' \
+         'trusting a host that once answered as a cluster, and an unreadable ' \
+         'ledger is not a safe one. Nothing was asked of the host and nothing ' \
+         'was created.')
 
     validates :url, :user, :password, presence: true
     validate :hyperv_node_overrides_shape
@@ -763,23 +784,26 @@ module ForemanHyperv
     # remove_file answering absence as false so a repeated cleanup is an
     # answer, not a failure.
     #
-    BOOTDISK_POWER_REFUSAL = 'The boot disk cannot be attached while the machine is %<state>s: ' \
-                             'setting a DVD image and moving the boot order both require the ' \
-                             'machine powered off (measured). Nothing was changed.'
+    BOOTDISK_POWER_REFUSAL =
+      N_('The boot disk cannot be attached while the machine is %<state>s: ' \
+         'setting a DVD image and moving the boot order both require the ' \
+         'machine powered off (measured). Nothing was changed.')
 
     BOOTDISK_GEN1_REFUSAL = 'The boot disk is refused for a generation %<generation>s machine: this ride ends ' \
                             'in a UEFI boot-order write (fog reads and writes the preferred boot order ' \
                             'through the VMM V2 root, a generation 2 surface), and a BIOS machine boots a ' \
                             'bootdisk ISO through its legacy DVD path with no write needed. Nothing was changed.'
 
-    BOOTDISK_NO_MACHINE_REFUSAL = 'The boot disk ride is refused: no virtual machine %<vm_id>s answers on this ' \
-                                  'resource (the catalog does not hold it and the cluster-owner lookup found ' \
-                                  'nothing). Nothing was transferred or changed.'
+    BOOTDISK_NO_MACHINE_REFUSAL =
+      N_('The boot disk ride is refused: no virtual machine %<vm_id>s answers on this ' \
+         'resource (the catalog does not hold it and the cluster-owner lookup found ' \
+         'nothing). Nothing was transferred or changed.')
 
-    BOOTDISK_NODE_REFUSAL = 'The boot disk ride is refused: the machine lives on cluster node %<node>s, which ' \
-                            'this endpoint cannot write (the cluster role names no owner, or an owner whose ' \
-                            'endpoint is not this one). The cluster shared volume the ISO lands on is only ' \
-                            'reachable from the owning side. Nothing was transferred or changed.'
+    BOOTDISK_NODE_REFUSAL =
+      N_('The boot disk ride is refused: the machine lives on cluster node %<node>s, which ' \
+         'this endpoint cannot write (the cluster role names no owner, or an owner whose ' \
+         'endpoint is not this one). The cluster shared volume the ISO lands on is only ' \
+         'reachable from the owning side. Nothing was transferred or changed.')
 
     # bootdisk PR-5, Decision 5: the generated boot disk boots through a
     # shim, and this lab has never booted that chain under Secure Boot with
@@ -787,26 +811,30 @@ module ForemanHyperv
     # Secure Boot OFF, which is why nothing failed there. Until one measured
     # Secure Boot boot exists (and the bootdisk EFI-binary provenance is
     # known), the flow refuses rather than create a forever-booting machine.
-    BOOTDISK_SECURE_BOOT_RIDE_REFUSAL = 'The boot disk is refused for a machine reporting Secure Boot ' \
-                                        'enabled: the generated boot disk boots through a shim this lab has ' \
-                                        'not booted under Secure Boot, so the media would attach to a ' \
-                                        'machine that cannot boot it. Turn Secure Boot off for this machine. ' \
-                                        'Nothing was transferred or changed.'
+    BOOTDISK_SECURE_BOOT_RIDE_REFUSAL =
+      N_('The boot disk is refused for a machine reporting Secure Boot ' \
+         'enabled: the generated boot disk boots through a shim this lab has ' \
+         'not booted under Secure Boot, so the media would attach to a ' \
+         'machine that cannot boot it. Turn Secure Boot off for this machine. ' \
+         'Nothing was transferred or changed.')
 
-    BOOTDISK_SECURE_BOOT_CREATE_REFUSAL = 'The boot disk create is refused: this host resolves to UEFI ' \
-                                          'firmware WITH Secure Boot, and the boot disk this create generates ' \
-                                          'boots through a shim this lab has not booted under Secure Boot. ' \
-                                          'Create this host with UEFI firmware (Secure Boot off). ' \
-                                          'Nothing was created.'
+    BOOTDISK_SECURE_BOOT_CREATE_REFUSAL =
+      N_('The boot disk create is refused: this host resolves to UEFI ' \
+         'firmware WITH Secure Boot, and the boot disk this create generates ' \
+         'boots through a shim this lab has not booted under Secure Boot. ' \
+         'Create this host with UEFI firmware (Secure Boot off). ' \
+         'Nothing was created.')
 
-    BOOTDISK_NO_ROOTS_WARNING = 'The boot disk file cannot be deleted: the host reported no storage ' \
-                                'roots, so the sweep had nowhere to look. The file is left in place and ' \
-                                'the build proceeds.'
+    BOOTDISK_NO_ROOTS_WARNING =
+      N_('The boot disk file cannot be deleted: the host reported no storage ' \
+         'roots, so the sweep had nowhere to look. The file is left in place and ' \
+         'the build proceeds.')
 
-    BOOTDISK_TRANSFER_FAILED = 'The boot disk ISO did not reach the host: the host reported receiving ' \
-                               '%<received>s bytes of the %<requested>s it was asked to fetch. Nothing ' \
-                               'was attached; the build is aborted rather than left to hang on a missing ' \
-                               'disc (measured failure mode).'
+    BOOTDISK_TRANSFER_FAILED =
+      N_('The boot disk ISO did not reach the host: the host reported receiving ' \
+         '%<received>s bytes of the %<requested>s it was asked to fetch. Nothing ' \
+         'was attached; the build is aborted rather than left to hang on a missing ' \
+         'disc (measured failure mode).')
 
     # foreman_bootdisk before_build prio 6 (Orchestration::Compute#setBuild):
     # move the generated bootdisk ISO onto the Hyper-V host's storage so the
@@ -827,9 +855,9 @@ module ForemanHyperv
     # build that proceeds without its media installs from the network instead.
     def iso_upload(isofile, vm_id, options = {})
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
-      raise ArgumentError, 'iso_upload requires the generated ISO file' if isofile.blank? || !File.file?(isofile)
-      raise ArgumentError, 'iso_upload requires a virtual machine id' if vm_id.blank?
-      raise ArgumentError, 'iso_upload requires a storage id' if storage_id.blank?
+      raise ArgumentError, _('iso_upload requires the generated ISO file') if isofile.blank? || !File.file?(isofile)
+      raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
+      raise ArgumentError, _('iso_upload requires a storage id') if storage_id.blank?
 
       # Gates before bytes: the fog-capability and pull-mode gates precede
       # EVERY read (round 17); the ride gate and the storage-root gate that
@@ -889,8 +917,8 @@ module ForemanHyperv
     def iso_attach(filename, vm_id, options = {})
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       name = bootdisk_filename!(filename, 'iso_attach')
-      raise ArgumentError, 'iso_attach requires a virtual machine id' if vm_id.blank?
-      raise ArgumentError, 'iso_attach requires a storage id' if storage_id.blank?
+      raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
+      raise ArgumentError, _('iso_attach requires a storage id') if storage_id.blank?
 
       server = bootdisk_ride_check!(vm_id)
       root = bootdisk_storage_root!(storage_id, 'iso_attach', 'attached', storage_roots)
@@ -934,7 +962,7 @@ module ForemanHyperv
     # behind it still refuses on the owner client too — base behavior, never
     # worse, and name discovery is fog's business.
     def iso_detach(vm_id)
-      raise ArgumentError, 'iso_detach requires a virtual machine id' if vm_id.blank?
+      raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
 
       begin
         server = find_vm_by_uuid(vm_id)
@@ -981,7 +1009,7 @@ module ForemanHyperv
       # below to the local, not the method), so every line printed the ISO
       # basename where the compute resource name belongs (round 55).
       disk_name = bootdisk_filename!(isofile.nil? ? nil : File.basename(isofile.to_s), 'iso_delete')
-      raise ArgumentError, 'iso_delete requires a virtual machine id' if vm_id.blank?
+      raise ArgumentError, _('iso_delete requires a virtual machine id') if vm_id.blank?
 
       begin
         roots = storage_roots
@@ -3273,7 +3301,9 @@ module ForemanHyperv
       offered, excluded = placement_storage_domains(cluster)
       if offered.empty?
         if excluded.empty?
-          raise Foreman::Exception, "Cluster #{cluster.name} has no shared volumes to place a virtual machine on"
+          raise Foreman::Exception,
+                format(_('Cluster %<cluster>s has no shared volumes to place a virtual machine on'),
+                       cluster: cluster.name)
         end
 
         listing = excluded.map { |volume, reason| "#{volume.name} — #{reason}" }.join('; ')
@@ -3298,7 +3328,9 @@ module ForemanHyperv
               "Cluster #{cluster.name} has no placeable shared volume named #{asked}: #{hit.last}"
       end
 
-      raise Foreman::Exception, "Cluster #{cluster.name} has no shared volume named #{asked}"
+      raise Foreman::Exception,
+            format(_('Cluster %<cluster>s has no shared volume named %<volume>s'),
+                   cluster: cluster.name, volume: asked)
     end
 
     # ONE read of the cluster's projected volumes answers both questions this
@@ -3401,8 +3433,11 @@ module ForemanHyperv
       asked = storage_id.to_s.strip.chomp('\\')
       match = roots.to_a.find { |root| root.to_s.chomp('\\').casecmp(asked).zero? }
       unless match
-        raise ArgumentError, "#{step}: storage_id #{storage_id.inspect} is not a storage root the host " \
-                             "reported (#{roots.to_a.inspect}). Nothing was #{phase}."
+        raise ArgumentError, format(
+          _('%<step>s: storage_id %<storage_id>s is not a storage root the host reported %<roots>s. ' \
+            'Nothing was %<phase>s.'),
+          step: step, storage_id: storage_id.inspect, roots: roots.to_a.inspect, phase: phase
+        )
       end
       match.to_s.chomp('\\')
     end
@@ -3423,9 +3458,10 @@ module ForemanHyperv
     # step that received it.
     def bootdisk_filename!(value, step)
       name = value.to_s.strip
-      raise ArgumentError, "#{step} requires a filename" if name.blank?
+      raise ArgumentError, format(_('%<step>s requires a filename'), step: step) if name.blank?
       if name.include?('\\') || name.include?('/') || name == '.' || name == '..'
-        raise ArgumentError, "#{step} received #{name.inspect}, which is not a bare filename"
+        raise ArgumentError,
+              format(_('%<step>s received %<name>s, which is not a bare filename'), step: step, name: name.inspect)
       end
 
       name
@@ -3523,7 +3559,8 @@ module ForemanHyperv
     # cluster answers for.
     def add_cluster_role_proven(vm, service: client, target: vm.computer_name)
       unless service.respond_to?(:add_cluster_virtual_machine_role)
-        raise Foreman::Exception, 'Placing a virtual machine in a cluster needs a fog-hyperv that can add cluster roles'
+        raise Foreman::Exception,
+              _('Placing a virtual machine in a cluster needs a fog-hyperv that can add cluster roles')
       end
 
       send_error = nil
@@ -3999,15 +4036,16 @@ module ForemanHyperv
       reply = begin
         client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
       rescue StandardError => e
-        raise ForemanHyperv::OperationRefused, "the cluster address read did not answer (#{e.class})."
+        raise ForemanHyperv::OperationRefused,
+              format(_('the cluster address read did not answer (%<error>s).'), error: e.class)
       end
       parsed = begin
         Fog::JSON.decode(reply)
       rescue StandardError
-        raise ForemanHyperv::OperationRefused, 'the cluster address read answered no decodable JSON.'
+        raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
       end
       unless parsed.is_a?(Hash)
-        raise ForemanHyperv::OperationRefused, 'the cluster address read answered no decodable JSON.'
+        raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
       end
 
       if parsed['clusterName'].to_s.strip.empty?
@@ -4133,13 +4171,13 @@ module ForemanHyperv
 
     def validate_vm(attr, new: false)
       # logger.debug "Validate VM #{attr.inspect}"
-      raise Foreman::Exception, 'VM lacks generation' if new && attr[:generation].blank?
-      raise Foreman::Exception, 'VM lacks memory' unless attr[:memory_startup].to_i.positive?
-      raise Foreman::Exception, 'VM lacks CPUs' unless attr[:processor_count].to_i.positive?
+      raise Foreman::Exception, _('VM lacks generation') if new && attr[:generation].blank?
+      raise Foreman::Exception, _('VM lacks memory') unless attr[:memory_startup].to_i.positive?
+      raise Foreman::Exception, _('VM lacks CPUs') unless attr[:processor_count].to_i.positive?
 
       return unless Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
-      raise Foreman::Exception, 'VM lacks memory minimum' unless attr[:memory_minimum].to_i.positive?
-      raise Foreman::Exception, 'VM lacks memory maximum' unless attr[:memory_maximum].to_i.positive?
+      raise Foreman::Exception, _('VM lacks memory minimum') unless attr[:memory_minimum].to_i.positive?
+      raise Foreman::Exception, _('VM lacks memory maximum') unless attr[:memory_maximum].to_i.positive?
     end
 
     # Hyper-V has no firmware setting of its own: generation 1 VMs boot from BIOS,
@@ -4194,12 +4232,14 @@ module ForemanHyperv
         when 'Untagged'
           # No VLAN settings to verify
         when 'Access'
-          raise Foreman::Exception, 'Interface is missing access VLAN' unless compute[:access_vlan_id].to_i.positive?
+          raise Foreman::Exception, _('Interface is missing access VLAN') unless compute[:access_vlan_id].to_i.positive?
         when 'Trunk'
-          raise Foreman::Exception, 'Interface is missing native VLAN' unless compute[:native_vlan_id].to_i.positive?
-          raise Foreman::Exception, 'Interface is missing allowed VLANs' if compute[:allowed_vlan_ids].blank?
+          raise Foreman::Exception, _('Interface is missing native VLAN') unless compute[:native_vlan_id].to_i.positive?
+          raise Foreman::Exception, _('Interface is missing allowed VLANs') if compute[:allowed_vlan_ids].blank?
         when 'Private'
-          raise Foreman::Exception, 'Interface is missing primary VLAN' unless compute[:primary_vlan_id].to_i.positive?
+          unless compute[:primary_vlan_id].to_i.positive?
+            raise Foreman::Exception, _('Interface is missing primary VLAN')
+          end
 
           case compute[:vlan_private_mode].to_s
           when 'Promiscuous'
@@ -4214,7 +4254,7 @@ module ForemanHyperv
             end
           end
         else
-          raise Foreman::Exception, 'Interface has unknown VLAN mode'
+          raise Foreman::Exception, _('Interface has unknown VLAN mode')
         end
       end
     end
@@ -4310,13 +4350,15 @@ module ForemanHyperv
       volumes.reject! { |vol| vol[:_delete] == '1' }
       # logger.debug "Validate Volume #{volumes.inspect}"
       volumes.each do |vol|
-        raise Foreman::Exception, 'Volume lacks name' if vol[:basename].blank?
-        raise Foreman::Exception, 'Volume name should not include a file extension' if vol[:basename] =~ /\.vhd[sx]?$/
-        raise Foreman::Exception, 'Volume lacks size' unless vol[:size_bytes].to_i.positive?
+        raise Foreman::Exception, _('Volume lacks name') if vol[:basename].blank?
+        if vol[:basename] =~ /\.vhd[sx]?$/
+          raise Foreman::Exception, _('Volume name should not include a file extension')
+        end
+        raise Foreman::Exception, _('Volume lacks size') unless vol[:size_bytes].to_i.positive?
       end
       return unless volumes.group_by { |vol| vol[:basename].downcase }.any? { |_k, v| v.many? }
 
-      raise Foreman::Exception, 'Volume names need to be unique'
+      raise Foreman::Exception, _('Volume names need to be unique')
     end
 
     def create_volumes(vm, attr)
