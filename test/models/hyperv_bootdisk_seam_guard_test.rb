@@ -258,7 +258,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     host.stubs(:provider).returns('Hyper-V')
     host.stubs(:save).returns(false)
     submitted = { 'compute_attributes' => { 'memory_startup' => '1024',
-                                           'iso_upload_storage' => 'C:\\ClusterStorage\\Volume1' },
+                                            'iso_upload_storage' => 'C:\\ClusterStorage\\Volume1' },
                   'interfaces_attributes' => { '0' => { 'ip' => '192.0.2.10' } } }
 
     host.update(submitted)

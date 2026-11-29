@@ -21,9 +21,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 class ApiShowSettingsTest < ActiveSupport::TestCase
   def setup
-    unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
-      skip 'Needs a booted Foreman (rake test:plugins): this renders the shipped RABL.'
-    end
+    skip 'Needs a booted Foreman (rake test:plugins): this renders the shipped RABL.' \
+      unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
   end
 
   def build_cr

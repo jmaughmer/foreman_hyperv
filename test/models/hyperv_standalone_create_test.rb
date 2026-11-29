@@ -238,8 +238,8 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     { 'result' => result, 'type' => type }
   end
 
-  def clusapi_ok(rc, state)
-    { 'result' => 'ok', 'rc' => rc, 'state' => state, 'type' => nil }
+  def clusapi_ok(code, state)
+    { 'result' => 'ok', 'rc' => code, 'state' => state, 'type' => nil }
   end
 
   def service_tok(clusapi:, svc: leg('present'), cdir: leg('present'))

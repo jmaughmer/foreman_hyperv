@@ -40,6 +40,18 @@ Metrics/ClassLength:
 Metrics/AbcSize:
   Max: 30
 
+# The machine handle across fog-hyperv and this plugin is `vm` (fog's Server
+# model); naming it virtual_machine everywhere lengthens lines and names
+# nothing new. The three-letter minimum stays for everything else.
+Naming/MethodParameterName:
+  AllowedNames: [i, k, v, vm]
+
+# The cop's concern is production reflection cost; the test doubles here are
+# attribute bags that answer whatever a partial or builder reaches for.
+Style/OpenStructUse:
+  Exclude:
+    - 'test/**/*'
+
 # The codebase consistently uses guard clauses with next; this cop asks to
 # invert several of them into if-wrapped bodies.
 Style/Next:

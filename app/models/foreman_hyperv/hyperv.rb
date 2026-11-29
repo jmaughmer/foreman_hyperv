@@ -401,7 +401,7 @@ module ForemanHyperv
     # A realm and a Kerberos service class are named into arguments the host
     # builds for kinit and the Negotiate handshake: plain name characters
     # only, refused at save rather than handed to the wire to interpret.
-    REALM_SHAPE = /\A[A-Za-z0-9][A-Za-z0-9.\-]*\z/
+    REALM_SHAPE = /\A[A-Za-z0-9][A-Za-z0-9.-]*\z/
 
     # The WinRM wire waits are whole seconds on one request leg, and the
     # receive leg must strictly outlive the operation leg or the gem cuts a
@@ -500,7 +500,9 @@ module ForemanHyperv
     # when the operator switched it off.
     def hyperv_ssl_verify
       value = attrs[:hyperv_ssl_verify]
-      value.nil? ? true : value
+      return true if value.nil?
+
+      value
     end
 
     def hyperv_ssl_verify=(value)
@@ -1297,6 +1299,7 @@ module ForemanHyperv
       if auto_failback && (attr[:cluster_name].blank? || !clusterize?(attr))
         raise ForemanHyperv::OperationRefused, FAILBACK_NO_ROLE_REFUSAL
       end
+
       # The placement reads: a string the hypervisor does not report refuses.
       validate_placement!(attr)
 
@@ -4565,8 +4568,9 @@ module ForemanHyperv
       min, max = bounds
       span = max - min + 1
       step = [span / MAC_ASSIGN_ATTEMPTS, 1].max
-      taken = vm.network_adapters.all(_return_fields: %i[mac_address])
-                                 .filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
+      taken = vm.network_adapters
+                .all(_return_fields: %i[mac_address])
+                .filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
       walk = 0
 
       vm.network_adapters.reload.each do |nic|

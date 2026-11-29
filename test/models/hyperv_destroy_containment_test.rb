@@ -55,7 +55,7 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
 
     assert allowed?(cr, vm, 'C:\\VMs\\leah\\disk.vhdx'), 'directly in the attributed folder'
     assert allowed?(cr, vm, 'C:\\VMs\\leah\\Virtual Hard Disks\\disk.vhdx'),
-                   'the default subfolder — the folder recursion was already taking it'
+           'the default subfolder — the folder recursion was already taking it'
     assert allowed?(cr, vm, 'C:\\VMs\\leah\\a\\b\\disk.vhdx'), 'containment is by path level, any depth'
   end
 
@@ -63,7 +63,7 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
     cr, vm = build_cr
 
     assert allowed?(cr, vm, 'C:\\VHDs\\leah\\disk.vhdx'),
-                   'the stand-alone default layout — the orphan N5 was'
+           'the stand-alone default layout — the orphan N5 was'
     assert allowed?(cr, vm, 'C:\\VMs\\LEAH\\disk.vhdx'), 'the folder name matches case-insensitively'
   end
 
@@ -78,7 +78,7 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
 
     assert_not allowed?(cr, vm, 'C:\\VHDs\\other-vm\\disk.vhdx'), 'a folder named for a different machine'
     assert_not allowed?(cr, vm, 'C:\\VHDs\\leah\\deep\\disk.vhdx'),
-                       'the machine-named arm is a direct child of the root, not a walk'
+               'the machine-named arm is a direct child of the root, not a walk'
     assert_not allowed?(cr, vm, 'C:\\VMs\\leah-backup\\disk.vhdx'), 'a sibling that spells itself alike'
     assert_not allowed?(cr, vm, 'D:\\data\\leah\\disk.vhdx'), 'under no root the hypervisor named'
     assert_not allowed?(cr, vm, 'C:\\VMs\\..\\Windows\\disk.vhdx'), 'traversal'
@@ -91,7 +91,7 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
 
     assert_not allowed?(cr, vm, 'C:\\VHDs\\leah\\disk.vhdx', shared: true)
     assert_not allowed?(cr, vm, 'C:\\VHDs\\leah\\disk.vhdx', shared: nil),
-                       'only a proven-absent reservations state licenses the delete'
+               'only a proven-absent reservations state licenses the delete'
   end
 
   def test_no_attributable_roots_means_no_file_deletes_at_all
@@ -106,9 +106,9 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
   def test_a_folder_inside_is_matched_by_level_not_by_spelling
     cr, = build_cr
 
-    refute cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah'), 'a folder does not contain itself'
-    refute cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah-backup'), 'the alike sibling'
-    refute cr.send(:folder_holds?, '', 'C:\\VMs\\leah'), 'no folder contains'
+    assert_not cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah'), 'a folder does not contain itself'
+    assert_not cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah-backup'), 'the alike sibling'
+    assert_not cr.send(:folder_holds?, '', 'C:\\VMs\\leah'), 'no folder contains'
     assert cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah\\Virtual Hard Disks')
   end
 end

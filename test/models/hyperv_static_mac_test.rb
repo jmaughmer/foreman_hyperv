@@ -45,7 +45,9 @@ class HypervStaticMacTest < ActiveSupport::TestCase
   # the save it triggers, and the refusals the harness means to stage.
   class NicDouble
     attr_reader :save_attempts, :dirty
-    attr_accessor :mac_address
+    # The reader rides attr_reader; the writer below is the point of the
+    # double (it marks the adapter dirty the way fog's model does).
+    attr_reader :mac_address
 
     def initialize(dynamic:, mac: nil, refuse: [])
       @dynamic = dynamic
@@ -71,6 +73,9 @@ class HypervStaticMacTest < ActiveSupport::TestCase
       @dirty = true
     end
 
+    # rubocop:disable Naming/PredicateMethod
+    # The fog model's persistence verb: save answers true/false and must be
+    # called save, not save?, to be the contract the plugin leans on.
     def save
       @save_attempts << @mac_address
       if @refuse == :all || @refuse.include?(@mac_address)
@@ -85,6 +90,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
       @dirty = false
       true
     end
+    # rubocop:enable Naming/PredicateMethod
 
     def dirty?
       @dirty
@@ -154,7 +160,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     assert_equal 1, first.save_attempts.size
     assert_equal 1, second.save_attempts.size
     [first, second].each do |nic|
-      refute_predicate nic, :dynamic_mac_address_enabled
+      assert_not_predicate nic, :dynamic_mac_address_enabled
       assert_match(/\A\h{12}\z/, nic.mac_address)
       assert_operator mac_value(nic.mac_address), :>=, mac_value(RANGE_MIN)
       assert_operator mac_value(nic.mac_address), :<=, mac_value(RANGE_MAX)
@@ -194,7 +200,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
 
     assert_includes vm.calls, :start
     assert_includes vm.calls, [:stop, { turn_off: true }]
-    refute_predicate nic, :dynamic_mac_address_enabled
+    assert_not_predicate nic, :dynamic_mac_address_enabled
   end
 
   def test_an_adapter_whose_whole_walk_is_refused_falls_back_to_the_measured_cycle
@@ -210,7 +216,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
                  'the walk offered every candidate it planned and the listener refused them all'
     assert_includes vm.calls, :start, 'the exhausted walk hands the NIC to the populate-by-restart path'
     assert_includes vm.calls, [:stop, { turn_off: true }]
-    refute_predicate nic, :dynamic_mac_address_enabled, 'the fallback cycle still pins the adapter'
+    assert_not_predicate nic, :dynamic_mac_address_enabled, 'the fallback cycle still pins the adapter'
   end
 
   def test_all_static_adapters_mean_no_assignment_and_no_restart_at_all

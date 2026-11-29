@@ -58,9 +58,9 @@ class RecordingClientContractTest < ActiveSupport::TestCase
   def test_a_cluster_listing_costs_two_client_calls_whatever_it_answers
     volumes = [ClusterModel.new(id: 'v1', name: 'Volume1', volumes: []),
                ClusterModel.new(id: 'v2', name: 'Volume2', volumes: [])]
-    collection = TestSupport::FogCollection.new([
-      ClusterModel.new(id: 'f5fc878c-0000-0000-0000-000000000000', name: 'lab-cluster', volumes: volumes)
-    ])
+    machine = ClusterModel.new(id: 'f5fc878c-0000-0000-0000-000000000000',
+                               name: 'lab-cluster', volumes: volumes)
+    collection = TestSupport::FogCollection.new([machine])
     double = TestSupport::RecordingFogDouble.new(clusters: collection)
     cr = build_cr(double)
 

@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require 'test_helper'
 require 'ostruct'
 
@@ -30,10 +32,14 @@ module AssetTolerantRender
     ''
   end
 end
-ActionView::Base.prepend(AssetTolerantRender)
+# The hook, not a bare prepend: ActionView::Base monkey-patches belong on
+# the load hook (Rails/ActiveSupportOnLoad), and the hook fires immediately
+# here because the booted test app has already loaded it.
+ActiveSupport.on_load(:action_view) do
+  prepend AssetTolerantRender
+end
 
 class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
-
   setup do
     skip 'needs a booted Foreman test app (run via hyperv-sandbox/bin/test-plugin.sh)' \
       unless defined?(ApplicationController) && defined?(ForemanHyperv::Hyperv)
@@ -65,7 +71,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     }
     renders.each do |partial, html|
       assert_kind_of String, html, partial
-      refute_includes html, 'undefined method', "#{partial} rendered an error string"
+      assert_not_includes html, 'undefined method', "#{partial} rendered an error string"
     end
   end
 
@@ -83,8 +89,8 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     end
     # The dead-handler class: <select> never fires onload, so dimming never runs on
     # first load. Checked on the RENDERED html and on the ERB source (`onload:` option).
-    refute_match(/<select[^>]*\bonload=/, html['base'], 'rendered _base still carries <select onload=...>')
+    assert_no_match(/<select[^>]*\bonload=/, html['base'], 'rendered _base still carries <select onload=...>')
     base_src = File.read(ForemanHyperv::Engine.root.join('app/views/compute_resources_vms/form/hyperv/_base.html.erb'))
-    refute_match(/\bonload:/, base_src, 'dead onload: select option back in _base.html.erb')
+    assert_no_match(/\bonload:/, base_src, 'dead onload: select option back in _base.html.erb')
   end
 end
