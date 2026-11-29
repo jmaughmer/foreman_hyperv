@@ -62,6 +62,13 @@ module ForemanHyperv
         @queue << [:error, error]
       end
 
+      # Whether an answer (of either kind) has landed. The hop thread's exit
+      # path asks this so a thread that dies without completing never leaves
+      # the future waiting for an answer only it could write.
+      def completed?
+        !@queue.empty?
+      end
+
       # Blocks until the hop thread answers — with NO timeout of its own. That
       # is the invariant, not an oversight: this pop is unbounded ONLY because
       # the hop that fills it can never run unbounded, and the reason it cannot
@@ -188,12 +195,24 @@ module ForemanHyperv
 
     def start_hop(slot)
       Thread.new do
-        begin
-          slot[:future].complete(yield)
-        rescue StandardError => e
-          slot[:future].fail_with(e)
-        rescue Exception => e # rubocop:disable Lint/RescueException
-          slot[:future].fail_with(e)
+        Rails.application.executor.wrap do
+          begin
+            slot[:future].complete(yield)
+          rescue StandardError => e
+            slot[:future].fail_with(e)
+          rescue Exception => e # rubocop:disable Lint/RescueException
+            slot[:future].fail_with(e)
+          ensure
+            # Thread#kill runs no rescue on the killed thread — a hop killed
+            # between the read and its answer landing would leave the future
+            # unanswered forever, and its consumer waiting on a thread that
+            # has already ended. ensure runs on that exit too, so the future
+            # arrives NAMED: every consumer already rescues, warns and
+            # degrades exactly as it does for a hop that raised.
+            unless slot[:future].completed?
+              slot[:future].fail_with(RuntimeError.new('the listing hop thread died before it answered'))
+            end
+          end
         end
       end
     end

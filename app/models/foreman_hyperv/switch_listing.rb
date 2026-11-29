@@ -109,18 +109,20 @@ module ForemanHyperv
       hosts.each_with_index { |host, index| queue << [index, own_client_host(host)] }
       workers = [hosts.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
-          until (item = pop_drain(queue)).nil?
-            index, host = item
-            answers[index] =
-              begin
-                switches(host)
-              rescue StandardError => e
-                Rails.logger.warn "Hyper-V switches for #{host.name} could not be read: #{e.message.lines.first}"
-                # Silence is NOT "no switches": a raised read answers nil and consumers
-                # must say "could not be confirmed" — the empty fold let one down node
-                # pose as a node holding no switches.
-                nil
-              end
+          Rails.application.executor.wrap do
+            until (item = pop_drain(queue)).nil?
+              index, host = item
+              answers[index] =
+                begin
+                  switches(host)
+                rescue StandardError => e
+                  Rails.logger.warn "Hyper-V switches for #{host.name} could not be read: #{e.message.lines.first}"
+                  # Silence is NOT "no switches": a raised read answers nil and consumers
+                  # must say "could not be confirmed" — the empty fold let one down node
+                  # pose as a node holding no switches.
+                  nil
+                end
+            end
           end
         end
       end

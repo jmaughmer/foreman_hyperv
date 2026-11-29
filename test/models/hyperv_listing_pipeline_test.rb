@@ -108,7 +108,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     attr_reader :probe_calls, :nodes_calls, :rows_calls
 
     def initialize(overlap:, machines:, node_names:, sleep_s: 0.15,
-                   supports: true, nodes_error: nil, probe_error: nil)
+                   supports: true, nodes_error: nil, probe_error: nil, kill_probe: false)
       @overlap = overlap
       @machines = machines
       @node_names = node_names
@@ -116,6 +116,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       @supports = supports
       @nodes_error = nodes_error
       @probe_error = probe_error
+      @kill_probe = kill_probe
       @probe_calls = 0
       @nodes_calls = 0
       @rows_calls = 0
@@ -139,6 +140,16 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       @probe_calls += 1
       read do
         raise @probe_error if @probe_error
+
+        if @kill_probe
+          # The hop thread dies between the read and its answer landing:
+          # Thread#kill runs no rescue, so only what the hop does on the way
+          # OUT can answer the consumer waiting on this hop's future.
+          victim = Thread.current
+          killer = Thread.new { sleep 0.05; victim.kill }
+          sleep 1
+          killer.join
+        end
 
         @supports
       end
@@ -204,14 +215,15 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   end
 
   def build_cr(overlap:, supports: true, nodes_error: nil, probe_error: nil,
-               sleep_s: 0.15, fresh_client_error: nil)
+               sleep_s: 0.15, fresh_client_error: nil, kill_probe: false)
     nodes = %w[HV-NODE1 HV-NODE2]
     @client_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
                                   node_names: nodes, sleep_s: sleep_s, supports: supports,
                                   nodes_error: nodes_error, probe_error: probe_error)
     @pipeline_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
                                     node_names: nodes, sleep_s: sleep_s, supports: supports,
-                                    nodes_error: nodes_error, probe_error: probe_error)
+                                    nodes_error: nodes_error, probe_error: probe_error,
+                                    kill_probe: kill_probe)
     node_fogs = {
       'hv-node2' => EndpointFog.new(overlap: overlap, machines: node2_machines,
                                     node_names: nodes, sleep_s: sleep_s)
@@ -477,6 +489,36 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       assert_equal ForemanHyperv::Hyperv::WINRM_RECEIVE_TIMEOUT, options[:hyperv_receive_timeout],
                    "pipeline hop #{hop + 1} was composed WITHOUT the PLG-16 receive wait: the " \
                    'unbounded Future#value pop is only safe while every hop is bounded by the waits'
+    end
+  end
+
+  # ---- killed hop threads and the known verdict ----
+
+  # Thread#kill runs no rescue on the killed thread, so a hop that dies
+  # mid-read would leave its future unanswered and its consumer waiting on a
+  # thread that can never answer — a wait this plugin's own waits do not
+  # bound (the pin above covers slow hops, not dead ones). The assertion is
+  # therefore a bounded consumer: still alive after five seconds IS the bug.
+  def test_a_hop_thread_killed_mid_flight_answers_its_future_instead_of_hanging_its_consumer
+    overlap = Overlap.new
+    cr = build_cr(overlap: overlap, kill_probe: true)
+    pipeline = ForemanHyperv::ListingPipeline.start(cr) { |_client| [] }
+
+    consumer = Thread.new do
+      begin
+        pipeline.take_probe
+        :answered
+      rescue RuntimeError => e
+        e.message
+      end
+    end
+    finished = consumer.join(5)
+    begin
+      assert finished, 'the consumer is still waiting on a hop thread that has already died'
+      assert_match(/died/, consumer.value.to_s,
+                   'a killed hop must arrive named, so its consumer degrades with words')
+    ensure
+      consumer.kill if consumer.alive?
     end
   end
 end
