@@ -50,8 +50,7 @@ module ForemanHyperv
       raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
       raise ArgumentError, _('iso_upload requires a storage id') if storage_id.blank?
 
-      # Gates before bytes: the metadata reads (Get-VM, roots) precede every
-      # byte — a refused ride stages nothing.
+      # Gates before bytes: the metadata reads (Get-VM, roots) precede every byte.
       server = bootdisk_ride_check!(vm_id)
       root = bootdisk_storage_root!(storage_id, 'iso_upload', 'transferred', storage_roots)
       # The settings are the ONLY configuration, so the ensure lands the roots
@@ -86,10 +85,10 @@ module ForemanHyperv
       end
     end
 
-    # foreman_bootdisk before_build prio 900: mount the transferred ISO and
-    # put the DVD first in the boot order. Off required (measured:
-    # Set-VMDvdDrive refuses a running machine); every call rides the holding
-    # node and dvd_drive_list normalizes fogs three measured drive shapes.
+    # foreman_bootdisk before_build prio 900: fog's attach compound mounts the
+    # transferred ISO and moves the DVD first in ONE shell — drive find-or-add,
+    # generation branch and reorder verification all live in fogs script. Off
+    # required (measured); the call rides the holding node.
     def iso_attach(filename, vm_id, options = {}) # rubocop:disable Naming/PredicateMethod
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       name = bootdisk_filename!(filename, 'iso_attach')
@@ -101,17 +100,9 @@ module ForemanHyperv
       node = reading_node(server)
       node_client = bootdisk_node_client(server)
 
-      drives = dvd_drive_list(node_client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
-      drive = drives.first || node_client.add_vm_dvd_drive(vm_id: vm_id, computer_name: node)
-      drive_id = drive.is_a?(Hash) ? drive['id'] || drive[:id] : drive
-      if drive_id.blank?
-        raise ForemanHyperv::OperationRefused,
-              _('The boot disk cannot be attached: the host answered no DVD-drive id. Nothing was changed.')
-      end
-      node_client.set_vm_dvd_drive(id: drive_id, vm_id: vm_id, computer_name: node,
-                                   path: bootdisk_host_path(root, name))
-      boot = boot_order_with_dvd_first(drive_id, node_client.get_vm_boot_order(vm_id: vm_id, computer_name: node))
-      node_client.set_vm_boot_order(vm_id: vm_id, order: boot, computer_name: node)
+      node_client.attach_vm_boot_dvd(vm_id: vm_id, path: bootdisk_host_path(root, name),
+                                     secure_boot_template: bootdisk_secure_boot_template(server),
+                                     computer_name: node)
       true
     end
 
@@ -194,10 +185,8 @@ module ForemanHyperv
 
     # The ride's machine gate, shared by iso_upload and iso_attach: fog's
     # OWN state read decides power (measured: Set-VMDvdDrive refuses a
-    # running machine). Generation and Secure Boot are no gates — fog's
-    # boot-order write is generation-aware and attach carries the UEFI
-    # certificate template under Secure Boot — and the row's computer_name
-    # names the node every step dials through (bootdisk_node_client).
+    # running machine). Generation and Secure Boot are no gates, and the
+    # row's computer_name names the node every step dials through.
     def bootdisk_ride_check!(vm_id)
       server = find_vm_by_uuid(vm_id)
       raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: vm_id) unless server
@@ -210,10 +199,16 @@ module ForemanHyperv
 
     # The client whose WinRM endpoint IS the node holding the machine: fog
     # models carry the client they were READ through, and the endpoint client
-    # dialing another node meets fog's exact-host refusal. No service means
-    # stand-alone: the endpoint client is then the honest answer.
+    # dialing another node meets fog's exact-host refusal.
     def bootdisk_node_client(server)
       (server.respond_to?(:service) ? server.service : nil) || client
+    end
+
+    # The generated media boots through a shim the default Microsoft Windows
+    # template rejects, so a machine reporting Secure Boot gets the
+    # certificate-authority template switched in the same compound write.
+    def bootdisk_secure_boot_template(server)
+      server.foreman_firmware_type == 'uefi_secure_boot' ? 'MicrosoftUEFICertificateAuthority' : nil
     end
 
     # The storage_id must be a root the HOST reported — the same fail-closed
@@ -262,19 +257,6 @@ module ForemanHyperv
       when Array then answer
       else [answer]
       end
-    end
-
-    # iso_attach's boot order: DVD first by drive id, then every requestable
-    # class the read showed, deduplicated (fog keeps unrequested entries'
-    # positions, so a dropped File entry is preserved).
-    def boot_order_with_dvd_first(dvd_id, rows)
-      classes = Array(rows).filter_map do |entry|
-        case entry[:boot_type].to_s
-        when 'Network' then 'VMNetworkAdapter'
-        when 'Drive' then entry[:device_text].to_s[/\A\s*([A-Za-z]+(?:Drive|Adapter))/, 1]
-        end
-      end
-      [{ 'DvdDrive' => dvd_id }, *classes.uniq.reject { |klass| klass == 'DvdDrive' }]
     end
   end
 end

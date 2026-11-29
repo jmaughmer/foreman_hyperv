@@ -131,19 +131,18 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   class FogBootdisk
     attr_reader :calls
-    attr_accessor :dvd_rows, :fetch_answer, :remove_answers, :boot_rows,
+    attr_accessor :dvd_rows, :fetch_answer, :remove_answers,
                   :raise_eject, :raise_remove_paths
 
     # dvd_rows carries fog's MEASURED live answers: nil (no drive), ONE bare
     # Hash (the VM has one drive), an Array of Hashes (several).
     def initialize(dvd_rows: { id: 'dvd-1', vm_id: HypervBootdiskIsoTest::UUID, path: nil },
-                   fetch_answer: nil, remove_answers: {}, boot_rows: HypervBootdiskIsoTest::BOOT_ORDER_ROWS,
+                   fetch_answer: nil, remove_answers: {},
                    host_name: 'HV-NODE1')
       @calls = []
       @dvd_rows = dvd_rows
       @fetch_answer = fetch_answer
       @remove_answers = remove_answers
-      @boot_rows = boot_rows
       @raise_eject = false
       @raise_remove_paths = []
       @host_name = host_name
@@ -175,14 +174,10 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       @dvd_rows
     end
 
-    def add_vm_dvd_drive(vm_id:, **options)
-      @calls << [:add_vm_dvd_drive, vm_id, options]
-      { id: 'dvd-new', vm_id: vm_id, path: nil }
-    end
-
-    def set_vm_dvd_drive(id:, vm_id:, path:, **options)
-      @calls << [:set_vm_dvd_drive, id, vm_id, path, options]
-      true
+    def attach_vm_boot_dvd(vm_id:, path:, secure_boot_template: nil, **rest)
+      gate_host!(rest[:computer_name])
+      @calls << [:attach_vm_boot_dvd, vm_id, path, secure_boot_template, rest]
+      HypervBootdiskIsoTest::BOOT_ORDER_ROWS
     end
 
     def eject_vm_dvd_drive(id:, vm_id:, **rest)
@@ -191,16 +186,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       raise Fog::Hyperv::Errors::PSError, 'eject failed (test)' if @raise_eject
 
       true
-    end
-
-    def get_vm_boot_order(vm_id:, **_rest)
-      @calls << [:get_vm_boot_order, vm_id]
-      @boot_rows
-    end
-
-    def set_vm_boot_order(vm_id:, order:, **options)
-      @calls << [:set_vm_boot_order, vm_id, order, options]
-      order
     end
 
     def fetch_url_to_path(url:, path:, sha256:, size:, **options)
@@ -480,45 +465,17 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   # ---- iso_attach --------------------------------------------------------------
 
-  test 'iso_attach reads every shape fog answers and takes the first drive of a list' do
-    fog = FogBootdisk.new(dvd_rows: [{ id: 'dvd-a', vm_id: UUID, path: nil },
-                                     { id: 'dvd-b', vm_id: UUID, path: nil }])
-    cr, = build_cr(fog)
-
-    cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
-
-    written = [:set_vm_dvd_drive, 'dvd-a', UUID, 'C:\VMs\host.example.com.iso', { computer_name: 'HV-NODE1' }]
-    assert_includes fog.calls, written
-  end
-
-  test 'iso_attach sets the media on the drive the VM has and puts the DVD first, existing classes behind it' do
+  test 'iso_attach rides the fog compound with the host path and the holding node, and nothing else' do
     cr, fog = build_cr(FogBootdisk.new)
 
     cr.expects(:storage_roots).once.returns(['C:\VMs'])
-    cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
 
-    written = [:set_vm_dvd_drive, 'dvd-1', UUID, 'C:\VMs\host.example.com.iso', { computer_name: 'HV-NODE1' }]
-    assert_includes fog.calls, written,
-                    'the ride threads the machine-owning node into every drive write (round 19, finding 4)'
-    assert_not(fog.calls.any? { |c| c.first == :add_vm_dvd_drive }, 'the VM already has a DVD drive; one more is a bug')
-    set = fog.calls.find { |c| c.first == :set_vm_boot_order }
-    assert_not_nil set
-    # DVD first; then the read classes in read order. File entries are not requestable and
-    # fog's write script keeps unrequested entries' positions — dropping one preserves it.
-    assert_equal [{ 'DvdDrive' => 'dvd-1' }, 'VMNetworkAdapter', 'HardDiskDrive'], set[2]
-  end
-
-  test 'iso_attach adds the drive when the VM has none and drives the whole sequence off the new drive id' do
-    fog = FogBootdisk.new(dvd_rows: nil)
-    cr, = build_cr(fog)
-
-    cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
-
-    assert(fog.calls.any? { |c| c.first == :add_vm_dvd_drive })
-    written = [:set_vm_dvd_drive, 'dvd-new', UUID, 'C:\VMs\host.example.com.iso', { computer_name: 'HV-NODE1' }]
-    assert_includes fog.calls, written
-    set = fog.calls.find { |c| c.first == :set_vm_boot_order }
-    assert_equal 'dvd-new', set[2].first['DvdDrive']
+    assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
+    # The drive find-or-add, the generation branch and the boot-order
+    # read-back/restore live in fogs script now: the plugin rides ONE call,
+    # and the call threads the machine-owning node.
+    assert_equal [[:attach_vm_boot_dvd, UUID, 'C:\VMs\host.example.com.iso', nil,
+                   { computer_name: 'HV-NODE1' }]], fog.calls
   end
 
   test 'iso_attach refuses a machine that is not powered off, rendering the state fog answered' do
@@ -538,18 +495,21 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # fog's boot-order write is generation-aware and the attach step carries
   # the UEFI certificate template under Secure Boot — the rides are pinned
   # HERE so the refusals cannot quietly come back.
-  test 'iso_attach rides a generation 1 machine: the boot-order write is generation-aware now' do
+  test 'iso_attach rides a generation 1 machine: fog branches to the BIOS order inside the script' do
     cr, fog = build_cr(FogBootdisk.new, generation: :BIOS)
 
     assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
-    assert(fog.calls.any? { |c| c.first == :set_vm_boot_order })
+    assert(fog.calls.any? { |c| c.first == :attach_vm_boot_dvd })
   end
 
-  test 'the ride runs on a machine whose LIVE firmware reads Secure Boot on' do
+  test 'iso_attach switches the certificate-authority template on a machine reporting Secure Boot' do
     cr, fog = build_cr(FogBootdisk.new, sb: true)
 
     assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
-    assert(fog.calls.any? { |c| c.first == :set_vm_boot_order })
+    attach = fog.calls.find { |c| c.first == :attach_vm_boot_dvd }
+    assert_not_nil attach
+    assert_equal 'MicrosoftUEFICertificateAuthority', attach[3],
+                 'the generated shim boots under the certificate-authority template, not the default'
   end
 
   test 'iso_upload runs on the same Secure Boot machine one step earlier' do
@@ -569,9 +529,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr, = build_cr(endpoint, machine: machine, cluster: Object.new, serves: false)
 
     assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
-    written = owner.calls.find { |c| c.first == :set_vm_dvd_drive }
-    assert_equal 'HV-NODE2', written[4][:computer_name]
-    assert owner.calls.any? { |c| c.first == :set_vm_boot_order }, 'the boot-order write lands on the holding node too'
+    attach = owner.calls.find { |c| c.first == :attach_vm_boot_dvd }
+    assert_not_nil attach, 'the media mount and reorder ride the holding nodes client together'
+    assert_equal 'HV-NODE2', attach[4][:computer_name]
     assert_empty endpoint.calls
   end
 
