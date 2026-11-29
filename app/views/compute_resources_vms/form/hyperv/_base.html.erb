@@ -80,6 +80,20 @@ end %>
                                   label_help: _('Only compatible with UEFI firmware.'),
                                   label_size: 'col-md-2' } %>
 <%= select_f f, :boot_device, hyperv_boot_devices, :first, :last, {}, label: _('Boot device'), label_help: _('Has effect only for network based provisioning'), class: 'col-md-2' if new_vm %>
+<%# The boot-disk ride (provision method bootdisk, like the help lines gate
+    the other boot selectors): the generated ISO lands on ONE host-reported
+    root, and the media mode says whether the machine fetches its kernel
+    into a small config image or boots the complete ISO. Blank storage rides
+    the machines own placement root, derived from the machine itself. -%>
+<%= select_f f, :iso_upload_storage, compute_resource.bootdisk_storage_roots, :to_s, :to_s,
+             { include_blank: _('The storage the machine is placed on') },
+             label: _('Boot disk storage'), label_size: 'col-md-2',
+             help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the host reports.') %>
+<%= select_f f, :bootdisk_mode, [['light', _('Small config image (the machine fetches its kernel)')],
+                                 ['full', _('Complete ISO image')]], :first, :last,
+             { :selected => (f.object.bootdisk_mode.presence || (firmware_type == 'bios' ? 'full' : 'light')) },
+             label: _('Boot disk media'), label_size: 'col-md-2',
+             help_inline: _('Has effect only for boot disk provisioning; BIOS machines boot the complete image.') %>
 
 <%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
 <%= byte_size_f f, :memory_startup, label: _('Memory (Startup)'), label_size: 'col-md-2' %>

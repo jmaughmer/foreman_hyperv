@@ -48,11 +48,15 @@ module ForemanHyperv
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       raise ArgumentError, _('iso_upload requires the generated ISO file') if isofile.blank? || !File.file?(isofile)
       raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
-      raise ArgumentError, _('iso_upload requires a storage id') if storage_id.blank?
 
       # Gates before bytes: the metadata reads (Get-VM, roots) precede every byte.
       server = bootdisk_ride_check!(vm_id)
-      root = bootdisk_storage_root!(storage_id, 'iso_upload', 'transferred', storage_roots)
+      roots = storage_roots
+      root = if storage_id.blank?
+               bootdisk_placement_root!(server, 'iso_upload', 'transferred', roots)
+             else
+               bootdisk_storage_root!(storage_id, 'iso_upload', 'transferred', roots)
+             end
       # The settings are the ONLY configuration, so the ensure lands the roots
       # at the measured modes. Failures travel BEFORE any byte copies:
       # ConfiguredRootError while dormant, a filesystem error when a root
@@ -93,10 +97,14 @@ module ForemanHyperv
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       name = bootdisk_filename!(filename, 'iso_attach')
       raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
-      raise ArgumentError, _('iso_attach requires a storage id') if storage_id.blank?
 
       server = bootdisk_ride_check!(vm_id)
-      root = bootdisk_storage_root!(storage_id, 'iso_attach', 'attached', storage_roots)
+      roots = storage_roots
+      root = if storage_id.blank?
+               bootdisk_placement_root!(server, 'iso_attach', 'attached', roots)
+             else
+               bootdisk_storage_root!(storage_id, 'iso_attach', 'attached', roots)
+             end
       node = reading_node(server)
       node_client = bootdisk_node_client(server)
 
@@ -181,6 +189,13 @@ module ForemanHyperv
       true
     end
 
+    # The host forms boot-disk storage selector needs the roots, and a view
+    # cannot call the destroy concerns private method: this is the bootdisk
+    # face of the same host-reported list the ride gates trust.
+    def bootdisk_storage_roots
+      storage_roots
+    end
+
     private
 
     # The ride's machine gate, shared by iso_upload and iso_attach: fog's
@@ -226,6 +241,37 @@ module ForemanHyperv
         )
       end
       match.to_s.chomp('\\')
+    end
+
+    # foreman_bootdisk hands storage_id down from compute_attributes, which
+    # the UI and API may leave blank (review P1.2). Blank then rides the
+    # machine's OWN placement: the longest host-reported root its config path
+    # sits under — separator-bounded, so Volume1 never answers for Volume10.
+    # A clustered machine sits on its cluster shared volume and a standalone
+    # one on the endpoint default VM path, both already in storage_roots, so
+    # the derivation cannot invent a root. Neither derivable refuses naming
+    # every fact it looked at.
+    def bootdisk_placement_root!(server, step, phase, roots)
+      path = server.respond_to?(:path) ? server.path.to_s : ''
+      under = roots.to_a
+                  .map { |root| root.to_s.chomp('\\') }
+                  .select { |root| !root.empty? && path.downcase.start_with?("#{root.downcase}\\") }
+                  .max_by(&:length)
+      return under if under
+
+      default = begin
+                  hypervisor.virtual_machine_path.to_s
+                rescue StandardError
+                  ''
+                end
+      match = roots.to_a.find { |root| !default.empty? && root.to_s.chomp('\\').casecmp(default.chomp('\\')).zero? }
+      return match.to_s.chomp('\\') if match
+
+      raise ArgumentError, format(
+        _('%<step>s: no storage id was given, the machine path %<path>s sits under no reported root, ' \
+          'and the endpoint default %<default>s is not one of %<roots>s. Nothing was %<phase>s.'),
+        step: step, path: path.inspect, default: default.inspect, roots: roots.to_a.inspect, phase: phase
+      )
     end
 
     # The host-side path: the root the HOST reported joined to a name validated

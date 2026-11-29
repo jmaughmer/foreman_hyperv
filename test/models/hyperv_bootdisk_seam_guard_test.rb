@@ -323,22 +323,26 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     assert_equal({ 'memory_startup' => '2048' }, host.compute_attributes)
   end
 
-  test 'the loss surfaces at the queued build: bootdisk digs nil and iso_upload ' \
-       'refuses the replaced-hash storage id by name' do
+  test 'the loss surfaces at the queued build as a nil storage id — and a nil now rides the placement default' do
     host = Host::Managed.new(name: 'bd5.example.com')
     host.compute_attributes = { 'memory_startup' => '1024', 'iso_upload_storage' => 'C:\\ClusterStorage\\Volume1' }
     host.attributes = { 'compute_attributes' => { 'memory_startup' => '2048' } }
 
-    # bootdisk's EXACT orchestration-time read (24.1.0
+    # bootdisks EXACT orchestration-time read (24.1.0
     # orchestration/compute.rb:76-77), then the same hand-off :61 makes.
     storage_id = host.compute_attributes&.with_indifferent_access&.dig(:iso_upload_storage)
     assert_nil storage_id
 
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'https://host.example:5985', user: 'u', password: 'p')
-    # __FILE__ stands in for the generated ISO: the blank-arg checks run
-    # FIRST, so this raises before any fog dial or byte — the refusal is the
-    # documented one, not an environmental accident.
-    err = assert_raises(ArgumentError) { cr.iso_upload(__FILE__, EXISTING_UUID, storage_id: storage_id) }
-    assert_match(/iso_upload requires a storage id/, err.message)
+    # PR 4 replaced the named blank-storage refusal with the placement
+    # default, so the nil proceeds PAST every input gate and dies at the
+    # ride read. Dying there rather than on a storage-id message is the
+    # proof the input gate let it through; the build derives the machines
+    # own root instead of failing the host.
+    cr.stubs(:find_vm_by_uuid).raises(Fog::Hyperv::Errors::ServiceError.new('the endpoint is unreachable'))
+
+    error = assert_raises(Fog::Hyperv::Errors::ServiceError) { cr.iso_upload(__FILE__, EXISTING_UUID, storage_id: storage_id) }
+
+    assert_equal 'the endpoint is unreachable', error.message, 'a blank storage id is no longer an input error'
   end
 end

@@ -71,28 +71,28 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # node that printed the row — the same reading_node input every other
   # cluster decision in this plugin uses.
   class MachineStub
-    attr_reader :id, :state, :generation, :computer_name, :service
+    attr_reader :id, :state, :generation, :computer_name, :service, :path
 
     def initialize(id = HypervBootdiskIsoTest::UUID, state: :Off, generation: :UEFI,
-                   computer_name: 'HV-NODE1', secure_boot: false, service: nil)
+                   computer_name: 'HV-NODE1', secure_boot: false, service: nil, path: nil)
       @id = id
       @state = state
       @generation = generation
       @computer_name = computer_name
       @secure_boot = secure_boot
+      @path = path
       # fog models carry the client they were read through; PLG-40 sends the
       # detach over it. nil pins the belt: a model without one falls back to
       # the endpoint client.
       @service = service
     end
 
-    # PR-5: the ride refuses Secure Boot off the LIVE machine, and the live
-    # read is FogExtensions::Hyperv::Server#foreman_firmware_type
-    # (fog_extensions/hyperv/server.rb:81-85) — 'bios' for Gen1,
-    # 'uefi_secure_boot' only when the firmware reads back on. The stub
-    # answers the REAL model's shape, which is why this file changes with the
-    # implementation rather than silently passing on a model-shaped stub that
-    # never grew the method.
+    # The live firmware read the attach step asks before switching the
+    # Secure Boot template: FogExtensions::Hyperv::Server#foreman_firmware_type
+    # (fog_extensions/hyperv/server.rb) — 'bios' for Gen1, 'uefi_secure_boot'
+    # only when the firmware reads back on. The stub answers the REAL models
+    # shape, which is why this file changes with the implementation rather
+    # than silently passing on a stub-shaped model that never grew the method.
     def foreman_firmware_type
       return 'bios' if generation == :BIOS
 
@@ -533,6 +533,65 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_not_nil attach, 'the media mount and reorder ride the holding nodes client together'
     assert_equal 'HV-NODE2', attach[4][:computer_name]
     assert_empty endpoint.calls
+  end
+
+  # ---- blank storage: the machines own placement -------------------------------
+
+  # foreman_bootdisk reads iso_upload_storage off compute_attributes, which a
+  # UI create without the selector (or a rebuild whose hash got replaced)
+  # leaves nil. A nil no longer refuses: the ride derives the machines own
+  # placement root and the build proceeds with zero operator steps.
+  test 'iso_upload with a blank storage id rides the cluster shared volume the machine sits on' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    machine = MachineStub.new(UUID, path: 'C:\ClusterStorage\Volume1\web1\web1.xml')
+    cr, fog = build_cr(FogBootdisk.new, machine: machine)
+
+    assert_equal File.size(iso), cr.iso_upload(iso, UUID, storage_id: nil)
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert_equal 'C:\ClusterStorage\Volume1\host.example.com.iso', pull[2]
+  end
+
+  test 'a Volume10 machine never rides the Volume1 root: the match is separator-bounded' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    machine = MachineStub.new(UUID, path: 'C:\ClusterStorage\Volume10\web1\web1.xml')
+    cr, fog = build_cr(FogBootdisk.new, machine: machine,
+                       roots: ['C:\VMs', 'C:\ClusterStorage\Volume1', 'C:\ClusterStorage\Volume10'])
+
+    cr.iso_upload(iso, UUID)
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert pull[2].start_with?('C:\ClusterStorage\Volume10\\'), pull[2]
+  end
+
+  test 'a machine under no reported root rides the endpoint default VM path' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+    cr.stubs(:hypervisor).returns(stub(virtual_machine_path: 'C:\VMs'))
+
+    cr.iso_upload(iso, UUID, storage_id: '')
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert pull[2].start_with?('C:\VMs\\'), pull[2]
+  end
+
+  test 'blank storage with nothing derivable refuses naming every fact it looked at, before any byte' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    machine = MachineStub.new(UUID, path: 'D:\Elsewhere\web1\web1.xml')
+    cr, fog = build_cr(FogBootdisk.new, machine: machine)
+    cr.stubs(:hypervisor).returns(stub(virtual_machine_path: 'D:\Elsewhere'))
+
+    error = assert_raises(ArgumentError) { cr.iso_upload(iso, UUID) }
+    assert_includes error.message, 'D:\Elsewhere\web1\web1.xml'.inspect
+    assert_includes error.message, 'C:\ClusterStorage\Volume1'.inspect
+    assert_empty fog.calls
+    assert_empty Dir.children(@served), 'a refused ride stages nothing'
+  end
+
+  test 'iso_attach with a blank storage id rides the same placement root' do
+    machine = MachineStub.new(UUID, path: 'C:\ClusterStorage\Volume1\web1\web1.xml')
+    cr, fog = build_cr(FogBootdisk.new, machine: machine)
+
+    assert cr.iso_attach('host.example.com.iso', UUID)
+    attach = fog.calls.find { |c| c.first == :attach_vm_boot_dvd }
+    assert_equal 'C:\ClusterStorage\Volume1\host.example.com.iso', attach[2]
   end
 
   test 'iso_attach refuses a path-shaped or traversing name with ArgumentError' do

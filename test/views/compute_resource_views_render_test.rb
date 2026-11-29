@@ -114,6 +114,27 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     @cr.stubs(:id).returns(7)
   end
 
+  test 'the vm form renders the boot-disk selectors and round-trips their stored values' do
+    attrs = OpenStruct.new(cluster_name: 'cluster-a', computer_name: 'node-a',
+                           memory_startup: 2.gigabytes, processor_count: 2,
+                           iso_upload_storage: 'C:\VMs', bootdisk_mode: 'full')
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
+    @cr.stubs(:bootdisk_storage_roots).returns(['C:\VMs', 'C:\ClusterStorage\Volume1'])
+
+    html = render_partial('compute_resources_vms/form/hyperv/base',
+                          locals: { f: f, compute_resource: @cr, new_host: true, new_vm: true })
+
+    assert_includes html, 'host_compute_attributes_iso_upload_storage', 'the UI writer of the key bootdisk reads'
+    assert_includes html, 'C:\ClusterStorage\Volume1', 'the host-reported roots are the choices'
+    assert_includes html, 'host_compute_attributes_bootdisk_mode'
+    assert_includes html, 'Small config image'
+    assert_includes html, 'Complete ISO image'
+    assert_match(/<option selected="selected" value="full">/, html,
+                 'the stored media mode pre-selects, so an edit round-trip keeps it')
+    assert_match(/<option selected="selected" value="C:\\VMs">/, html,
+                 'the stored storage root pre-selects (N9 rebuild round-trip)')
+  end
+
   test 'the vm show partial claims the display batch exactly once' do
     stub_show_context
     vm = vm_double
