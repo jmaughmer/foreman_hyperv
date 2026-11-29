@@ -202,4 +202,44 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
                'a GUID the endpoint listing does not answer stays unresolved — bridging only ' \
                'what the endpoint itself proves'
   end
+
+  # ---- the bare API rung: a NIC that never stated Hyper-V intent ----
+
+  # A host POSTed to /api/v2/hosts without interfaces_attributes gets a plain
+  # NIC record: no compute attributes (only the form renders the switch and
+  # VLAN fields) and no MAC — and the MAC is what the match must DELIVER, not
+  # what it may require. The created machine answers exactly one adapter, so
+  # the request's single NIC and that adapter are the same thing; the first
+  # live API create died in core's setComputeDetails on exactly this match.
+
+  def test_a_bare_api_nic_matches_the_machines_only_adapter
+    vm = vm_model
+    n = NicDouble.new(mac: nil, compute_attributes: {})
+
+    matched = vm.select_nic([adapter], n)
+
+    assert_not_nil matched,
+                   'a NIC with no stated Hyper-V intent against a machine with one adapter: ' \
+                   'there is nothing to verify and nothing to choose between'
+    assert_equal ADAPTER_ID, n.compute_attributes['identity'],
+                 'the match records the adapter identity like every other rung — the edit path ' \
+                 'reads the machine back through it'
+  end
+
+  def test_a_bare_api_nic_refuses_to_choose_between_two_adapters
+    second = adapter(id: 'Microsoft:SECOND', mac: '00:15:5d:01:42:11')
+
+    assert_nil vm_model.select_nic([adapter, second], NicDouble.new(mac: nil, compute_attributes: {})),
+               'two adapters and a NIC that never said which one is a guess the match will not make'
+  end
+
+  def test_a_mac_carrying_nic_still_matches_on_the_mac_before_any_bare_rung
+    second = adapter(id: 'Microsoft:SECOND', mac: '00:15:5d:01:42:11')
+    n = NicDouble.new(mac: '00:15:5d:01:42:11', compute_attributes: {})
+
+    matched = vm_model.select_nic([adapter, second], n)
+
+    assert_equal 'Microsoft:SECOND', matched&.id,
+                 'a stored MAC (rebuild, edit) is stated intent and outranks positional matching'
+  end
 end

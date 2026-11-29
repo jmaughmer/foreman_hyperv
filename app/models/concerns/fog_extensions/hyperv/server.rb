@@ -211,45 +211,19 @@ module FogExtensions
         # match ||= fog_nics.detect { |fn| fn.name == nic_attrs['name'].presence }
 
         unless match
-          # Match on networking, limit potentials down to identical configuration and then pick the first.
-          # PLG-28: the endpoint GUID the NIC record carries names a switch every node shares by NAME,
-          # so when the compute resource's translation resolves that GUID, the shared name joins the
-          # identities a cross-node adapter may answer to — bridged only where the endpoint proves it.
-          endpoint_name = switch_name_resolver&.call(nic_attrs['switch_id'].presence)
-          potential = fog_nics.select do |fn|
-            fn.switch_id == nic_attrs['switch_id'].presence ||
-              fn.switch_name == nic_attrs['switch_name'].presence ||
-              (endpoint_name.present? && fn.switch_name == endpoint_name)
+          # A NIC created through the API carries NO Hyper-V compute attributes
+          # (only the form renders the switch and VLAN fields) and no MAC — the
+          # MAC is what this match must DELIVER, never what it may require. With
+          # no stated intent, a machine answering exactly one adapter means the
+          # request's single NIC and that adapter are the same thing; with more
+          # than one the request never said which, so no match rather than a
+          # guess. An attributes-bearing NIC (the form path) never lands here
+          # blind: its switch/VLAN identity is verified below as before.
+          if nic_attrs.blank? && nic.mac.blank? && fog_nics.size == 1
+            match = fog_nics.first
+          else
+            match = network_match(fog_nics, nic_attrs)
           end
-          potential.select! { |fn| fn.vlan_operation_mode.to_s == nic_attrs['vlan_operation_mode'] }
-          case nic_attrs['vlan_operation_mode']
-          when 'Access'
-            potential.select! { |fn| fn.access_vlan_id.to_s == nic_attrs['access_vlan_id'] }
-          when 'Trunk'
-            potential.select! { |fn| fn.native_vlan_id.to_s == nic_attrs['native_vlan_id'] }
-            if nic_attrs['allowed_vlan_ids'].present?
-              potential.select! do |fn|
-                fn.allowed_vlan_ids.split(',').map(&:strip) == nic_attrs['allowed_vlan_ids'].split(',').map(&:strip)
-              end
-            end
-          when 'Private'
-            potential.select! { |fn| fn.vlan_private_mode.to_s == nic_attrs['vlan_private_mode'] }
-            potential.select! { |fn| fn.primary_vlan_id.to_s == nic_attrs['primary_vlan_id'].to_s } \
-              if nic_attrs['primary_vlan_id'].present?
-
-            if nic_attrs['vlan_private_mode'] == 'Promiscuous'
-              if nic_attrs['secondary_vlan_ids'].present?
-                potential.select! do |fn|
-                  fn.secondary_vlan_ids.split(',').map(&:strip) ==
-                    nic_attrs['secondary_vlan_ids'].split(',').map(&:strip)
-                end
-              end
-            elsif nic_attrs['secondary_vlan_id'].present?
-              potential.select! { |fn| fn.secondary_vlan_id.to_s == nic_attrs['secondary_vlan_id'].to_s }
-            end
-          end
-
-          match = potential.first
         end
         return unless match
 
@@ -257,6 +231,53 @@ module FogExtensions
         nic.compute_attributes['identity'] = match.id
 
         match
+      end
+
+      private
+
+      # The networking rung: narrow the adapters to identical switch and VLAN
+      # configuration, then take the first. Extracted from select_nic so the
+      # bare-API rule above reads as the two-line decision it is.
+      def network_match(fog_nics, nic_attrs)
+        # Limit potentials down to identical configuration, then pick the first.
+        # The endpoint GUID the NIC record carries names a switch every node
+        # shares by NAME, so when the compute resource's translation resolves
+        # that GUID, the shared name joins the identities a cross-node adapter
+        # may answer to — bridged only where the endpoint proves it.
+        endpoint_name = switch_name_resolver&.call(nic_attrs['switch_id'].presence)
+        potential = fog_nics.select do |fn|
+          fn.switch_id == nic_attrs['switch_id'].presence ||
+            fn.switch_name == nic_attrs['switch_name'].presence ||
+            (endpoint_name.present? && fn.switch_name == endpoint_name)
+        end
+        potential.select! { |fn| fn.vlan_operation_mode.to_s == nic_attrs['vlan_operation_mode'] }
+        case nic_attrs['vlan_operation_mode']
+        when 'Access'
+          potential.select! { |fn| fn.access_vlan_id.to_s == nic_attrs['access_vlan_id'] }
+        when 'Trunk'
+          potential.select! { |fn| fn.native_vlan_id.to_s == nic_attrs['native_vlan_id'] }
+          if nic_attrs['allowed_vlan_ids'].present?
+            potential.select! do |fn|
+              fn.allowed_vlan_ids.split(',').map(&:strip) == nic_attrs['allowed_vlan_ids'].split(',').map(&:strip)
+            end
+          end
+        when 'Private'
+          potential.select! { |fn| fn.vlan_private_mode.to_s == nic_attrs['vlan_private_mode'] }
+          potential.select! { |fn| fn.primary_vlan_id.to_s == nic_attrs['primary_vlan_id'].to_s } \
+            if nic_attrs['primary_vlan_id'].present?
+
+          if nic_attrs['vlan_private_mode'] == 'Promiscuous'
+            if nic_attrs['secondary_vlan_ids'].present?
+              potential.select! do |fn|
+                fn.secondary_vlan_ids.split(',').map(&:strip) ==
+                  nic_attrs['secondary_vlan_ids'].split(',').map(&:strip)
+              end
+            end
+          elsif nic_attrs['secondary_vlan_id'].present?
+            potential.select! { |fn| fn.secondary_vlan_id.to_s == nic_attrs['secondary_vlan_id'].to_s }
+          end
+        end
+        potential.first
       end
     end
   end
