@@ -9,14 +9,13 @@ module ForemanHyperv
   # display-only: no destroy or disk path reads any of it, because "no role" is
   # the answer that licenses removing disks. Included into Hyperv.
   module ClusterRegistration
-
     # The registration verdict for one listed machine. The instance list
     # printed only vm.computer_name — the node that ANSWERED — so a released
     # machine looked exactly like a healthy one (measured). The cluster's role
     # listing answers every machine on the page in one read, and the column
     # joins against that. DISPLAY only: the destructive gates keep their own proof.
     Registration = Struct.new(:state, :owner_node, :cluster_name, :auto_failback, keyword_init: true) do
-    # The two states an operator acts on: released (delete it), degraded (verify).
+      # The two states an operator acts on: released (delete it), degraded (verify).
       def warning?
         %i[clustered_storage_without_role unknown].include?(state)
       end
@@ -24,10 +23,10 @@ module ForemanHyperv
       def label
         case state
         when :clustered
-    # The failback word rides only when the cluster REPORTED it — on a fog
-    # without the contract, or a role whose property never arrived, the row is
-    # the pre-contract text exactly. nil is not "off", and a column operators
-    # trust never prints a claim it did not read.
+          # The failback word rides only when the cluster REPORTED it — on a fog
+          # without the contract, or a role whose property never arrived, the row is
+          # the pre-contract text exactly. nil is not "off", and a column operators
+          # trust never prints a claim it did not read.
           parts = [_('Clustered'), cluster_name.presence,
                    owner_node.presence && format(_('owner %{node}'), node: owner_node)]
           unless auto_failback.nil?
@@ -105,8 +104,8 @@ module ForemanHyperv
         when 0 then _('Off (0)')
         when 1 then _('On (1)')
         when 2 then _('On, in failback window (2)')
-    # fog's own rule: 0 is off, any other value is some flavour of on — so an
-    # unmapped nonzero says On, raw value beside it for the operator to see.
+        # fog's own rule: 0 is off, any other value is some flavour of on — so an
+        # unmapped nonzero says On, raw value beside it for the operator to see.
         else format(_('On (%{type})'), type: auto_failback_type)
         end
       end
@@ -120,16 +119,16 @@ module ForemanHyperv
               failback_window_end == ForemanHyperv::Hyperv::FAILBACK_WINDOW_DISABLED
           _('None')
         else
-    # The sentinel's meaning is measured; the pair's UNIT is not — render raw.
+          # The sentinel's meaning is measured; the pair's UNIT is not — render raw.
           format(_('%{start}–%{end} (raw cluster values)'),
                  start: failback_window_start, end: failback_window_end)
         end
       end
 
-    # The cluster's preferred owners for this role: a list of names is a
-    # restricted preference; [] is the cluster's POSITIVE "no restricted list —
-    # any node may own"; nil means the owner read FAILED, which is Unknown —
-    # never "Any node", because a failed read cannot claim what is preferred.
+      # The cluster's preferred owners for this role: a list of names is a
+      # restricted preference; [] is the cluster's POSITIVE "no restricted list —
+      # any node may own"; nil means the owner read FAILED, which is Unknown —
+      # never "Any node", because a failed read cannot claim what is preferred.
       def preferred_owners_label
         return nil unless found?
 
@@ -182,9 +181,9 @@ module ForemanHyperv
                      nodes: doubled.join(', '))
       end
 
-    # An empty list names no node, so membership has nothing to check —
-    # and a node read that fails must not refuse the one state that
-    # carries no names at all.
+      # An empty list names no node, so membership has nothing to check —
+      # and a node read that fails must not refuse the one state that
+      # carries no names at all.
       canonical =
         if names.empty?
           []

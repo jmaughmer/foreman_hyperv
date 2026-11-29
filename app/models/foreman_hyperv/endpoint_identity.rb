@@ -10,12 +10,6 @@ module ForemanHyperv
   # ever read as stand-alone — stand-alone licenses deleting a disk. Included
   # into ForemanHyperv::Hyperv; all private.
   module EndpointIdentity
-
-
-
-
-    private
-
     # arm (a): the cluster membership read is one minimal-property WQL
     # query against the cluster's own namespace — the same fog run_wql path
     # supports_clusters? uses (which appends the `/*` grammar itself), pinned
@@ -93,6 +87,8 @@ module ForemanHyperv
          'address read routed the target. Nothing was asked of the host and nothing ' \
          'was created.')
 
+    private
+
     # -- the stand-alone create gate -----------------------------------
 
     # arm (a): one minimal-property WQL read of the cluster itself, through
@@ -110,8 +106,8 @@ module ForemanHyperv
       if rows.is_a?(Hash) && rows[:name].to_s.strip.present?
         :clustered
       else
-    # The measured not-joined machine raises 1359 rather than answering an
-    # empty row set; a provider answering nothing, or a nameless row, is unmeasured.
+        # The measured not-joined machine raises 1359 rather than answering an
+        # empty row set; a provider answering nothing, or a nameless row, is unmeasured.
         :indeterminate
       end
     rescue StandardError => e
@@ -158,7 +154,7 @@ module ForemanHyperv
       logger.debug "The #{marker} marker read answered #{result} (#{sanitize_text(token['type'].to_s)})"
       %w[present absent].include?(result) ? result.to_sym : :indeterminate
     rescue StandardError => e
-    # fog raising at all — transport, auth, parse — says nothing.
+      # fog raising at all — transport, auth, parse — says nothing.
       logger.warn "The #{marker} marker read did not answer: #{e.class}"
       :indeterminate
     end
@@ -196,8 +192,8 @@ module ForemanHyperv
     # unparsable tokens, rc≠0, a raising P/Invoke), :not_self (the computer name
     # re-read at destroy time is not the endpoint's own name).
     def standalone_destroy_state(vm)
-    # The machine's own reported role, before any gate read: a role is a claim
-    # no stand-alone proof can talk anyone out of.
+      # The machine's own reported role, before any gate read: a role is a claim
+      # no stand-alone proof can talk anyone out of.
       return :clustered if vm.respond_to?(:clustered?) && vm.clustered?
 
       case cluster_membership_state
@@ -217,8 +213,8 @@ module ForemanHyperv
         when :absent
           next
         when :present
-    # Both stores present under a not-clustered membership read is the measured
-    # maintenance shape: "not proven stand-alone" is what the gate turns on.
+          # Both stores present under a not-clustered membership read is the measured
+          # maintenance shape: "not proven stand-alone" is what the gate turns on.
           logger.warn "Refusing to destroy a virtual machine: the #{marker} marker read answered present"
           return :clustered
         else
@@ -238,8 +234,8 @@ module ForemanHyperv
         return :indeterminate
       end
 
-    # The destroy-time re-read: the machine is where the endpoint says it is,
-    # or this destroy is per-node addressing wearing a UUID.
+      # The destroy-time re-read: the machine is where the endpoint says it is,
+      # or this destroy is per-node addressing wearing a UUID.
       return :not_self unless self_rung?(vm)
 
       :standalone
@@ -271,15 +267,15 @@ module ForemanHyperv
       when CLUSAPI_RUNNING, CLUSAPI_NOT_RUNNING
         :clustered
       when CLUSAPI_NOT_CONFIGURED
-    # clusapi=1 beside a service record that is not present is not a cell
-    # measurement ever produced, and it is named indeterminate.
+        # clusapi=1 beside a service record that is not present is not a cell
+        # measurement ever produced, and it is named indeterminate.
         return :standalone if service_record == 'present'
 
         logger.warn "Refusing to trust clusapi=1 with the service record answered #{service_record}"
         :indeterminate
       when CLUSAPI_NO_CLUSTER_SERVICE
-    # The measured 0 means "no cluster service or config": accepted exactly when
-    # every store says gone. Anything else under a 0 says nothing.
+        # The measured 0 means "no cluster service or config": accepted exactly when
+        # every store says gone. Anything else under a 0 says nothing.
         cluster_directory = token['cdir']['result'].to_s
         return :standalone if service_record == 'absent' && cluster_directory == 'absent'
 
@@ -290,7 +286,7 @@ module ForemanHyperv
         :indeterminate
       end
     rescue StandardError => e
-    # fog raising at all — transport, auth, parse — says nothing.
+      # fog raising at all — transport, auth, parse — says nothing.
       logger.warn "The cluster-service state read did not answer: #{e.class}"
       :indeterminate
     end
@@ -398,20 +394,20 @@ module ForemanHyperv
     def cluster_endpoint?
       return @cluster_endpoint if instance_variable_defined?(:@cluster_endpoint)
 
-    # When this request started a listing, the probe is already in flight —
-    # take that answer instead of asking again. A CONSUMED FAILURE is a
-    # could-not-answer, not a no, so this thread asks the endpoint itself
-    # (consumed_endpoint_probe) rather than folding to stand-alone.
+      # When this request started a listing, the probe is already in flight —
+      # take that answer instead of asking again. A CONSUMED FAILURE is a
+      # could-not-answer, not a no, so this thread asks the endpoint itself
+      # (consumed_endpoint_probe) rather than folding to stand-alone.
       probe = consumed_endpoint_probe
-    # Fog answers this question with a strict boolean (live or pipelined),
-    # so no normalization sits between the answer and the memo.
-      answer = probe.nil? ? cluster_probe : probe
+      # Fog answers this question with a strict boolean (live or pipelined),
+      # so no normalization sits between the answer and the memo.
+      answer = probe.nil? ? cluster_probe? : probe
       @cluster_endpoint = answer || cluster_membership_reprobed?
     rescue StandardError => e
-    # A probe that RAISES on this thread is fog outside its swallow-everything
-    # contract: the established words, the established false. The memo records
-    # that it came from a raise, so _clusters answers the failed-read nil
-    # instead of letting the fold's [] pose as a stand-alone verdict.
+      # A probe that RAISES on this thread is fog outside its swallow-everything
+      # contract: the established words, the established false. The memo records
+      # that it came from a raise, so _clusters answers the failed-read nil
+      # instead of letting the fold's [] pose as a stand-alone verdict.
       Rails.logger.warn "Hyper-V cluster support for #{name} could not be read: #{e.message.lines.first}"
       @cluster_probe_raised = true
       @cluster_endpoint = false
@@ -434,7 +430,7 @@ module ForemanHyperv
     # The endpoint's own answer, live: vocabulary first — a fog that
     # cannot answer this question at all is not a fog that can flap —
     # then the probe fog answers by querying the host over the wire.
-    def cluster_probe
+    def cluster_probe?
       client.respond_to?(:supports_clusters?) && client.supports_clusters?
     end
 

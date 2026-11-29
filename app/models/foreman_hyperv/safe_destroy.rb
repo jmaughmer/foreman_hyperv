@@ -92,10 +92,10 @@ module ForemanHyperv
       path = normalize_windows_path(vm.path)
       return nil if name.empty? || path.empty?
 
-    # The name shape a filesystem read could tie back: no path or wildcard
-    # characters, no control or non-printing characters, no traversal segment
-    # (`..` anywhere), no trailing `.` or space (Windows trims them and the
-    # trimmed folder is not provably the named one). A single dot inside is legal.
+      # The name shape a filesystem read could tie back: no path or wildcard
+      # characters, no control or non-printing characters, no traversal segment
+      # (`..` anywhere), no trailing `.` or space (Windows trims them and the
+      # trimmed folder is not provably the named one). A single dot inside is legal.
       return nil unless name.match?(%r{\A[^\\/:*?"<>|\x00-\x1f](?:[^\\/:*?"<>|\x00-\x1f]| )*[^\\/:*?"<>|\x00-\x1f]?\z})
       return nil if name.include?('..') || name.match?(/[. ]\z/)
       return nil unless name.length <= 255
@@ -210,10 +210,10 @@ module ForemanHyperv
     # Remove-Item -Recurse takes exactly the disk the survivor rule refused. A
     # sibling "vm02-backup" does NOT count: containment is by path level.
     def file_lives_in?(hdd, folder)
-    # Normalize BEFORE splitting: drive_deletion_allowed? reads slash paths as
-    # the same path, so containment must not see a "C:/…" disk as one element —
-    # the pre-fix raw split made a refused disk "outside" and the recursion
-    # took it (measured before the fix).
+      # Normalize BEFORE splitting: drive_deletion_allowed? reads slash paths as
+      # the same path, so containment must not see a "C:/…" disk as one element —
+      # the pre-fix raw split made a refused disk "outside" and the recursion
+      # took it (measured before the fix).
       full = normalize_windows_path(hdd.path)
       parent = normalize_windows_path(full.split('\\')[0..-2]&.join('\\'))
       folder = normalize_windows_path(folder.to_s)

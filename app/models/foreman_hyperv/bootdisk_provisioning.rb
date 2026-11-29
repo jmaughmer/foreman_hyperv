@@ -10,7 +10,6 @@ module ForemanHyperv
   # the power state a ride needs — a half-attached ISO stays on the host for
   # someone else to find. Included into ForemanHyperv::Hyperv.
   module BootdiskProvisioning
-
     # foreman_bootdisk's Orchestration::Compute calls exactly these four on
     # the COMPUTE RESOURCE (contract verbatim from the installed release):
     #
@@ -88,29 +87,29 @@ module ForemanHyperv
       raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
       raise ArgumentError, _('iso_upload requires a storage id') if storage_id.blank?
 
-    # Gates before bytes: the fog-capability and pull-mode gates precede EVERY
-    # read; the ride and storage-root gates are metadata reads (Get-VM,
-    # Get-VMFirmware, roots) that still precede every byte — a refused ride
-    # stages nothing. (The earlier "every gate before any WinRM" wording
-    # overstated the measured order; the ensure_roots note keeps the honest one.)
+      # Gates before bytes: the fog-capability and pull-mode gates precede EVERY
+      # read; the ride and storage-root gates are metadata reads (Get-VM,
+      # Get-VMFirmware, roots) that still precede every byte — a refused ride
+      # stages nothing. (The earlier "every gate before any WinRM" wording
+      # overstated the measured order; the ensure_roots note keeps the honest one.)
       bootdisk_ride_check!(vm_id)
       root = bootdisk_storage_root!(storage_id, 'iso_upload', 'transferred', storage_roots)
-    # The shelf must exist before anything stages onto it; the settings are
-    # the ONLY configuration, so the ensure lands the roots at the measured
-    # modes. Failures ride through BEFORE any byte copies: ConfiguredRootError
-    # while settings are blank (dormant), a filesystem error when a root cannot
-    # exist, the snippet refusal the moment the pull URL would be a lie.
+      # The shelf must exist before anything stages onto it; the settings are
+      # the ONLY configuration, so the ensure lands the roots at the measured
+      # modes. Failures ride through BEFORE any byte copies: ConfiguredRootError
+      # while settings are blank (dormant), a filesystem error when a root cannot
+      # exist, the snippet refusal the moment the pull URL would be a lie.
       ForemanHyperv::BootdiskTransfer.ensure_roots!
 
       nonce = nil
       begin
         staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
         nonce = staged.nonce
-    # The host-side name is the ISO's basename, never the nonce: iso_attach
-    # and iso_delete receive only the basename. A stale file of this name is no
-    # refusal — the verified pull moves over it (-Force), and because the
-    # checks ran on the .part, the bytes under this name after the move are
-    # exactly this build's ISO.
+        # The host-side name is the ISO's basename, never the nonce: iso_attach
+        # and iso_delete receive only the basename. A stale file of this name is no
+        # refusal — the verified pull moves over it (-Force), and because the
+        # checks ran on the .part, the bytes under this name after the move are
+        # exactly this build's ISO.
         target = bootdisk_host_path(root, File.basename(isofile))
         received = client.fetch_url_to_path(url: staged.url, path: target,
                                             sha256: staged.sha256, size: staged.bytes)
@@ -130,7 +129,7 @@ module ForemanHyperv
     # nil, ONE bare Hash, or an Array (measured) — dvd_drive_list normalizes
     # all three. Every call rides the client of the node whose Get-VM printed
     # the row, which keeps a clustered machine's writes on its holding node.
-    def iso_attach(filename, vm_id, options = {})
+    def iso_attach(filename, vm_id, options = {}) # rubocop:disable Naming/PredicateMethod
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       name = bootdisk_filename!(filename, 'iso_attach')
       raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
@@ -162,7 +161,7 @@ module ForemanHyperv
     # The eject rides the client the machine was READ through: the ENDPOINT
     # client under a node's name hits fog's exact-host refusal, folds into this
     # rescue, and leaves the bootdisk mounted for every later reboot.
-    def iso_detach(vm_id)
+    def iso_detach(vm_id) # rubocop:disable Naming/PredicateMethod
       raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
 
       begin
@@ -199,11 +198,11 @@ module ForemanHyperv
     # ALWAYS answer true — and delete runs after detach ejected, so the path is
     # swept from the host-reported roots by basename. A raise would wedge the
     # machine in build mode forever. Absence is the common answer.
-    def iso_delete(isofile, vm_id)
-    # NOT named `name`: a local by that word shadowed ComputeResource#name
-    # for the whole method body (Ruby binds the bare `name` in the log lines
-    # below to the local, not the method), so every line printed the ISO
-    # basename where the compute resource name belongs (measured).
+    def iso_delete(isofile, vm_id) # rubocop:disable Naming/PredicateMethod
+      # NOT named `name`: a local by that word shadowed ComputeResource#name
+      # for the whole method body (Ruby binds the bare `name` in the log lines
+      # below to the local, not the method), so every line printed the ISO
+      # basename where the compute resource name belongs (measured).
       disk_name = bootdisk_filename!(isofile.nil? ? nil : File.basename(isofile.to_s), 'iso_delete')
       raise ArgumentError, _('iso_delete requires a virtual machine id') if vm_id.blank?
 
@@ -233,9 +232,7 @@ module ForemanHyperv
       true
     end
 
-
     private
-
 
     # The ride's machine gates, shared by iso_upload and iso_attach, reading
     # fog's OWN shapes (measured): state, generation, and computer_name — the
@@ -254,10 +251,10 @@ module ForemanHyperv
         raise ForemanHyperv::OperationRefused, format(BOOTDISK_GEN1_REFUSAL, generation: generation.inspect)
       end
 
-    # Rebuilds ride a machine created before the opt-in and firmware flips
-    # outside Foreman, so the ride also refuses off the live model — the same
-    # foreman_firmware_type value the edit form shows. Only the bootdisk flow
-    # runs this gate.
+      # Rebuilds ride a machine created before the opt-in and firmware flips
+      # outside Foreman, so the ride also refuses off the live model — the same
+      # foreman_firmware_type value the edit form shows. Only the bootdisk flow
+      # runs this gate.
       if server.foreman_firmware_type == 'uefi_secure_boot'
         raise ForemanHyperv::OperationRefused, BOOTDISK_SECURE_BOOT_RIDE_REFUSAL
       end

@@ -9,7 +9,6 @@ module ForemanHyperv
   # reason rather than dropped in silence. Every membership test is answered by
   # a read the user's string never enters. Included into Hyperv.
   module ClusterPlacement
-
     # The cluster resource states the capacity projection was MEASURED to
     # answer: 2 = Online, 3 = Offline. Anything else is excluded from placement
     # storage WITH A REASON, never treated as either.
@@ -52,7 +51,7 @@ module ForemanHyperv
     # membership reads are ours, and every read is unfiltered. Fail closed: a
     # membership read that does not answer refuses the operation.
     def validate_placement!(attr)
-    # Form hashes carry string keys, API hashes symbols; the reads key by symbol.
+      # Form hashes carry string keys, API hashes symbols; the reads key by symbol.
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
       computer = attr[:computer_name].presence
@@ -69,12 +68,12 @@ module ForemanHyperv
                 'endpoint; nothing was asked of the host with that name')
       end
 
-    # The switch ask is placement too: the name must live on the node that
-    # will own the machine, and it runs after the membership proofs below.
+      # The switch ask is placement too: the name must live on the node that
+      # will own the machine, and it runs after the membership proofs below.
       validate_nic_switches_on_node!(attr)
 
-    #.presence, not bare truthiness: the form's blank option submits '',
-    # and an empty instruction is the ABSENCE of one, not a volume named ''.
+      # .presence, not bare truthiness: the form's blank option submits '',
+      # and an empty instruction is the ABSENCE of one, not a volume named ''.
       asked_volumes = nested_attributes_for(:volumes, attr[:volumes_attributes])
                       .filter_map { |vol| vol[:datastore].presence }
       return if asked_volumes.empty?
@@ -84,14 +83,12 @@ module ForemanHyperv
       asked_volumes.each do |asked|
         next if offered.any? { |domain| domain.name == asked || domain.id == asked }
 
-    # Two different facts, two different refusals: a volume the cluster
-    # ANSWERS but declines (offline, no path, an unmeasured state) names
-    # itself with its reason; a volume never answered at all keeps the
-    # membership refusal — the ask could not have come from this endpoint.
+        # Two different facts, two different refusals: a volume the cluster
+        # ANSWERS but declines (offline, no path, an unmeasured state) names
+        # itself with its reason; a volume never answered at all keeps the
+        # membership refusal — the ask could not have come from this endpoint.
         hit = excluded.detect { |volume, _reason| volume.name == asked || volume.volume_path == asked }
-        if hit
-          raise ForemanHyperv::OperationRefused, format(STORAGE_EXCLUDED_REFUSAL, volume: asked, reason: hit.last)
-        end
+        raise ForemanHyperv::OperationRefused, format(STORAGE_EXCLUDED_REFUSAL, volume: asked, reason: hit.last) if hit
 
         raise ForemanHyperv::OperationRefused,
               _('Refusing to place a disk on a shared volume this compute resource has not read from ' \
@@ -148,7 +145,7 @@ module ForemanHyperv
           names.concat(cached_cluster_nodes(cluster).map(&:name))
         end
       rescue StandardError => e
-    # The fog error's text can echo the remote command line: class only, logged.
+        # The fog error's text can echo the remote command line: class only, logged.
         logger.warn "Refusing to read placement targets: the membership read answered #{e.class}"
         raise ForemanHyperv::OperationRefused,
               _('Refusing to choose a placement target while the hypervisor could not report its own nodes')
@@ -174,13 +171,13 @@ module ForemanHyperv
 
         listing = excluded.map { |volume, reason| "#{volume.name} — #{reason}" }.join('; ')
         raise Foreman::Exception,
-            format(_('%{cluster} has no placeable shared volume to place a virtual machine on ' \
-                     '(excluded: %{excluded})'), cluster: cluster.name, excluded: listing)
+              format(_('%{cluster} has no placeable shared volume to place a virtual machine on ' \
+                       '(excluded: %{excluded})'), cluster: cluster.name, excluded: listing)
       end
 
-    # Presence, not compact — the form's blank option submits '',
-    # and an empty instruction hands the choice to placement below, it is
-    # not a volume named ''.
+      # Presence, not compact — the form's blank option submits '',
+      # and an empty instruction hands the choice to placement below, it is
+      # not a volume named ''.
       asked = nested_attributes_for(:volumes, attr[:volumes_attributes])
               .map { |vol| vol[:datastore].presence }.compact.first
       return offered.first unless asked
@@ -205,7 +202,7 @@ module ForemanHyperv
     # refuses travels up untouched — rescuing it here would turn a stated
     # refusal back into silence.
     def placement_storage_domains(cluster)
-      return [[], []] unless cluster&.respond_to?(:shared_volumes)
+      return [[], []] unless cluster.respond_to?(:shared_volumes)
 
       offered = []
       excluded = []

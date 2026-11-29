@@ -865,7 +865,6 @@ module ForemanHyperv
       vm.respond_to?(:computer_name) ? vm.computer_name : nil
     end
 
-
     def validate_vm(attr, new: false)
       raise Foreman::Exception, _('VM lacks generation') if new && attr[:generation].blank?
       raise Foreman::Exception, _('VM lacks memory') unless attr[:memory_startup].to_i.positive?

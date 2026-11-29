@@ -11,7 +11,6 @@ module ForemanHyperv
   # is a post-write read of the role keyed on the machine's id. The index built
   # here is also what ClusterRegistration joins against. Included into Hyperv.
   module ClusterRoles
-
     # A node-identity name is quoted into the remote guard script only in this
     # shape — a host or node name, nothing a shell reads as special. A name
     # outside it is refused before anything is sent: the guard is a server-side
@@ -85,10 +84,10 @@ module ForemanHyperv
     # "Stand-alone" for a clustered machine (observed live). A flap answers
     # differently one pause later; a genuine stand-alone host does not.
     def build_cluster_role_index
-    # A listing in flight started this read when its probe answered CLUSTER;
-    # that YES needs no flapped-NO confirmation, so the lane's array — even an
-    # empty one — builds the index with ZERO reads on the resource's client. No
-    # lane runs the sequential path below verbatim, retry and all.
+      # A listing in flight started this read when its probe answered CLUSTER;
+      # that YES needs no flapped-NO confirmation, so the lane's array — even an
+      # empty one — builds the index with ZERO reads on the resource's client. No
+      # lane runs the sequential path below verbatim, retry and all.
       lane = take_pipelined_role_read
       return index_cluster_roles(lane) if lane
 
@@ -96,8 +95,8 @@ module ForemanHyperv
 
       index_cluster_roles(read_cluster_roles)
     rescue StandardError => e
-    # "Could not answer" stays its own answer — see vm_registration. A probe
-    # that RAISES rides here too; it is not the flap the retry speaks of.
+      # "Could not answer" stays its own answer — see vm_registration. A probe
+      # that RAISES rides here too; it is not the flap the retry speaks of.
       logger.warn "The instance list could not read cluster roles for #{name}: " \
                   "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
@@ -184,9 +183,9 @@ module ForemanHyperv
 
       send_error = nil
       begin
-    # Everything from here on is post-send: after this line every exception
-    # class — including fog's decode error on a success — is indeterminate
-    # and belongs to the readback, not to a rollback.
+        # Everything from here on is post-send: after this line every exception
+        # class — including fog's decode error on a success — is indeterminate
+        # and belongs to the readback, not to a rollback.
         service.add_cluster_virtual_machine_role(id: vm.id, computer_name: target)
       rescue StandardError => e
         send_error = e
@@ -194,22 +193,22 @@ module ForemanHyperv
 
       ROLE_READBACK_ATTEMPTS.times do |attempt|
         if attempt.positive?
-    # The per-attempt cap is the WinRM operation timeout; this is the gap
-    # between attempts, so a slow-but-committing Add is still caught.
+          # The per-attempt cap is the WinRM operation timeout; this is the gap
+          # between attempts, so a slow-but-committing Add is still caught.
           sleep ROLE_READBACK_INTERVAL
         end
 
         found, readback_error = readback_finds_role?(vm)
         return true if found
 
-    # Keep the first readback failure: with no send error it is the one the
-    # strand record quotes; with a send error the send tells the story.
+        # Keep the first readback failure: with no send error it is the one the
+        # strand record quotes; with a send error the send tells the story.
         send_error ||= readback_error
       end
 
       record_role_strand(vm, send_error)
-    # The params go to the constructor; as raise's third argument Ruby would
-    # read them as a backtrace.
+      # The params go to the constructor; as raise's third argument Ruby would
+      # read them as a backtrace.
       raise StrandIndeterminate.new(strand_message_template(send_error), strand_message_params(vm, send_error))
     end
 
@@ -230,8 +229,8 @@ module ForemanHyperv
       end
       [found, nil]
     rescue StandardError => e
-    # A readback that cannot answer is not an absent readback: the attempt
-    # counts, but the strand record quotes this as its reason.
+      # A readback that cannot answer is not an absent readback: the attempt
+      # counts, but the strand record quotes this as its reason.
       [false, e]
     end
 
@@ -301,12 +300,12 @@ module ForemanHyperv
       node = ((vm.respond_to?(:owner_node) && vm.owner_node.presence) || vm.computer_name).to_s.strip
       service = vm.service || client
 
-    # Validated before composing anything: an id that is not an id is the
-    # user's bad input, not a cluster that refused.
+      # Validated before composing anything: an id that is not an id is the
+      # user's bad input, not a cluster that refused.
       ForemanHyperv::InputValidation.validate_id!(vm.id)
-    # Composed before any rescue can fold it: a name that cannot be quoted
-    # into the guard is refused as itself, not as a cluster that "would not
-    # release the role" — it never reached the cluster.
+      # Composed before any rescue can fold it: a name that cannot be quoted
+      # into the guard is refused as itself, not as a cluster that "would not
+      # release the role" — it never reached the cluster.
       guard = guarded_role_guard(node)
 
       begin
@@ -318,8 +317,8 @@ module ForemanHyperv
                 _('Refusing to delete a clustered virtual machine while its role removal did not answer cleanly')
         end
       rescue StandardError => e
-    # A fog failure's text can carry the remote command line, and
-    # Foreman::Exception sprintfs again at render: class quoted, text not.
+        # A fog failure's text can carry the remote command line, and
+        # Foreman::Exception sprintfs again at render: class quoted, text not.
         logger.warn "The Hyper-V cluster would not release the role: #{e.class}"
         raise Foreman::Exception,
               _('Refusing to delete a clustered virtual machine while the cluster still holds its role')
@@ -352,10 +351,10 @@ module ForemanHyperv
     # node, or the cluster's client-role address — never the unqualified name
     # (measured); a node with no usable identity is refused its reads by name.
     def vm_from_cluster_owner(uuid)
-    # Checked before the StandardError rescue below can fold it into nil: a
-    # hostile id must raise, not answer "no owner", and this read takes the
-    # id to fog, so GUID-only here as well (find_vm_by_uuid already refuses
-    # it; this is the same gate at the second door).
+      # Checked before the StandardError rescue below can fold it into nil: a
+      # hostile id must raise, not answer "no owner", and this read takes the
+      # id to fog, so GUID-only here as well (find_vm_by_uuid already refuses
+      # it; this is the same gate at the second door).
       ForemanHyperv::InputValidation.validate_id!(uuid)
       return nil unless client.respond_to?(:cluster_virtual_machine_roles) &&
                         client.respond_to?(:supports_clusters?) && client.supports_clusters?
@@ -377,20 +376,20 @@ module ForemanHyperv
         return client.servers.get(uuid, computer_name: endpoint_host_name)
       end
 
-    # rung 3: the cluster itself names the node's address. A node the read
-    # cannot answer for raises naming itself — fog would take the unqualified
-    # name to its completion sink, which can complete against the WRONG endpoint
-    # and fake a pass, so the name never leaves here without an address.
+      # rung 3: the cluster itself names the node's address. A node the read
+      # cannot answer for raises naming itself — fog would take the unqualified
+      # name to its completion sink, which can complete against the WRONG endpoint
+      # and fake a pass, so the name never leaves here without an address.
       address = discover_node_address(owner)
       logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading it at the cluster's address"
       client_for_node(owner).servers.get(uuid, computer_name: address)
     rescue StandardError => e
       raise if e.is_a?(ForemanHyperv::UnsafeIdentifier)
 
-    # A refusal to compose is a decision, not an unreadable wire: it
-    # travels up as itself instead of being folded into the nil that says
-    # "no owner answered" — the same rule cluster_membership_state applies
-    # to the ledger's own refusal.
+      # A refusal to compose is a decision, not an unreadable wire: it
+      # travels up as itself instead of being folded into the nil that says
+      # "no owner answered" — the same rule cluster_membership_state applies
+      # to the ledger's own refusal.
       raise if e.is_a?(ForemanHyperv::OperationRefused)
 
       logger.warn "Clustered lookup of virtual machine #{uuid} failed: #{e.message.lines.first}"

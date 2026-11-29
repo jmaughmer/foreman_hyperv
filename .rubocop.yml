@@ -56,3 +56,13 @@ Style/OpenStructUse:
 # invert several of them into if-wrapped bodies.
 Style/Next:
   Enabled: false
+
+# Both token spellings are load-bearing, chosen by what consumes the string:
+# gettext-carrying refusals use Foreman's template tokens (%{name}), which is
+# what xgettext and the translators' .po files speak, while the PowerShell and
+# JSON script templates interpolate with annotated tokens (%<name>s) so the
+# braces and percent signs of remote script text can never join the
+# interpolation. The cop insists on one spelling repo-wide, and either choice
+# would fight a sink the other spelling exists for.
+Style/FormatStringToken:
+  Enabled: false

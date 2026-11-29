@@ -9,6 +9,11 @@ module ForemanHyperv
   # scope, and a read that flaps retries once and then says nothing — where
   # nothing is never rendered as empty. Included into ForemanHyperv::Hyperv.
   module ClusterInventory
+    # How long this resource's listings are held. Core's three hours suits a
+    # stand-alone host; a cluster has no such quiet — nodes join, drain and
+    # stop answering without touching the Foreman record — so five minutes puts
+    # a joined node into the next page load.
+    CLUSTER_CACHE_EXPIRY = 5.minutes
 
     # The cluster listing rides the read-retry doctrine of the role listing:
     # two asks a pause apart; a read that raises through both is failed, never empty.
@@ -61,7 +66,7 @@ module ForemanHyperv
     # ComputeResourceCache "this answer came from a FAILED read — write
     # nothing" (core's write runs only on a block that RETURNED). It never
     # crosses a public boundary: #clusters rescues it and answers the degraded listing.
-    class CLUSTERS_UNREAD < StandardError; end
+    class ClustersUnread < StandardError; end
 
     # The cluster listing every reader is served from. A listing that could not
     # be read answers the page with the same empty, but NOTHING IS CACHED: the
@@ -73,12 +78,12 @@ module ForemanHyperv
       client.clusters.load(
         cache.cache(:clusters) do
           listed = _clusters
-          raise CLUSTERS_UNREAD if listed.nil?
+          raise ClustersUnread if listed.nil?
 
           listed.map(&:attributes)
         end
       )
-    rescue CLUSTERS_UNREAD
+    rescue ClustersUnread
       client.clusters.load([])
     end
 
@@ -107,9 +112,9 @@ module ForemanHyperv
     def available_storage_domains(cluster_id = nil)
       return [] if cluster_id.blank?
 
-    # Looked up in the cached cluster list rather than asked for by name: on a host
-    # with no cluster, asking fog for one raises, and a stale cluster id in a URL is
-    # not a reason to find out whether it does.
+      # Looked up in the cached cluster list rather than asked for by name: on a host
+      # with no cluster, asking fog for one raises, and a stale cluster id in a URL is
+      # not a reason to find out whether it does.
       cluster = clusters.detect { |c| c.id == cluster_id || c.name == cluster_id }
       placement_storage_domains(cluster).first
     end
@@ -146,7 +151,6 @@ module ForemanHyperv
                         "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
     end
-
 
     private
 
@@ -201,10 +205,10 @@ module ForemanHyperv
           Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
                             "but not reachable over WinRM: #{e.message.lines.first}"
           node_only = client.hosts.new(name: node.name)
-    # A node that answers the cluster but not WinRM is where the plugin learns
-    # a node has gone quiet, so its cached switches go with it: a list read
-    # through an outage is a placement guess, and nowhere else can the outage
-    # be noticed.
+          # A node that answers the cluster but not WinRM is where the plugin learns
+          # a node has gone quiet, so its cached switches go with it: a list read
+          # through an outage is a placement guess, and nowhere else can the outage
+          # be noticed.
           invalidate_hyperv_cache(switches_cache_key(node_only))
           node_only
         end
@@ -241,12 +245,6 @@ module ForemanHyperv
     rescue StandardError
       nil
     end
-
-    # How long this resource's listings are held. Core's three hours suits a
-    # stand-alone host; a cluster has no such quiet — nodes join, drain and
-    # stop answering without touching the Foreman record — so five minutes puts
-    # a joined node into the next page load.
-    CLUSTER_CACHE_EXPIRY = 5.minutes
 
     # Core's cache object, built with the lifetime this endpoint deserves. The
     # cluster question is asked of fog, not of the listings: reading them would

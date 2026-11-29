@@ -9,7 +9,6 @@ module ForemanHyperv
   # and the per-node membership is what both the create-time check and the
   # form's dimming read. Included into ForemanHyperv::Hyperv.
   module SwitchListing
-
     def switches(host)
       host ||= hypervisors.first
       client.switches.load(
@@ -42,10 +41,10 @@ module ForemanHyperv
       switches_by_host = read_node_switches(hosts)
       first_by_name = {}
       switches_by_host.each_value { |list| Array(list).each { |sw| first_by_name[sw.name] ||= sw } }
-    # Only a COMPLETED read can prove absence. A node that did not answer
-    # holds nil and is excluded from the shared set and the missing-where
-    # warnings — folding silence into an empty list let one down node rewrite
-    # the cluster's facts during an outage.
+      # Only a COMPLETED read can prove absence. A node that did not answer
+      # holds nil and is excluded from the shared set and the missing-where
+      # warnings — folding silence into an empty list let one down node rewrite
+      # the cluster's facts during an outage.
       answered = switches_by_host.compact
       shared = answered.values.map { |list| list.map(&:name) }.reduce(:&) || []
       (first_by_name.keys - shared).each do |name|
@@ -88,7 +87,6 @@ module ForemanHyperv
       { hypervisors.first&.name => endpoint_switch_list&.pluck(:name) }
     end
 
-
     private
 
     # The nodes' switch reads fan out CONCURRENTLY, on the same bounded pool
@@ -118,9 +116,9 @@ module ForemanHyperv
                 switches(host)
               rescue StandardError => e
                 Rails.logger.warn "Hyper-V switches for #{host.name} could not be read: #{e.message.lines.first}"
-    # Silence is NOT "no switches": a raised read answers nil and consumers
-    # must say "could not be confirmed" — the empty fold let one down node
-    # pose as a node holding no switches.
+                # Silence is NOT "no switches": a raised read answers nil and consumers
+                # must say "could not be confirmed" — the empty fold let one down node
+                # pose as a node holding no switches.
                 nil
               end
           end

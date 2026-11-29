@@ -10,7 +10,6 @@ module ForemanHyperv
   # each refusal names the value verbatim rather than repairing it. Included
   # into Hyperv: accessors and client composition public; validators private.
   module TransportSettings
-
     # The WinRM waits every client this resource composes insists on
     # (measured): fog sends the timeouts ONLY when configured, and nothing had —
     # the gem's 60 s/70 s defaults capped the path under the >=90 s this plugin
@@ -202,10 +201,6 @@ module ForemanHyperv
     end
 
     private
-
-
-    private
-
 
     # Each non-blank line must read NODE = host[:port]; the error names the
     # node verbatim, because the operator must know WHICH line to fix.

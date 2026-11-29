@@ -160,7 +160,7 @@ module ForemanHyperv
           # with a NoMethodError 500.
           unless @compute_resource.is_a?(ForemanHyperv::Hyperv)
             render_error format(_('%s is not a Hyper-V compute resource.'), name: @compute_resource.name),
-                          status: :unprocessable_entity
+                         status: :unprocessable_entity
             return
           end
 

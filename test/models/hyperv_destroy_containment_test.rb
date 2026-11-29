@@ -46,8 +46,8 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
     [cr, vm]
   end
 
-  def allowed?(cr, vm, path, shared: false)
-    cr.send(:drive_deletion_allowed?, vm, Hdd.new(path, shared))
+  def allowed?(resource, vm, path, shared: false)
+    resource.send(:drive_deletion_allowed?, vm, Hdd.new(path, shared))
   end
 
   def test_the_machine_folder_and_any_depth_inside_it_license_the_delete

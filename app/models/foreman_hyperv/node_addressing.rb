@@ -12,7 +12,6 @@ module ForemanHyperv
   # trust settings, and the validated transport matrix is enforced on the
   # COMPOSED endpoint before anything is dialed. All private.
   module NodeAddressing
-
     # The enforcement point: the check runs on the COMPOSED endpoint, not the
     # identity source — an https resource would otherwise compose an https node
     # endpoint and simply WORK, unvalidated. The measured matrix validated two
@@ -136,11 +135,11 @@ module ForemanHyperv
       when 'http'
         composed
       when 'https'
-    # The operator's explicit opt-out composes https for ANY identity, exactly
-    # as http does — hostname verification is the thing switching verification
-    # off removes, so it can no longer be the refusal's reason. The
-    # scheme-sanity refusal is NOT relaxed: the opt-out is about certificate
-    # trust, not garbage URLs.
+        # The operator's explicit opt-out composes https for ANY identity, exactly
+        # as http does — hostname verification is the thing switching verification
+        # off removes, so it can no longer be the refusal's reason. The
+        # scheme-sanity refusal is NOT relaxed: the opt-out is about certificate
+        # trust, not garbage URLs.
         unless hyperv_ssl_verify == false
           if plain_ipv4?(identity_host)
             raise ForemanHyperv::OperationRefused, format(NODE_TLS_IP_REFUSAL, endpoint: composed)
@@ -292,9 +291,9 @@ module ForemanHyperv
     def read_cluster_node_addresses
       raise ForemanHyperv::OperationRefused, NODE_ADDRESS_CLIENT_REFUSAL unless client.respond_to?(:run_cmd)
 
-    # The raw answer rides the scoped cache for one TTL — the envelope checks
-    # run on every call regardless: a cached answer is re-tested, never
-    # trusted, and a raised read stored nothing.
+      # The raw answer rides the scoped cache for one TTL — the envelope checks
+      # run on every call regardless: a cached answer is re-tested, never
+      # trusted, and a raised read stored nothing.
       reply = begin
         cache.cache(node_addresses_cache_key) do
           client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
