@@ -38,12 +38,6 @@ module ForemanHyperv
          'resource (the catalog does not hold it and the cluster-owner lookup found ' \
          'nothing). Nothing was transferred or changed.')
 
-    BOOTDISK_NODE_REFUSAL =
-      N_('The boot disk ride is refused: the machine lives on cluster node %<node>s, which ' \
-         'this endpoint cannot write (the cluster role names no owner, or an owner whose ' \
-         'endpoint is not this one). The cluster shared volume the ISO lands on is only ' \
-         'reachable from the owning side. Nothing was transferred or changed.')
-
     # The generated boot disk boots through a shim, and this lab has never
     # booted that chain under Secure Boot with the default MicrosoftWindows
     # template (the acceptance machine ran Secure Boot OFF). Until one measured
@@ -90,13 +84,17 @@ module ForemanHyperv
       # Gates before bytes: the ride and storage-root gates are metadata reads
       # (Get-VM, roots) that still precede every byte — a refused ride stages
       # nothing.
-      bootdisk_ride_check!(vm_id)
+      server = bootdisk_ride_check!(vm_id)
       root = bootdisk_storage_root!(storage_id, 'iso_upload', 'transferred', storage_roots)
       # The settings are the ONLY configuration, so the ensure lands the roots
       # at the measured modes. Failures travel BEFORE any byte copies:
       # ConfiguredRootError while dormant, a filesystem error when a root
       # cannot exist, the reachability refusal when the pull URL is closed.
       ForemanHyperv::BootdiskTransfer.ensure_roots!
+      # The pull dials the node that printed the machine's row — the cluster
+      # shared volume the ISO lands on is only reachable from that side.
+      node = reading_node(server)
+      node_client = bootdisk_node_client(server)
 
       nonce = nil
       begin
@@ -107,8 +105,9 @@ module ForemanHyperv
         # no refusal — the verified pull moves over it, and the checks ran on
         # the .part, so what lands under this name is exactly this build's ISO.
         target = bootdisk_host_path(root, File.basename(isofile))
-        received = client.fetch_url_to_path(url: staged.url, path: target,
-                                            sha256: staged.sha256, size: staged.bytes)
+        received = node_client.fetch_url_to_path(url: staged.url, path: target,
+                                                 sha256: staged.sha256, size: staged.bytes,
+                                                 computer_name: node)
         unless received == staged.bytes
           raise ForemanHyperv::OperationRefused,
                 format(BOOTDISK_TRANSFER_FAILED, requested: staged.bytes, received: received.inspect)
@@ -133,18 +132,19 @@ module ForemanHyperv
       server = bootdisk_ride_check!(vm_id)
       root = bootdisk_storage_root!(storage_id, 'iso_attach', 'attached', storage_roots)
       node = reading_node(server)
+      node_client = bootdisk_node_client(server)
 
-      drives = dvd_drive_list(client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
-      drive = drives.first || client.add_vm_dvd_drive(vm_id: vm_id, computer_name: node)
+      drives = dvd_drive_list(node_client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
+      drive = drives.first || node_client.add_vm_dvd_drive(vm_id: vm_id, computer_name: node)
       drive_id = drive.is_a?(Hash) ? drive['id'] || drive[:id] : drive
       if drive_id.blank?
         raise ForemanHyperv::OperationRefused,
               _('The boot disk cannot be attached: the host answered no DVD-drive id. Nothing was changed.')
       end
-      client.set_vm_dvd_drive(id: drive_id, vm_id: vm_id, computer_name: node,
-                              path: bootdisk_host_path(root, name))
-      boot = boot_order_with_dvd_first(drive_id, client.get_vm_boot_order(vm_id: vm_id, computer_name: node))
-      client.set_vm_boot_order(vm_id: vm_id, order: boot, computer_name: node)
+      node_client.set_vm_dvd_drive(id: drive_id, vm_id: vm_id, computer_name: node,
+                                   path: bootdisk_host_path(root, name))
+      boot = boot_order_with_dvd_first(drive_id, node_client.get_vm_boot_order(vm_id: vm_id, computer_name: node))
+      node_client.set_vm_boot_order(vm_id: vm_id, order: boot, computer_name: node)
       true
     end
 
@@ -161,8 +161,7 @@ module ForemanHyperv
       begin
         server = find_vm_by_uuid(vm_id)
         node = reading_node(server)
-        node_client = server.respond_to?(:service) ? server.service : nil
-        node_client ||= client
+        node_client = bootdisk_node_client(server)
         drives = dvd_drive_list(node_client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
         loaded = drives.select { |drive| drive.is_a?(Hash) && (drive['path'] || drive[:path]).present? }
         if loaded.empty?
@@ -228,9 +227,10 @@ module ForemanHyperv
 
     # The ride's machine gates, shared by iso_upload and iso_attach, reading
     # fog's OWN shapes (measured): state, generation, and computer_name — the
-    # node whose Get-VM printed the row. On a clustered CR the ISO lands on the
-    # cluster shared volume, so the ride may only run when the node owning the
-    # machine is the node this endpoint is.
+    # node whose Get-VM printed the row. Every ride step then dials THROUGH
+    # that node's client (bootdisk_node_client), so a clustered machine's
+    # writes land on the holding node and no gate asks whether THIS endpoint
+    # serves it.
     def bootdisk_ride_check!(vm_id)
       server = find_vm_by_uuid(vm_id)
       raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: vm_id) unless server
@@ -251,12 +251,16 @@ module ForemanHyperv
         raise ForemanHyperv::OperationRefused, BOOTDISK_SECURE_BOOT_RIDE_REFUSAL
       end
 
-      node = reading_node(server)
-      if endpoint_cluster && node.present? && !endpoint_serves_node?(node)
-        raise ForemanHyperv::OperationRefused, format(BOOTDISK_NODE_REFUSAL, node: node)
-      end
-
       server
+    end
+
+    # The client whose WinRM endpoint IS the node holding the machine: fog
+    # models carry the client they were READ through, and the endpoint client
+    # dialing another node's name meets fog's exact-host refusal (the detach
+    # has ridden this since the first pass). A model without a service falls
+    # back to the endpoint client, which is honest for a stand-alone host.
+    def bootdisk_node_client(server)
+      (server.respond_to?(:service) ? server.service : nil) || client
     end
 
     # The storage_id must be a root the HOST reported — the same fail-closed

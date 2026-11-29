@@ -203,8 +203,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       order
     end
 
-    def fetch_url_to_path(url:, path:, sha256:, size:)
-      @calls << [:fetch_url_to_path, url, path, sha256, size]
+    def fetch_url_to_path(url:, path:, sha256:, size:, **options)
+      gate_host!(options[:computer_name])
+      @calls << [:fetch_url_to_path, url, path, sha256, size, options]
       fetch_answer.nil? ? size : fetch_answer
     end
 
@@ -373,6 +374,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
                  'the host-side name is the ISO basename — iso_attach/iso_delete receive no nonce'
     assert_equal Digest::SHA256.file(iso).hexdigest, sha256
     assert_equal File.size(iso), size
+    assert_equal 'HV-NODE1', pull[5][:computer_name], 'the pull dials the node the machine answered from'
     assert_empty Dir.children(@served), 'the staged copy is gone on success'
   end
 
@@ -413,14 +415,20 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_includes error.message, UUID
   end
 
-  test 'iso_upload on a clustered CR refuses a machine hosted on a node this endpoint cannot write' do
+  test 'iso_upload on a clustered CR pulls through the client of the node that holds the machine' do
     iso = make_iso(Dir.mktmpdir('bd-iso'))
-    cr, fog = build_cr(FogBootdisk.new, cluster: Object.new, serves: false)
+    owner = FogBootdisk.new(host_name: 'HV-NODE2')
+    owner.refuses_foreign_hosts!
+    endpoint = FogBootdisk.new
+    endpoint.refuses_foreign_hosts!
+    machine = MachineStub.new(UUID, computer_name: 'HV-NODE2', service: owner)
+    cr, = build_cr(endpoint, machine: machine, cluster: Object.new, serves: false)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, 'HV-NODE1', 'the refusal names the node the machine answered from'
-    assert_empty fog.calls
-    assert_empty Dir.children(@served)
+    assert_equal File.size(iso), cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+    pull = owner.calls.find { |c| c.first == :fetch_url_to_path }
+    assert_not_nil pull, 'the owning node pulls: the shared volume it lands on is only reachable there'
+    assert_equal 'HV-NODE2', pull[5][:computer_name]
+    assert_empty endpoint.calls, 'the endpoint client dialing another node would meet fogs exact-host refusal'
   end
 
   test 'iso_upload works on a clustered CR when the endpoint node itself hosts the machine' do
@@ -557,12 +565,19 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty Dir.children(@served), 'a refused ride stages nothing'
   end
 
-  test 'iso_attach refuses a clustered machine the endpoint node does not host, naming its node' do
-    cr, fog = build_cr(FogBootdisk.new, cluster: Object.new, serves: false)
+  test 'iso_attach on a clustered CR writes through the client of the node that holds the machine' do
+    owner = FogBootdisk.new(host_name: 'HV-NODE2')
+    owner.refuses_foreign_hosts!
+    endpoint = FogBootdisk.new
+    endpoint.refuses_foreign_hosts!
+    machine = MachineStub.new(UUID, computer_name: 'HV-NODE2', service: owner)
+    cr, = build_cr(endpoint, machine: machine, cluster: Object.new, serves: false)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_attach('x.iso', UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, 'HV-NODE1'
-    assert_empty fog.calls
+    assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
+    written = owner.calls.find { |c| c.first == :set_vm_dvd_drive }
+    assert_equal 'HV-NODE2', written[4][:computer_name]
+    assert(owner.calls.any? { |c| c.first == :set_vm_boot_order }), 'the boot-order write lands on the holding node too'
+    assert_empty endpoint.calls
   end
 
   test 'iso_attach refuses a path-shaped or traversing name with ArgumentError' do
