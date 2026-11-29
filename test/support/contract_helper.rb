@@ -2,8 +2,8 @@
 
 # Contract-verified test doubles (fix S11). Ad-hoc Struct/stub doubles drifted
 # from the real Fog::Hyperv::Compute::Real and Host::Managed classes — that
-# drift directly caused PLG-24/-25/-27/-37/-40/-61 (private endpoint_cluster)
-# and FOG-22. The interface list lives in
+# drift caused a long run of regressions the suites could not see, including
+# the private endpoint_cluster crash. The interface list lives in
 # ../hyperv-sandbox/docs/contracts/fog-foreman-interface.md and must be updated
 # FIRST when either repo changes a public seam method.
 module ContractHelper

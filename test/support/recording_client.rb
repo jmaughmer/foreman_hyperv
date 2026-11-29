@@ -3,8 +3,8 @@
 require_relative 'contract_helper'
 
 # The recording fog-client double (fix S11's wiring). ContractHelper said the
-# ad-hoc Struct doubles were what let PLG-24/-25/-27/-37/-40/-61 escape; this
-# is the double that cannot drift quietly: it DEFINES its methods from
+# ad-hoc Struct doubles were where the silent drift lived; this is the double
+# that cannot drift quietly: it DEFINES its methods from
 # ContractHelper::FOG_CLIENT_CONTRACT itself, so the double and the contract
 # list are one edit, and verify_fog_double! pins both against the real
 # Fog::Hyperv::Compute::Real.

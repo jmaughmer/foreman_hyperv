@@ -7,8 +7,8 @@ require_relative '../support/winrm_budget_helper'
 require_relative '../support/recording_client'
 
 # S11 + S13 wired up. The two support helpers documented a contract and a
-# budget discipline that no test loaded or called — dead letters are how
-# PLG-24/-25/-27 drifted and how the uncached CSV reads shipped. This file
+# budget discipline that no test loaded or called — dead letters are how the
+# query-seam drift and the uncached CSV reads shipped. This file
 # loads both and calls both: verify_fog_double! pins the double against the
 # REAL Fog::Hyperv::Compute::Real (either side renaming or privatizing a seam
 # goes red here), and a budget test pins the cluster listing against a
@@ -31,7 +31,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
   end
 
   def build_cr(double)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv-node1:5985/wsman',
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hyperv.example.com:5985/wsman',
                                    user: 'u', password: 'p')
     cr.stubs(:client).returns(double)
     cr.stubs(:cluster_endpoint?).returns(true)
