@@ -38,8 +38,12 @@ module ForemanHyperv
     # The checkpoint pre-flight: one read, fixed verdict words. -ErrorAction
     # Stop inside the try means a failing read lands in the catch and answers
     # UNKNOWN — the fail-open silence of SilentlyContinue would answer ABSENT
-    # with a machine whose snapshots were never counted.
-    CHECKPOINT_PREFLIGHT_SCRIPT = 'try { $hvSnaps = @(Get-VMSnapshot -VMId %<id>s -ErrorAction Stop); ' \
+    # with a machine whose snapshots were never counted. The machine is looked
+    # up by GUID first: this cmdlet's parameter set carries no VMId on the
+    # measured SKUs, and its parameter-binding fault arrives as a successful
+    # command whose catch answers UNKNOWN for every machine.
+    CHECKPOINT_PREFLIGHT_SCRIPT = 'try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; ' \
+                                  '$hvSnaps = @(Get-VMSnapshot -VM $hvVm -ErrorAction Stop); ' \
                                   "if ($hvSnaps.Count -gt 0) { \"PRESENT:$($hvSnaps.Count)\" } else { 'ABSENT' } } " \
                                   "catch { 'UNKNOWN' }"
 
