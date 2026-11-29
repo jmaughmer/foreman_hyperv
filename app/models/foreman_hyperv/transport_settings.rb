@@ -172,7 +172,9 @@ module ForemanHyperv
     end
 
     def client
-      @client ||= note_endpoint_self_names(Fog::Compute.new(fog_client_options(url)))
+      @client ||= ForemanHyperv::ClientRegistry.track(
+        note_endpoint_self_names(Fog::Compute.new(fog_client_options(url)))
+      )
     end
 
     # The one place a fog client's wire options are composed: endpoint client,

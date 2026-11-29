@@ -165,7 +165,7 @@ module ForemanHyperv
     def client_for_node(node_name)
       @node_clients ||= {}
       @node_clients[node_name.to_s.strip.downcase] ||=
-        Fog::Compute.new(fog_client_options(node_endpoint(node_name)))
+        ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(node_endpoint(node_name))))
     end
 
     # The config root of a routed create is read FROM THE NODE, through the
@@ -197,22 +197,26 @@ module ForemanHyperv
     # ConvertTo-Json to a bare object; the network Role is joined server-side
     # (the raw Roles came back EMPTY, measured); Node and Network arrive as
     # STRINGS; no early-terminating Select-Object (measured to kill pipelines).
+    # The whole body runs inside a scriptblock invocation, so the preference
+    # change stays local to this shell and never mutates the runspace global.
     def cluster_node_address_script
       <<~SCRIPT
-        $WarningPreference = 'SilentlyContinue'
-        $cluster = Get-Cluster
-        $networkRoles = @{}
-        @(Get-ClusterNetwork) | ForEach-Object { $networkRoles[[string]$_.Name] = $_.Role }
-        $interfaces = @(@(Get-ClusterNetworkInterface) | ForEach-Object {
-          [PSCustomObject]@{
-            node = [string]$_.Node
-            adapter = [string]$_.Name
-            network = [string]$_.Network
-            address = [string]$_.Address
-            netRole = $networkRoles[[string]$_.Network]
-          }
-        })
-        @{ clusterName = [string]$cluster.Name; interfaces = $interfaces } | ConvertTo-Json -Compress -Depth 4
+        & {
+          $WarningPreference = 'SilentlyContinue'
+          $cluster = Get-Cluster
+          $networkRoles = @{}
+          @(Get-ClusterNetwork) | ForEach-Object { $networkRoles[[string]$_.Name] = $_.Role }
+          $interfaces = @(@(Get-ClusterNetworkInterface) | ForEach-Object {
+            [PSCustomObject]@{
+              node = [string]$_.Node
+              adapter = [string]$_.Name
+              network = [string]$_.Network
+              address = [string]$_.Address
+              netRole = $networkRoles[[string]$_.Network]
+            }
+          })
+          @{ clusterName = [string]$cluster.Name; interfaces = $interfaces } | ConvertTo-Json -Compress -Depth 4
+        }
       SCRIPT
     end
 

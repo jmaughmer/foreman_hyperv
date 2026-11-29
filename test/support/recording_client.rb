@@ -51,7 +51,7 @@ module TestSupport
   end
 
   class RecordingFogDouble
-    attr_reader :recorded_shells, :recorded_wql
+    attr_reader :recorded_shells, :recorded_wql, :close_count
 
     # answers: { clusters: <collection-or-models>, supports_clusters?: true,
     #            run_cmd: <parsed answer>, ... } — anything unset answers an
@@ -60,6 +60,14 @@ module TestSupport
       @answers = answers
       @recorded_shells = []
       @recorded_wql = []
+      @close_count = 0
+    end
+
+    # Stands in for the fog client's connection teardown so registry tests can
+    # count closes against a double.
+    def close
+      @close_count += 1
+      nil
     end
 
     ContractHelper::FOG_CLIENT_CONTRACT.each do |request|

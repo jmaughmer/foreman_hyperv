@@ -80,9 +80,8 @@ module ForemanHyperv
       nil
     end
 
-    # The stand-alone arm of switch_hosts_map: the endpoint's name is whatever
-    # its hypervisor listing reports — the name the form's Computer Name select
-    # holds. The value is the list of NAMES, matching the clustered arm's shape.
+    # The stand-alone arm of switch_hosts_map: the endpoint's own switch list
+    # under the name the form's Computer Name select holds.
     def endpoint_switch_hosts
       { hypervisors.first&.name => endpoint_switch_list&.pluck(:name) }
     end
@@ -97,8 +96,9 @@ module ForemanHyperv
     # Nothing is shared across the threads: every host was resolved on THIS
     # thread onto a client no other worker holds — reachable nodes onto their
     # own node's client, unreachable node_only fallbacks onto a FRESH endpoint
-    # client handed over before queueing. The pool cap is the listing's
-    # constant: the shared bound is the WinRM per-user shell budget.
+    # client handed over before queueing (and closed after the worker is done —
+    # R3). The pool cap is the listing's constant: the shared bound is the
+    # WinRM per-user shell budget.
     #
     # The answer does not change — same reads, same cache entries, same
     # fail-soft, landing at their SOURCE POSITION. One thing did: an unanswered
@@ -106,21 +106,32 @@ module ForemanHyperv
     def read_node_switches(hosts)
       answers = Array.new(hosts.size)
       queue = Queue.new
-      hosts.each_with_index { |host, index| queue << [index, own_client_host(host)] }
+      hosts.each_with_index do |host, index|
+        swapped = host.respond_to?(:service) && host.service.equal?(client)
+        queue << [index, swapped ? own_client_host(host) : host, swapped]
+      end
       workers = [hosts.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
           Rails.application.executor.wrap do
             until (item = pop_drain(queue)).nil?
-              index, host = item
+              index, worker_host, swapped = item
               answers[index] =
                 begin
-                  switches(host)
+                  switches(worker_host)
                 rescue StandardError => e
-                  Rails.logger.warn "Hyper-V switches for #{host.name} could not be read: #{e.message.lines.first}"
+                  Rails.logger.warn "Hyper-V switches for #{worker_host.name} could not be read: #{e.message.lines.first}"
                   # Silence is NOT "no switches": a raised read answers nil and consumers
                   # must say "could not be confirmed" — the empty fold let one down node
                   # pose as a node holding no switches.
                   nil
+                ensure
+                  if swapped && worker_host.respond_to?(:service) && worker_host.service.respond_to?(:close)
+                    begin
+                      worker_host.service.close
+                    rescue StandardError
+                      nil
+                    end
+                  end
                 end
             end
           end

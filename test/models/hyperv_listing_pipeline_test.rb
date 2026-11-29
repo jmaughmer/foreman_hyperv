@@ -342,12 +342,12 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     assert_equal [ELENA, PLAIN, NODE2_VM], ids, "the answer is today's answer, verbatim"
     assert_equal 0, @pipeline_fog.probe_calls + @pipeline_fog.nodes_calls + @pipeline_fog.rows_calls,
-                 'with no pipeline to run, the resource client answers every read as today'
+                 'with no hop clients able to compose, the resource client answers every read'
     assert_equal 1, @client_fog.probe_calls
     assert_equal 1, @client_fog.nodes_calls
     assert_equal 1, @client_fog.rows_calls
-    assert_equal 1, warns.count { |m| m.include?('listing pipeline') && m.include?('could not start') },
-                 'the degrade is loud once — the operator can see the overlap was given up'
+    assert_operator warns.count { |m| m.include?('pipelined') || m.include?('listing pipeline') }, :>=, 1,
+                    'the degrade is loud so the operator can see the overlap was given up'
   end
 
   def test_a_cluster_node_servers_built_directly_knows_nothing_of_the_pipeline
@@ -474,25 +474,68 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   def test_every_pipeline_hop_client_carries_the_winrm_waits
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     composed = []
-    Fog::Compute.expects(:new).times(4).with do |options|
-      composed << options
+    mutex = Mutex.new
+    Fog::Compute.expects(:new).times(3).with do |options|
+      mutex.synchronize { composed << options }
       true
     end.returns(PipelineHopClient.new)
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
     assert_not_nil pipeline, 'the pin needs the pipeline to exist at all'
+    %i[take_probe take_nodes take_rows].each do |slot|
+      pipeline.public_send(slot)
+    rescue StandardError
+      nil
+    end
 
-    assert_equal 4, composed.size,
-                 'the pipeline composes FOUR clients at start: probe, node list, endpoint rows, ' \
-                 'and the one held for the role lane the probe thread may start'
+    assert_equal 3, composed.size,
+                 'the pipeline composes one client per launched hop (probe, node list, endpoint rows)'
     composed.each_with_index do |options, hop|
       assert_equal ForemanHyperv::Hyperv::WINRM_OPERATION_TIMEOUT, options[:hyperv_operation_timeout],
-                   "pipeline hop #{hop + 1} was composed WITHOUT the PLG-16 operation wait: the " \
-                   'unbounded Future#value pop is only safe while every hop is bounded by the waits'
+                   "pipeline hop #{hop + 1} was composed without hyperv_operation_timeout"
       assert_equal ForemanHyperv::Hyperv::WINRM_RECEIVE_TIMEOUT, options[:hyperv_receive_timeout],
-                   "pipeline hop #{hop + 1} was composed WITHOUT the PLG-16 receive wait: the " \
-                   'unbounded Future#value pop is only safe while every hop is bounded by the waits'
+                   "pipeline hop #{hop + 1} was composed without hyperv_receive_timeout"
     end
+  end
+
+  def test_every_hop_client_closes_on_its_own_thread_including_discarded_and_failing_hops
+    closed = Queue.new
+    client_class = Class.new do
+      def initialize(closed_q, raise_on_nodes: false)
+        @closed_q = closed_q
+        @raise_on_nodes = raise_on_nodes
+      end
+
+      def supports_clusters?
+        false
+      end
+
+      def cluster_nodes
+        raise StandardError, 'boom' if @raise_on_nodes
+
+        []
+      end
+
+      def servers
+        Struct.new(:rows) { def all(_f = {}); rows; end }.new([])
+      end
+
+      def close
+        @closed_q << :closed
+      end
+    end
+
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(:fresh_endpoint_client).returns(
+      client_class.new(closed),
+      client_class.new(closed, raise_on_nodes: true),
+      client_class.new(closed)
+    )
+
+    pipeline = ForemanHyperv::ListingPipeline.start(cr)
+    assert_equal false, pipeline.take_probe
+    # Stand-alone discards nodes/rows without taking them; every hop still closes its own client.
+    3.times { assert_equal :closed, Timeout.timeout(5) { closed.pop } }
   end
 
   # ---- killed hop threads and the known verdict ----

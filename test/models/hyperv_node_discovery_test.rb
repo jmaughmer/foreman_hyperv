@@ -195,6 +195,19 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
                'Node answers a STRING on the live cluster — .Node.Name read empty and dropped every row (live row)'
   end
 
+  # The preference change must stay inside this shell: a top-level assignment
+  # mutates the runspace global, and a shared listener session would carry
+  # SilentlyContinue into whatever shell runs next on it.
+  def test_the_address_script_scopes_its_warning_preference_inside_a_scriptblock
+    script = ForemanHyperv::Hyperv.new.send(:cluster_node_address_script)
+    assert script.strip.start_with?('& {'), 'the body must be invoked as a scriptblock'
+    assert script.strip.end_with?('}'), 'the scriptblock must close the body'
+    assert_match(/\A& \{\n {2}\$WarningPreference/, script,
+                 'the preference assignment sits inside the scriptblock, not at the runspace top level')
+    assert_not script.strip.match?(/\A\$WarningPreference/),
+               'the runspace-global $WarningPreference is never mutated'
+  end
+
   # ---- the pick rule, over the measured answer ----
 
   def test_the_measured_answer_yields_each_nodes_ipv4_on_the_client_role_network

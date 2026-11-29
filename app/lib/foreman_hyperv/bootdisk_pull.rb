@@ -14,6 +14,10 @@ module ForemanHyperv
     def run
       compute = ::ComputeResource.unscoped.find(input[:cr_id])
       output[:transferred] = compute.bootdisk_finish_pull(input[:ticket_key])
+    ensure
+      # A task runs outside any web request, so nothing else closes the clients
+      # it dialed: the pull's shells end with the task, success or failure.
+      ForemanHyperv::ClientRegistry.close_all
     end
 
     def humanized_name

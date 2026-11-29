@@ -14,13 +14,16 @@ module ForemanHyperv
   # endpoint-side hops at the top of the request so the page waits for its
   # SLOWEST single hop instead of for their sum.
   #
-  # Each hop runs on its OWN freshly composed client (Hyperv#fresh_endpoint_client)
-  # on its own thread: the WinRM layer under a fog client is per-connection
-  # scratch, so one client answers exactly one thread at a time (the rule
-  # PLG-33's fan-out holds by construction, and R22 before it). The three
-  # shells join the fan-out's bound from the other side — the probe and node
-  # list are consumed before the node reads start, so at most one pipeline
-  # thread (the endpoint rows) is still in flight during the fan-out.
+  # Each hop composes its OWN freshly composed client (Hyperv#fresh_endpoint_client)
+  # on its own thread inside the executor.wrap block, and closes it in an
+  # ensure block the moment the hop's read finishes or raises — no client
+  # outlives the thread that composed it (R3). The WinRM layer under a fog
+  # client is per-connection scratch, so one client answers exactly one thread
+  # at a time (the rule PLG-33's fan-out holds by construction, and R22 before
+  # it). The three shells join the fan-out's bound from the other side — the
+  # probe and node list are consumed before the node reads start, so at most
+  # one pipeline thread (the endpoint rows) is still in flight during the
+  # fan-out.
   #
   # Every read is CONSUMED, never discarded, by the page that started it:
   # the tri-state gate takes the probe, ClusterNodeServers takes the node list
@@ -74,18 +77,17 @@ module ForemanHyperv
       # the hop that fills it can never run unbounded, and the reason it cannot
       # is pinned by test_every_pipeline_hop_client_carries_the_winrm_waits
       # (test/models/hyperv_listing_pipeline_test.rb). Every client a hop can
-      # ride is one of the four self.start composes — probe, node list,
-      # endpoint rows, and the one held for the role lane — and all four come
-      # from Hyperv#fog_client_options, which sets hyperv_operation_timeout and
-      # hyperv_receive_timeout on EVERY composed client (the PLG-16 waits,
-      # WINRM_OPERATION_TIMEOUT/WINRM_RECEIVE_TIMEOUT). So each hop's fog call
-      # ends on its own, complete/fail_with fires on that thread, and the queue
-      # is always written. If that factory ever stopped setting the waits,
-      # this pop would outlive every bound THIS plugin guarantees — the hop
-      # would ride the gem's own timeout guesses, the very thing PLG-16
-      # refused to rely on — and a stalled cold hop could hold a page thread
-      # well past any page's worth of waiting. The test fails RED before that
-      # regression ever ships.
+      # ride is composed by that hop's own thread through fresh_endpoint_client,
+      # which comes from Hyperv#fog_client_options, which sets
+      # hyperv_operation_timeout and hyperv_receive_timeout on EVERY composed
+      # client (the PLG-16 waits, WINRM_OPERATION_TIMEOUT/WINRM_RECEIVE_TIMEOUT).
+      # So each hop's fog call ends on its own, complete/fail_with fires on that
+      # thread, and the queue is always written. If that factory ever stopped
+      # setting the waits, this pop would outlive every bound THIS plugin
+      # guarantees — the hop would ride the gem's own timeout guesses, the very
+      # thing PLG-16 refused to rely on — and a stalled cold hop could hold a
+      # page thread well past any page's worth of waiting. The test fails RED
+      # before that regression ever ships.
       def value
         kind, payload = @queue.pop
         raise payload if kind == :error
@@ -94,28 +96,29 @@ module ForemanHyperv
       end
     end
 
-    # Compose the clients and start the reads. Returns nil when the pipeline
-    # cannot exist at all (a client will not compose) — the caller then runs
-    # today's sequential path, and the page's reads all happen on the
-    # resource's own client as they do today. The block is the role-listing
-    # reader (PLG-33c): given the fourth fresh client, it answers the roles
-    # this page's role index will be built from (Hyperv#pipelined_role_read).
+    # The pipeline starts with the compute resource reference and the optional
+    # role-listing reader block. Returns nil when the pipeline cannot exist at
+    # all (a client will not compose) — the caller then runs today's sequential
+    # path, and the page's reads all happen on the resource's own client as
+    # they do today. The block is the role-listing reader (PLG-33c): given the
+    # fourth fresh client, it answers the roles this page's role index will be
+    # built from (Hyperv#pipelined_role_read). Each hop composes its own client
+    # inside its thread (R3: the client lives and dies on the thread that made
+    # it) so no client crosses thread boundaries.
     def self.start(compute_resource, &role_reader)
-      clients = Array.new(4) { compute_resource.send(:fresh_endpoint_client) }
-      new(clients, &role_reader)
+      new(compute_resource, &role_reader)
     rescue StandardError => e
       Rails.logger.warn "Hyper-V listing pipeline for #{compute_resource.name} could not start: " \
                         "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
     end
 
-    def initialize(endpoint_clients, &role_reader)
-      probe_client, nodes_client, rows_client, roles_client = endpoint_clients
+    def initialize(compute_resource, &role_reader)
+      @compute_resource = compute_resource
       @probe = take_slot(Future.new)
       @nodes = take_slot(Future.new)
       @rows = take_slot(Future.new)
       @role_reader = role_reader
-      @role_client = roles_client
       @role_mutex = Mutex.new
       @role_slot = nil
       # The block never raises: whatever the hop does to the thread's own
@@ -125,19 +128,38 @@ module ForemanHyperv
       # words); anything else arrives as an error no rescue claims, matching
       # the sequential path letting it escape.
       start_hop(@probe) do
-        answer = probe_client.respond_to?(:supports_clusters?) && probe_client.supports_clusters?
-        # PLG-33c: the gate said CLUSTER on this thread — start the roles
-        # read NOW so it overlaps the node fan-out instead of following it
-        # at render. Chained here rather than fired at construction because
-        # a stand-alone answer must not dial a roles read on a cluster the
-        # endpoint does not have; starting BEFORE the probe's future answers
-        # means any consumer that takes the probe and then takes the lane
-        # always finds the slot in place.
-        start_role_lane if answer && @role_reader
-        answer
+        hop_client = @compute_resource.send(:fresh_endpoint_client)
+        begin
+          answer = hop_client.respond_to?(:supports_clusters?) && hop_client.supports_clusters?
+          # PLG-33c: the gate said CLUSTER on this thread — start the roles
+          # read NOW so it overlaps the node fan-out instead of following it
+          # at render. Chained here rather than fired at construction because
+          # a stand-alone answer must not dial a roles read on a cluster the
+          # endpoint does not have; starting BEFORE the probe's future answers
+          # means any consumer that takes the probe and then takes the lane
+          # always finds the slot in place.
+          start_role_lane if answer && @role_reader
+          answer
+        ensure
+          close_hop_client(hop_client)
+        end
       end
-      start_hop(@nodes) { nodes_client.cluster_nodes }
-      start_hop(@rows) { rows_client.servers.all({}) }
+      start_hop(@nodes) do
+        hop_client = @compute_resource.send(:fresh_endpoint_client)
+        begin
+          hop_client.cluster_nodes
+        ensure
+          close_hop_client(hop_client)
+        end
+      end
+      start_hop(@rows) do
+        hop_client = @compute_resource.send(:fresh_endpoint_client)
+        begin
+          hop_client.servers.all({})
+        ensure
+          close_hop_client(hop_client)
+        end
+      end
     end
 
     # The gate's answer (Hyperv#cluster_endpoint?). Taken at most once; nil
@@ -174,7 +196,16 @@ module ForemanHyperv
         end
       end
       runner = read || @role_reader
-      start_hop(@role_slot) { runner.call(@role_client) } if started && runner
+      if started && runner
+        start_hop(@role_slot) do
+          hop_client = @compute_resource.send(:fresh_endpoint_client)
+          begin
+            runner.call(hop_client)
+          ensure
+            close_hop_client(hop_client)
+          end
+        end
+      end
       nil
     end
 
@@ -230,6 +261,16 @@ module ForemanHyperv
       return nil unless claimed
 
       slot[:future].value
+    end
+
+    # Close a hop's client after the hop completes or raises. Fail-soft: a
+    # client that cannot close (transport already dead, gem internal) does not
+    # change the hop's answer or error — the future is already written by that
+    # point.
+    def close_hop_client(client)
+      client.close if client.respond_to?(:close)
+    rescue StandardError
+      nil
     end
   end
 end

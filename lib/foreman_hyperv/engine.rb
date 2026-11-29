@@ -83,6 +83,16 @@ module ForemanHyperv
       end
     end
 
+    # Every fog client a request dials is tracked and closed when that request's
+    # execution completes: the WinRM layer under a fog client is per-connection
+    # scratch, and an untracked one keeps its shell pipeline alive for the whole
+    # life of the web process. The executor's completion hook runs on the same
+    # isolated execution state the dial registered into, so a background task's
+    # clients close at the end of the task and never underneath another thread.
+    initializer 'foreman_hyperv.close_fog_clients' do |app|
+      app.executor.to_complete { ForemanHyperv::ClientRegistry.close_all }
+    end
+
     # Add any db migrations. Without this the app's own maintenance check sees
     # the plugin's pending migrations through the plugin registry, while
     # foreman-rake db:migrate — which walks app.config.paths — never finds
