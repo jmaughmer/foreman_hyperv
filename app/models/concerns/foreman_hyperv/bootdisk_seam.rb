@@ -2,9 +2,10 @@
 
 module ForemanHyperv
   # bootdisk PR-5: Decision 1's payload-staleness guard — one validation, on
-  # in-memory state, mirroring core's own code path. It refuses exactly the
-  # case where a step will write an address the ALREADY-GENERATED ISO cannot
-  # carry, and nothing else.
+  # in-memory state, mirroring core's own code path — plus the rebuild power
+  # step core's create-only queue leaves unqueued. The guard refuses exactly
+  # the case where a step will write an address the ALREADY-GENERATED ISO
+  # cannot carry, and nothing else.
   #
   # Core fills blank addresses in TWO places (round 10, F2):
   # before_validation :set_ip_address (host/managed.rb:338) and setComputeIPAM
@@ -42,6 +43,7 @@ module ForemanHyperv
 
     included do
       validate :validate_bootdisk_payload_would_go_stale
+      after_validation :queue_bootdisk_rebuild_power_up
     end
 
     def bootdisk_payload_would_go_stale?
@@ -98,6 +100,36 @@ module ForemanHyperv
                           'is generated BEFORE that fill, so its payload would carry no address for ' \
                           'that interface. Set the address, or choose a subnet whose IPAM mode answers ' \
                           'addresses before the machine is created.'))
+    end
+
+    # The rebuild half of the power sequence: core queues setComputePowerUp
+    # (prio 1000) only in queue_compute_create (orchestration/compute.rb:84)
+    # and create_vm never starts a bootdisk machine, so creates boot through
+    # core after the prio-900 attach. A rebuild runs queue_compute_update,
+    # which queues no power-up: the machine would sit attached and switched
+    # off. This queues the missing step at prio 901 on the rebuild half of the
+    # gem's own transition (compute.rb:29); the uuid gate exists because a
+    # uuid-less host takes core's create branch instead.
+    def queue_bootdisk_rebuild_power_up
+      return unless compute? && errors.empty?
+      return unless provision_method == 'bootdisk'
+      return unless old.present? && !old.build? && build?
+      return if new_record? || uuid.blank?
+
+      queue.create(name: _('Power on compute instance %s after the boot disk attach') % self,
+                   priority: 901, action: [self, :setBootdiskPowerUp])
+      true
+    end
+
+    # Core's setComputePowerUp contract (orchestration/compute.rb:232), one
+    # priority after the attach moved the DVD first; the fog start dials the
+    # node holding the machine.
+    def setBootdiskPowerUp
+      logger.info "Powering on the boot disk machine #{uuid} for #{name} after the ISO attach"
+      compute_resource.start_vm(uuid)
+    rescue StandardError => e
+      failure format(_('Failed to power on a compute %{compute_resource} instance %{name}: %{e}'),
+                     compute_resource: compute_resource, name: name, e: e), e
     end
   end
 end

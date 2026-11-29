@@ -280,6 +280,11 @@ module ForemanHyperv
       attr = vm_instance_defaults.merge(attr)
       attr.delete :computer_name if attr[:computer_name].blank?
       start = Foreman::Cast.to_bool(attr.delete(:start))
+      # A bootdisk machine must not boot during its own build: a running
+      # machine refuses the DVD write, the attach queues at prio 900, and
+      # core's setComputePowerUp (prio 1000, queued iff start was asked)
+      # boots it once the ISO is mounted.
+      start = false if attr[:provision_method].to_s == 'bootdisk'
 
       apply_firmware_attributes(attr)
 

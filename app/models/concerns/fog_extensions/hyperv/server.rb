@@ -189,20 +189,17 @@ module FogExtensions
       # iso_upload/iso_attach's storage_id (installed foreman_bootdisk
       # orchestration/compute.rb:76-78 reads it from the HOST's
       # compute_attributes; the CR form's selector is what writes it). The key
-      # travels inside the hash core mass-assigns onto this model in new_vm
-      # (host edit rendering, rebuild round-trips), so without this accessor
-      # Fog's merge_attributes raises UnknownAttribute on a key the machine has
-      # no property for. fog itself never persists it: the create path builds
-      # servers.new from an explicit kwarg list, and the value reaches the ride
+      # travels inside the hash core mass-assigns onto this model in new_vm,
+      # so without this accessor Fog's merge_attributes raises
+      # UnknownAttribute on a key fog never persists: the create path builds
+      # servers.new from an explicit kwarg list and the value reaches the ride
       # only through bootdisk's storage_id argument.
       attr_accessor :iso_upload_storage
 
-      # The boot-disk media mode the ride consumes: 'light', a small config
-      # ISO whose kernel the machine fetches itself, or 'full', the whole ISO
-      # (W3 hybrid). Same rails as the storage above — the form select writes
-      # the key into compute_attributes, the mass-assign needs the accessor,
-      # and the generator reads host.compute_attributes. Machines predating
-      # it carry no key; the generator side answers the firmware's default.
+      # The boot-disk media mode the generator consumes: 'light', a small
+      # config ISO whose kernel the machine fetches itself, or 'full' (W3).
+      # Same rails as the storage above: form select, mass-assign accessor,
+      # generator reads host.compute_attributes.
       attr_accessor :bootdisk_mode
 
       def select_nic(fog_nics, nic)

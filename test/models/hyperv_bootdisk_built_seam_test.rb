@@ -136,4 +136,72 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
                           '— a truthy detach is what keeps a completed install from looking failed'
     assert delete_answer
   end
+
+  # ---- the rebuild power-up (plugin prio 901) --------------------------------------
+
+  # Core queues setComputePowerUp (prio 1000) only in queue_compute_create and
+  # create_vm never starts a bootdisk machine, so creates boot through core.
+  # A rebuild runs queue_compute_update, which queues NO power-up: without the
+  # plugin step the machine would finish attached to its ISO and switched off.
+  # The persisted rebuild half of the gem's own transition (old present,
+  # build? now true, uuid present).
+  def rebuild_host(provision_method: 'bootdisk', uuid: UUID)
+    host = Host::Managed.new(name: 'bd3.example.com', provision_method: provision_method)
+    host.uuid = uuid
+    host.stubs(:compute?).returns(true)
+    host.stubs(:new_record?).returns(false)
+    old = Host::Managed.new(name: 'bd3.example.com', provision_method: provision_method)
+    old.stubs(:build?).returns(false)
+    host.stubs(:old).returns(old)
+    host.build = true
+    host
+  end
+
+  test 'a rebuild queues the boot disk power-up at prio 901, one step after the 900 attach' do
+    host = rebuild_host
+    queued = []
+    host.stubs(:queue).returns(recording_queue(queued))
+
+    assert host.queue_bootdisk_rebuild_power_up, 'answers true or the save itself fails'
+    assert_equal [901], queued.pluck(:priority)
+    assert_equal [host, :setBootdiskPowerUp], queued[0][:action]
+  end
+
+  test 'a create, a built transition, a uuid-less host and a non-bootdisk host queue no power-up' do
+    states = {
+      'a create (old nil)' => rebuild_host.tap { |h| h.stubs(:old).returns(nil) },
+      'the built transition' => bootdisk_host,
+      'a uuid-less host (core create covers it)' => rebuild_host(uuid: nil),
+      'an ordinary build' => rebuild_host(provision_method: 'build')
+    }
+
+    states.each do |label, host|
+      queued = []
+      host.stubs(:queue).returns(recording_queue(queued))
+      assert_nil host.queue_bootdisk_rebuild_power_up, label
+      assert_empty queued, label
+    end
+  end
+
+  test 'the power action starts the machine through the compute resource and a failure lands on the ' \
+       'core failure channel' do
+    started = []
+    compute = Object.new
+    compute.define_singleton_method(:start_vm) { |vm_id| started << vm_id }
+    host = rebuild_host
+    host.stubs(:compute_resource).returns(compute)
+    host.setBootdiskPowerUp
+    assert_equal [UUID], started, 'core setComputePowerUp is the pattern: start_vm(uuid), and the fog ' \
+                                  'model start dials the node holding the machine'
+
+    boom = Fog::Hyperv::Errors::ServiceError.new('Start-VM: access denied')
+    dead = Object.new
+    dead.define_singleton_method(:start_vm) { |_vm_id| raise boom }
+    failing = rebuild_host
+    failing.stubs(:compute_resource).returns(dead)
+    failing.expects(:failure).with do |message, error|
+      message.include?('Start-VM: access denied') && error.equal?(boom)
+    end.returns(false)
+    failing.setBootdiskPowerUp
+  end
 end

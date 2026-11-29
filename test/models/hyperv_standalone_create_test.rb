@@ -489,6 +489,23 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_empty fog.fog_calls_named(:remove_item, :remove_vm), 'nothing destructive went out'
   end
 
+  # The power gate: foreman_bootdisk mounts the ISO at queue prio 900, a
+  # running machine refuses the DVD write, and core's own setComputePowerUp
+  # (prio 1000) boots the machine after that attach. create is the prio-3
+  # step and must leave the machine off — the start flag travels to core's
+  # 1000, not to this call. provision_method rides in on core's
+  # host_compute_attrs merge, exactly as the live create delivers it.
+  def test_a_bootdisk_create_leaves_the_machine_off_even_when_start_was_asked
+    fog = allow_standalone(GateFog.new)
+    cr, fog, vm = build_cr(fog: fog)
+
+    cr.create_vm(create_attrs(start: '1', provision_method: 'bootdisk'))
+
+    assert_not_includes vm.calls, :start, 'a bootdisk machine sleeps until the ISO is mounted'
+    assert(vm.calls.any? { |call| call.is_a?(Array) && call.first == :create }, 'the machine was still created')
+    assert_empty fog.fog_calls_named(:start_vm), 'no power step left the plugin'
+  end
+
   # N4/rollback: a deterministic failure after the machine exists still rolls
   # back — but scoped to this transaction's own fog objects. Drives detach
   # (underlying: false); the machine is Remove-VM'd without its store

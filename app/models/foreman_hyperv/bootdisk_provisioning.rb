@@ -39,11 +39,10 @@ module ForemanHyperv
 
     # foreman_bootdisk before_build prio 6: put the generated ISO on the
     # host's storage so attach can mount it. The file RIDES, it is not pushed
-    # (WinRM measured 0.54-0.75 MB/s against the host's pull at 148.9 MB/s):
-    # stage under a one-shot nonce, fog's fetch_url_to_path has the HOST pull
-    # and verify status, size and sha256 before the final name. The move
-    # (-Force) replaces whatever the name holds — the checks ran on a .part.
-    # Answers the byte count; raises on any failure.
+    # (WinRM 0.54-0.75 MB/s against the host's pull at 148.9 MB/s): stage
+    # under a one-shot nonce, fog's fetch_url_to_path has the HOST pull and
+    # verify status, size and sha256 before the final name, and the move
+    # (-Force) replaces whatever the name holds. Answers the byte count.
     def iso_upload(isofile, vm_id, options = {})
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       raise ArgumentError, _('iso_upload requires the generated ISO file') if isofile.blank? || !File.file?(isofile)
@@ -90,9 +89,8 @@ module ForemanHyperv
     end
 
     # foreman_bootdisk before_build prio 900: fog's attach compound mounts the
-    # transferred ISO and moves the DVD first in ONE shell — drive find-or-add,
-    # generation branch and reorder verification all live in fogs script. Off
-    # required (measured); the call rides the holding node.
+    # transferred ISO and moves the DVD first in ONE shell. Off required
+    # (measured); the call rides the holding node.
     def iso_attach(filename, vm_id, options = {}) # rubocop:disable Naming/PredicateMethod
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       name = bootdisk_filename!(filename, 'iso_attach')
@@ -189,9 +187,8 @@ module ForemanHyperv
       true
     end
 
-    # The host forms boot-disk storage selector needs the roots, and a view
-    # cannot call the destroy concerns private method: this is the bootdisk
-    # face of the same host-reported list the ride gates trust.
+    # The host forms boot-disk storage selector needs the roots: the bootdisk
+    # face of the destroy concerns host-reported list.
     def bootdisk_storage_roots
       storage_roots
     end
@@ -246,11 +243,9 @@ module ForemanHyperv
     # foreman_bootdisk hands storage_id down from compute_attributes, which
     # the UI and API may leave blank (review P1.2). Blank then rides the
     # machine's OWN placement: the longest host-reported root its config path
-    # sits under — separator-bounded, so Volume1 never answers for Volume10.
-    # A clustered machine sits on its cluster shared volume and a standalone
-    # one on the endpoint default VM path, both already in storage_roots, so
-    # the derivation cannot invent a root. Neither derivable refuses naming
-    # every fact it looked at.
+    # sits under, separator-bounded so Volume1 never answers for Volume10.
+    # Both derivable roots are already in storage_roots; when neither is,
+    # the refusal names every fact it looked at.
     def bootdisk_placement_root!(server, step, phase, roots)
       path = server.respond_to?(:path) ? server.path.to_s : ''
       under = roots.to_a
