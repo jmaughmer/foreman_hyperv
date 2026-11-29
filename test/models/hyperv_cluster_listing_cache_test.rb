@@ -169,8 +169,8 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   end
 
   # The gate is private; the direct asks in the flap suite reach it the same way.
-  def cr_endpoint(cr)
-    cr.send(:cluster_endpoint?)
+  def cr_endpoint(resource)
+    resource.send(:cluster_endpoint?)
   end
 
   # unscoped: core's default scope is taxonomy-scoped, and these fresh rows
