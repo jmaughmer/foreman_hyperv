@@ -149,4 +149,52 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
 
     assert_equal 1, collection.all_calls
   end
+
+  # Membership belongs to the endpoint, not to one request: inside the TTL a
+  # probed verdict is the answer, so a stand-alone page pays no speculative
+  # cluster hop and a clustered page no cold probe. A miss keeps the
+  # established flap re-ask, and only an ANSWERED verdict is ever stored.
+  class ProbeCounter
+    attr_reader :calls
+
+    def initialize(answer)
+      @answer = answer
+      @calls = 0
+    end
+
+    def supports_clusters?
+      @calls += 1
+      @answer
+    end
+  end
+
+  def test_the_probed_cluster_verdict_is_answered_from_cache_on_the_next_request
+    Rails.cache.clear
+    ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
+    attrs = { name: 'verdict-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p' }
+
+    first = ForemanHyperv::Hyperv.create!(attrs)
+    yes = ProbeCounter.new(true)
+    first.stubs(:client).returns(yes)
+    assert first.cluster_endpoint?
+    assert_equal 1, yes.calls
+
+    second = ForemanHyperv::Hyperv.find_by(id: first.id)
+    second.stubs(:client).returns(yes)
+    assert second.cluster_endpoint?, 'the stored verdict answers the next request'
+    assert_equal 1, yes.calls, 'the cached verdict must not re-probe'
+
+    other = ForemanHyperv::Hyperv.create!(attrs.merge(name: 'verdict-cr-2'))
+    no = ProbeCounter.new(false)
+    other.stubs(:client).returns(no)
+    refute other.cluster_endpoint?
+    assert_equal 2, no.calls, 'a miss keeps the established single flap re-ask'
+
+    saved = ForemanHyperv::Hyperv.find_by(id: other.id)
+    saved.stubs(:client).returns(no)
+    refute saved.cluster_endpoint?, 'a stand-alone verdict is stored too — that is the fast path'
+    assert_equal 2, no.calls
+  ensure
+    Rails.cache.clear
+  end
 end

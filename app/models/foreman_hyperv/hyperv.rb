@@ -34,6 +34,18 @@ module ForemanHyperv
 
     delegate :servers, to: :client
 
+    # Request-scoped, NOT persisted: the cluster listing reports the computers
+    # whose registration reads it could not complete, and the VM index page
+    # turns that list into the warning the operator must not miss — a failed
+    # read is not a deleted machine. nil on every path that never asks the
+    # cluster (stand-alone, API-only); :unreadable when the cluster's own
+    # computer list could not be read and the missing set has no names.
+    attr_accessor :unreachable_cluster_computers
+    # The speculative endpoint-side reads started for this instance's first
+    # listing (one page): nil until then, nil forever when they could not
+    # start or the stored verdict already said stand-alone.
+    attr_reader :listing_pipeline
+
     # PLG-30: the two shapes of "you asked for failback where failback cannot
     # land". Automatic failback is a property of a cluster ROLE — a stand-alone
     # machine, or a cluster create that opted out of the role (ha_enabled=0),
@@ -834,9 +846,14 @@ module ForemanHyperv
     # their own fresh clients, and this same request's gate and listing CONSUME
     # them, turning a page's sequential cold-hop SUM into its slowest single
     # hop. A stand-alone endpoint keeps the bare fog collection, verbatim, the
-    # speculative reads silently discarded.
+    # speculative reads silently discarded — and once a stored verdict has
+    # already answered stand-alone, the listing starts no speculative read at
+    # all: on a stand-alone endpoint no cluster read can ever change the
+    # answer, so the page pays zero cluster hops.
     def vms(attrs = {})
-      launch_listing_pipeline unless instance_variable_defined?(:@listing_pipeline)
+      unless instance_variable_defined?(:@listing_pipeline) || cached_cluster_verdict == false
+        launch_listing_pipeline
+      end
 
       return client.servers(attrs) unless cluster_endpoint?
 

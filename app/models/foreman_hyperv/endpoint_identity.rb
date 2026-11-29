@@ -87,6 +87,12 @@ module ForemanHyperv
          'address read routed the target. Nothing was asked of the host and nothing ' \
          'was created.')
 
+    # The stored membership verdict, one cache TTL. The key is deliberately
+    # NOT scope-prefixed like the listing keys: the scope is derived from the
+    # cluster the verdict names, so a scoped verdict key would ask the
+    # verdict it is storing.
+    CLUSTER_VERDICT_CACHE_KEY = :hyperv-cluster-verdict
+
     private
 
     # -- the stand-alone create gate -----------------------------------
@@ -386,13 +392,23 @@ module ForemanHyperv
 
     # Whether the endpoint answers as a cluster — the ONE answer that decides
     # how long this resource's cluster listings live and what shape they hold.
-    # Asked once and remembered. But (measured) a SINGLE no is not a verdict:
-    # fog's Real#supports_clusters? rescues every transport error into false,
-    # and one flap used to memoize stand-alone — and with it core's 3-hour
-    # cache. A no is re-asked ONCE after the flap pause; a RAISED hop is not a
-    # no; a flap lasting through the re-ask becomes the verdict.
+    # Asked once per instance and remembered; across requests the PROBED
+    # verdict is stored for one cache TTL (see cached_cluster_verdict), so a
+    # stand-alone endpoint pays no cluster hop per page and a clustered one no
+    # cold probe. But (measured) a SINGLE no is not a verdict: fog's
+    # Real#supports_clusters? rescues every transport error into false, and
+    # one flap used to memoize stand-alone — and with it core's 3-hour cache.
+    # On a miss a no is re-asked ONCE after the flap pause; a RAISED hop is
+    # not a no; a flap lasting through the re-ask becomes the verdict, and
+    # only an answered verdict is ever stored.
     def cluster_endpoint?
       return @cluster_endpoint if instance_variable_defined?(:@cluster_endpoint)
+
+      cached = cached_cluster_verdict
+      unless cached.nil?
+        @cluster_endpoint = cached
+        return cached
+      end
 
       # When this request started a listing, the probe is already in flight —
       # take that answer instead of asking again. A CONSUMED FAILURE is a
@@ -402,15 +418,49 @@ module ForemanHyperv
       # Fog answers this question with a strict boolean (live or pipelined),
       # so no normalization sits between the answer and the memo.
       answer = probe.nil? ? cluster_probe? : probe
-      @cluster_endpoint = answer || cluster_membership_reprobed?
+      verdict = answer || cluster_membership_reprobed?
+      cache_cluster_verdict(verdict)
+      @cluster_endpoint = verdict
     rescue StandardError => e
       # A probe that RAISES on this thread is fog outside its swallow-everything
       # contract: the established words, the established false. The memo records
       # that it came from a raise, so _clusters answers the failed-read nil
-      # instead of letting the fold's [] pose as a stand-alone verdict.
+      # instead of letting the fold's [] pose as a stand-alone verdict. A
+      # raise is never STORED either — an unreadable endpoint is not evidence
+      # of stand-alone membership for the next request.
       Rails.logger.warn "Hyper-V cluster support for #{name} could not be read: #{e.message.lines.first}"
       @cluster_probe_raised = true
       @cluster_endpoint = false
+    end
+
+    # The stored membership verdict: true, false, or nil for "ask live". The
+    # cache object is built from the configured lifetime ALONE — the shared
+    # cache method reads the cluster question to choose its lifetime, and
+    # this verdict is that question: leaning on it here would recurse. A
+    # resource that is not persisted (every unit test) or does not allow
+    # caching answers nil, exactly as before the verdict was stored.
+    def cached_cluster_verdict
+      return nil unless defined?(ComputeResourceCache)
+
+      cluster_verdict_cache.cache_enabled? ? cluster_verdict_cache.read(CLUSTER_VERDICT_CACHE_KEY) : nil
+    end
+
+    # Only what the endpoint ANSWERED is stored; a write that fails costs the
+    # next request a live ask, never this request its answer.
+    def cache_cluster_verdict(verdict)
+      return unless defined?(ComputeResourceCache)
+      return unless cluster_verdict_cache.cache_enabled?
+
+      cluster_verdict_cache.write(CLUSTER_VERDICT_CACHE_KEY, verdict)
+    rescue StandardError => e
+      Rails.logger.warn "The Hyper-V membership verdict for #{name} could not be cached: #{e.message.lines.first}"
+    end
+
+    def cluster_verdict_cache
+      @cluster_verdict_cache ||= ComputeResourceCache.new(
+        self,
+        cache_duration: (hyperv_cache_ttl_seconds || ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY).seconds
+      )
     end
 
     # This request's pipelined probe, or nil for "ask this thread": no

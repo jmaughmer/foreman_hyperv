@@ -521,4 +521,36 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       consumer.kill if consumer.alive?
     end
   end
+
+  # The listing of an endpoint already KNOWN to stand alone asks no cluster
+  # read at all: no pipeline, no speculative thread, no composed client — the
+  # bare fog collection on the resource's own client, verbatim.
+  def test_a_standalone_endpoint_known_before_the_listing_starts_no_cluster_reads
+    overlap = Overlap.new
+    cr = build_cr(overlap: overlap)
+    cr.stubs(:cached_cluster_verdict).returns(false)
+
+    listing = cr.vms
+
+    assert_same cr.client_fog.servers, listing,
+                'a known stand-alone endpoint gets the bare fog collection'
+    assert_nil cr.listing_pipeline,
+               'the known stand-alone listing must start no speculative cluster reads'
+    assert_equal 0, cr.pipeline_fog.probe_calls
+  end
+
+  # A known CLUSTER verdict must not cost the page its overlap: the
+  # speculative node list and endpoint rows are exactly what the cluster
+  # listing is about.
+  def test_a_cluster_verdict_known_before_the_listing_still_starts_the_overlap
+    overlap = Overlap.new
+    cr = build_cr(overlap: overlap)
+    cr.stubs(:cached_cluster_verdict).returns(true)
+
+    ids = cr.vms.all.map { |vm| vm.id.to_s.downcase }
+
+    assert_includes ids, NODE2_VM
+    assert_not_nil cr.listing_pipeline
+    assert_operator overlap.max_active, :>=, 2, 'the endpoint-side reads still overlap'
+  end
 end
