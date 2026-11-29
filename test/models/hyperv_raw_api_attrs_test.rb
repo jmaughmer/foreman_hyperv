@@ -230,24 +230,6 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
-  def test_the_seam_and_the_live_write_answer_one_string_the_same_way
-    cr, = build_cr
-    vm = RawApiVm.new({ generation: 2 }, persisted: true)
-
-    # The bootdisk create seam's question and the endpoint's verb, on the
-    # same value: the ride-era split (seam off, endpoint On) is the bug.
-    assert_not cr.send(:hyperv_secure_boot_resolved?, { secure_boot_enabled: '0', firmware: 'efi' }),
-               'the seam casts: 0 means off'
-    vm.secure_boot_enabled = '0'
-    assert_equal :Off, vm.firmware.secure_boot,
-                 'and the write says the same thing the seam said — one string, one answer'
-
-    assert cr.send(:hyperv_secure_boot_resolved?, { secure_boot_enabled: '1', firmware: 'efi' })
-    other = RawApiVm.new({ generation: 2 }, persisted: true)
-    other.secure_boot_enabled = '1'
-    assert_equal :On, other.firmware.secure_boot
-  end
-
   def test_the_writer_still_moves_nothing_on_a_bios_or_unborn_machine
     # The doubles' firmware recorders start UNSpawned (nil) here, unlike the
     # ride-shaped doubles elsewhere: nil-vs-written is what proves the

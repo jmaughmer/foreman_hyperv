@@ -283,18 +283,6 @@ module ForemanHyperv
 
       apply_firmware_attributes(attr)
 
-      # bootdisk PR-5, Decision 5's create seam: on a create there is no VM
-      # to read (round 10, F9), so the refusal works on the CREATE ATTRS —
-      # and it sits AFTER apply_firmware_attributes so 'automatic' firmware
-      # is refused at its RESOLVED secure-boot value, and before any fog
-      # write so a refused create has changed nothing. It keys on the
-      # bootdisk provision method only: core merges host.provision_method
-      # into the create attrs via host_compute_attrs (compute_resource.rb
-      # :143-148), which is also why every other flow keeps its Secure Boot.
-      if attr[:provision_method].to_s == 'bootdisk' && hyperv_secure_boot_resolved?(attr)
-        raise ForemanHyperv::OperationRefused, BOOTDISK_SECURE_BOOT_CREATE_REFUSAL
-      end
-
       validate_vm(attr, new: true)
       validate_interfaces(attr)
       validate_volumes(attr)
@@ -914,22 +902,6 @@ module ForemanHyperv
       {
         secure_boot_enabled: firmware.to_s.end_with?('secure_boot')
       }
-    end
-
-    # bootdisk PR-5, Decision 5's create seam — the RESOLVED truth (round
-    # 23, F3). generate_secure_boot_settings speaks ONLY for firmwares whose
-    # name contains 'efi' and returns {} otherwise — and attr.merge! then
-    # LEAVES a submitted secure_boot_enabled standing, so the flag alone can
-    # be a stale companion of a BIOS create (an API/console attrs case).
-    # Secure Boot is real only when the firmware apply_firmware_attributes
-    # resolved is an EFI flavour: attr[:firmware] is exactly that value
-    # (normalize_firmware_type ran against the same resolution the
-    # Secure-Boot merge used, and the PXE-loader firmware_type arrives
-    # stringified through apply). The include?('efi') mirrors core's own
-    # case-sensitive gate — the flag says ON and the firmware says it can BE
-    # on; a stale flag on 'bios'/'automatic' answers no.
-    def hyperv_secure_boot_resolved?(attr)
-      Foreman::Cast.to_bool(attr[:secure_boot_enabled]) && attr[:firmware].to_s.include?('efi')
     end
 
     def validate_interfaces(attr)

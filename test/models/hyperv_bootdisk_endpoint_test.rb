@@ -91,8 +91,8 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
 
     def supports_clusters? = true
 
-    def fetch_url_to_path(url:, path:, sha256:, size:)
-      @calls << [:fetch_url_to_path, url, path, sha256, size]
+    def fetch_url_to_path(url:, path:, sha256:, size:, **options)
+      @calls << [:fetch_url_to_path, url, path, sha256, size, options]
       size
     end
   end

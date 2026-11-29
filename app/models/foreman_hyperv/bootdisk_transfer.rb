@@ -15,15 +15,13 @@ module ForemanHyperv
   # GENERATES an ISO and the Hyper-V host that PULLS it (spike 0.1: WinRM push
   # measured 0.54-0.75 MB/s against the host's HTTP pull at 148.9 MB/s). The
   # TWO roots are the security boundary: the SERVED root holds only final
-  # <32-hex-nonce>.iso files — BootdiskPullsController exposes exactly that
-  # shape, anonymous-read, so the nonce is the whole URL secret for an ISO
-  # carrying host keys — and the STAGING root (0700) holds temps and sidecars
-  # named for the janitor contract. Both roots must be visible to the process
-  # that ANSWERS the pull (shared storage on split containers; the RUNBOOK
-  # carries the requirement). stage() ORDER is the contract: URL first (a
-  # blank base refuses before a byte), probe second (a typo refuses before
-  # the hash pass), chmod+fsync before the rename, and a failed rename takes
-  # the sidecar too. Out of fog; Setting reads happen at operation time only.
+  # <32-hex-nonce>.iso files (anonymous-read through BootdiskPullsController,
+  # so the nonce is the whole URL secret for an ISO carrying host keys) and
+  # the STAGING root (0700) holds janitor-named temps and sidecars. Both
+  # roots must be visible to the process that ANSWERS the pull (shared
+  # storage on split containers; the RUNBOOK carries it). stage() ORDER is
+  # the contract: URL, probe, hash, chmod+fsync, rename — a refusal leaves
+  # nothing behind. Out of fog; Setting reads happen at operation time only.
   module BootdiskTransfer
     # stage()'s answer: everything fog's fetch_url_to_path verifies, plus the
     # nonce discard() takes. The host-side NAME is the ISO basename core hands
@@ -42,9 +40,8 @@ module ForemanHyperv
                                        'the pull) and that the port it names is listening. Nothing was staged.'
 
     # Patience a crashed ride gets: healthy files live MINUTES (iso_upload's
-    # ensure deletes before iso_attach runs) and four hours already covers a
-    # 245 MiB ISO at the 128 KiB/s WAN floor — the cap holds crash residue of
-    # a key-bearing file behind an anonymous URL.
+    # ensure deletes before iso_attach runs) and four hours covers a 245 MiB
+    # ISO at the 128 KiB/s WAN floor — the cap bounds crash residue.
     JANITOR_MAX_AGE = 4 * 3600
 
     # The name contracts — a file either matches what stage() writes or it

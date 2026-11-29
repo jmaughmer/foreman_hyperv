@@ -2,28 +2,26 @@
 
 module ForemanHyperv
   # The Hyper-V host's boot-disk pull: one anonymous GET where the one-shot
-  # nonce IS the token. This endpoint REPLACES the Apache Alias it used to
-  # ride (an EL-only chain of an installer-purged vhost drop-in, a TLS-vhost
-  # twin and a foreman-selinux denial): Rails serves the same bytes on every
+  # nonce IS the token. It REPLACES the Apache Alias it used to ride (an
+  # EL-only chain of an installer-purged drop-in, a TLS-vhost twin and a
+  # foreman-selinux denial): Rails serves the same bytes on every
   # distribution with zero drop-ins and zero semodule (review P1.6).
   #
-  # RESUME IS THE POINT OF THIS CLASS. fog's puller survives a dead socket by
-  # re-GETting with 'Range: bytes=<written>-' and accepting ONLY 206 to
+  # RESUME IS THE POINT OF THIS CLASS. fog's puller survives a dead socket
+  # by re-GETting with 'Range: bytes=<written>-' and accepting ONLY 206 to
   # continue (a 200 means "no Range here" and restarts a twenty-minute
-  # 3 Mbps body — what the WAN budget refuses to pay). Rails 7.0's send_file
-  # has no :range option, so the partial answer is composed here: the one
-  # shape the puller sends (open suffix), sliced by a streaming 128 KiB-chunk
-  # body. Acceleration stays a deployment decision: a configured
+  # 3 Mbps body). Rails 7.0's send_file has no :range option, so the partial
+  # answer is composed here: the open suffix the puller sends, sliced by a
+  # streaming 128 KiB-chunk body. Acceleration stays a deployment decision:
   # config.action_dispatch.x_sendfile_header hands full GETs to the front
   # end; the shipped default streams.
   class BootdiskPullsController < ApplicationController
     CHUNK_SIZE = 131_072
 
-    # The machine pulls with no session, no user, and no taxonomy — core's
-    # UnattendedController skip list for the same request: a login redirect
-    # would hand the puller's verifier an HTML body where a machine image
-    # belongs. The two extra skips answer the OPERATOR's browser posture
-    # (missing mail, unconfigured taxonomies) with redirects.
+    # The machine pulls with no session, no user and no taxonomy — core's
+    # UnattendedController skip list: a login redirect would hand the
+    # puller an HTML body where a machine image belongs. The two extra skips
+    # answer OPERATOR browser posture (missing mail, taxonomies) with 302s.
     skip_before_action :require_login, :check_user_enabled, :session_expiry, :update_activity_time,
                        :set_taxonomy, :authorize
     skip_before_action :require_mail, :check_empty_taxonomy

@@ -41,15 +41,15 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #     mass-assign (FogExtensions::Hyperv::Server gains an attr_accessor — the
 #     PLG-30/36 pattern; the create path is safe already because create_vm
 #     builds servers.new from an explicit kwarg list).
-# (3) Decision 5's create-time Secure-Boot refusal: the generated bootdisk ISO
-#     boots through a shim this lab has NEVER booted under the default Gen2
-#     MicrosoftWindows template (the acceptance VM ran with Secure Boot off),
-#     so a bootdisk create that resolves to Secure Boot ON is refused before
-#     any fog write — reading the CREATE ATTRS, because on a create there is
-#     no VM to read (round 10, F9). The refusal sits after
-#     apply_firmware_attributes so 'automatic' firmware is caught at its
-#     RESOLVED value. (The live-machine half of this refusal rides
-#     bootdisk_ride_check! and is pinned in hyperv_bootdisk_iso_test.rb.)
+# (3) Decision 5's create-time Secure-Boot refusal, DELETED by PR 4: the
+#     first pass refused a bootdisk create or ride whose firmware resolved
+#     Secure Boot ON, because the generated ISO was never booted under the
+#     default Gen2 MicrosoftWindows template. The bootdisk flow now RIDES
+#     Secure Boot — the attach step carries the MicrosoftUEFICertificateAuthority
+#     template when the machine reports it, and fog's boot-order write is
+#     generation-aware so a BIOS machine rides too. The create seam and the
+#     live-ride gate are pinned GONE by the ride tests in this file and
+#     hyperv_bootdisk_iso_test.rb.
 class HypervBootdiskOptinTest < ActiveSupport::TestCase
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
   CR_URL = 'https://hyperv.example.com:5985'
@@ -113,7 +113,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     assert_equal 'C:\\ClusterStorage\\Volume1', server.iso_upload_storage
   end
 
-  # ---- Decision 5: the create-time Secure-Boot refusal --------------------------
+  # ---- Decision 5, superseded by PR 4: the Secure Boot ride ----------------------
 
   # A create that gets past the refusal reaches the endpoint, and this stub
   # makes the FIRST fog touch loud: create_vm's first read is hypervisor (the
@@ -142,60 +142,29 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     }
   end
 
-  test 'a bootdisk create that resolves to Secure Boot is refused before any fog write' do
+  test 'a bootdisk create that resolves to Secure Boot rides the flow: the first-pass refusal is GONE' do
     cr = create_cr
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(bootdisk_create_attrs) }
-
-    assert_includes error.message, 'Secure Boot'
-    assert_includes error.message, 'Nothing was created'
-  end
-
-  test 'the same create is NOT refused for provision_method build: SB stays the normal answer' do
-    cr = create_cr
-
-    # The refusal keys on the bootdisk provision method ONLY — an ordinary
-    # build host keeps its Secure Boot (its media is PXE/grub, a different
-    # story the plan never touched). The MESSAGE is the proof: it can only be
-    # the fog tripwire, not some other RuntimeError (round 23, F5).
-    error = assert_raises(RuntimeError) { cr.create_vm(bootdisk_create_attrs(provision_method: 'build')) }
+    # PR 4 deleted Decision 5's refusal: the attach step carries the UEFI
+    # certificate template under Secure Boot, so the create must REACH the
+    # endpoint write. The tripwire message is the proof it was not refused.
+    error = assert_raises(RuntimeError) { cr.create_vm(bootdisk_create_attrs) }
     assert_includes error.message, 'fog reads started'
+    assert_not_includes error.message, 'Secure Boot'
   end
 
-  test 'the same create is NOT refused when the resolved firmware has Secure Boot off' do
-    cr = create_cr
-
-    error = assert_raises(RuntimeError) { cr.create_vm(bootdisk_create_attrs(foreman_firmware: 'uefi')) }
-    assert_includes error.message, 'fog reads started'
-  end
-
-  # Round 23, F3: generate_secure_boot_settings returns {} for a firmware
-  # without 'efi' and the merge LEAVES a submitted secure_boot_enabled
-  # standing — a stale flag is not Secure Boot. The refusal must read core's
-  # RESOLVED firmware, not the flag alone.
-  test 'a bootdisk create whose firmware RESOLVES to BIOS is NOT refused on a stale flag' do
-    cr = create_cr
-
-    # 'automatic' + a BIOS firmware_type resolves to bios; the submitted
-    # secure_boot_enabled: 'true' survives the {} merge as a stale companion.
-    attrs = bootdisk_create_attrs(foreman_firmware: 'automatic', firmware_type: 'BIOS')
-    attrs[:secure_boot_enabled] = 'true'
-
-    error = assert_raises(RuntimeError) { cr.create_vm(attrs) }
-    assert_includes error.message, 'fog reads started'
-  end
-
-  test 'an automatic firmware resolved to Secure Boot by the PXE loader IS refused (the automatic path)' do
+  test 'an automatic firmware resolved to Secure Boot by the PXE loader rides too' do
     cr = create_cr
 
     # host_compute_attrs merges host.firmware_type — here the symbol the
     # Secure-Boot PXE loaders answer (pxe_loader_support.rb) — and
     # resolve_automatic_firmware turns 'automatic' into it BEFORE the
-    # generate step flips secure_boot_enabled.
+    # generate step flips secure_boot_enabled. Under the first pass this
+    # resolved state refused; now it reaches the write like any other.
     attrs = bootdisk_create_attrs(foreman_firmware: 'automatic', firmware_type: :uefi_secure_boot)
     attrs[:secure_boot_enabled] = true
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(attrs) }
-    assert_includes error.message, 'Secure Boot'
+    error = assert_raises(RuntimeError) { cr.create_vm(attrs) }
+    assert_includes error.message, 'fog reads started'
   end
 end

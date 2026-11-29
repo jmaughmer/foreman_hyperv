@@ -398,13 +398,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty Dir.children(@served)
   end
 
-  test 'iso_upload refuses a Gen1 (BIOS) machine: the boot-order write this ride ends in is UEFI-only' do
+  test 'iso_upload rides a generation 1 machine: a BIOS machine boots the DVD through its legacy path, no gate needed' do
     iso = make_iso(Dir.mktmpdir('bd-iso'))
     cr, fog = build_cr(FogBootdisk.new, generation: :BIOS)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, :BIOS.inspect
-    assert_empty fog.calls
+    assert_equal File.size(iso), cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+    assert(fog.calls.any? { |c| c.first == :fetch_url_to_path })
   end
 
   test 'iso_upload refuses when the machine answers no server at all, naming the uuid' do
@@ -533,36 +532,32 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty fog.calls
   end
 
-  test 'iso_attach refuses a Gen1 (BIOS) machine: fog boot-order writes are the UEFI surface' do
+  # The first pass REFUSED a BIOS machine (the ride ended in a UEFI boot-order
+  # write) and a Secure Boot machine (the shim was never booted under the
+  # default MicrosoftWindows template). PR 4 deleted both refusal classes:
+  # fog's boot-order write is generation-aware and the attach step carries
+  # the UEFI certificate template under Secure Boot — the rides are pinned
+  # HERE so the refusals cannot quietly come back.
+  test 'iso_attach rides a generation 1 machine: the boot-order write is generation-aware now' do
     cr, fog = build_cr(FogBootdisk.new, generation: :BIOS)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_attach('x.iso', UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, :BIOS.inspect
-    assert_empty fog.calls
+    assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
+    assert(fog.calls.any? { |c| c.first == :set_vm_boot_order })
   end
 
-  # PR-5's LIVE Secure-Boot seam. The create-time refusal (optin suite) reads
-  # the create attrs because there is no VM yet; rebuilds and externally-
-  # flipped firmware are exactly what that seam cannot see, so the ride also
-  # refuses off the live model's foreman_firmware_type. The attach step only
-  # ever runs inside the bootdisk flow, so this refusal cannot touch a
-  # non-bootdisk host.
-  test 'iso_attach refuses a machine whose LIVE firmware reads Secure Boot on: the shim media cannot boot under it' do
+  test 'the ride runs on a machine whose LIVE firmware reads Secure Boot on' do
     cr, fog = build_cr(FogBootdisk.new, sb: true)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_attach('x.iso', UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, 'Secure Boot'
-    assert_empty fog.calls
+    assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
+    assert(fog.calls.any? { |c| c.first == :set_vm_boot_order })
   end
 
-  test 'iso_upload refuses the same Secure Boot machine before staging — the shared ride gate, one step earlier' do
+  test 'iso_upload runs on the same Secure Boot machine one step earlier' do
     iso = make_iso(Dir.mktmpdir('bd-iso'))
     cr, fog = build_cr(FogBootdisk.new, sb: true)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID, storage_id: 'C:\VMs') }
-    assert_includes error.message, 'Secure Boot'
-    assert_empty fog.calls
-    assert_empty Dir.children(@served), 'a refused ride stages nothing'
+    assert_equal File.size(iso), cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+    assert(fog.calls.any? { |c| c.first == :fetch_url_to_path })
   end
 
   test 'iso_attach on a clustered CR writes through the client of the node that holds the machine' do
@@ -576,7 +571,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
     written = owner.calls.find { |c| c.first == :set_vm_dvd_drive }
     assert_equal 'HV-NODE2', written[4][:computer_name]
-    assert(owner.calls.any? { |c| c.first == :set_vm_boot_order }), 'the boot-order write lands on the holding node too'
+    assert owner.calls.any? { |c| c.first == :set_vm_boot_order }, 'the boot-order write lands on the holding node too'
     assert_empty endpoint.calls
   end
 
