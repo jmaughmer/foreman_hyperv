@@ -308,4 +308,76 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     assert_operator overlap.max_active, :<=, ForemanHyperv::ClusterNodeServers::MAX_CONCURRENT_NODE_READS
     assert_operator overlap.max_active, :>=, 2, 'bounded, but not a ladder'
   end
+
+  # ---- dropped nodes stay visible on the page ----
+
+  # A node whose registration read fails costs its rows from the list; the
+  # page must still be able to say WHICH computers it did not hear from, or
+  # machines simply look deleted. The names are the cluster's own.
+  def test_a_dropped_node_names_itself_on_the_resource_for_the_page_to_report
+    overlap = Overlap.new
+    cr, = three_node_cluster(overlap: overlap, node2_raise: Timeout::Error)
+
+    listed_ids(cr)
+
+    assert_equal ['HV-NODE2'], cr.unreachable_cluster_computers
+  end
+
+  # A node whose client cannot even be composed never performs a read, and
+  # its machines are exactly as missing from the page as a failed read's.
+  def test_a_node_whose_client_cannot_compose_is_named_too
+    overlap = Overlap.new
+    endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, sleep_s: 0.15)
+    fog = TrackingFog.new(endpoint, %w[HV-NODE1 HV-NODE2])
+    node_fogs = { 'HV-NODE2'.downcase => TrackingFog.new(TrackingServers.new([], overlap: overlap, sleep_s: 0.15),
+                                                         fog.cluster_nodes) }
+    cr = build_cr(fog, node_fogs)
+    node_fogs.delete('HV-NODE2'.downcase)
+
+    listed_ids(cr)
+
+    assert_equal ['HV-NODE2'], cr.unreachable_cluster_computers
+  end
+
+  # A listing every node answered reports nothing dropped — an empty list,
+  # never nil, so the page's check is one question with one shape of answer.
+  def test_a_complete_listing_reports_no_dropped_nodes
+    overlap = Overlap.new
+    cr, = three_node_cluster(overlap: overlap)
+
+    listed_ids(cr)
+
+    assert_equal [], cr.unreachable_cluster_computers
+  end
+
+  # When the cluster's own computer list cannot be read, the page shows only
+  # the endpoint's rows and does NOT know which other computers exist; the
+  # report says so instead of claiming nobody was dropped.
+  def test_a_failed_node_list_reports_the_missing_set_as_unknown
+    overlap = Overlap.new
+    endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, sleep_s: 0.15)
+    fog = TrackingFog.new(endpoint, %w[HV-NODE1 HV-NODE2])
+    fog.stubs(:cluster_nodes).raises(Timeout::Error)
+    cr = build_cr(fog, {})
+
+    ids = listed_ids(cr)
+
+    assert_equal [ELENA, PLAIN], ids
+    assert_equal :unreadable, cr.unreachable_cluster_computers
+  end
+
+  # The report describes THIS listing, not the resource's history: a node
+  # that failed one call and answered the next is named in neither.
+  def test_dropped_nodes_are_reported_per_listing_not_sticky
+    overlap = Overlap.new
+    cr, = three_node_cluster(overlap: overlap)
+    node2 = cr.node_fogs['HV-NODE2'.downcase].servers_collection
+    node2.stubs(:all).raises(Timeout::Error).then.returns(node2_machines)
+
+    cr.vms.all
+    assert_equal ['HV-NODE2'], cr.unreachable_cluster_computers
+
+    cr.vms.all
+    assert_equal [], cr.unreachable_cluster_computers
+  end
 end

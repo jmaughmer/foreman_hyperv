@@ -52,8 +52,15 @@ module ForemanHyperv
     # shape that worked before this class existed — must keep working, and
     # fog's all splats its filters, so nil must never be forwarded.
     def all(filters = {})
+      @dropped_nodes = []
       names = node_names
-      return endpoint_vms(filters) if names.nil?
+      if names.nil?
+        # The cluster's own computer list could not be read: the page shows
+        # only the endpoint's rows and CANNOT NAME what it is missing — the
+        # report says unknown rather than claiming nobody was dropped.
+        @cr.unreachable_cluster_computers = :unreadable
+        return endpoint_vms(filters)
+      end
 
       seen = {}
       rows = []
@@ -67,6 +74,9 @@ module ForemanHyperv
           rows << vm
         end
       end
+      # This listing's, not the resource's history: every call answers afresh
+      # so a page never repeats yesterday's warning beside a complete list.
+      @cr.unreachable_cluster_computers = @dropped_nodes.uniq
       rows
     end
 
@@ -151,6 +161,10 @@ module ForemanHyperv
         begin
           node_client = @cr.send(:client_for_node, node)
         rescue StandardError => e
+          # A node whose client cannot even be composed never performs a read;
+          # its machines are exactly as missing from the page as a failed
+          # read's, and it is named on the report too.
+          @dropped_nodes << node.to_s
           log_node_failure(node, e)
           next
         end
@@ -171,23 +185,26 @@ module ForemanHyperv
       sources.each_with_index { |source, index| queue << [index, source] }
       workers = [sources.size, MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
-          until (item = pop_drain(queue)).nil?
-            index, source = item
-            answers[index] =
-              begin
-                { vms: source[:read].call }
-              rescue StandardError => e
-                if index.zero?
-                  { error: e }
-                else
-                  log_node_failure(source[:node], e)
-                  { vms: [] }
+          Rails.application.executor.wrap do
+            until (item = pop_drain(queue)).nil?
+              index, source = item
+              answers[index] =
+                begin
+                  { vms: source[:read].call }
+                rescue StandardError => e
+                  if index.zero?
+                    { error: e }
+                  else
+                    log_node_failure(source[:node], e)
+                    { vms: [], missing: source[:node].to_s }
+                  end
                 end
-              end
+            end
           end
         end
       end
       workers.each(&:join)
+      @dropped_nodes.concat(answers.filter_map { |answer| answer[:missing] })
       answers
     end
 

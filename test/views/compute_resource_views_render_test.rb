@@ -67,7 +67,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                                                         locals: { compute_resource: @cr }),
       'compute_resources_vms/index/hyperv' => render_partial('compute_resources_vms/index/hyperv',
                                                              locals: { compute_resource: @cr },
-                                                             assigns: { vms: [] })
+                                                             assigns: { vms: [], compute_resource: @cr })
     }
     renders.each do |partial, html|
       assert_kind_of String, html, partial
@@ -133,5 +133,32 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
 
     assert_includes html, 'web1'
+  end
+
+  # A failed registration read must not let the page look complete: it names
+  # the computers it did not hear from, says the missing set is unknown when
+  # the cluster's computer list itself failed, and stays quiet on a listing
+  # that dropped nobody.
+  test 'the vm index page names the cluster computers whose reads failed' do
+    render_index = lambda do
+      render_partial('compute_resources_vms/index/hyperv',
+                     locals: { compute_resource: @cr },
+                     assigns: { vms: [], compute_resource: @cr })
+    end
+
+    @cr.unreachable_cluster_computers = ['HV-NODE2']
+    html = render_index.call
+    assert_includes html, 'HV-NODE2'
+    assert_includes html, 'read failure'
+    assert_includes html, 'alert-warning'
+
+    @cr.unreachable_cluster_computers = :unreadable
+    assert_includes render_index.call, 'did not answer'
+
+    @cr.unreachable_cluster_computers = nil
+    assert_not_includes render_index.call, 'alert-warning'
+
+    @cr.unreachable_cluster_computers = []
+    assert_not_includes render_index.call, 'alert-warning'
   end
 end

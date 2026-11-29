@@ -1,3 +1,16 @@
+<%# A failed read is not a deleted machine. When the cluster listing could not
+    hear from some of its computers, the page names them (or says it does not
+    know which) instead of printing a list that looks complete and is not. %>
+<% missing = @compute_resource.unreachable_cluster_computers -%>
+<% if missing.present? -%>
+  <div class="alert alert-warning">
+    <% if missing == :unreadable -%>
+      <%= _('The cluster did not answer the list of its computers, so this page shows only the machines the endpoint itself reports. Other machines may exist.') -%>
+    <% else -%>
+      <%= _('The machines owned by these cluster computers are missing from this list because their registration could not be read: %{nodes}. This is a read failure, not a set of deleted machines.') % { :nodes => Array(missing).join(', ') } -%>
+    <% end -%>
+  </div>
+<% end -%>
 <thead>
 <tr>
   <th><%= _('Name') -%></th>
