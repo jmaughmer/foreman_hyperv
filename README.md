@@ -113,8 +113,8 @@ endpoint. The `hyperv_node_overrides` attribute tells Foreman the address of
 a node its endpoint does not serve — one `NODE = host[:port]` line per node:
 
 ```
-HV-NODE2 = 192.168.1.67
-HV-NODE3 = hv-node3.lab.maughmer.net:5985
+HV-NODE2 = 192.0.2.67
+HV-NODE3 = hv-node3.example.com:5985
 ```
 
 The value is a bare host or `host:port` only — never a scheme, never a path
@@ -172,5 +172,5 @@ Bug reports and pull requests are welcome on GitHub at https://github.com/ananac
 
 ## License
 
-The gem is available as open source under the terms of the [MIT License](http://opensource.org/licenses/MIT).
+The gem is available as open source under the terms of the [GPL-3.0 License](https://www.gnu.org/licenses/gpl-3.0.html), the license this plugin's gemspec declares.
 
