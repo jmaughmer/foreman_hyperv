@@ -20,12 +20,7 @@ Gem::Specification.new do |spec|
 
   spec.required_ruby_version = '>= 3.0'
 
-  # N1: the fork's 0.3 line is the capability floor. Written as a pre-release
-  # bound on purpose: RubyGems/Bundler refuse pre-release versions for any
-  # requirement that does not itself name one, so `~> 0.3` could not load the
-  # `0.3.0.pre.<sha>` lab gems (measured: RPM boot died in BundlerExt with
-  # "conflicts with fog-hyperv (~> 0.3)"). `>= 0.3.0.pre` still excludes every
-  # published 0.2.x and stays correct once 0.3.0 ships.
+  # Pre-release floor for 0.3.x lab builds; switch to '~> 0.3' for the final release PR.
   spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre'
 
   spec.add_development_dependency 'bundler'
