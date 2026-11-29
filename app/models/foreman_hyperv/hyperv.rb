@@ -915,8 +915,12 @@ module ForemanHyperv
       interfaces.each do |iface|
         compute = iface[:compute_attributes] || iface
         case compute[:vlan_operation_mode].to_s
-        when 'Untagged'
-          # No VLAN settings to verify
+        when '', 'Untagged'
+          # An API-built host's NIC carries no Hyper-V compute attributes at
+          # all (only the VM form's partial renders the mode select), and a
+          # NIC that never spoke VLAN carries no VLAN intent: no VLAN
+          # settings to verify, same as an explicit Untagged. A NON-blank
+          # unknown value still lands in the else below and stays loud.
         when 'Access'
           raise Foreman::Exception, _('Interface is missing access VLAN') unless compute[:access_vlan_id].to_i.positive?
         when 'Trunk'
