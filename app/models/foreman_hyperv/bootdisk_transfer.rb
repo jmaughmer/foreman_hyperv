@@ -108,15 +108,18 @@ module ForemanHyperv
     HTTP_SNIPPET_PATH = '/etc/httpd/conf.d/05-foreman.d/foreman-bootdisk-pull.conf'
     HTTPS_SNIPPET_PATH = '/etc/httpd/conf.d/05-foreman-ssl.d/foreman-bootdisk-pull.conf'
 
-    # PR-4 janitor (plan v10 Decision 4): the patience a crashed ride gets
-    # before its files go. A staged ISO lives MINUTES in healthy operation
-    # (iso_upload's ensure deletes it before iso_attach runs — plan §"Lifetime
-    # and what single-use honestly means"), so a day of grace is debugging
-    # room, not a leak: the hourly cron registration caps the stranded bytes
-    # at roughly one day of crashed rides. Module scope, same reason as the
-    # snippet paths above (constants inside `class << self` do NOT resolve as
-    # BootdiskTransfer::NAME from outside — measured).
-    JANITOR_MAX_AGE = 24 * 3600
+    # The patience a crashed ride gets before its files go. A staged ISO lives
+    # MINUTES in healthy operation (iso_upload's ensure deletes it before
+    # iso_attach runs — and the async task's ensure deletes it when its pull
+    # ends), so four hours of grace is already generous over any WAN pull
+    # (a 245 MiB ISO at a 128 KiB/s floor completes inside three hours): the
+    # hourly cron caps a crashed build's readable bytes at roughly four hours,
+    # six times tighter than the first-pass day — an unclaimed ISO is a host
+    # key-bearing file sitting behind a guessable-if-anonymous URL. Module
+    # scope, same reason as the snippet paths above (constants inside
+    # `class << self` do NOT resolve as BootdiskTransfer::NAME from outside —
+    # measured).
+    JANITOR_MAX_AGE = 4 * 3600
 
     # The TWO name contracts — a file either matches what stage() itself
     # writes, or it is not the janitor's to delete (Decision 4: "refuses any

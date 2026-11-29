@@ -35,6 +35,10 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   OLD_ISO = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
   YOUNG_ISO = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
   DAY = 24 * 3600
+  # The patience under test, read from the constant: boundary cases speak the
+  # real cutoff, so the patience can change (a day → four hours) without the
+  # boundary tests silently pinning the retired value.
+  CUTOFF = ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
 
   # The plugin's rake file, resolved both ways the suite runs: repo tree in
   # development, INSTALLED gem on the CI box (which stages only test/, so the
@@ -188,8 +192,8 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   end
 
   test 'strict older-than: exactly at the cutoff stays, one second older goes' do
-    at = aged(@served, "#{OLD_ISO}.iso", DAY)
-    over = aged(@served, "#{YOUNG_ISO}.iso", DAY + 1)
+    at = aged(@served, "#{OLD_ISO}.iso", CUTOFF)
+    over = aged(@served, "#{YOUNG_ISO}.iso", CUTOFF + 1)
     counts = ForemanHyperv::BootdiskTransfer.sweep(now: @now)
     assert alive?(at), 'the boundary belongs to the young side'
     assert_not alive?(over)
@@ -252,7 +256,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
                     'measured 2026-11-25, that cadence is /etc/cron.d/foreman cron:hourly'
   end
 
-  test 'the shipped age constant is a day (documented patience, not a magic local)' do
-    assert_equal 24 * 3600, ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
+  test 'the shipped age constant is four hours (documented patience, not a magic local)' do
+    assert_equal 4 * 3600, ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
   end
 end

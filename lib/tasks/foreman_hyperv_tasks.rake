@@ -51,8 +51,9 @@ end
 # lib/foreman/cron.rb documents `Foreman::Cron.register(cadence, task)` as the
 # plugin hook (core's own registrations sit right under that comment; each
 # task's failure is rescued into one logged line, so a fault here cannot take
-# the platform's other hourly work down). Hourly + the 24 h age caps a crashed
-# ride's ~245 MB at roughly 25 h. The LoadError guard exists for one case: this
+# the platform's other hourly work down). Hourly + the 4 h age caps a crashed
+# ride's ~245 MB at roughly five hours — a day left an unclaimed ISO readable
+# for twenty-five. The LoadError guard exists for one case: this
 # file is also loaded by a plain `rake test` / `rake rubocop` on a checkout,
 # where foreman/cron.rb is simply not on the load path and the crash took every
 # task the plugin defines down with it. A LoadError there is a missing host, not
