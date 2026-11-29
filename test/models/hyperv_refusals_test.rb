@@ -124,7 +124,7 @@ class HypervRefusalsTest < ActiveSupport::TestCase
   def test_a_quote_in_a_machine_name_reaches_fog_which_quotes_it
     # Quoting is the wire boundary's job now: the name is honest form
     # traffic, so it rides to fog instead of dying in the validator.
-    @cr.create_vm(name: "vm';whoami;'")
+    @cr.new_vm(name: "vm';whoami;'")
     assert_not_empty @fog.calls
   end
 
@@ -152,9 +152,14 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     # classes (loaded at the top of this file), so the vhd its constructor
     # demands is a real Vhd, handed out by a stubbed collection.
     vhd = Fog::Hyperv::Compute::Vhd.new(basename: 'Disk 1', size: 1024)
-    @fog.stubs(:vhds).returns(stub('vhds', new: vhd))
+    vhds = stub('vhds')
+    vhds.stubs(:new).returns(vhd)
+    # The backtick name must reach fog's collection exactly as typed — pinned
+    # as its own expectation; the honest names ride the plain stub above.
+    vhds.expects(:new).with { |attrs| attrs[:basename] == 'x`whoami`' }.at_least(1).returns(vhd)
+    @fog.stubs(:vhds).returns(vhds)
     assert_equal "a'b", @cr.new_interface(name: "a'b").name
-    assert_equal 'x`whoami`', @cr.new_volume(basename: 'x`whoami`', size: 1024).vhd.basename
+    @cr.new_volume(basename: 'x`whoami`', size: 1024)
     assert_equal "x';whoami;'", @cr.new_cdrom(path: "x';whoami;'").path
 
     # Legitimate hashes are not collateral damage either.
@@ -225,7 +230,10 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     assert_equal 'HVCLUSTER', fog_server.cluster.name
 
     assert_raises(ForemanHyperv::OperationRefused) { fog_server.cluster_name = 'NOTACLUSTER' }
-    assert_raises(ForemanHyperv::UnsafeIdentifier) { fog_server.cluster_name = "x';whoami;'" }
+    # Not a character question any more: the quoted string is simply not a
+    # member, and membership answers that in Ruby — the string still never
+    # reaches the wire.
+    assert_raises(ForemanHyperv::OperationRefused) { fog_server.cluster_name = "x';whoami;'" }
     # And the name never went to fog as a filter: no call carried it.
     @fog.strings.each { |s| assert_not_includes s, 'whoami' }
     get_calls = @fog.calls.select { |(name, _args)| name == :get }
