@@ -23,16 +23,10 @@ module ForemanHyperv
       true
     end
 
-    # W3 option A: the bootdisk_mode attribute says which media the ride
-    # mounts. 'light' builds the SAME host config foreman_bootdisk puts in a
-    # full-host ISO, but rendered through the gems base bootdisk scope — the
-    # scope answers kernel and initrd as HTTP URLs, so the ISO carries only
-    # boot bits and the machine fetches the OS kernel from the site smart
-    # proxy. The 245 MB crossing stays off the wire per build.
+    # Light mode renders bootdisk-scope templates so the ISO carries only boot
+    # bits; the machine fetches its kernel from the smart proxy.
     def bootdisk_generate_iso_image
       return super unless provider == 'Hyper-V' && bootdisk_media_mode == 'light'
-      # The gems own full-host gate (orchestration/compute.rb:47): without
-      # both templates there is no host config to render light.
       return super unless build? && provisioning_template(kind: :PXELinux) && provisioning_template(kind: :PXEGrub2)
 
       logger.info "Generating LIGHT boot disk config image for #{name}: the machine fetches its kernel"
@@ -45,8 +39,6 @@ module ForemanHyperv
       end
     end
 
-    # Explicit wins; the default follows the firmware, because the ISOs BIOS
-    # side (isolinux) has no network stack and needs the complete image.
     def bootdisk_media_mode
       mode = compute_attributes&.with_indifferent_access&.dig(:bootdisk_mode).to_s
       return mode if %w[light full].include?(mode)
@@ -58,7 +50,6 @@ module ForemanHyperv
 
     private
 
-    # Reconcile the mapping between Hyper-V and Foreman interfaces
     def hyperv_sync_interfaces
       unmapped_ifaces = interfaces.select { |iface| iface.physical? && iface.compute_attributes['identity'].blank? }
       return true if unmapped_ifaces.empty?
@@ -85,11 +76,7 @@ module ForemanHyperv
       end
     end
 
-    # Inject interface attributes into the compute values, to allow modifying Hyper-V configuration on hosts
     def hyperv_add_attributes(attributes)
-      # Direct Host#update callers (scripts, console) may carry no interface
-      # rows at all; there is nothing to inject then, and NoMethodError on nil
-      # is not an answer to a partial update.
       return unless attributes['interfaces_attributes'].respond_to?(:each)
 
       compute = attributes['compute_attributes'] ||= {}

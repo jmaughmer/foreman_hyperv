@@ -2,11 +2,8 @@
 <%= text_f f, :user, label: _('User') %>
 <%= password_f f, :password, label: _('Password') %>
 
-<%# PLG-32: the transport controls the plugin already honored but only the API
-    could reach. Verification stays ON by default — the (w) matrix measured
-    https as trustable only against an explicit CA file — and switching it off
-    is the operator's deliberate choice, which is exactly what the checkbox
-    makes explicit. %>
+<%# Transport controls previously reachable only through the API. Verification stays
+    ON by default (https is trustable only against an explicit CA file); off is a deliberate opt-out. %>
 <%= checkbox_f f, :hyperv_ssl_verify, label: _('Verify SSL certificate'),
                help_block: _('On (the default) an https endpoint is accepted only when its certificate verifies. Off is a deliberate opt-out: the certificate is not checked, and https composes for any endpoint identity, including an IPv4 one. Ignored on http endpoints.') %>
 <%= text_f f, :hyperv_ca_trust_path, label: _('CA trust file path'),
@@ -14,8 +11,7 @@
 <%= textarea_f f, :hyperv_node_overrides, label: _('Cluster node endpoint overrides'),
                help_block: _('One NODE = host[:port] line per cluster node this endpoint does not serve. The value is a bare host or host:port — the scheme and port come from the WinRM endpoint above.') %>
 
-<%# Everything below is optional and aimed at endpoints on routed links:
-    blank leaves each one at the behaviour it had before the field existed. %>
+<%# Optional, for endpoints on routed links: blank keeps each field's prior behaviour. %>
 <%= select_f f, :hyperv_transport,
              [['', _('Automatic')], ['negotiate', _('Negotiate (NTLM)')],
               ['kerberos', _('Kerberos')], ['ssl', _('Certificate (https)')]],

@@ -1,15 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Every fog client a request dials is registered here and closed when that
-  # request ends: the WinRM layer under a fog client is per-connection scratch
-  # that outlives its request otherwise, and a long-lived web process accumulates
-  # one orphaned shell pipeline per dial. The registry rides
-  # ActiveSupport::IsolatedExecutionState, so a client tracked by one thread is
-  # never closed underneath another and the request's completion closes only the
-  # clients that thread composed. A client that refuses to close is logged at
-  # debug and skipped: the request already has its answer, and a teardown error
-  # must not become the failure an operator sees.
+  # Tracks every fog client dialed during a request and closes them when it
+  # ends; a client that refuses to close is logged and skipped.
   module ClientRegistry
     KEY = :foreman_hyperv_fog_clients
 

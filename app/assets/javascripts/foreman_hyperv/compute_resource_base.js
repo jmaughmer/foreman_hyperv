@@ -1,9 +1,5 @@
-// <select> never fires an onload event, so the first-load pass these selects
-// need (storage domains for the named cluster, switch dimming for the named
-// host) is made here instead of an inline attribute. The handlers are the
-// onchange handlers themselves: one fetch, one apply, and every answer they
-// can give is fail-open — an empty selection or a failed fetch leaves the
-// server-rendered choices standing.
+// Selects never fire onload, so their first-load pass runs the onchange handlers here.
+// Handlers are fail-open: a failed fetch or empty selection leaves the server-rendered choices standing.
 $(document).ready(function () {
   $('#host_compute_attributes_cluster_name, #compute_attribute_vm_attrs_cluster_name')
     .each(function () { hypervClusterChange(this); });
@@ -33,22 +29,12 @@ function hypervDynamicMemoryChange(item) {
 function hypervHostChange(item) {
   console.log('Hyper-V host changed to ' + $(item).val());
 
-  // PLG-59: which switches this node answers is a per-node fact the union
-  // dropdown cannot carry, so the form asks the endpoint for the map and dims
-  // what the chosen node is PROVEN to lack. Fail-open everywhere: an unknown
-  // node, a failed fetch, a GUID the endpoint list does not carry — all leave
-  // every option standing, with one line saying the node could not be
-  // confirmed. The save-time gate in the model is the enforcement; this is
-  // the early word.
+  // Ask the endpoint which switches this node answers; options the node is
+  // proven to lack are dimmed. The save-time model gate is the enforcement.
   hypervFilterSwitchesForHost(item);
 }
 
-// The map is fetched once and reused while its key holds. The key is the
-// resource plus the cluster the form currently names, because the map is a
-// statement about that cluster's nodes; changing the cluster and then the
-// host re-fetches. Requests carry a generation number: when a newer fetch
-// has been asked for, an older in-flight response no longer speaks for the
-// form and applies no dim (last REQUEST wins, not last RESPONSE).
+// The map is cached per resource+cluster; a generation number makes the newest request, not the last response, own the form.
 var hypervSwitchHostsGen = 0;
 function hypervSwitchHosts(hostSelect, done) {
   var url = $(hostSelect).data('hyperv-switch-hosts-url');
@@ -76,8 +62,7 @@ function hypervSwitchHosts(hostSelect, done) {
       done(window.hypervSwitchHostsCache.info);
     },
     error: function () {
-      // Silence is not absence: the map is simply not held, and the caller
-      // fails open. Nothing is cached for a failed read.
+      // Failed reads are not cached; the caller fails open.
       if (gen !== hypervSwitchHostsGen) { return; }
       done(null);
     },
@@ -101,8 +86,7 @@ function hypervFilterSwitchesForHost(hostSelect) {
   };
 
   if (!$(hostSelect).data('hyperv-switch-hosts-url')) {
-    // No endpoint wired (a resource the plugin did not render the hook for):
-    // nothing to say.
+    // No endpoint wired: nothing to say.
     clear(null);
     return;
   }
@@ -132,9 +116,8 @@ function hypervFilterSwitchesForHost(hostSelect) {
       $(this).find('option').each(function () {
         var guid = String($(this).attr('value') || '');
         var name = guidToName[guid];
-        // A blank option, or a GUID the endpoint's own list no longer holds,
-        // stays exactly where it was: only a name the node is proven to lack
-        // gets dimmed.
+        // Only a name the node is proven to lack gets dimmed; blanks and
+        // unknown GUIDs stay exactly where they were.
         if (name === undefined) { return; }
         $(this).prop('disabled', presentLower.indexOf(String(name).toLowerCase()) === -1);
       });
@@ -176,16 +159,8 @@ function hypervVLANPrivateModeChange(item) {
   $(parent.querySelectorAll(id + ' input')).removeAttr('disabled');
 }
 
-// PLG-60: shared volumes are a per-cluster fact and the volume partial was
-// rendered against the endpoint's own cluster. Changing the cluster refills
-// every datastore select in the form — the hidden "Add Volume" template
-// included, so volumes added after a cluster change are born with the right
-// choices too. A failed fetch leaves every option exactly as the server
-// rendered it (the save-time membership check is the enforcement); a cluster
-// that offers nothing leaves only the blank, which is the honest
-// "no instruction". A selection survives a refill only while the new list
-// still offers it; a name no longer offered resets to the blank rather than
-// keeping a choice the list denies.
+// A cluster change refills every datastore select in the form (the Add Volume template included).
+// A failed fetch keeps the server-rendered options; a selection survives only while the new list still offers it.
 var hypervClusterChangeGen = 0;
 function hypervClusterChange(item) {
   var url = $(item).data('hyperv-storage-domains-base-url');
@@ -203,9 +178,7 @@ function hypervClusterChange(item) {
     return;
   }
 
-  // Same generation rule as hypervSwitchHosts: the newest REQUEST owns the
-  // form, so a rapid cluster change cannot have an older cluster's volume
-  // list land after the newer one's.
+  // Newest request wins: an older cluster's list cannot land after a newer one's.
   hypervClusterChangeGen += 1;
   var gen = hypervClusterChangeGen;
   $.ajax({

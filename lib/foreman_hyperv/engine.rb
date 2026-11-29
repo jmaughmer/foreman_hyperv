@@ -14,14 +14,7 @@ module ForemanHyperv
 
           compute_resource ForemanHyperv::Hyperv
 
-          # The plugin's per-resource settings all live in core's attrs hash
-          # (zero schema changes); these are the names the form, the API and
-          # the validators share. The node→endpoint override map, the CA file
-          # hardened compositions verify against, and the deliberate
-          # certificate-verification opt-out were the first three; the
-          # transport pin, its identities, the wire waits and the listing
-          # lifetime joined them as the attrs store they were always meant to
-          # live in.
+          # Per-resource settings stored in core's attrs hash (zero schema changes).
           parameter_filter ComputeResource, :url, :user, :password, :hyperv_node_overrides,
                            :hyperv_ca_trust_path, :hyperv_ssl_verify,
                            :hyperv_transport, :hyperv_realm, :hyperv_service,
@@ -31,12 +24,7 @@ module ForemanHyperv
 
           settings do
             category(:hyperv, N_('Hyper-V')) do
-              # Boot-disk transfer settings. DEFAULT BLANK — an unset trio is
-              # the documented dormant state. BootdiskPullsController answers
-              # /bootdisk-pull/<nonce>.iso on every distribution and under
-              # enforcing SELinux; nothing reads these at boot (the
-              # initializer lesson). Named hyperv_bootdisk_*: foreman_bootdisk
-              # already owns bootdisk_* in settings' ONE flat namespace.
+              # Boot-disk transfer settings. Blank defaults keep transfers dormant.
               setting(:hyperv_bootdisk_pull_root,
                       type: :string,
                       default: '',
@@ -83,12 +71,8 @@ module ForemanHyperv
       end
     end
 
-    # Every fog client a request dials is tracked and closed when that request's
-    # execution completes: the WinRM layer under a fog client is per-connection
-    # scratch, and an untracked one keeps its shell pipeline alive for the whole
-    # life of the web process. The executor's completion hook runs on the same
-    # isolated execution state the dial registered into, so a background task's
-    # clients close at the end of the task and never underneath another thread.
+    # Every fog client a request dials is tracked and closed at request end
+    # via the executor completion hook, preventing orphaned WinRM shells.
     initializer 'foreman_hyperv.close_fog_clients' do |app|
       app.executor.to_complete { ForemanHyperv::ClientRegistry.close_all }
     end
@@ -127,25 +111,9 @@ module ForemanHyperv
       Fog::Hyperv::Compute::HardDrive.prepend ::FogExtensions::Hyperv::HardDrive
 
       Host::Managed.prepend ::ForemanHyperv::HostManagedExtensions
-      # bootdisk PR-5: the Host::Managed-side seam — Decision 1's payload-
-      # staleness guard. INCLUDED, not prepended: this is an
-      # ActiveSupport::Concern whose `included do validate ... end` hook only
-      # fires through append_features (a probe against the booted app proved
-      # the prepend path left the callback UNregistered while the module sat
-      # silently in the ancestor chain). include is also the honest shape:
-      # the concern only ADDS methods — unlike HostManagedExtensions above,
-      # it overrides no core method, so it needs no precedence.
       Host::Managed.include ::ForemanHyperv::BootdiskSeam
 
-      # PLG-59: the plugin's first API endpoint (config/routes.rb), served by
-      # an action bolted onto CORE's compute-resources controller — the same
-      # extend-the-core-controller pattern the form partials already ride.
-      # The action and its Apipie docs ride a plain `include` of
-      # ForemanHyperv::SwitchHostsAction; authorization rides a prepended
-      # module so core's own action_permission keeps answering for every other
-      # action (see that module for why the mapping is load-bearing).
-      # before_action :find_resource is deduped by Rails when to_prepare
-      # re-runs, same filter same options.
+      # switch_hosts API: prepend for authorization, include for the action body.
       Api::V2::ComputeResourcesController.prepend Api::V2::ComputeResourcesControllerHyperv
       Api::V2::ComputeResourcesController.include ForemanHyperv::SwitchHostsAction
     end

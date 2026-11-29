@@ -15,8 +15,7 @@
 %>
 
 <div class='col-md-12'>
-  <%# One shell for everything below (firmware, adapters, drives, their VHDs);
-      a fog that cannot answer, or not fully, leaves exactly those reads lazy. %>
+  <%# One shell for every read below; a fog that cannot answer leaves exactly those reads lazy. %>
   <% @vm.load_display_summary! %>
   <table class="<%= table_css_classes %>">
     <thead>
@@ -65,15 +64,8 @@
       <%= prop :state %>
       <%= prop :status %>
       <%= prop :notes %>
-      <%# PLG-31: what the cluster will do about this machine — read from the
-          same role listing the Registration column joins against, so these
-          rows cost no additional cluster round trip. The word is the
-          documented meaning, the number in parentheses is what the cluster
-          actually answered, and the failback rows appear only when fog has
-          the contract to be asked. PLG-31b adds the preferred owners the
-          same read now carries — the node names, or the cluster's own "no
-          restriction" answer, and never a word a failed read did not earn.
-          Display only: the knobs change in Failover Cluster Manager. %>
+      <%# HA settings come from the same role listing the Registration column joins against,
+          so these rows cost no extra round trip. Display only: the knobs change in Failover Cluster Manager. %>
       <% ha = @compute_resource.cluster_ha_settings(@vm) -%>
       <% if ha.found? -%>
         <tr>

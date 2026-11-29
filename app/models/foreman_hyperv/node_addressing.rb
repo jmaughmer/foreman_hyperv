@@ -1,24 +1,10 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Which address a node is dialed at, and with what client. A failover
-  # cluster answers about its machines from any node, but one WinRM endpoint
-  # answers one machine: the host it dials. This module owns where node
-  # addresses come from — the operator's NODE = host[:port] overrides first,
-  # then the cluster's client-role interface read, never a guess — and what is
-  # refused on the way: a node with no client-role address, more than one
-  # candidate, or an address this transport cannot verify is refused by name
-  # and reason. The composed clients carry the resource's own transport and
-  # trust settings, and the validated transport matrix is enforced on the
-  # COMPOSED endpoint before anything is dialed. Collaborator seams
-  # (client_for_node, fresh_endpoint_client, endpoint_serves_node?) are
-  # public; everything else is private.
+  # Which address a node is dialed at, and with what client: operator
+  # NODE = host[:port] overrides first, then the cluster's client-role interface
+  # read — never a guess. The transport matrix is enforced on the COMPOSED endpoint.
   module NodeAddressing
-    # The enforcement point: the check runs on the COMPOSED endpoint, not the
-    # identity source — an https resource would otherwise compose an https node
-    # endpoint and simply WORK, unvalidated. The measured matrix validated two
-    # families: http+negotiate for any identity, and https+hostname-verification
-    # against an explicit CA trust. Every other composition stays refused.
     NODE_ENDPOINT_REFUSAL =
       N_('Refusing to reach a cluster node through %<endpoint>s: the composed ' \
          'per-node endpoint uses a transport the (w) matrix did not validate. Only ' \
@@ -26,10 +12,6 @@ module ForemanHyperv
          'hyperv_ca_trust_path or the hyperv_ssl_verify opt-out, are composed. ' \
          'No node operation was attempted.')
 
-    # HTTPS with negotiate over an IPv4 identity was the measured dead end: an
-    # IPv4 identity gives the node certificate no hostname to verify against.
-    # The refusal fired while verification is ON names hyperv_ssl_verify as the
-    # lever, so the text never sells a dead end that a checkbox now opens.
     NODE_TLS_IP_REFUSAL =
       N_('Refusing to reach %<endpoint>s over https: an IPv4 identity gives the ' \
          'certificate no hostname to verify against (the (w) transport matrix found ' \
@@ -39,10 +21,6 @@ module ForemanHyperv
          'the operator’s deliberate choice, never this plugin’s. No node operation ' \
          'was attempted.')
 
-    # The other half of the verified-https case: the chain verified ONLY
-    # against the explicit CA file; fog's default store does not see the
-    # system anchors on this platform (measured). Naming the
-    # CA file is no longer the only lever left, so the text says so.
     NODE_TLS_TRUST_REFUSAL =
       N_('Refusing to reach %<endpoint>s over https: hyperv_ca_trust_path is ' \
          'not set on this compute resource, so the node certificate has nothing ' \
@@ -52,9 +30,6 @@ module ForemanHyperv
          'deliberate choice, never this plugin’s. No node operation was ' \
          'attempted.')
 
-    # The address the cluster gives its own nodes is a fact with a
-    # shape; anything outside the shape is REFUSED naming the node and the
-    # reason (the capacity-read discipline), never guessed.
     NODE_ADDRESS_REFUSAL =
       N_('Refusing to address cluster node %<node>s: %<reason>s ' \
          'No node operation was attempted.')
@@ -73,10 +48,6 @@ module ForemanHyperv
     NODE_ADDRESS_NOT_IPV4 = 'its client-role address %<address>s is not a plain IPv4 address, and ' \
                             'this plugin dials discovered nodes by IPv4 only.'
 
-    # A create routed to a named node takes its config root from the ROUTED
-    # NODE's own read — a host's answer is its own, and the endpoint's read
-    # could name another machine's local disk. A node answering no root is
-    # refused, not guessed — STORAGE_BLANK_PATH_REFUSAL's fact, arriving by route.
     ROUTED_CONFIG_ROOT_REFUSAL =
       N_('Refusing to create the virtual machine on the routed node ' \
          '%<node>s: the node answers no virtual machine config root, and the ' \
@@ -85,38 +56,21 @@ module ForemanHyperv
          'the node that owns the machine. Nothing was asked of the host and ' \
          'nothing was created.')
 
-    # A SEPARATE Fog::Compute per node: hyperv_host is never passed, so the
-    # endpoint arrives complete. An https composition arrives here only with a
-    # named CA file or under the opt-out, and fog's default trust store does not
-    # see the system anchors on this platform, so the named file rides in every
-    # case. One instance per node — the "exactly one connection" contract is
-    # about THIS instance.
+    # A SEPARATE Fog::Compute per node; one instance per node.
     def client_for_node(node_name)
       @node_clients ||= {}
       @node_clients[node_name.to_s.strip.downcase] ||=
         ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(node_endpoint(node_name))))
     end
 
-    # An INDEPENDENT client for the same endpoint: the WinRM layer under a fog
-    # client is per-connection scratch, so a second thread mid-read must NOT
-    # share the client — it gets its own, with trust, opt-out and waits
-    # identical by construction (both from fog_client_options). Never cached;
-    # the caller owns it. Composition reads nothing on top of what the hop asks:
-    # no identity read rides the construction of a hop client.
+    # Never cached: a second thread must not share a client's per-connection WinRM scratch.
     def fresh_endpoint_client
       Fog::Compute.new(fog_client_options(url))
     end
 
-    # Whether the role's owner is the node this endpoint itself serves — the
-    # ONE rule behind the bootdisk ride, the owner-node read and the listing's
-    # skip. Matched case-insensitively against the URL host and its first
-    # label FIRST (free — no dial), and only when that misses against the
-    # names the endpoint REPORTED for itself at connect: the only ones that
-    # survive an IP or CNAME URL, read lazily on the endpoint client and
-    # memoized per instance, never dialed for on composition. A first-label
-    # collision answers TRUE; the safety is downstream: GUIDs are unique and a
-    # wrong node answers NotFound, folding the owner read to nil. A miss,
-    # never a wrong machine.
+    # Whether the role's owner is the node this endpoint itself serves — the one
+    # rule behind the bootdisk ride, the owner-node read and the listing's skip.
+    # A miss, never a wrong machine.
     def endpoint_serves_node?(node_name)
       return false if node_name.blank?
 
@@ -125,7 +79,6 @@ module ForemanHyperv
       return true if endpoint && (asked == endpoint || asked == endpoint.split('.').first)
 
       @endpoint_self_names ||= begin
-        # Old fog carries no self-report vocabulary: degrade to the URL rule, never raise.
         reported = client.respond_to?(:local_host_names) ? client.local_host_names : nil
         Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?).freeze
       end
@@ -134,12 +87,7 @@ module ForemanHyperv
 
     private
 
-    # -- the operator node→endpoint override ---------------------------
-
-    # The attribute parsed: downcased node names (the role carries NETBIOS
-    # casing), values exactly as written. A node named twice: the last line
-    # wins — both passed the same shape check, and refusing the save over
-    # which-of-two would punish the trailing comment-out.
+    # Downcased node names; a node named twice keeps the last line.
     def node_override_map
       @node_override_map ||= hyperv_node_overrides.to_s.each_line.filter_map do |line|
         next if line.strip.empty?
@@ -155,11 +103,8 @@ module ForemanHyperv
       node_override_map[node_name.to_s.strip.downcase]
     end
 
-    # The composed per-node endpoint: scheme and port from the compute
-    # resource; identity the override value or the cluster's client-role
-    # address — never the role's unqualified name; path /wsman. The transport
-    # check runs on this composition, and an unparseable endpoint has no
-    # measured scheme either, so it refuses too.
+    # Scheme and port from the compute resource, identity from the override or the
+    # cluster's client-role address, path /wsman; the transport check runs here.
     def node_endpoint(node_name)
       override = node_override(node_name)
       identity_host, identity_port =
@@ -181,11 +126,7 @@ module ForemanHyperv
       when 'http'
         composed
       when 'https'
-        # The operator's explicit opt-out composes https for ANY identity, exactly
-        # as http does — hostname verification is the thing switching verification
-        # off removes, so it can no longer be the refusal's reason. The
-        # scheme-sanity refusal is NOT relaxed: the opt-out is about certificate
-        # trust, not garbage URLs.
+        # The opt-out composes https for ANY identity; it is about trust, not garbage URLs.
         unless hyperv_ssl_verify == false
           if plain_ipv4?(identity_host)
             raise ForemanHyperv::OperationRefused, format(NODE_TLS_IP_REFUSAL, endpoint: composed)
@@ -202,10 +143,7 @@ module ForemanHyperv
       end
     end
 
-    # The config root of a routed create is read FROM THE NODE, through the
-    # same client the machine rides. A node answering no root is refused, not
-    # guessed, and a read that cannot answer travels up untouched. servers.new
-    # has sent nothing before this, so the refusal has nothing to tear down.
+    # A node answering no root is refused, not guessed.
     def routed_config_root(node_client, node_name)
       root = node_client.hosts.first.virtual_machine_path
       return root if root.to_s.strip.present?
@@ -213,16 +151,10 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, format(ROUTED_CONFIG_ROOT_REFUSAL, node: node_name)
     end
 
-    # -- the address the cluster gives its own nodes ---------------------
-
-    # One shell, one JSON answer, per the measured cluster-read rules: the
-    # answering cluster is witnessed FIRST; both legs are wrapped in @ because
-    # PowerShell collapses an empty pipeline to $null and a one-element
-    # ConvertTo-Json to a bare object; the network Role is joined server-side
-    # (the raw Roles came back EMPTY, measured); Node and Network arrive as
-    # STRINGS; no early-terminating Select-Object (measured to kill pipelines).
-    # The whole body runs inside a scriptblock invocation, so the preference
-    # change stays local to this shell and never mutates the runspace global.
+    # One shell, one JSON answer: the answering cluster is witnessed FIRST, both legs
+    # wrapped in @ (PowerShell collapses empty pipelines and one-element answers), the
+    # Role joined server-side as strings, no early-terminating Select-Object, and the
+    # preference change kept inside a scriptblock invocation.
     def cluster_node_address_script
       <<~SCRIPT
         & {
@@ -244,10 +176,7 @@ module ForemanHyperv
       SCRIPT
     end
 
-    # label → candidate addresses, and the envelope refusal. One read per
-    # compute-resource instance — the whole cluster answers — and a refusal is
-    # cached too: a cluster that could not answer once has not learned anything
-    # between two decisions in the same request.
+    # Label → candidate addresses, one read per instance; a refusal is cached too.
     def cluster_node_addresses
       unless defined?(@cluster_node_addresses)
         @cluster_node_address_refusal = nil
@@ -261,11 +190,7 @@ module ForemanHyperv
       @cluster_node_addresses
     end
 
-    # The node's dialable address as the cluster states it, or a refusal
-    # naming node and reason — never a guess. The pick rule is measured: an
-    # interface counts for placement traffic only when its cluster network
-    # carries Role = 3 (cluster AND client). The node is named downcased so the
-    # operator can grep the refusal for the name they typed.
+    # An interface counts for placement traffic only when its network carries Role = 3.
     def discover_node_address(node_name)
       node = node_name.to_s.strip.downcase
       if cluster_node_addresses && @cluster_node_address_refusal
@@ -299,10 +224,7 @@ module ForemanHyperv
       address
     end
 
-    # A plain dotted-quad IPv4 address, and nothing the wire can also mean:
-    # IPAddr does the parsing (a regex waved 999.999.999.999 through), the
-    # dot count rules out the single-integer forms IPAddr accepts, and any
-    # other family — IPv6, a mapping of one — is not what this plugin dials.
+    # A plain dotted-quad IPv4 address, and nothing the wire can also mean.
     def plain_ipv4?(address)
       address = address.to_s
       return false unless address.count('.') == 3
@@ -312,14 +234,10 @@ module ForemanHyperv
       false
     end
 
-    # The read and its envelope, refuse-don't-guess: silence, undecodable JSON,
-    # a missing cluster witness, and an answering cluster with no interfaces
-    # each refuse before any node is picked; a collapsed one-element answer is
-    # normalised back to a list (measured). Returns label → [addresses, saw-role?].
+    # Refuse-don't-guess: silence, undecodable JSON, a missing cluster witness and an
+    # interface-less answer each refuse. Returns label → [addresses, saw-role?].
     def read_cluster_node_addresses
-      # The raw answer rides the scoped cache for one TTL — the envelope checks
-      # run on every call regardless: a cached answer is re-tested, never
-      # trusted, and a raised read stored nothing.
+      # A cached answer is re-tested on every call, never trusted.
       reply = begin
         cache.cache(node_addresses_cache_key) do
           client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip

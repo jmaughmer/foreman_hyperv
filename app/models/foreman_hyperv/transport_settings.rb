@@ -2,61 +2,31 @@
 
 module ForemanHyperv
   # What the resource dials with, and what it refuses to be configured as.
-  # Provider settings live in core's serialized attrs hash: adding one is a
-  # reader, a writer and a line in the engine's parameter filter, never a
-  # schema change. Writers normalize so every reader answers one shape. The
-  # validators run at save, not at dial time — a transport setting that reaches
-  # the wire wrong fails as a timeout far from the field that caused it — and
-  # each refusal names the value verbatim rather than repairing it. Included
-  # into Hyperv: accessors and client composition public; validators private.
+  # Writers normalize; validators run at save and refuse the value verbatim, never repairing it.
   module TransportSettings
-    # The WinRM waits every client this resource composes insists on
-    # (measured): fog sends the timeouts ONLY when configured, and nothing had —
-    # the gem's 60 s/70 s defaults capped the path under the >=90 s this plugin
-    # sets over the NTLM/fresh-connection worst case. The receive wait stays
-    # above the operation wait so a receive never kills an operation inside its cap.
+    # The WinRM waits every client this resource composes insists on; the receive
+    # wait stays above the operation wait so a receive never kills an operation.
     WINRM_OPERATION_TIMEOUT = 90
     WINRM_RECEIVE_TIMEOUT = 120
 
-    # The shape of one `NODE = host[:port]` override line: bare host names,
-    # never a scheme, path or whitespace. Outside the shape is REFUSED at save,
-    # not sanitized — the override's point is that exactly one string becomes
-    # the endpoint, and a silently repaired value hides which one.
+    # One `NODE = host[:port]` override line: bare host names, never a scheme, path or whitespace.
     NODE_OVERRIDE_HOST = /\A[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\z/
     NODE_OVERRIDE_PORT = /\A[1-9][0-9]{0,4}\z/
-    # The CA file the hardened per-node composition verifies against, read on
-    # the FOREMAN host (fog builds the trust store there): an absolute POSIX
-    # path, refused at save, not repaired. The same rule answers for the
-    # certificate and key of a certificate transport.
+    # The CA file (and a certificate transport's pair) read on the Foreman host: an absolute POSIX path.
     CA_TRUST_PATH_SHAPE = %r{\A/[A-Za-z0-9._\-/]+\z}
 
-    # The auth transports an endpoint may be pinned to; blank lets fog choose
-    # (a realm makes it Kerberos, a client certificate the certificate transport,
-    # Negotiate otherwise) — fog's own names.
+    # The auth transports an endpoint may be pinned to; blank lets fog choose — fog's own names.
     TRANSPORT_CHOICES = ['', 'negotiate', 'kerberos', 'ssl'].freeze
 
-    # A realm and a Kerberos service class ride into arguments the host builds
-    # for kinit and the Negotiate handshake: plain name characters only, refused
-    # at save rather than handed to the wire to interpret.
+    # A realm and a Kerberos service class: plain name characters only.
     REALM_SHAPE = /\A[A-Za-z0-9][A-Za-z0-9.-]*\z/
 
-    # The WinRM wire waits are whole seconds on one request leg, and the receive
-    # leg must strictly outlive the operation leg or the gem cuts a command off
-    # mid-flight.
+    # Whole seconds on one request leg; the receive leg must strictly outlive the operation leg.
     WIRE_WAIT_RANGE = (1..3600)
 
-    # One endpoint's listings live between a page-refresh rhythm and a day.
     CACHE_TTL_RANGE = (10..86_400)
 
-    # -- Per-resource settings ------------------------------------------------
-    #
-    # Provider settings live in core's serialized attrs hash. Writers normalize:
-    # blank stores as absent, text arrives stripped, checkboxes arrive as real
-    # booleans.
-
-    # Verifying the https peer certificate is fog's default and stays the
-    # plugin's: an unset key answers true, the wire opt-out goes out only when
-    # the operator switched it off.
+    # Verifying the https peer certificate is fog's default and stays the plugin's.
     def hyperv_ssl_verify
       value = attrs[:hyperv_ssl_verify]
       return true if value.nil?
@@ -68,8 +38,6 @@ module ForemanHyperv
       attrs[:hyperv_ssl_verify] = ActiveModel::Type::Boolean.new.cast(value)
     end
 
-    # The CA file an https endpoint's certificate is verified against, read
-    # on the Foreman host where fog builds the trust store.
     def hyperv_ca_trust_path
       attrs[:hyperv_ca_trust_path]
     end
@@ -78,8 +46,7 @@ module ForemanHyperv
       attrs[:hyperv_ca_trust_path] = value.to_s.strip.presence
     end
 
-    # The operator's node→endpoint override map: one NODE = host[:port] line
-    # per node this endpoint does not serve. Kept exactly as written.
+    # The operator's node→endpoint override map, kept exactly as written.
     def hyperv_node_overrides
       attrs[:hyperv_node_overrides]
     end
@@ -88,7 +55,6 @@ module ForemanHyperv
       attrs[:hyperv_node_overrides] = value.to_s.presence
     end
 
-    # The auth transport pin; blank lets fog choose — fog's own names.
     def hyperv_transport
       attrs[:hyperv_transport]
     end
@@ -97,7 +63,6 @@ module ForemanHyperv
       attrs[:hyperv_transport] = value.to_s.strip.downcase.presence
     end
 
-    # The Kerberos realm and the service class (fog defaults the class to WSMAN).
     def hyperv_realm
       attrs[:hyperv_realm]
     end
@@ -114,10 +79,6 @@ module ForemanHyperv
       attrs[:hyperv_service] = value.to_s.strip.presence
     end
 
-    # Certificate transport: the pair Fog presents to an https listener that
-    # authenticates by certificate, read on the Foreman host under the CA-file
-    # rule, and the passphrase of a key that has one — stored, like every
-    # other secret here, in this hash.
     def hyperv_client_cert
       attrs[:hyperv_client_cert]
     end
@@ -142,7 +103,6 @@ module ForemanHyperv
       attrs[:hyperv_key_pass] = value.to_s.presence
     end
 
-    # The two WinRM wire waits; absent, the WINRM_*_TIMEOUT defaults ride.
     def hyperv_operation_timeout
       attrs[:hyperv_operation_timeout]
     end
@@ -161,7 +121,6 @@ module ForemanHyperv
       attrs[:hyperv_receive_timeout] = value.empty? ? nil : value.to_i
     end
 
-    # The cache lifetime for this endpoint's listings; absent, the per-endpoint default.
     def hyperv_cache_ttl_seconds
       attrs[:hyperv_cache_ttl_seconds]
     end
@@ -171,18 +130,11 @@ module ForemanHyperv
       attrs[:hyperv_cache_ttl_seconds] = value.empty? ? nil : value.to_i
     end
 
-    # Composition only: building the client never dials for the endpoint's
-    # self-reported names. The identity read is lazy, taken by the one consumer
-    # that needs it (see NodeAddressing#endpoint_serves_node?).
+    # Composition only: building the client never dials for the endpoint's self-reported names.
     def client
       @client ||= ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(url)))
     end
 
-    # The one place a fog client's wire options are composed: endpoint client,
-    # per-node routed clients and pipeline copies all get trust, the opt-out and
-    # the waits from here. These clients run against the very certificates
-    # hyperv_ca_trust_path exists to verify; absent the attribute, absent the
-    # option — a resource that never opted out keeps fog's verified default.
     def fog_client_options(endpoint)
       options = {
         provider: :HyperV,
@@ -205,8 +157,7 @@ module ForemanHyperv
 
     private
 
-    # Each non-blank line must read NODE = host[:port]; the error names the
-    # node verbatim, because the operator must know WHICH line to fix.
+    # Every non-blank line must read NODE = host[:port]; the error names the node verbatim.
     def hyperv_node_overrides_shape
       hyperv_node_overrides.to_s.each_line do |line|
         next if line.strip.empty?
@@ -229,10 +180,6 @@ module ForemanHyperv
       end
     end
 
-    # The CA file the hardened per-node compositions verify against,
-    # read on the FOREMAN host where fog builds the trust store. Absolute,
-    # plain-path characters only, no `..` normalization games — refused at
-    # save naming the value verbatim, the same discipline as the override.
     def hyperv_ca_trust_path_shape
       value = hyperv_ca_trust_path
       return if value.blank?
@@ -244,8 +191,6 @@ module ForemanHyperv
                           'subshell characters, no .. segments) — refused, not repaired'), value: value.inspect))
     end
 
-    # The transport pin is one of fog's names or nothing; free text here would
-    # reach the wire as a transport the client then refuses at dial time.
     def hyperv_transport_choice
       return if TRANSPORT_CHOICES.include?(hyperv_transport.to_s)
 
@@ -255,10 +200,6 @@ module ForemanHyperv
                         transport: hyperv_transport.inspect))
     end
 
-    # The identities that name a transport partner: a realm and a service
-    # class are built into host-side arguments, the certificate pair are read
-    # on the Foreman host under the CA-file rule. All four blank is the normal
-    # Negotiate configuration and nothing here fires.
     def hyperv_transport_identities
       [[hyperv_realm, :hyperv_realm], [hyperv_service, :hyperv_service]].each do |value, field|
         next if value.nil? || REALM_SHAPE.match?(value)
@@ -277,8 +218,7 @@ module ForemanHyperv
       end
     end
 
-    # The waits are seconds in range and the receive strictly outlives the
-    # operation; absent sides stand in with their defaults for the comparison.
+    # Waits are seconds in range; absent sides stand in with their defaults for the comparison.
     def hyperv_wire_waits
       [[hyperv_operation_timeout, :hyperv_operation_timeout],
        [hyperv_receive_timeout, :hyperv_receive_timeout]].each do |value, field|

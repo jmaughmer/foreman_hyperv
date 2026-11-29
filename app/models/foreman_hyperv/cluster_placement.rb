@@ -2,41 +2,27 @@
 
 module ForemanHyperv
   # Where a machine may be placed, checked against what the hypervisor named.
-  # computer_name must be a host the endpoint reported or a node on the
-  # cluster's unfiltered node list; cluster_name must be in the cached cluster
-  # listing; a volume must be one of that cluster's shared volumes AND placeable
-  # storage — the sets differ, which is why an excluded volume is named with its
-  # reason rather than dropped in silence. Every membership test is answered by
-  # a read the user's string never enters. Included into Hyperv.
+  # computer_name must be a host the endpoint reported or a node on the cluster's
+  # unfiltered node list; cluster_name must be in the cached cluster listing; a
+  # volume must be one of that cluster's shared volumes AND placeable storage.
+  # Every membership test is answered by a read the user's string never enters.
   module ClusterPlacement
-    # The cluster resource states the capacity projection was MEASURED to
-    # answer: 2 = Online, 3 = Offline. Anything else is excluded from placement
-    # storage WITH A REASON, never treated as either.
     VOLUME_STATE_ONLINE = 2
     VOLUME_STATE_OFFLINE = 3
 
-    # The two ways a placement read can say "not this volume" and mean
-    # different things. A volume the cluster ANSWERS but does not offer gets its
-    # exclusion named — the operator deserves to hear why the cluster declined
-    # it. A volume never answered keeps the membership refusal word for word.
+    # A volume the cluster answers but does not offer gets its exclusion named.
     STORAGE_EXCLUDED_REFUSAL =
       N_('Refusing to place a disk on the shared volume %<volume>s: %<reason>s. ' \
          'It is a volume of this cluster but not placement storage; nothing was ' \
          'asked of the host.')
-    # The chosen storage answering no mount path is the one shape where the
-    # create used to GUESS: falling through to the node's local disk — off the
-    # CSV for a clustered machine — and naming the disk folder relatively.
-    # Both guesses are refusals now.
+    # The chosen storage answering no mount path: neither a guessed path nor a relative disk folder.
     STORAGE_BLANK_PATH_REFUSAL =
       N_('Refusing to place the virtual machine on the shared volume ' \
          '%<volume>s: the volume answers no mount path, and no config path ' \
          'or disk folder may be guessed from its name — a guessed path lands ' \
          'the files on one node’s local disk, off the cluster. Nothing was ' \
          'asked of the host and nothing was created.')
-    # The switch the machine asks for, named by the node that
-    # would own it, WITH that node's answer — the create used to reach fog and
-    # hear only "No Ethernet switch could be found matching the specified
-    # criteria" after the machine already existed (measured, fog measured).
+    # A switch the owning node cannot deliver, refused before the machine exists.
     NIC_SWITCH_NOT_ON_NODE_REFUSAL =
       N_('Refusing to attach the virtual machine to the switch %<switch>s: ' \
          'the node %<node>s answers a completed switch read that does not ' \
@@ -45,13 +31,8 @@ module ForemanHyperv
 
     private
 
-    # Where a machine (or a disk of one) is asked to go, checked against what
-    # the hypervisor itself named — never by asking the hypervisor about the
-    # string. The structural gate already ran, so the strings reaching the
-    # membership reads are ours, and every read is unfiltered. Fail closed: a
-    # membership read that does not answer refuses the operation.
+    # Fail closed: a membership read that does not answer refuses the operation.
     def validate_placement!(attr)
-      # Form hashes carry string keys, API hashes symbols; the reads key by symbol.
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
       computer = attr[:computer_name].presence
@@ -68,12 +49,8 @@ module ForemanHyperv
                 'endpoint; nothing was asked of the host with that name')
       end
 
-      # The switch ask is placement too: the name must live on the node that
-      # will own the machine, and it runs after the membership proofs below.
       validate_nic_switches_on_node!(attr)
 
-      # .presence, not bare truthiness: the form's blank option submits '',
-      # and an empty instruction is the ABSENCE of one, not a volume named ''.
       asked_volumes = nested_attributes_for(:volumes, attr[:volumes_attributes])
                       .filter_map { |vol| vol[:datastore].presence }
       return if asked_volumes.empty?
@@ -83,10 +60,6 @@ module ForemanHyperv
       asked_volumes.each do |asked|
         next if offered.any? { |domain| domain.name == asked || domain.id == asked }
 
-        # Two different facts, two different refusals: a volume the cluster
-        # ANSWERS but declines (offline, no path, an unmeasured state) names
-        # itself with its reason; a volume never answered at all keeps the
-        # membership refusal — the ask could not have come from this endpoint.
         hit = excluded.detect { |volume, _reason| volume.name == asked || volume.volume_path == asked }
         raise ForemanHyperv::OperationRefused, format(STORAGE_EXCLUDED_REFUSAL, volume: asked, reason: hit.last) if hit
 
@@ -96,13 +69,6 @@ module ForemanHyperv
       end
     end
 
-    # Refuse, before the machine exists, a NIC attach to a switch the chosen
-    # owner node cannot deliver. A switch exists per node and the machine
-    # attaches by NAME on its owner; a node that lacks the name answers fog's
-    # "No Ethernet switch could be found" — measured, after the machine was
-    # already created. The ask is named back through the endpoint's own listing
-    # first; a GUID it does not hold keeps fog's loud error. Every silence
-    # passes the create through — nil is never read as absence.
     def validate_nic_switches_on_node!(attr)
       computer = attr[:computer_name].presence
       cluster_name = attr[:cluster_name].presence
@@ -132,10 +98,7 @@ module ForemanHyperv
       end
     end
 
-    # The node names a machine may be placed on: the configured endpoint, the
-    # name the host gives itself, and every node of the cluster it belongs to.
-    # Read fresh rather than cached — placement is exactly the decision a stale
-    # list gets wrong — and a failed read is a refusal, not an empty set.
+    # Read fresh rather than cached; a failed read is a refusal, not an empty set.
     def placement_target_names
       names = []
       begin
@@ -145,7 +108,6 @@ module ForemanHyperv
           names.concat(cached_cluster_nodes(cluster).map(&:name))
         end
       rescue StandardError => e
-        # The fog error's text can echo the remote command line: class only, logged.
         logger.warn "Refusing to read placement targets: the membership read answered #{e.class}"
         raise ForemanHyperv::OperationRefused,
               _('Refusing to choose a placement target while the hypervisor could not report its own nodes')
@@ -153,11 +115,6 @@ module ForemanHyperv
       names.compact.map { |host| host.to_s.downcase }
     end
 
-    # The shared volume a clustered machine's config and disks go on: the one
-    # its volumes asked for (first named wins), or the cluster's first volume
-    # when nothing was named. An empty placement set says whether the cluster
-    # answered no volumes or only excluded ones (each with its reason); a named
-    # ask that is not placeable separates "no such volume" from "declined".
     def placement_storage(cluster, attr)
       return nil unless cluster
 
@@ -175,9 +132,6 @@ module ForemanHyperv
                        '(excluded: %{excluded})'), cluster: cluster.name, excluded: listing)
       end
 
-      # Presence, not compact — the form's blank option submits '',
-      # and an empty instruction hands the choice to placement below, it is
-      # not a volume named ''.
       asked = nested_attributes_for(:volumes, attr[:volumes_attributes])
               .map { |vol| vol[:datastore].presence }.compact.first
       return offered.first unless asked
@@ -197,10 +151,6 @@ module ForemanHyperv
                    cluster: cluster.name, volume: asked)
     end
 
-    # ONE read of the cluster's projected volumes answers both questions: what
-    # to OFFER and what to REFUSE WITH A REASON. A capacity read fog itself
-    # refuses travels up untouched — rescuing it here would turn a stated
-    # refusal back into silence.
     def placement_storage_domains(cluster)
       offered = []
       excluded = []
@@ -217,10 +167,6 @@ module ForemanHyperv
       [offered, excluded]
     end
 
-    # The exclusion, decided as ONE pure function so the list, the placement
-    # refusals and the membership refusals cannot drift apart. The online
-    # branch still checks the path: a mount path is never synthesised from the
-    # volume name, and without one the config path and disk folder are guesses.
     def placement_exclusion_reason(volume)
       case volume.state
       when VOLUME_STATE_ONLINE
@@ -237,9 +183,7 @@ module ForemanHyperv
       end
     end
 
-    # A machine placed into a cluster is clustered by default; the planned HA
-    # checkbox is the way to opt out, and until the form has one, only ha_enabled=0
-    # (API and hammer) says so.
+    # Until the form has an HA checkbox, only ha_enabled=0 (API and hammer) opts out.
     def clusterize?(attr)
       attr[:ha_enabled].to_s != '0'
     end

@@ -2,10 +2,6 @@
 
 # hygiene: size-exempt
 
-# fog-hyperv's Utils module autoloads six members and PsQuote is not one of
-# them — fog's own consumers require the file by path, and so does this site,
-# rather than relying on which of fog's internals happened to load first.
-# The required file is idempotent (one module definition).
 require 'fog/hyperv/utils/ps_quote'
 require 'ipaddr'
 
@@ -34,24 +30,12 @@ module ForemanHyperv
 
     delegate :servers, to: :client
 
-    # Request-scoped, NOT persisted: the cluster listing reports the computers
-    # whose registration reads it could not complete, and the VM index page
-    # turns that list into the warning the operator must not miss — a failed
-    # read is not a deleted machine. nil on every path that never asks the
-    # cluster (stand-alone, API-only); :unreadable when the cluster's own
-    # computer list could not be read and the missing set has no names.
+    # Request-scoped, not persisted: computers whose registration read failed.
     attr_accessor :unreachable_cluster_computers
-    # The speculative endpoint-side reads started for this instance's first
-    # listing (one page): nil until then, nil forever when they could not
-    # start or the stored verdict already said stand-alone.
+    # Speculative endpoint-side reads started for this instance's first listing.
     attr_reader :listing_pipeline
 
-    # PLG-30: the two shapes of "you asked for failback where failback cannot
-    # land". Automatic failback is a property of a cluster ROLE — a stand-alone
-    # machine, or a cluster create that opted out of the role (ha_enabled=0),
-    # has no object to set it on — and this plugin refuses the contradiction
-    # before the wire rather than silently dropping the checkbox an operator
-    # just ticked.
+    # Failback asked for a machine that will carry no cluster role.
     FAILBACK_NO_ROLE_REFUSAL =
       N_('Automatic failback was asked for a machine that will not carry a ' \
          'cluster role: failback is a property of the role, so there is nothing ' \
@@ -59,82 +43,47 @@ module ForemanHyperv
          'uncheck failback. Nothing was asked of the host and nothing was ' \
          'created.')
 
-    # The destroy-side self rung: the same N6 refusal the create path answers
-    # with, worded for a machine that already exists. Per-node addressing is
-    # PLG-5a's; until it lands, a VM on another node stays refused — the
-    # pre-registered shipping state.
+    # Destroy of a VM on a node other than this resource's own endpoint.
     DESTROY_SELF_RUNG_REFUSAL =
       N_('Destroying a virtual machine on a computer other than this compute ' \
          'resource’s own endpoint is refused until per-node addressing lands: ' \
          'the name the endpoint gives itself did not match the machine’s ' \
          'computer name. Nothing was stopped and nothing was deleted.')
 
-    # Candidates tried, per adapter, when assigning static MAC addresses from
-    # the host's administered range. The walk is spread across the range, not
-    # stepped cell by cell: the listener refuses an in-use MAC at write time,
-    # and a spread finds a free one in one try outside adversarial occupancy.
+    # Static-MAC candidates tried per adapter, spread across the host's range.
     MAC_ASSIGN_ATTEMPTS = 16
 
-    # Core's base #available_storage_domains answers "Not implemented for
-    # Hyper-V", which the API returns as a 500 for a question that has an
-    # honest answer: a stand-alone Hyper-V host has no datastores, and a
-    # clustered one has its Cluster Shared Volumes — what a machine's disks
-    # go on. An empty list rather than an exception means the UI says "no
-    # datastores" and the API says 200 with [], which is the truth.
-    #
-    # What is offered is what is PLACEABLE: only fog's measured Online state
-    # (2) with a confirmed mount path is offered at all; every other shape is
-    # excluded, logged naming the volume and the reason. The fields are core's
-    # rabl's (name, id, capacity, freespace, uncommitted) and the id stays the
-    # mount path because the form and the deprecated route address by it.
+    # Placeable datastores offered to the form/API; empty list for stand-alone.
     ApiStorageDomain = Struct.new(:name, :id, :capacity, :freespace, :uncommitted)
 
-    # The enablement era still refuses a destroy whose classification reads did
-    # not answer: indeterminate is not a decision enablement can spend. The
-    # machine stays exactly as it is, with the reads made again on the next
-    # attempt — the same cost the pre-enablement unknown carried, worded for
-    # the era where clustered machines ARE destroyable.
+    # Destroy refused: classification reads did not answer.
     DESTROY_INDETERMINATE_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the cluster classification reads did not answer on this ' \
          'attempt, and an unreadable endpoint is not a license to delete. ' \
          'Nothing was stopped and nothing was deleted; the reads are made ' \
          'again on the next attempt.')
-    # PLG-39 (review F1): the machine's OWN role question answered "could not
-    # tell" while the endpoint classified as a cluster. The cluster may be
-    # holding a role for this machine and its disks right now, and a role left
-    # behind a deleted machine is the state remove_cluster_role's own contract
-    # calls worse than refusing.
+    # Destroy refused: the machine's own cluster role did not answer.
     DESTROY_ROLE_UNKNOWN_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the machine\'s cluster role did not answer, and a role that ' \
          'cannot be checked cannot be safely left behind. Nothing was stopped ' \
          'and nothing was deleted; the reads are made again on the next attempt.')
 
-    # A checkpoint leaves a differencing disk (.avhdx) naming its parent
-    # (.vhdx), and deleting the parent under that chain orphans every child —
-    # the same silent wrong-thing fog's wire-time chain guard refuses, caught
-    # here BEFORE anything is mutated. Deciding the chain (merge or remove the
-    # checkpoints) is the operator's call. An unreadable chain is refused with
-    # it: a read that did not answer is not a license to delete.
+    # Destroy refused: checkpoints leave differencing disks naming the parent.
     DESTROY_CHECKPOINTED_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the machine has checkpoints, and deleting its disks would ' \
          'orphan the differencing disks that name them. Merge or remove the ' \
          'checkpoints first. Nothing was stopped, detached or deleted.')
+    # Destroy refused: the checkpoint read did not answer.
     DESTROY_CHECKPOINT_UNKNOWN_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the checkpoint read did not answer, and a chain that ' \
          'cannot be seen cannot be proven absent. Nothing was stopped, ' \
          'detached or deleted; the read is made again on the next attempt.')
 
-    # The enabled era's disk-removal refusal: the fog is the enablement's
-    # partner, but THIS disk's file cannot be proven safe to delete — its
-    # path is not attributable to the machine, or its sharing state is not
-    # proven absent (fog's own contract refuses a drive whose persistent
-    # reservations are true or unread, because deleting a disk another running
-    # machine reads destroys that machine's data). The whole edit refuses; no
-    # part of it half-completes.
+    # Disk removal refused: file not attributable or sharing state unproven.
     DISK_UNATTRIBUTED_REFUSAL =
       N_('Removing that disk is refused: its file is not attributable to this ' \
          'machine’s folder or a storage root the hypervisor named, or its ' \
@@ -142,17 +91,9 @@ module ForemanHyperv
          'machine may be reading destroys the wrong thing. Nothing was ' \
          'detached and no file was deleted; the disk stays exactly as it is.')
 
-    # The two ATTEMPTS constants above keep their role-index name: they
-    # count that index's own asks, not the shared wait.
-    # PLG-44 renamed this from ROLE_INDEX_RETRY_DELAY_SECONDS: the same flap
-    # the role index waits out is the one the cluster gate re-asks over and
-    # the cluster listing retries over (review F12). One flap, one pause.
+    # One pause shared by the role index, cluster gate and cluster listing.
     FLAP_RETRY_DELAY_SECONDS = 2
-    # PLG-31: the value a clustered group carries on BOTH ends of its
-    # failback window when no window is set — measured on HV-CL01 (§60,
-    # re-grounded §74) and documented by this fog's role model. Named here
-    # rather than borrowed from fog so the display reads the wire value
-    # even on a fog whose model predates that constant.
+    # Value carried on both ends of a failback window when none is set.
     FAILBACK_WINDOW_DISABLED = 4_294_967_295
 
     def self.provider_friendly_name
@@ -195,11 +136,7 @@ module ForemanHyperv
       errors.add(:base, error) if error
     end
 
-    # Fog's valid? reads a Msvm_ComputerSystem instance, which any authenticated
-    # user may query: it reports success for hosts the account can not manage,
-    # and before fog-hyperv 0.2.2 (unreleased) it never returned true for a
-    # remote host at all. Get-VMHost is the call the rest of the provider needs
-    # anyway, so validating with it also proves the account can manage Hyper-V.
+    # Get-VMHost proves the account can manage Hyper-V, unlike fog's valid?.
     #
     # @return [String, nil] the reason the connection can not be used
     def connection_error
@@ -226,22 +163,13 @@ module ForemanHyperv
       super.merge(mac: :mac)
     end
 
-    # Hyper-V has no zones — the word names another provider's layout (core aliases
-    # it to EC2 availability zones) — and core's base raises "Not implemented for
-    # Hyper-V", which the API serves as a 500 for a question whose honest answer is
-    # that there are none. Same reasoning as available_storage_domains above. The
-    # other endpoints core leaves unimplemented (folders, resource pools, storage
-    # pods, flavors, security groups) are left as they are: nothing on the Hyper-V
-    # path asks them, and each deserves its own answer rather than a blanket [].
+    # Hyper-V has no zones; the honest answer is an empty list, not a 500.
     def available_zones
       []
     end
 
     def new_vm(attr = {})
-      # Before super: core's new_vm mass-assigns this whole hash onto the fog
-      # model, and the fog_extensions cluster_name= setter asks the host during
-      # assignment. Nothing of the user's has reached fog by the time these two
-      # lines finish, and nothing hostile gets past them.
+      # Validate and gate the input before it reaches fog's mass-assign.
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       validate_placement!(attr)
       apply_firmware_attributes(attr)
@@ -271,19 +199,13 @@ module ForemanHyperv
     end
 
     def create_vm(attr = {})
-      # The gate's first act survives every later unlock: input validation runs
-      # before anything else, so a hostile hash hears about the string, not
-      # just about the refusal.
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
       attr = vm_instance_defaults.merge(attr)
       attr.delete :computer_name if attr[:computer_name].blank?
       start = Foreman::Cast.to_bool(attr.delete(:start))
-      # A bootdisk machine must not boot during its own build: a running
-      # machine refuses the DVD write, the attach queues at prio 900, and
-      # core's setComputePowerUp (prio 1000, queued iff start was asked)
-      # boots it once the ISO is mounted.
+      # A bootdisk machine must not boot during its own build.
       start = false if attr[:provision_method].to_s == 'bootdisk'
 
       apply_firmware_attributes(attr)
@@ -297,35 +219,18 @@ module ForemanHyperv
         raise ForemanHyperv::OperationRefused, FAILBACK_NO_ROLE_REFUSAL
       end
 
-      # The placement reads: a string the hypervisor does not report refuses.
       validate_placement!(attr)
 
       cluster = cluster_named(attr[:cluster_name])
       storage = placement_storage(cluster, attr)
 
-      # PLG-14: a chosen storage that answers no mount path refuses the create
-      # outright. The pre-PLG-14 code GUESSED twice here — `storage&.id ||
-      # hypervisor.virtual_machine_path` put a clustered machine's config on
-      # the node's local disk, and the placement folder join named the disk
-      # folder relatively (C:\<name>) — and both guesses put files where
-      # the cluster cannot follow them. The stand-alone case (no storage at
-      # all) keeps its honest fallback below, untouched — PLG-46 later read
-      # that fallback for the endpoint's own machine only: a create routed to
-      # a named node now hears its root from that node instead.
+      # A chosen storage with no mount path refuses the create outright.
       if storage && storage.id.to_s.strip.empty?
         raise ForemanHyperv::OperationRefused, format(STORAGE_BLANK_PATH_REFUSAL, volume: storage.name)
       end
 
-      # The identity ladder (N6), decided before the model is built so the
-      # model rides the RIGHT client: the self rung serves through this
-      # resource's own client; a named node reaches its SEPARATE per-node
-      # client through the operator override (PLG-5a — the operator's own
-      # assertion, validated at save) or through the address the cluster
-      # itself gives the node (PLG-5b — the (w) MSI read, client-role pick
-      # rule), with that identity spliced into the model's computer name
-      # (N4). A named node neither overridden nor discoverable is per-node
-      # addressing with nothing to dial, and the refusal names it — the same
-      # fail-closed the reads use.
+      # Identity ladder: self rung serves through this client; a named node
+      # reaches its per-node client via operator override or cluster discovery.
       build_client = client
       computer = attr[:computer_name].presence
       routed_via_node = false
@@ -337,16 +242,7 @@ module ForemanHyperv
         routed_via_node = true
       end
 
-      # PLG-16: the placement folder rides the model through fog's own
-      # declared attribute, named BEFORE the machine is built. FOG-17 made fog
-      # the one place that composes a machine's disk folder — an absolute
-      # placement folder replaces the node's disk root outright, and every
-      # shape that used to answer a relative join is refused there by name,
-      # not joined. The value is the placed volume's mount folder plus a
-      # folder named for the machine: a clustered machine's VHDXs have to sit
-      # where every node can reach them. nil — the stand-alone case — names no
-      # placement and leaves fog's host-root default in charge (likewise
-      # refused rather than joined when the host answers no root).
+      # The placement folder is the placed volume's mount plus a machine folder.
       placement_path = [storage.id, attr[:name]].join('\\') if storage
 
       vm = build_client.servers.new(
@@ -361,25 +257,10 @@ module ForemanHyperv
         processor_count: attr[:processor_count].to_i,
         notes: attr[:notes]
       )
-      # N6 self rung: a machine built through this resource's own client has
-      # to carry the name the endpoint gives itself (Get-VMHost), compared
-      # case-insensitively — a node-routed machine is the one exception the
-      # ladder allows, its identity an assertion the ladder already checked:
-      # the operator's (validated at save) or the cluster's own network read
-      # (PLG-5b), dialled through the node's own client. servers.new has
-      # built a model and sent nothing, so this raise tears nothing down.
+      # A self-rung machine must carry the name the endpoint gives itself.
       raise ForemanHyperv::OperationRefused, SELF_RUNG_REFUSAL unless routed_via_node || self_rung?(vm)
 
-      # PLG-46: the config root is named by the machine's OWN host. The placed
-      # volume answers for a create placed on the cluster; a routed create with
-      # no volume answers through the routed node's own client, whose read is
-      # the machine's host's answer; the endpoint's hypervisor read answers the
-      # self rung, exactly as PLG-14 left it. What never answers is the
-      # endpoint's read for a machine routed to another machine — the pre-PLG-46
-      # `storage&.id || hypervisor.virtual_machine_path` fallthrough — because
-      # that root may be the endpoint's local disk and the files named on it
-      # land off the node that runs the machine. servers.new has built a model
-      # and sent nothing, so the routed read's refusal tears nothing down.
+      # The config root is named by the machine's own host.
       config_root = if storage
                       storage.id
                     elsif routed_via_node
@@ -393,16 +274,7 @@ module ForemanHyperv
         boot_device: attr[:boot_device].present? ? attr[:boot_device].to_sym : :NetworkAdapter,
         path: config_root
       )
-      # The host's New-VM answer merges back over the model with every
-      # return field — and placement is not something a host knows: it
-      # answers the placement an EMPTY STRING, which erases the one named at
-      # construction (measured: at disk-build time the live model answered
-      # placement "" and the disk took the host's own disk root — empty is
-      # fog's own "no placement", so the refused join never saw the folder).
-      # The placement is therefore re-asserted, unconditionally, through
-      # fog's declared writer while the machine's disks are still to be
-      # built; vm.vhds is bound to this exact model, so fog's refused join
-      # (FOG-17) composes the disk folder from it.
+      # The host's create answer erases placement; re-assert it before disks build.
       vm.placement_path = placement_path if placement_path
 
       if vm.generation == :UEFI
@@ -418,45 +290,14 @@ module ForemanHyperv
       create_interfaces(vm, attr)
       create_volumes(vm, attr)
 
-      # The role goes on last, once the machine and its disks are where every node
-      # can reach them — Add-ClusterVirtualMachineRole will not take a machine whose
-      # storage is on a local path. It runs while the machine is off, which it still
-      # is at this point, and before the start below.
-      #
-      # A machine placed into a cluster is clustered by default: on shared storage
-      # with no role it fails over as nothing at all, and leaving that out should be
-      # the explicit choice (an HA checkbox per VM is the plan for the form; until
-      # it exists, ha_enabled answers "no" and nothing else does).
+      # The role goes on last, once storage is where every node can reach it.
       if cluster && clusterize?(attr)
-        # PLG-21a: the Add's own exception proves nothing once it has been sent,
-        # so success is proven here by reading the role back, and anything short
-        # of finding it raises StrandIndeterminate — which the rescue below
-        # answers by touching nothing. role_added stays false until the readback
-        # has actually found the role.
-        #
-        # PLG-27: the Add runs on the client the machine was BUILT on, at the
-        # identity the ladder resolved for it. vm.computer_name is not safe on
-        # a node-routed machine: the host's create answer merges back over the
-        # model, and its ComputerName field is the node's own name (measured:
-        # "HV-NODE2"). Fog's host set registers each client's endpoint and the
-        # names discovered FOR THAT ENDPOINT — so the owning node's name lives
-        # in the per-node client's set and never in the endpoint's, and the
-        # endpoint client refused the Add before the cmdlet ran. The self rung
-        # keeps the model's name verbatim: the check above proved it is the
-        # name the endpoint gives itself, and fog registers that for it.
+        # Success is proven by reading the role back, not by the Add's exception.
+        # The Add runs on the client the machine was built on, at its resolved identity.
         role_target = routed_via_node ? computer : vm.computer_name
         role_added = add_cluster_role_proven(vm, service: build_client, target: role_target)
 
-        # PLG-30: the failback the form asked for rides the client the machine
-        # was built on at the identity the ladder resolved — the same routing
-        # rule the Add above obeys, because this is the same class of cluster
-        # write against the same owner. It runs only after the add has been
-        # PROVEN (an unproven add strands above and never reaches here), and a
-        # cluster that refuses the setting raises through the rollback below:
-        # the role this strand provably added comes off and the machine goes
-        # with it, rather than half-shipping a machine ordered with a HA
-        # setting it does not have. fog's request answers true only when its
-        # own read-back proved the write; anything else is an exception.
+        # Failback rides the same client and identity; an unproven add skips here.
         if auto_failback
           build_client.set_cluster_virtual_machine_role_auto_failback(
             id: vm.id, auto_failback: true, computer_name: role_target
@@ -464,13 +305,7 @@ module ForemanHyperv
         end
       end
 
-      # PLG-28: hand the machine core holds (setComputeDetails reads THIS object
-      # back to assign MACs) the endpoint's switch-name translation. The NIC
-      # records carry the endpoint's GUID for the switch the form offered; the
-      # queried adapter of a node-routed machine answers the node's own GUID for
-      # the same switch, and only the endpoint's listing proves the two are one
-      # name. The lambda reads that listing lazily (it is cached) and answers
-      # only what the endpoint itself reports — an unknown GUID stays unresolved.
+      # Hand the held machine the endpoint's switch-name translation, read lazily.
       vm.switch_name_resolver = lambda do |guid|
         next if guid.blank?
 
@@ -480,25 +315,14 @@ module ForemanHyperv
       vm.start if start
       vm
     rescue StrandIndeterminate
-      # Neither success nor failure is established: the machine may already be a
-      # cluster-owned role (stop and disk deletes then fight the cluster over
-      # the files — TEST-RESULTS finding 22) or may never have reached it. Every
-      # teardown would be a guess, so there is none. The strand record went out
-      # with the exception's own raise.
+      # Neither success nor failure is established: no teardown, leave all untouched.
       logger.warn 'Cluster role add ended indeterminate: the virtual machine, its disks and any role ' \
                   "at #{sanitize_text(vm&.path)} were left untouched"
       raise
     rescue StandardError
       if vm&.persisted?
-        # The rollback stays what PLG-15b made it for the drives: DETACHED,
-        # not deleted — a strand's disk files may include a pre-existing disk
-        # the form attached, and no rollback may destroy a file it did not
-        # prove this strand created. The machine's own folder is the one piece
-        # a post-enablement rollback CAN decide (the two-root rule plus its
-        # pre-flight below), and it decides it only with the survivor rule:
-        # any disk file still living inside the folder keeps the folder,
-        # because the folder delete recurses and a silent attach-disk loss is
-        # exactly what the rule exists to stop.
+        # Rollback detaches disks rather than deleting them; the folder delete
+        # is decided only when no disk file still lives inside it.
         remove_cluster_role(vm) if role_added
         vm.stop
         vm.hard_drives.each { |hdd| hdd.destroy(underlying: false) }
@@ -517,22 +341,11 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
-      # Placement strings the SUBMISSION names (computer_name, cluster_name and
-      # per-volume datastore) must still be members of what the hypervisor
-      # reports — structural gate first, membership read unfiltered. The merged
-      # set below always carries the machine's own placement, so this gate reads
-      # the submission only: an edit that names no placement asks nothing.
+      # Placement strings the submission names must be hypervisor members.
       validate_placement!(attr)
       attr.delete :start
 
-      # The machine's own fog attribute map, with the submission merged over
-      # it. Completeness (validate_vm) is decided on the whole, so a raw-API
-      # edit that names one setting carries the machine's memory and CPUs
-      # instead of raising "VM lacks memory"; every WRITE still happens only
-      # for keys the submission actually named, so an omitted notes or
-      # dynamic_memory_enabled keeps its value rather than taking the blank of
-      # an absent form field. The merge source is the model find_vm_by_uuid
-      # already fetched — a save adds no endpoint read.
+      # Completeness is decided on the merged whole; writes only for named keys.
       vm = find_vm_by_uuid(uuid)
       merged = vm.attributes.merge(attr)
       merged.delete(:start)
@@ -561,52 +374,23 @@ module ForemanHyperv
         apply_firmware_attributes(merged, set_generation: false)
         vm.secure_boot_enabled = merged[:secure_boot_enabled]
       elsif attr.key?(:secure_boot_enabled)
-        # PLG-58: a raw-API edit that names Secure Boot without the form's
-        # firmware selector used to answer 200 and change nothing (measured
-        # 2026-11-27 twice): the gate above was the write's only door, and a
-        # plain secure_boot_enabled PUT silently did nothing. The key's
-        # presence IS the request — an explicit null included, which the
-        # shared cast reads as off, the same reading every other flag in
-        # this method gets. Traffic through the form or through core's own
-        # round trip (vm_compute_attributes sets foreman_firmware from the
-        # machine's resolved firmware) keeps riding the door above,
-        # byte-unchanged: a real boolean is merged for every selector value
-        # that reaches the efi gate of this plugin's generate_secure_boot_settings
-        # override (uefi, uefi_secure_boot, and automatic on an
-        # EFI-resolving loader); on the BIOS-resolving ones ('bios',
-        # 'automatic' on a BIOS or absent loader) it answers {}, a stale
-        # companion flag stands, and this cast now reads it by its rule (the
-        # machine's own generation still has the last word — the setter
-        # moves nothing on a BIOS machine). What newly writes is the raw-API
-        # edit that names the flag and no selector: a host re-submitting a
-        # persisted false after its machine was turned on out-of-band now
-        # converges it back instead of silently leaving it on.
+        # A raw-API edit naming Secure Boot without the firmware selector writes
+        # the flag directly; the machine's generation still has the last word.
         vm.secure_boot_enabled = merged[:secure_boot_enabled]
       end
 
       update_interfaces(vm, merged) if attr.key?(:interfaces_attributes)
       update_volumes(vm, merged) if attr.key?(:volumes_attributes)
       vm.save if vm.dirty?
-      # PLG-36: the Preferred owners list the edit form submitted, applied
-      # after the machine's own save and with its own honest silences and
-      # refusals (see apply_preferred_owners). It rides AFTER vm.save so a
-      # refused setting fails the save carrying the cluster's words, never
-      # leaving the CPU/memory edit half-written on the machine.
+      # Preferred owners applied after the save, so a refusal never half-writes.
       apply_preferred_owners(vm, attr[:preferred_owners]) if attr.key?(:preferred_owners)
       vm
     end
 
-    # Core's find_vm_by_uuid asks the endpoint for the machine, and Get-VM answers
-    # for the machines registered on the machine it ran on and nothing else. That is
-    # enough on a stand-alone host; on a cluster it goes stale the moment a role
-    # moves — the machine is the same GUID, it is just on another node now, and the
-    # endpoint can no longer see it. Every action on a machine starts with this
-    # lookup, so when the endpoint's answer fails, ask the cluster which node owns
-    # the machine and ask that node. Whatever the endpoint says stands.
+    # On a cluster the endpoint's Get-VM goes stale when a role moves; ask the
+    # cluster which node owns the machine and ask that node.
     def find_vm_by_uuid(uuid)
-      # The URL VM id is a view-permission surface, and fog's Servers#get sends
-      # any non-GUID identifier down its name path — straight into the builder
-      # sink. GUID-only, before super, before the cluster-owner lookup.
+      # GUID-only before super: fog's name path is a builder-sink surface.
       ForemanHyperv::InputValidation.validate_id!(uuid)
       super
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError => e
@@ -617,44 +401,19 @@ module ForemanHyperv
     end
 
     def destroy_vm(uuid)
-      # PLG-15c opened destroy for proven-stand-alone machines; PLG-22
-      # enables it. The lookup still comes first (the gate and the teardown
-      # decide on the machine fog reported), the id is still validated before
-      # anything else, and a fog that answers no machine at all is still the
-      # same nothing the rescue answers "done" for.
       ForemanHyperv::InputValidation.validate_id!(uuid)
       vm = find_vm_by_uuid(uuid)
       return true if vm.nil?
 
-      # The enabled era: the classification reads are still made and still
-      # refuse an unknown — but a clustered answer is now a shape, not a
-      # refusal: un-cluster the machine first, then delete. Everything
-      # decidable is decided BEFORE anything is mutated — the folder verdict
-      # and each drive's file verdict — so a destroy whose decisions could not
-      # be read keeps exactly the pieces it could not decide, not a
-      # half-torn-down machine guessing the rest.
+      # Clustered machines are destroyable: un-cluster, then delete. Every
+      # decision is made before anything is mutated.
       state = standalone_destroy_state(vm)
       raise ForemanHyperv::OperationRefused, DESTROY_INDETERMINATE_REFUSAL if state == :indeterminate
-      # The enablement unlocks CLUSTERED machines; a stand-alone-proven
-      # endpoint wearing someone else's machine name is still per-node
-      # addressing, and that stays PLG-5b's, refusing with the same sentence
-      # as before: an enabled plugin does not stretch further than its own
-      # reviewed unlocks.
+      # A stand-alone endpoint wearing another machine's name is per-node addressing.
       raise ForemanHyperv::OperationRefused, DESTROY_SELF_RUNG_REFUSAL if state == :not_self
 
-      # PLG-39 (review F1): the role decision is made on the machine's TRI-STATE
-      # answer, not the boolean collapse. vm.clustered? answers false both when
-      # the cluster said "no role" and when the probe could not be asked at all
-      # (fog's supports_clusters? flattens any transport error into "not a
-      # cluster endpoint", which collapses cluster_role to nil) — and on an
-      # endpoint already classified :clustered, that collapse silently skipped
-      # the role removal while the destroy deleted the disks, leaving the
-      # cluster holding a role for a deleted machine. So: unknown REFUSES the
-      # destroy before anything is mutated, "no role" is an answer and skips,
-      # "role" removes. A machine classified :standalone was proven to have no
-      # cluster to ask, so its answer is false without a read. A fog whose
-      # answer raises (fog propagates classification errors) stops the destroy
-      # here too — before stop, detach, or delete.
+      # The role decision uses the tri-state answer: unknown refuses, "no role"
+      # skips, "role" removes; a stand-alone machine needs no read.
       role_answer =
         if state == :clustered
           answer = vm.is_clustered
@@ -665,13 +424,10 @@ module ForemanHyperv
           false
         end
 
-      # The roots and the machine-folder attribution are the destroy's
-      # per-decision reads: computed once here and handed to every drive
-      # check below, not re-read per disk.
+      # Roots and folder attribution are read once and shared with every drive check.
       roots = storage_roots
       machine_folder = folder_deletion_path(vm, roots: roots)
-      # The chain question runs while everything is intact: fog's wire guard
-      # refuses a parent under children too, but only half a teardown in.
+      # The chain question runs while everything is intact.
       case checkpoint_verdict(vm)
       when :absent then nil
       when :present then raise ForemanHyperv::OperationRefused, DESTROY_CHECKPOINTED_REFUSAL
@@ -682,10 +438,7 @@ module ForemanHyperv
       vm.hard_drives.each do |hdd|
         delete_file = drive_deletion_allowed?(vm, hdd, roots: roots, machine_folder: machine_folder)
         if !delete_file && file_lives_in?(hdd, machine_folder)
-          # The folder delete recurses. A file this destroy refused to delete
-          # must not be taken by the recursion it inherits — that is the same
-          # silent wrong-thing in a new costume — so a kept file inside the
-          # machine's folder keeps the folder too.
+          # A kept file inside the folder keeps the folder: the delete recurses.
           logger.warn "The disk file #{hdd.path} of #{vm.name} stays, and its folder with it: " \
                       'a folder delete that recurses over a file this destroy refused is not a verdict'
           folder_delete = false
@@ -694,11 +447,7 @@ module ForemanHyperv
       end
 
       vm.stop(turn_off: true) unless vm.state == :Off
-      # The role only when the cluster ANSWERED one for this machine (the
-      # tri-state decision above): fog's removal asserts a matching role
-      # before it deletes anything, and a machine the cluster answered no role
-      # for has nothing to release. A cluster that will not give the role up
-      # stops the destroy here — the machine and every file are still there.
+      # The role is released only when the cluster answered one for this machine.
       remove_cluster_role(vm) if role_answer
       begin
         if vm.respond_to?(:teardown)
@@ -709,8 +458,7 @@ module ForemanHyperv
           vm.destroy(underlying: folder_delete)
         end
       rescue Fog::Hyperv::Errors::UnsafeDeletion => e
-        # The fog-side attribution read kept the config folder: retry the
-        # teardown keeping every file, so nothing half-deletes.
+        # The fog-side attribution read kept the config folder: keep every file.
         logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
         if vm.respond_to?(:teardown)
           delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
@@ -794,10 +542,7 @@ module ForemanHyperv
       Fog::Hyperv::Compute::HardDrive.new vhd: vhd, **attr
     end
 
-    # No caller in this plugin, and the fog model's mass-assign is raw, so this
-    # is validated rather than deleted: a core form or API surface that grows a
-    # cdrom path today would otherwise walk straight past every guard the other
-    # seven sites have.
+    # Validated rather than deleted: fog's mass-assign is raw.
     def new_cdrom(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :dvd)
       Fog::Hyperv::Compute::DvdDrive.new attr
@@ -821,11 +566,7 @@ module ForemanHyperv
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
-      # PLG-36: the current preferred-owners list, when the control could be
-      # honestly offered (see cluster_preferred_owners_for for the refuses).
-      # This is what makes core's change-detect SEE an owners-only edit at
-      # all: it compares this fresh read against the submitted form, and a
-      # key missing here on both sides round-trips as "not submitted".
+      # The current preferred-owners list, when it can be honestly offered.
       owners = cluster_preferred_owners_for(vm)
       attr[:preferred_owners] = owners if owners
 
@@ -852,21 +593,9 @@ module ForemanHyperv
       vm_attrs
     end
 
-    # On a cluster the instance list is the CLUSTER's inventory. Core builds it
-    # from the endpoint's fog collection, and Get-VM answers only for the
-    # machines registered on the node it ran on — a clustered machine owned by
-    # another node was invisible to the page (measured: a machine created for
-    # acceptance never appeared in the list meant to clean it up). Actions
-    # already route per machine through the cluster's owner answer; the listing
-    # gets the same reach, and the first listing of a request starts the
-    # pipeline — probe, node list and the endpoint's rows run concurrently on
-    # their own fresh clients, and this same request's gate and listing CONSUME
-    # them, turning a page's sequential cold-hop SUM into its slowest single
-    # hop. A stand-alone endpoint keeps the bare fog collection, verbatim, the
-    # speculative reads silently discarded — and once a stored verdict has
-    # already answered stand-alone, the listing starts no speculative read at
-    # all: on a stand-alone endpoint no cluster read can ever change the
-    # answer, so the page pays zero cluster hops.
+    # On a cluster the instance list is the cluster's inventory: Get-VM answers
+    # only for the node it ran on, so the listing gets the same per-owner reach
+    # actions use, with speculative reads overlapped on their own clients.
     def vms(attrs = {})
       launch_listing_pipeline unless instance_variable_defined?(:@listing_pipeline) || cached_cluster_verdict == false
 
@@ -877,22 +606,15 @@ module ForemanHyperv
 
     protected
 
-    # Start the speculative endpoint-side reads, once per resource instance
-    # (one page load). A pipeline that cannot start is nil, and a nil pipeline
-    # is today's sequential page — no read is lost, only the overlap. The block
-    # is the fourth hop's body — the cluster role listing — started on its own
-    # fresh client the moment the probe answers CLUSTER; the role index the
-    # render consumes is that answer, so the page never dials a second probe or
-    # a second roles read.
+    # Start the speculative endpoint-side reads once per resource instance;
+    # the role listing rides the probe's CLUSTER answer on its own fresh client.
     def launch_listing_pipeline
       @listing_pipeline = ListingPipeline.start(self) do |roles_client|
         pipelined_role_read(roles_client)
       end
     end
 
-    # The node that answered the read. Printed for stand-alone machines, where
-    # the answering node IS the owner; never called an owner elsewhere —
-    # computer_name is the reader and goes stale on a live move.
+    # The node that answered the read: the owner only for stand-alone machines.
     def reading_node(vm)
       vm.computer_name
     end
@@ -907,11 +629,8 @@ module ForemanHyperv
       raise Foreman::Exception, _('VM lacks memory maximum') unless attr[:memory_maximum].to_i.positive?
     end
 
-    # Hyper-V has no firmware setting of its own: generation 1 VMs boot from BIOS,
-    # generation 2 VMs from UEFI. Let Foreman resolve the firmware that was selected
-    # for the host (including the PXE loader based 'automatic' firmware) and turn it
-    # into the generation the VM has to be created with, along with the secure boot
-    # settings that belong to the firmware.
+    # Hyper-V has no firmware setting of its own: gen1 is BIOS, gen2 is UEFI.
+    # Turn the resolved firmware into the generation and secure-boot settings.
     def apply_firmware_attributes(attr, set_generation: true)
       firmware_type = attr.delete(:firmware_type).to_s
       attr.merge!(process_firmware_attributes(attr[:foreman_firmware], firmware_type, attr[:provision_method]))
@@ -940,11 +659,7 @@ module ForemanHyperv
         compute = iface[:compute_attributes] || iface
         case compute[:vlan_operation_mode].to_s
         when '', 'Untagged'
-          # An API-built host's NIC carries no Hyper-V compute attributes at
-          # all (only the VM form's partial renders the mode select), and a
-          # NIC that never spoke VLAN carries no VLAN intent: no VLAN
-          # settings to verify, same as an explicit Untagged. A NON-blank
-          # unknown value still lands in the else below and stays loud.
+          # A NIC that never spoke VLAN carries no VLAN intent: nothing to verify.
         when 'Access'
           raise Foreman::Exception, _('Interface is missing access VLAN') unless compute[:access_vlan_id].to_i.positive?
         when 'Trunk'
@@ -973,19 +688,8 @@ module ForemanHyperv
       end
     end
 
-    # PLG-26: a switch named by GUID is named for ONE node — the endpoint whose
-    # list produced the id — while a virtual switch exists per node, the same
-    # name being a different switch with a different GUID on every one of them
-    # (measured twice, 28 and 33.3's E12b: a foreign GUID does not answer
-    # empty, it RAISES "No Ethernet switch could be found matching the
-    # specified criteria" on the node that lacks it). The name is what the
-    # nodes share: this resource's network list offers only switches every
-    # node answers by name, so the endpoint's GUID is translated back to that
-    # name and the id dropped — fog then dials Get-VMSwitch -Name on the node
-    # the machine actually lives on, which answers for that node's own switch
-    # of that name. A GUID the endpoint's own list does not carry names a
-    # switch missing even there: it rides on untouched, and the loud error it
-    # earns is the honest answer, not a silent name miss.
+    # A switch GUID names one node's switch; translate back to the shared name
+    # so fog dials Get-VMSwitch -Name on the node the machine lives on.
     def resolve_nic_switch(iface)
       guid = iface[:switch_id].presence
       return iface unless guid
@@ -1021,16 +725,8 @@ module ForemanHyperv
       end
     end
 
-    # A brand-new synthetic adapter starts dynamic, and the old path ran the
-    # machine once to let the hypervisor populate the MAC before pinning it:
-    # that restart fires PXE attempts on a Gen2 machine before the build is
-    # recorded, and pays two shells every create. The adapters are assigned
-    # static MACs from the host's own administered range instead. The listener
-    # — not the plugin — owns the set of MACs in use and refuses a duplicate
-    # at write time, so the candidate walk steps through the range, skipping
-    # MACs this machine's other adapters already carry. A NIC whose walk is
-    # exhausted stays dynamic; if any NIC is still dynamic at the end, the
-    # measured populate-by-restart cycle finishes the job exactly as before.
+    # Assign static MACs from the host's administered range instead of the
+    # old populate-by-restart cycle; fall back to the restart when a walk fails.
     def assign_static_macs(vm)
       bounds = hypervisor_mac_range
       if bounds.nil?
@@ -1060,8 +756,7 @@ module ForemanHyperv
           taken << candidate
           break
         rescue StandardError => e
-          # A refusal is the host saying no to this candidate, not to the
-          # machine: the walk moves on.
+          # The host refused this candidate; the walk moves on.
           logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
         end
       end
@@ -1071,9 +766,7 @@ module ForemanHyperv
       populate_macs_by_restart(vm)
     end
 
-    # The pre-assignment answer, kept whole as the fallback: run the machine
-    # once so the hypervisor populates the dynamic MACs, then pin them by
-    # switching the dynamic flag off.
+    # Fallback: run the machine once so the hypervisor populates dynamic MACs, then pin them.
     def populate_macs_by_restart(vm)
       vm.start
       vm.stop turn_off: true
@@ -1084,9 +777,7 @@ module ForemanHyperv
       end
     end
 
-    # The host's administered MAC range as integers, or nil when the host
-    # model does not answer it: a bound that is not twelve hex digits is not
-    # a bound.
+    # The host's administered MAC range as integers, or nil when it does not answer.
     def hypervisor_mac_range
       host = hypervisor
       min = host.mac_address_minimum.to_s.delete(':').upcase
@@ -1146,11 +837,7 @@ module ForemanHyperv
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       logger.debug "Creating volumes with: #{volumes}"
       volumes.each do |vol|
-        # vm.vhds is fog-hyperv's own collection association: the collection
-        # (and every machine built from it) is bound to THIS machine — the
-        # trace measured the vhd's vm is the very model create_vm holds — so
-        # fog's refused join (FOG-17) composes the disk folder from the
-        # placement that model carries.
+        # vm.vhds is bound to THIS machine, so fog composes the disk folder from it.
         vhd = vm.vhds.create basename: vol[:basename], size: vol[:size_bytes].to_i
         vm.hard_drives.create vhd: vhd
       end
@@ -1159,15 +846,11 @@ module ForemanHyperv
     def update_volumes(vm, attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       logger.debug "Updating volumes with: #{volumes}"
-      # One drive listing, one root read, one folder verdict: every decision
-      # below consumes these rather than re-asking the endpoint per disk.
+      # One drive listing, one root read, one folder verdict shared below.
       drives_by_id = vm.hard_drives.index_by(&:id)
       roots = storage_roots
       machine_folder = folder_deletion_path(vm, roots: roots)
-      # Every requested disk removal is DECIDED before any of them is
-      # executed — an explicit removal that cannot prove its file safe refuses
-      # the whole edit up front, rather than deleting two disks and refusing
-      # on the third. The call-site rule below is the attribution half.
+      # Every requested removal is decided before any is executed.
       deletions = volumes.filter_map do |volume|
         next unless volume[:id].present? && volume[:_delete] == '1'
 
@@ -1189,9 +872,7 @@ module ForemanHyperv
           hd = drives_by_id[volume[:id]]
           new_size = volume[:size_bytes].to_i
           current_size = current_sizes[hd.path.to_s.downcase] || hd.vhd&.size
-          # Hyper-V grows a disk but never shrinks it, so only a real grow
-          # asks the wire; a batch read that missed the path falls back to
-          # the per-disk fog answer.
+          # Hyper-V grows a disk but never shrinks it, so only a real grow asks the wire.
           next unless new_size.positive? && current_size && new_size > current_size
 
           vhd = hd.vhd
@@ -1205,8 +886,6 @@ module ForemanHyperv
     end
 
     # The current VHD sizes as one wire round trip (downcased path => bytes).
-    # A service that cannot run a script, a script that does not answer, or a
-    # path the batch skipped all fall through to the caller's per-disk read.
     def batch_vhd_sizes(vm, paths)
       return {} if paths.blank?
       return {} unless vm.service.respond_to?(:run_cmd)

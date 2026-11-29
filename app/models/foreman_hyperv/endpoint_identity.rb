@@ -3,40 +3,26 @@
 # hygiene: size-exempt
 
 module ForemanHyperv
-  # What the endpoint actually is, read from the host rather than settings.
-  # Whether it sits on a cluster, which name the host gives itself, and whether
-  # a page's machine lives on the machine the endpoint dials — all reads, each
-  # with its own measured answers and wire faults. No indeterminate answer may
-  # ever read as stand-alone — stand-alone licenses deleting a disk. Included
-  # into ForemanHyperv::Hyperv; all private.
+  # Endpoint identity: cluster membership, self-identity, and stand-alone
+  # eligibility — each read from the host, never from settings.
+  # Included into ForemanHyperv::Hyperv; all private.
   module EndpointIdentity
-    # arm (a): the cluster membership read is one minimal-property WQL
-    # query against the cluster's own namespace — the same fog run_wql path
-    # supports_clusters? uses (which appends the `/*` grammar itself), pinned
-    # by red test to this exact query string and namespace.
+    # WQL query and namespace for the cluster-membership probe, via fog run_wql
+    # (which appends /* itself — passing it doubles the wildcard, measured to
+    # raise "invalid namespace"). A row means membership.
     CLUSTER_MEMBERSHIP_QUERY = 'SELECT Name FROM MSCluster_Cluster'
     CLUSTER_MEMBERSHIP_NAMESPACE = 'root/mscluster'
 
-    # The three wire answers that read, through this exact query path, as "not
-    # clustered" (all measured through the fog wire): WSMAN 1359 — the cluster
-    # WMI provider has nothing to answer with on a non-joined machine; WMI
-    # 2150858778 — the MSCluster_* classes are absent; and WMI 2150858752
-    # quoted with the namespace-rejection sentence — WSMan refuses the query
-    # namespace itself, the answer of a machine whose failover-clustering
-    # feature was never installed at all. That code is the generic
-    # WBEM_ERR_FAILED, so the sentence is required with it — the code alone
-    # says nothing. Anything else, auth and transport failures included, is
-    # indeterminate.
+    # Wire codes that read as "not clustered" through this query path:
+    #   1359          – WSManFault: no cluster provider on a non-joined machine.
+    #   2150858778    – WinRMWMIError: MSCluster_* classes absent.
+    #   2150858752    – WinRMWMIError: generic WBEM_ERR_FAILED; the namespace-
+    #                   rejection sentence is REQUIRED to pin it (the code alone
+    #                   says nothing). Any other error is indeterminate.
     WIRE_CODE_CLUSTER_UNAVAILABLE = 1359
     WIRE_CODE_FEATURE_ABSENT = 2_150_858_778
     WIRE_CODE_NAMESPACE_REFUSED = 2_150_858_752
 
-    # The two configured-marker paths, each read by a named primitive —
-    # NAMED = OPEN/READ, never a metadata or existence check: the registry key
-    # is opened and its values enumerated (Get-ItemProperty, measured to answer
-    # a missing key with ItemNotFoundException) and the file is opened and its
-    # first line read (Get-Content — Get-Item never opens a file an ACL denies
-    # us). Both probes ride the one combined pre-flight script.
     PARAMS_REGISTRY_READ = {
       cmdlet: 'Get-ItemProperty',
       path: 'HKLM:\SYSTEM\CurrentControlSet\Services\ClusSvc\Parameters'
@@ -47,21 +33,8 @@ module ForemanHyperv
       path: 'C:\Windows\Cluster\CLUSDB'
     }.freeze
 
-    # The belt-and-braces cluster-service state read, WDAC/CLM-safe: built-in
-    # cmdlets only (Get-Service plus the store reads below) — no Add-Type, no
-    # P/Invoke, so constrained-language and app-control hosts answer like
-    # everyone else. A present-and-Running (or StartPending) ClusSvc is
-    # membership; Stopped with its service record present is the
-    # feature-installed-never-running shape the dual markers already cleared;
-    # an absent service is stand-alone only when its record AND directory are
-    # gone too. Every denied, unreadable, or unknown shape is indeterminate.
     CLUSTER_SERVICE_RUNNING_STATES = %w[Running StartPending].freeze
 
-    # The stores the combined pre-flight reads besides the service probe. The
-    # service record is the ClusSvc service key, and the cluster directory is
-    # NOT a configured marker — an evicted node keeps it as an empty husk — so
-    # the gate consults it only beside a missing service record, where the rule
-    # names it.
     SERVICE_RECORD_READ = {
       cmdlet: 'Get-ItemProperty',
       path: 'HKLM:\SYSTEM\CurrentControlSet\Services\ClusSvc'
@@ -71,23 +44,15 @@ module ForemanHyperv
       path: 'C:\Windows\Cluster'
     }.freeze
 
-    # The legs the one combined pre-flight answer must carry, and the two of
-    # them whose only accepted answer is 'absent'.
     PRE_FLIGHT_LEGS = %w[service svc cdir params clusdb].freeze
     MARKER_LEGS = %w[params clusdb].freeze
 
-    # The checkpoint leg, asked in the same round trip when a destroy named a
-    # machine: a chain that cannot be seen answers UNKNOWN, never ABSENT.
     CHECKPOINT_PROBE_SCRIPT = "try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; " \
                               '$hvSnaps = @(Get-VMSnapshot -VM $hvVm -ErrorAction Stop); ' \
                               "if ($hvSnaps.Count -gt 0) { \\\"PRESENT:$($hvSnaps.Count)\\\" } else { 'ABSENT' } } " \
                               "catch { 'UNKNOWN' }"
     CHECKPOINT_GUID_PATTERN = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/i
 
-    # The self rung's refusal: a target that is not the endpoint's own
-    # machine is per-node territory, and per-node addressing needs an
-    # identity. Failing closed here is the pre-registered shipping state,
-    # not a bug.
     SELF_RUNG_REFUSAL =
       N_('Creating a virtual machine on a computer other than this compute ' \
          'resource’s own endpoint needs per-node addressing: the name the endpoint ' \
@@ -95,38 +60,21 @@ module ForemanHyperv
          'address read routed the target. Nothing was asked of the host and nothing ' \
          'was created.')
 
-    # The stored membership verdict, one cache TTL. The key is deliberately
-    # NOT scope-prefixed like the listing keys: the scope is derived from the
-    # cluster the verdict names, so a scoped verdict key would ask the
-    # verdict it is storing.
     CLUSTER_VERDICT_CACHE_KEY = :hyperv_cluster_verdict
 
     private
 
-    # -- the stand-alone create gate -----------------------------------
-
-    # arm (a): one minimal-property WQL read of the cluster itself, through
-    # fog's run_wql (it appends the namespace's /* grammar itself — passing the
-    # wildcard in doubles it, measured to raise "invalid namespace"). A row
-    # means membership; the two measured wire faults mean the opposite; the
-    # gate treats everything else as indeterminate.
     def cluster_membership_state
       rows = client.run_wql(CLUSTER_MEMBERSHIP_QUERY, _namespace: CLUSTER_MEMBERSHIP_NAMESPACE)
       if rows.is_a?(Hash) && rows[:name].to_s.strip.present?
         :clustered
       else
-        # The measured not-joined machine raises 1359 rather than answering an
-        # empty row set; a provider answering nothing, or a nameless row, is unmeasured.
         :indeterminate
       end
     rescue StandardError => e
       arm_a_consistent_wire_error?(e) ? :not_clustered : :indeterminate
     end
 
-    # The faults that read as not-clustered through this query path:
-    # WinRMWSManFault 1359, WinRMWMIError 2150858778, or the 2150858752
-    # namespace refusal pinned by its sentence. Any other error says nothing
-    # about membership.
     def arm_a_consistent_wire_error?(error)
       if defined?(::WinRM) && error.is_a?(::WinRM::WinRMWSManFault) &&
          error.fault_code.to_i == WIRE_CODE_CLUSTER_UNAVAILABLE
@@ -141,24 +89,12 @@ module ForemanHyperv
       false
     end
 
-    # The WSMan sentence that pins the otherwise-generic WBEM_ERR_FAILED code:
-    # the membership query's own namespace does not exist on this machine —
-    # there is no cluster provider to have an opinion about.
     def namespace_refused?(text)
       text.to_s.downcase.include?("the cim namespace #{CLUSTER_MEMBERSHIP_NAMESPACE} is invalid")
     end
 
-    # -- the stand-alone destroy gate ---------------------------------------
-
-    # The rule, in the order the measurements state it, every reading made
-    # again on this attempt. :standalone (every condition provably met),
-    # :clustered (a reported role, a membership row, a present marker, a
-    # running cluster service), :indeterminate (denied reads, unparsable
-    # tokens, an unknown service state), :not_self (the computer name
-    # re-read at destroy time is not the endpoint's own name).
+    # Returns :standalone, :clustered, :indeterminate, or :not_self.
     def standalone_destroy_state(vm)
-      # The machine's own reported role, before any gate read: a role is a claim
-      # no stand-alone proof can talk anyone out of.
       return :clustered if vm.clustered?
 
       case cluster_membership_state
@@ -172,8 +108,6 @@ module ForemanHyperv
         return :indeterminate
       end
 
-      # One combined pre-flight: markers, service state, and — named here,
-      # consumed by the destroy's checkpoint question — the chain verdict.
       case cluster_service_state(vm_id: vm.id)
       when :standalone
         nil
@@ -185,21 +119,14 @@ module ForemanHyperv
         return :indeterminate
       end
 
-      # The destroy-time re-read: the machine is where the endpoint says it is,
-      # or this destroy is per-node addressing wearing a UUID.
       return :not_self unless self_rung?(vm)
 
       :standalone
     end
 
-    # The combined pre-flight, one command, one JSON token: the ClusSvc
-    # service probe, its record, the cluster directory, the two configured
-    # markers, and (when a machine is named) the checkpoint count — each
-    # through typed catches over built-in cmdlets only. The acceptance set is
-    # measured shapes only; every denied read, unknown status, and malformed
-    # token is indeterminate. The checkpoint verdict rides back with the rest
-    # and is cached for the destroy's own question, so the chain is never
-    # asked twice.
+    # One combined pre-flight: markers, service, directory, and optionally
+    # the checkpoint chain. Accepts measured shapes only; every denied read,
+    # unknown status, or malformed token is indeterminate.
     def cluster_service_state(vm_id: nil)
       token = combined_pre_flight_token(vm_id)
       return :indeterminate if token.nil?
@@ -214,9 +141,7 @@ module ForemanHyperv
                              cluster_directory: token['cdir']['result'].to_s)
     end
 
-    # The one reply's JSON, or nil for "did not answer": empty or oversized
-    # stdout, non-JSON, or any missing leg. fog raising at all — transport,
-    # auth, parse — says nothing either.
+    # The one reply's JSON, or nil for "did not answer".
     def combined_pre_flight_token(vm_id)
       out = client.run_cmd(cluster_service_read_script(vm_id: vm_id), _skip_json: true)
       reply = out.stdout.to_s.strip
@@ -232,10 +157,8 @@ module ForemanHyperv
       nil
     end
 
-    # The two configured markers: only 'absent' passes. 'present' under a
-    # not-clustered membership read is the measured maintenance shape —
-    # "not proven stand-alone" is what the gate turns on — and every other
-    # answer reads as an unknown.
+    # Only 'absent' passes for both markers; 'present' is clustered; anything
+    # else is indeterminate.
     def markers_verdict(token)
       MARKER_LEGS.each do |marker|
         result = token[marker]['result'].to_s
@@ -252,9 +175,6 @@ module ForemanHyperv
       nil
     end
 
-    # The chain answer that rode the pre-flight, translated to the same
-    # verdicts the destroy's checkpoint question speaks and cached under the
-    # machine's id for it to consume.
     def cache_checkpoint_verdict(vm_id, token)
       return if vm_id.blank? || !token.key?('checkpoints')
 
@@ -269,9 +189,6 @@ module ForemanHyperv
       @preflight_checkpoints = { vm_id.to_s => verdict }
     end
 
-    # The accepted shapes over the service legs. The dual markers upstream have
-    # already answered absent, so a service that says gone is believed only
-    # when its record and directory are gone with it.
     def classify_service_state(svc_probe, service_record:, cluster_directory:)
       case svc_probe['result'].to_s
       when 'present'
@@ -288,9 +205,6 @@ module ForemanHyperv
       end
     end
 
-    # A present service: running (or starting) is membership; Stopped is the
-    # feature-installed-never-configured shape only beside its service record,
-    # and the marker gate above already proved both configured stores gone.
     def classify_present_service_state(svc_probe, service_record)
       status = svc_probe['status'].to_s
       return :clustered if CLUSTER_SERVICE_RUNNING_STATES.any? { |running| status.casecmp(running).zero? }
@@ -301,11 +215,8 @@ module ForemanHyperv
       :indeterminate
     end
 
-    # The script the combined pre-flight runs: built-in cmdlets only — no
-    # Add-Type, no P/Invoke, so CLM/WDAC/AppLocker hosts answer like every
-    # other host — one shared probe helper whose typed catches carry the full
-    # exception class on every token, one JSON line. Only the path constants
-    # and a GUID-validated machine id are interpolated.
+    # Built-in cmdlets only (CLM/WDAC-safe); one JSON line per round trip.
+    # Only path constants and a GUID-validated machine id are interpolated.
     def cluster_service_read_script(vm_id: nil)
       checkpoint_line = checkpoint_probe_line(vm_id)
       <<~CLUSTER_SERVICE_READ
@@ -352,15 +263,11 @@ module ForemanHyperv
       CLUSTER_SERVICE_READ
     end
 
-    # One named open/read probe through the shared helper. Only the script's
-    # own constants reach the command; no user input near it.
     def probe_call(read)
       probe = [read[:cmdlet], "-LiteralPath '#{read[:path]}'", read[:args], '-ErrorAction Stop'].compact.join(' ')
       "Read-ForemanHypervProbe -Probe { #{probe} }"
     end
 
-    # The checkpoint leg, present only when a GUID-shaped machine id was
-    # named: anything else is not a machine this pre-flight may ask about.
     def checkpoint_probe_line(vm_id)
       return nil if vm_id.blank?
       return nil unless vm_id.to_s.match?(CHECKPOINT_GUID_PATTERN)
@@ -369,18 +276,10 @@ module ForemanHyperv
       "$ForemanHypervServiceRead.checkpoints = #{format(CHECKPOINT_PROBE_SCRIPT, id: quoted)}"
     end
 
-    # The self rung: the endpoint's own Get-VMHost name against the machine's
-    # computer name, case-insensitively. A name that does not match — or an
-    # endpoint that cannot name itself — is refused; per-node addressing is the
-    # routed client's business, and this refusal is the shipping state.
     def self_rung?(vm)
       self_rung_name?(vm&.computer_name)
     end
 
-    # The same rung for a name before any model exists (the create path
-    # decides which client to build on): case-insensitive equality with the
-    # name the endpoint gives itself over Get-VMHost. An endpoint that cannot
-    # name itself matches nothing.
     def self_rung_name?(asked)
       asked = asked.to_s.strip
       return false if asked.empty?
@@ -394,26 +293,15 @@ module ForemanHyperv
       false
     end
 
-    # The configured endpoint's host, trimmed and downcased — the identity
-    # node self-attribution and the gate's self-check compare against. An
-    # endpoint that does not parse to a host answers nil, and every caller
-    # treats that as "cannot be established".
     def endpoint_host_name
       URI.parse(url.to_s).host.to_s.strip.downcase.presence
     rescue URI::Error
       nil
     end
 
-    # Whether the endpoint answers as a cluster — the ONE answer deciding the
-    # TTL and shape of its cluster listings. Asked once per instance; the
-    # PROBED verdict is cached for one TTL (cached_cluster_verdict). Fog's
-    # Real#supports_clusters? is tri-state: a confident true/false is the
-    # host's answer and is cached as-is, while a nil means a transport flap
-    # or other indeterminate read. A nil never caches, is reported false for
-    # this request, and sets the raised-flag so the listing answers the
-    # failed-read nil instead of letting a fold pose as a stand-alone
-    # verdict; the next request re-asks. No re-probe pause sits on the
-    # critical path — the fog client memo already owns the confident answers.
+    # Tri-state: fog's supports_clusters? returns true/false (confident) or nil
+    # (indeterminate). nil never caches and sets @cluster_probe_raised so the
+    # listing never serves a fold as a stand-alone verdict.
     def cluster_endpoint?
       return @cluster_endpoint if instance_variable_defined?(:@cluster_endpoint)
 
@@ -423,17 +311,10 @@ module ForemanHyperv
         return cached
       end
 
-      # When this request started a listing, the probe is already in flight —
-      # take that answer instead of asking again. A CONSUMED FAILURE is a
-      # could-not-answer, not a no, so this thread asks the endpoint itself
-      # (consumed_endpoint_probe) rather than folding to stand-alone.
       probe = consumed_endpoint_probe
       answer = probe.nil? ? cluster_probe? : probe
 
       if answer.nil?
-        # A could-not-answer is not a verdict: cache nothing, report false
-        # for this request, and mark the failed read so the listing never
-        # serves a fold as a stand-alone answer.
         @cluster_probe_raised = true
         @cluster_endpoint = false
       else
@@ -441,31 +322,17 @@ module ForemanHyperv
         @cluster_endpoint = answer
       end
     rescue StandardError => e
-      # A probe that RAISES on this thread is fog outside its swallow-everything
-      # contract: the established words, the established false. The memo records
-      # that it came from a raise, so _clusters answers the failed-read nil
-      # instead of letting the fold's [] pose as a stand-alone verdict. A
-      # raise is never STORED either — an unreadable endpoint is not evidence
-      # of stand-alone membership for the next request.
       Rails.logger.warn "Hyper-V cluster support for #{name} could not be read: #{e.message.lines.first}"
       @cluster_probe_raised = true
       @cluster_endpoint = false
     end
 
-    # The stored membership verdict: true, false, or nil for "ask live". The
-    # cache object is built from the configured lifetime ALONE — the shared
-    # cache method reads the cluster question to choose its lifetime, and
-    # this verdict is that question: leaning on it here would recurse. A
-    # resource that is not persisted (every unit test) or does not allow
-    # caching answers nil, exactly as before the verdict was stored.
     def cached_cluster_verdict
       return nil unless defined?(ComputeResourceCache)
 
       cluster_verdict_cache.cache_enabled? ? cluster_verdict_cache.read(CLUSTER_VERDICT_CACHE_KEY) : nil
     end
 
-    # Only what the endpoint ANSWERED is stored; a write that fails costs the
-    # next request a live ask, never this request its answer.
     def cache_cluster_verdict(verdict)
       return unless defined?(ComputeResourceCache)
       return unless cluster_verdict_cache.cache_enabled?
@@ -482,10 +349,7 @@ module ForemanHyperv
       )
     end
 
-    # This request's pipelined probe, or nil for "ask this thread": no
-    # pipeline, the probe taken, or a hop that could not answer. A failed hop is
-    # named with its own words and dropped to the sequential ask — the operator
-    # sees which read failed, and the page still gets the real question.
+    # Pipelined probe if available and not yet consumed, else nil ("ask live").
     def consumed_endpoint_probe
       return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
 
@@ -496,9 +360,6 @@ module ForemanHyperv
       nil
     end
 
-    # The endpoint's own answer, live: the probe fog answers by querying
-    # the host over the wire. Tri-state — true/false is the host's confident
-    # answer, nil is a transport flap or other indeterminate read.
     def cluster_probe?
       client.supports_clusters?
     end

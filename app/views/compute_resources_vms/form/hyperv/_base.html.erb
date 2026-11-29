@@ -15,38 +15,22 @@
   end
 -%>
 <% if clusters.any? -%>
-  <%# PLG-60: the cluster select also drives the disk placement select —
-      core's nested cluster route answers a cluster NAME (cluster_named
-      matches names as well as ids), so the URL rides only the resource.
-      The nested route is a core string route with no named helper, so the
-      prefix rides the member helper's own path (which carries the
-      RELATIVE_URL_ROOT a sub-URI deploy serves Foreman from — a hardcoded
-      /api/v2/... would 404 there and the refill would fail open forever). -%>
+  <%# The cluster select also drives the disk placement select; core's nested route
+      answers cluster names, so the URL rides only the resource's own path. -%>
   <%= select_f f, :cluster_name, clusters, :to_s, :to_s, { include_blank: true }, label: _('Cluster'), disabled: !new_host, onchange: 'hypervClusterChange(this);', data: { hyperv_storage_domains_base_url: "#{api_compute_resource_path(compute_resource)}/available_clusters" } %>
   <% if computers.count > 1 -%>
-    <%# PLG-59: the switch-hosts endpoint URL rides the host select the hook
-        is wired to; the JS reads it off the element (hypervFilterSwitchesForHost). -%>
+    <%# The switch-hosts endpoint URL rides the host select; the JS reads it off the element. -%>
     <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onchange: 'hypervHostChange(this);', data: { hyperv_switch_hosts_url: switch_hosts_api_compute_resource_path(compute_resource) } %>
   <% end -%>
-  <%# PLG-30: create-only. Failback is a property of the cluster role, and this
-      is the one HA setting the cluster takes as a write (fog evidence §60): it
-      is applied once, after the role add is proven, and the Registration
-      column then shows whatever the cluster reports. The edit form leaves it
-      alone — the column is where the cluster's answer is read. -%>
+  <%# Create-only: failback is applied once, after the role add is proven. The edit
+      form leaves it alone; the Registration column shows the cluster's answer. -%>
   <%= checkbox_f f, :auto_failback, { help_inline: _('After the machine joins the cluster, turn on automatic failback for it. The instance list shows what the cluster reports.'),
                                       label: _('Automatic failback'),
                                       label_size: 'col-md-2' }, 'true', 'false' if new_host -%>
   <%
-    # PLG-36: the OTHER owner-list surface, and the mirror image of the above:
-    # preferred owners are edited on the EDIT form (the create path has no role
-    # to put them on yet). cluster_preferred_owners_for answers the whole
-    # honesty question — a stand-alone endpoint, a fog without the write, a
-    # machine without a role, and a failed owner read all answer nil, and each
-    # of them renders no control rather than a selection the page cannot claim
-    # to show. The current list pre-selects; Rails' multiple-select hidden
-    # field makes the empty submission an explicit clear, which save_vm only
-    # acts on when it differs from the cluster's answer. The options are the
-    # cluster's own node names.
+    # Preferred owners are edited on the EDIT form only (the create path has no role yet).
+    # A nil answer renders no control rather than a selection the page cannot claim to show;
+    # the current list pre-selects and the options are the cluster's own node names.
     preferred_owners = new_host ? nil : compute_resource.cluster_preferred_owners_for(f.object)
     owner_node_choices = preferred_owners.nil? ? nil : compute_resource.cluster_node_names
   -%>
@@ -80,9 +64,8 @@ end %>
                                   label_help: _('Only compatible with UEFI firmware.'),
                                   label_size: 'col-md-2' } %>
 <%= select_f f, :boot_device, hyperv_boot_devices, :first, :last, {}, label: _('Boot device'), label_help: _('Has effect only for network based provisioning'), class: 'col-md-2' if new_vm %>
-<%# The boot-disk ride (provision method bootdisk): the generated ISO lands
-    on ONE host-reported root, and the media mode picks the small config
-    image or the complete ISO. Blank storage rides the machine's own root. -%>
+<%# Boot-disk provisioning: the generated ISO lands on one host-reported root and the
+    media mode picks the config image or the complete ISO. Blank rides the machine's own root. -%>
 <%= select_f f, :iso_upload_storage, compute_resource.bootdisk_storage_roots, :to_s, :to_s,
              { include_blank: _('The storage the machine is placed on') },
              label: _('Boot disk storage'), label_size: 'col-md-2',

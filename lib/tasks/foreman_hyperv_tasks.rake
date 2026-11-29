@@ -28,9 +28,7 @@ namespace :foreman_hyperv do
     puts 'Rubocop not loaded'
   end
 
-  # The bootdisk janitor: age-only sweep of the two transfer roots. Exit 0
-  # for a RESULT (removed / nothing due / dormant); only a real filesystem
-  # fault raises — that is what belongs in the cron log.
+  # Age-only sweep of the bootdisk transfer roots; exit 0 for any result.
   desc 'Remove age-exceeded bootdisk transfer files (served ISOs, staging sidecars and .iso.part temps)'
   task bootdisk_janitor: :environment do
     counts = ForemanHyperv::BootdiskTransfer.sweep
@@ -44,17 +42,7 @@ namespace :foreman_hyperv do
   end
 end
 
-# Registered with Foreman's own cron hook (measured: foreman 5.0.1 ships
-# /etc/cron.d/foreman running cron:hourly at :30, and lib/foreman/cron.rb
-# documents Foreman::Cron.register as the plugin hook — each task's failure is
-# rescued into one logged line, so a plugin fault cannot take the platform's
-# other hourly work down). Hourly cadence plus the 4 h cap bounds a crashed
-# ride's bytes at roughly five hours. The LoadError guard covers ONE case:
-# plain `rake test` / `rake rubocop` on a checkout, where foreman/cron is not
-# on the load path — a missing host, not a missing hook, so it is reported and
-# skipped. If foreman/cron IS loaded and Foreman::Cron is not what the docs
-# name, the NameError still rings at every rake load: registered-by-hope
-# stays loud. The janitor test loads THIS file inside a booted Foreman.
+# Register with Foreman's cron hook (hourly); guarded for bare-rake checkouts.
 begin
   require 'foreman/cron'
   Foreman::Cron.register(:hourly, 'foreman_hyperv:bootdisk_janitor')

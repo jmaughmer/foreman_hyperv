@@ -30,14 +30,8 @@ module FogExtensions
 
       def volumes_attributes=(_attributes); end
 
-      # PLG-16 retired the shim's placement_path accessor and build_vhd_path
-      # override: fog declares placement_path itself (FOG-17) and owns the one
-      # disk-folder join that refuses — instead of joining relative — every
-      # shape that cannot name an absolute location. The compute resource
-      # names the placement in the servers.new attributes; nothing here
-      # answers for it again.
+      # Fog declares placement_path and owns the disk-folder join; the compute resource names the placement in servers.new.
 
-      # Override fog configuration with explicit cluster_name handling
       def cluster
         @cluster
       end
@@ -46,15 +40,7 @@ module FogExtensions
         cluster&.name
       end
 
-      # Cluster placement: asked of the CACHED listing in Ruby, never by name.
-      # This setter ran service.clusters.get(name) during mass assignment, and
-      # fog's Clusters#get interpolated the name into a Get-Cluster filter
-      # remote PowerShell — a create-time hash naming a cluster executed script
-      # text on the host before any create had happened. Membership in what the
-      # endpoint itself reported is the only answer: the listing read is
-      # unfiltered and the comparison is Ruby string equality, so no user text
-      # reaches the wire here and a name that is not a member, or a listing
-      # that will not read, refuses the assignment without asking the host.
+      # Membership in the cached cluster listing, answered in Ruby: no user text reaches the wire.
       def cluster_name=(name)
         if name.blank?
           @cluster = nil
@@ -113,21 +99,7 @@ module FogExtensions
         end
       end
 
-      # PLG-58: cast, do not judge truthiness. This writer receives the flag
-      # exactly as the request wrote it, and '0' — the string a console sends
-      # for "off" — is truthy Ruby: a create that asked for Secure Boot off
-      # wrote -EnableSecureBoot On (measured 2026-11-27 on build 20348), while
-      # the bootdisk create seam read the same string through
-      # Foreman::Cast.to_bool and answered off — seam and write disagreeing on
-      # one value, the boot disk ride gate refusing the machine it later read
-      # from the endpoint. The cast
-      # sits here, the one choke point every caller passes through (create,
-      # save, and whatever comes next), and it is the same cast the seam and
-      # the dynamic-memory flag use. The firmware path — the form's selector
-      # or a submission carrying a BIOS-resolving value that generates no
-      # settings — arrives with real booleans, which the cast passes
-      # through, or with a submitted flag standing, which the cast reads by
-      # the same rule the seam's check uses.
+      # Cast with Foreman::Cast.to_bool: '0' is truthy Ruby and must answer off, as the seam reads it.
       def secure_boot_enabled=(enabled)
         return if generation != :UEFI
         return unless persisted?
@@ -149,57 +121,19 @@ module FogExtensions
                ram: number_to_human_size(memory_startup)
       end
 
-      # PLG-28: the endpoint's switch-name translation, handed to the machine by
-      # the compute resource that built it (create_vm). A virtual switch is a
-      # per-node resource: a NIC record carries the endpoint's GUID for the
-      # switch the form offered, and a machine built on another node answers the
-      # node's own GUID for the switch of the same name. Only the endpoint's own
-      # listing knows one GUID IS the other's name, and the machine core reads
-      # back for MAC assignment must answer with it — so the resource gives it
-      # the listing's translation, and the matcher below uses it. A machine that
-      # carries no resolver (the endpoint rung) matches on GUIDs alone, exactly
-      # as before.
+      # The endpoint's switch-GUID-to-name translation, supplied by the compute resource.
       attr_accessor :switch_name_resolver
 
-      # PLG-30: the create form's Automatic failback checkbox is answered on the
-      # machine the form renders (checkbox_f reads f.object.auto_failback), but
-      # the CLUSTER's reported value lives on the cluster role, not here — this
-      # accessor exists so the form can render a create-time REQUEST: fresh it
-      # is nil (the box renders unchecked), the form value survives assignment
-      # for the create path to read out of attr, and neither costs a wire
-      # round trip. The write itself rides the cluster-role request
-      # (set_cluster_virtual_machine_role_auto_failback), never this model.
-      # Without it the create form 500s at render for every compute resource:
-      # the fog Server has no such attribute of its own.
+      # Create-form request state; the write rides the cluster-role request, never this model.
       attr_accessor :auto_failback
 
-      # PLG-36: the same trick for the OTHER owner-list surface. The edit
-      # form's Preferred owners control is answered through the compute
-      # attributes hash (the CLUSTER's current list arrives separately, from
-      # the role read — this accessor never claims to hold it), and a host
-      # whose stored compute_attributes round-trip the key (import, rebuild)
-      # must survive servers.new: without this accessor Fog's merge_attributes
-      # would raise UnknownAttribute on a key the machine has no property for.
-      # The write itself rides the cluster-role request
-      # (set_cluster_virtual_machine_role_owner_nodes), never this model —
-      # exactly the rule the accessor above records for failback.
+      # Lets the form key survive servers.new mass assignment; the write rides the cluster-role request.
       attr_accessor :preferred_owners
 
-      # The ISO-upload storage the bootdisk orchestration later hands back as
-      # iso_upload/iso_attach's storage_id (installed foreman_bootdisk
-      # orchestration/compute.rb:76-78 reads it from the HOST's
-      # compute_attributes; the CR form's selector is what writes it). The key
-      # travels inside the hash core mass-assigns onto this model in new_vm,
-      # so without this accessor Fog's merge_attributes raises
-      # UnknownAttribute on a key fog never persists: the create path builds
-      # servers.new from an explicit kwarg list and the value reaches the ride
-      # only through bootdisk's storage_id argument.
+      # ISO-upload storage id read back by the bootdisk orchestration; fog never persists it.
       attr_accessor :iso_upload_storage
 
-      # The boot-disk media mode the generator consumes: 'light', a small
-      # config ISO whose kernel the machine fetches itself, or 'full' (W3).
-      # Same rails as the storage above: form select, mass-assign accessor,
-      # generator reads host.compute_attributes.
+      # Boot-disk media mode for the generator: 'light' or 'full'.
       attr_accessor :bootdisk_mode
 
       def select_nic(fog_nics, nic)
@@ -211,14 +145,7 @@ module FogExtensions
         # match ||= fog_nics.detect { |fn| fn.name == nic_attrs['name'].presence }
 
         unless match
-          # A NIC created through the API carries NO Hyper-V compute attributes
-          # (only the form renders the switch and VLAN fields) and no MAC — the
-          # MAC is what this match must DELIVER, never what it may require. With
-          # no stated intent, a machine answering exactly one adapter means the
-          # request's single NIC and that adapter are the same thing; with more
-          # than one the request never said which, so no match rather than a
-          # guess. An attributes-bearing NIC (the form path) never lands here
-          # blind: its switch/VLAN identity is verified below as before.
+          # No stated intent and no MAC: a single-adapter machine matches its one adapter; more, no guess.
           if nic_attrs.blank? && nic.mac.blank? && fog_nics.size == 1
             match = fog_nics.first
           else
@@ -235,24 +162,15 @@ module FogExtensions
 
       private
 
-      # The networking rung: narrow the adapters to identical switch and VLAN
-      # configuration, then take the first. Extracted from select_nic so the
-      # bare-API rule above reads as the two-line decision it is.
+      # The networking rung: narrow to identical switch and VLAN configuration, then take the first.
       def network_match(fog_nics, nic_attrs)
         # Limit potentials down to identical configuration, then pick the first.
-        # The endpoint GUID the NIC record carries names a switch every node
-        # shares by NAME, so when the compute resource's translation resolves
-        # that GUID, the shared name joins the identities a cross-node adapter
-        # may answer to — bridged only where the endpoint proves it.
         endpoint_name = switch_name_resolver&.call(nic_attrs['switch_id'].presence)
         potential = fog_nics.select do |fn|
           fn.switch_id == nic_attrs['switch_id'].presence ||
             fn.switch_name == nic_attrs['switch_name'].presence ||
             (endpoint_name.present? && fn.switch_name == endpoint_name)
         end
-        # A NIC that never stated a VLAN mode rides the default exactly like the
-        # create did — an Untagged adapter (an explicit Untagged in the form says
-        # the same thing; only a typed mode narrows the match).
         potential.select! { |fn| fn.vlan_operation_mode.to_s == (nic_attrs['vlan_operation_mode'].presence || 'Untagged') }
         case nic_attrs['vlan_operation_mode']
         when 'Access'
