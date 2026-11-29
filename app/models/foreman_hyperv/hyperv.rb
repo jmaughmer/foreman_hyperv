@@ -353,11 +353,31 @@ module ForemanHyperv
                             'this plugin dials discovered nodes by IPv4 only.'
     NODE_IPV4 = /\A\d{1,3}(?:\.\d{1,3}){3}\z/
 
-    # PLG-5b: the CA file the hardened per-node composition verifies against,
+    # The CA file the hardened per-node composition verifies against,
     # read on the FOREMAN host (fog builds the trust store there), so it is an
     # absolute POSIX path and nothing shell- or normalization-flavoured. The
-    # PLG-15 discipline again: refused at save, not repaired.
+    # PLG-15 discipline again: refused at save, not repaired. The same rule
+    # answers for the client certificate and key of a certificate transport.
     CA_TRUST_PATH_SHAPE = %r{\A/[A-Za-z0-9._\-/]+\z}
+
+    # The auth transports an endpoint may be pinned to; blank means let fog
+    # choose (a realm makes it Kerberos, a client certificate makes it the
+    # certificate transport, Negotiate otherwise). These are fog's own names.
+    TRANSPORT_CHOICES = ['', 'negotiate', 'kerberos', 'ssl'].freeze
+
+    # A realm and a Kerberos service class are named into arguments the host
+    # builds for kinit and the Negotiate handshake: plain name characters
+    # only, refused at save rather than handed to the wire to interpret.
+    REALM_SHAPE = /\A[A-Za-z0-9][A-Za-z0-9.\-]*\z/
+
+    # The WinRM wire waits are whole seconds on one request leg, and the
+    # receive leg must strictly outlive the operation leg or the gem cuts a
+    # command off mid-flight (the same rule fog enforces on the client).
+    WIRE_WAIT_RANGE = (1..3600)
+
+    # One endpoint's listings live no shorter than a page-refresh rhythm and
+    # no longer than a day.
+    CACHE_TTL_RANGE = (10..86_400)
 
     # PLG-14: the cluster resource states the capacity projection was MEASURED
     # to answer (evidence §30.2, re-confirmed §34.5): 2 = Online, 3 = Offline.
@@ -437,7 +457,146 @@ module ForemanHyperv
     validates :url, :user, :password, presence: true
     validate :hyperv_node_overrides_shape
     validate :hyperv_ca_trust_path_shape
+    validate :hyperv_transport_choice
+    validate :hyperv_transport_identities
+    validate :hyperv_wire_waits
+    validate :hyperv_cache_ttl
     after_validation :validate_connectivity unless Rails.env.test?
+
+    # --- Per-resource settings ----------------------------------------------------
+    #
+    # Provider settings live in core's serialized attrs hash — adding one is a
+    # field here plus a line in the engine's parameter filter, never a schema
+    # change. The keys carry the hyperv_ prefix because attrs is ONE hash
+    # shared by every provider's settings, and they keep the names the form,
+    # the API and the validators already use. Writers normalize so every
+    # reader — this model, the fog composition, the validators — sees the same
+    # handful of shapes: nil (unset), a stripped String, an Integer, or a real
+    # boolean. Blank input stores as absent, never as an empty string.
+
+    # Verifying the https peer certificate is fog's own default and stays the
+    # plugin's: an unset key answers true, and the wire opt-out goes out only
+    # when the operator switched it off.
+    def hyperv_ssl_verify
+      value = attrs[:hyperv_ssl_verify]
+      value.nil? ? true : value
+    end
+
+    def hyperv_ssl_verify=(value)
+      attrs[:hyperv_ssl_verify] = ActiveModel::Type::Boolean.new.cast(value)
+    end
+
+    # The CA file an https endpoint's certificate is verified against, read
+    # on the Foreman host where fog builds the trust store.
+    def hyperv_ca_trust_path
+      attrs[:hyperv_ca_trust_path]
+    end
+
+    def hyperv_ca_trust_path=(value)
+      attrs[:hyperv_ca_trust_path] = value.to_s.strip.presence
+    end
+
+    # The operator's node→endpoint override map: one NODE = host[:port] line
+    # per node this endpoint does not serve. Kept exactly as written (the
+    # line breaks are the value); the shape validator names any bad line.
+    def hyperv_node_overrides
+      attrs[:hyperv_node_overrides]
+    end
+
+    def hyperv_node_overrides=(value)
+      attrs[:hyperv_node_overrides] = value.to_s.presence
+    end
+
+    # The auth transport pin: blank lets fog choose (a realm answers
+    # Kerberos, a client certificate answers the certificate transport,
+    # Negotiate otherwise).
+    def hyperv_transport
+      attrs[:hyperv_transport]
+    end
+
+    def hyperv_transport=(value)
+      attrs[:hyperv_transport] = value.to_s.strip.downcase.presence
+    end
+
+    # The Kerberos realm, and the service class it asks a ticket for
+    # (fog defaults the class to WSMAN when the key is absent).
+    def hyperv_realm
+      attrs[:hyperv_realm]
+    end
+
+    def hyperv_realm=(value)
+      attrs[:hyperv_realm] = value.to_s.strip.presence
+    end
+
+    def hyperv_service
+      attrs[:hyperv_service]
+    end
+
+    def hyperv_service=(value)
+      attrs[:hyperv_service] = value.to_s.strip.presence
+    end
+
+    # Certificate transport: the client certificate and key Fog presents to
+    # an https listener that authenticates by certificate, and the passphrase
+    # of a key that has one. Paths follow the CA-file rule (they are read on
+    # the Foreman host too); the passphrase is stored like any core password,
+    # in this hash.
+    def hyperv_client_cert
+      attrs[:hyperv_client_cert]
+    end
+
+    def hyperv_client_cert=(value)
+      attrs[:hyperv_client_cert] = value.to_s.strip.presence
+    end
+
+    def hyperv_client_key
+      attrs[:hyperv_client_key]
+    end
+
+    def hyperv_client_key=(value)
+      attrs[:hyperv_client_key] = value.to_s.strip.presence
+    end
+
+    def hyperv_key_pass
+      attrs[:hyperv_key_pass]
+    end
+
+    def hyperv_key_pass=(value)
+      attrs[:hyperv_key_pass] = value.to_s.presence
+    end
+
+    # The two WinRM wire waits, per resource: how long one operation may run
+    # and how long a receive may wait for it. Absent, the plugin's measured
+    # defaults ride (WINRM_OPERATION_TIMEOUT / WINRM_RECEIVE_TIMEOUT).
+    def hyperv_operation_timeout
+      attrs[:hyperv_operation_timeout]
+    end
+
+    def hyperv_operation_timeout=(value)
+      value = value.to_s.strip
+      attrs[:hyperv_operation_timeout] = value.empty? ? nil : value.to_i
+    end
+
+    def hyperv_receive_timeout
+      attrs[:hyperv_receive_timeout]
+    end
+
+    def hyperv_receive_timeout=(value)
+      value = value.to_s.strip
+      attrs[:hyperv_receive_timeout] = value.empty? ? nil : value.to_i
+    end
+
+    # How long this endpoint's cached listings live. Absent, a cluster
+    # endpoint gets the plugin's cluster lifetime and a stand-alone one gets
+    # core's default.
+    def hyperv_cache_ttl_seconds
+      attrs[:hyperv_cache_ttl_seconds]
+    end
+
+    def hyperv_cache_ttl_seconds=(value)
+      value = value.to_s.strip
+      attrs[:hyperv_cache_ttl_seconds] = value.empty? ? nil : value.to_i
+    end
 
     def self.provider_friendly_name
       'Hyper-V'
@@ -1977,8 +2136,9 @@ module ForemanHyperv
     # verbatim. PLG-32: the opt-out ONLY — a resource that never opted out
     # keeps the pre-PLG-32 wire byte-identical and fog's own verified default;
     # it reaches every client or Test Connection would contradict the
-    # checkbox. The waits PLG-16 says on EVERY composed client — these are the
-    # clients the stalled-cold-cmdlet finding is about.
+    # checkbox. The waits ride on EVERY composed client — the operator's
+    # per-resource pair when configured, the plugin's measured defaults
+    # otherwise; these are the clients the stalled-cold-cmdlet finding is about.
     def fog_client_options(endpoint)
       options = {
         provider: :HyperV,
@@ -1988,8 +2148,14 @@ module ForemanHyperv
       }
       options[:hyperv_ca_trust_path] = hyperv_ca_trust_path if hyperv_ca_trust_path.present?
       options[:hyperv_ssl_verify] = false if hyperv_ssl_verify == false
-      options[:hyperv_operation_timeout] = WINRM_OPERATION_TIMEOUT
-      options[:hyperv_receive_timeout] = WINRM_RECEIVE_TIMEOUT
+      options[:hyperv_transport] = hyperv_transport if hyperv_transport.present?
+      options[:hyperv_realm] = hyperv_realm if hyperv_realm.present?
+      options[:hyperv_service] = hyperv_service if hyperv_service.present?
+      options[:hyperv_client_cert] = hyperv_client_cert if hyperv_client_cert.present?
+      options[:hyperv_client_key] = hyperv_client_key if hyperv_client_key.present?
+      options[:hyperv_key_pass] = hyperv_key_pass if hyperv_key_pass.present?
+      options[:hyperv_operation_timeout] = hyperv_operation_timeout || WINRM_OPERATION_TIMEOUT
+      options[:hyperv_receive_timeout] = hyperv_receive_timeout || WINRM_RECEIVE_TIMEOUT
       options
     end
 
@@ -2984,7 +3150,9 @@ module ForemanHyperv
     # failed-read nil and caches nothing, and its other keys ride core's
     # default, as they do today.
     def cache
-      @cache ||= if cluster_endpoint?
+      @cache ||= if (ttl = hyperv_cache_ttl_seconds)
+                   ComputeResourceCache.new(self, cache_duration: ttl.seconds)
+                 elsif cluster_endpoint?
                    ComputeResourceCache.new(self, cache_duration: CLUSTER_CACHE_EXPIRY)
                  else
                    ComputeResourceCache.new(self)
@@ -4147,6 +4315,68 @@ module ForemanHyperv
       errors.add(:hyperv_ca_trust_path,
                  "#{value.inspect} is not a plain absolute path (no spaces, no backticks, no " \
                  'subshell characters, no .. segments) — refused, not repaired')
+    end
+
+    # The transport pin is one of fog's names or nothing; free text here would
+    # reach the wire as a transport the client then refuses at dial time.
+    def hyperv_transport_choice
+      return if TRANSPORT_CHOICES.include?(hyperv_transport.to_s)
+
+      errors.add(:hyperv_transport,
+                 "#{hyperv_transport.inspect} is not one of: negotiate, kerberos, ssl " \
+                 '(blank means the transport is chosen from what else is configured)')
+    end
+
+    # The identities that name a transport partner: a realm and a service
+    # class are built into host-side arguments, the certificate pair are read
+    # on the Foreman host under the CA-file rule. All four blank is the normal
+    # Negotiate-over-http configuration and nothing here fires.
+    def hyperv_transport_identities
+      [[hyperv_realm, :hyperv_realm], [hyperv_service, :hyperv_service]].each do |value, field|
+        next if value.nil? || REALM_SHAPE.match?(value)
+
+        errors.add(field, "#{value.inspect} carries characters a realm or service class " \
+                          'does not carry (letters, digits, dots and hyphens only)')
+      end
+
+      [[hyperv_client_cert, :hyperv_client_cert], [hyperv_client_key, :hyperv_client_key]].each do |value, field|
+        next if value.nil?
+        next if CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
+
+        errors.add(field,
+                   "#{value.inspect} is not a plain absolute path (no spaces, no backticks, no " \
+                   'subshell characters, no .. segments) — refused, not repaired')
+      end
+    end
+
+    # The waits are seconds in range, and the receive strictly outlives the
+    # operation — with either side absent the defaults stand in for the
+    # comparison, because the pair that reaches fog always includes them.
+    def hyperv_wire_waits
+      [[hyperv_operation_timeout, :hyperv_operation_timeout],
+       [hyperv_receive_timeout, :hyperv_receive_timeout]].each do |value, field|
+        next if value.nil? || WIRE_WAIT_RANGE.cover?(value)
+
+        errors.add(field, "#{value} is not a wait in seconds between " \
+                          "#{WIRE_WAIT_RANGE.min} and #{WIRE_WAIT_RANGE.max}")
+      end
+      return if errors[:hyperv_operation_timeout].any? || errors[:hyperv_receive_timeout].any?
+
+      operation = hyperv_operation_timeout || WINRM_OPERATION_TIMEOUT
+      receive = hyperv_receive_timeout || WINRM_RECEIVE_TIMEOUT
+      return if receive > operation
+
+      errors.add(:hyperv_receive_timeout,
+                 "#{receive} does not exceed the operation wait #{operation} — a receive that " \
+                 'ties or loses its operation cuts commands off mid-flight')
+    end
+
+    def hyperv_cache_ttl
+      value = hyperv_cache_ttl_seconds
+      return if value.nil? || CACHE_TTL_RANGE.cover?(value)
+
+      errors.add(:hyperv_cache_ttl_seconds, "#{value} is not a lifetime in seconds between " \
+                                            "#{CACHE_TTL_RANGE.min} and #{CACHE_TTL_RANGE.max}")
     end
 
     def validate_vm(attr, new: false)

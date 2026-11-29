@@ -14,14 +14,20 @@ module ForemanHyperv
 
           compute_resource ForemanHyperv::Hyperv
 
-          # PLG-5a: hyperv_node_overrides joins the writable CR attributes so
-          # the API and UI can carry the node→endpoint override map.
-          # PLG-5b: hyperv_ca_trust_path joins them too — the CA file the
-          # hardened per-node compositions verify against.
-          # PLG-32: hyperv_ssl_verify joins them — the deliberate, per-resource
-          # opt-out of certificate verification on an https endpoint.
+          # The plugin's per-resource settings all live in core's attrs hash
+          # (zero schema changes); these are the names the form, the API and
+          # the validators share. The node→endpoint override map, the CA file
+          # hardened compositions verify against, and the deliberate
+          # certificate-verification opt-out were the first three; the
+          # transport pin, its identities, the wire waits and the listing
+          # lifetime joined them as the attrs store they were always meant to
+          # live in.
           parameter_filter ComputeResource, :url, :user, :password, :hyperv_node_overrides,
-                           :hyperv_ca_trust_path, :hyperv_ssl_verify
+                           :hyperv_ca_trust_path, :hyperv_ssl_verify,
+                           :hyperv_transport, :hyperv_realm, :hyperv_service,
+                           :hyperv_client_cert, :hyperv_client_key, :hyperv_key_pass,
+                           :hyperv_operation_timeout, :hyperv_receive_timeout,
+                           :hyperv_cache_ttl_seconds
 
           settings do
             category(:hyperv, N_('Hyper-V')) do
