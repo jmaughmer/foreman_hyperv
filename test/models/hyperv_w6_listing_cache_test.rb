@@ -1,0 +1,149 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require 'active_support/test_case'
+
+# W6: the per-cluster reads run once per TTL. The cached path must re-load
+# the stored attributes onto a fresh fog collection (load asks the wire for
+# nothing), a read that raised must store nothing so the next attempt dials
+# again, and a collection that cannot re-load passes through rather than
+# lying about being cached.
+ENV['RAILS_ENV'] = 'test'
+unless defined?(FOREMAN_BOOT)
+  FOREMAN_BOOT = [
+    File.expand_path('../../config/environment.rb', __dir__),
+    File.expand_path('../../../config/environment.rb', __dir__),
+    File.expand_path('../../../../config/environment.rb', __dir__)
+  ].find { |path| File.exist?(path) }
+end
+require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
+
+class HypervW6ListingCacheTest < ActiveSupport::TestCase
+  alias assert_not refute
+
+  def setup
+    unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
+      skip 'Needs a booted Foreman (rake test:plugins): these cover model-level cache semantics.'
+    end
+    begin
+      require 'mocha/minitest'
+    rescue LoadError
+      skip 'mocha is not available outside the Foreman test bundle.'
+    end
+  end
+
+  Item = Struct.new(:name, :attributes)
+
+  # The fog collection shape: all() dials and answers models, load() puts
+  # attribute hashes on a fresh instance without dialing.
+  class Collection
+    attr_reader :all_calls
+
+    def initialize(names, raise_error: nil, loaded: nil)
+      @names = names
+      @raise_error = raise_error
+      @items = loaded
+    end
+
+    def all
+      @all_calls = (@all_calls || 0) + 1
+      raise @raise_error if @raise_error
+
+      @names.map { |n| Item.new(n, { name: n }) }
+    end
+
+    def load(attrs)
+      Collection.new(@names, loaded: attrs.map { |a| Item.new(a[:name], a) })
+    end
+
+    def map(&blk)
+      @items.map(&blk)
+    end
+  end
+
+  # The minimal ComputeResourceCache contract the plugin leans on: store on
+  # success, hand back what was stored, drop on delete.
+  class FakeCache
+    def initialize
+      @store = {}
+    end
+
+    def cache(key)
+      return @store[key] if @store.key?(key)
+
+      value = yield
+      @store[key] = value
+      value
+    end
+
+    def delete(key)
+      @store.delete(key)
+    end
+  end
+
+  def build_cr
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr.stubs(:cache).returns(FakeCache.new)
+    cr
+  end
+
+  def cluster
+    stub('cluster', name: 'HV-C1')
+  end
+
+  def test_the_node_listing_dials_once_across_reads
+    cr = build_cr
+    collection = Collection.new(%w[HV-N1 HV-N2])
+    cluster.stubs(:nodes).returns(collection)
+
+    first = cr.send(:cached_cluster_nodes, cluster)
+    second = cr.send(:cached_cluster_nodes, cluster)
+
+    assert_equal ['HV-N1', 'HV-N2'], first.map(&:name)
+    assert_equal ['HV-N1', 'HV-N2'], second.map(&:name)
+    assert_equal 1, collection.all_calls, 'the second read rode the cache'
+  end
+
+  def test_a_dropping_invalidate_makes_the_next_read_dial_again
+    cr = build_cr
+    collection = Collection.new(%w[HV-N1])
+    cluster.stubs(:nodes).returns(collection)
+
+    cr.send(:cached_cluster_nodes, cluster)
+    cr.send(:invalidate_hyperv_cache, cr.send(:cluster_nodes_cache_key, cluster))
+    cr.send(:cached_cluster_nodes, cluster)
+
+    assert_equal 2, collection.all_calls, 'the dropped answer is re-read, not resuscitated'
+  end
+
+  def test_a_read_that_raised_stored_nothing
+    cr = build_cr
+    collection = Collection.new([], raise_error: SocketError.new('node down'))
+    cluster.stubs(:nodes).returns(collection)
+
+    assert_raises(SocketError) { cr.send(:cached_cluster_nodes, cluster) }
+    assert_raises(SocketError) { cr.send(:cached_cluster_nodes, cluster) }
+
+    assert_equal 2, collection.all_calls, 'an outage is not cached as an answer'
+  end
+
+  def test_a_collection_that_cannot_re_load_passes_through_uncached
+    cr = build_cr
+    plain = [%w[HV-N1], %w[HV-N2]]
+    cluster.stubs(:nodes).returns(plain)
+
+    assert_same plain, cr.send(:cached_cluster_nodes, cluster),
+                'no load, no caching — the raw collection answers untouched'
+  end
+
+  def test_the_shared_volumes_follow_the_same_rule
+    cr = build_cr
+    collection = Collection.new(['C:\\ClusterVolume'])
+    cluster.stubs(:shared_volumes).returns(collection)
+
+    cr.send(:cached_shared_volumes, cluster)
+    cr.send(:cached_shared_volumes, cluster)
+
+    assert_equal 1, collection.all_calls
+  end
+end

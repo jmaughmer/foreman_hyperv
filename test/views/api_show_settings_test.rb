@@ -43,17 +43,27 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
     cr
   end
 
+  # Rendering core's show drags in the taxonomies partial, whose scoping asks
+  # the session who is looking; the render happens with no session at all, so
+  # the test wears an unsaved admin for the duration of the render.
+  def render_show
+    was = User.current
+    User.current = User.new(login: 'api-tester', admin: true)
+    ApplicationController.render(
+      template: 'api/v2/compute_resources/show',
+      formats: [:json],
+      assigns: { compute_resource: build_cr }
+    )
+  ensure
+    User.current = was
+  end
+
   def rendered
     # The real consumer chain: core's show extends main, and main renders the
     # provider partial with the resource as its object. Rendering the provider
     # partial alone would not prove the chain — RABL takes the object from the
     # parent there, never from the file name.
-    body = ApplicationController.render(
-      template: 'api/v2/compute_resources/show',
-      formats: [:json],
-      assigns: { compute_resource: build_cr }
-    )
-    JSON.parse(body)
+    JSON.parse(render_show)
   end
 
   def test_every_setting_the_resource_holds_answers_on_the_api
@@ -73,11 +83,7 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
   end
 
   def test_the_key_passphrase_never_leaves_the_host
-    body = ApplicationController.render(
-      template: 'api/v2/compute_resources/show',
-      formats: [:json],
-      assigns: { compute_resource: build_cr }
-    )
+    body = render_show
 
     assert_not_includes body, 'a-passphrase-that-must-not-travel',
                         'the rendered answer carries the passphrase nowhere'

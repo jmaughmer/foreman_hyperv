@@ -50,7 +50,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # the service-state read carries the P/Invoke name. Routing on those keeps
   # the scripted answers honest about which command asked.
   class GateFog
-    attr_accessor :wql_rows, :wql_error, :params_out, :clusdb_out, :service_out, :servers_default
+    attr_accessor :wql_rows, :wql_error, :params_out, :clusdb_out, :service_out, :snapshot_out, :servers_default
     attr_reader :wql_calls, :cmd_calls, :fog_calls
 
     def initialize
@@ -72,6 +72,11 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
               @service_out
             elsif script.include?('CLUSDB')
               @clusdb_out
+            elsif script.include?('Get-VMSnapshot')
+              # The destroy pre-flight's chain read; the default answer is a
+              # machine with no checkpoints, which is what every other test
+              # here drives past.
+              @snapshot_out.nil? ? ShellOut.new('ABSENT', '', 0) : @snapshot_out
             else
               @params_out
             end
@@ -149,30 +154,14 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
   end
 
-  # fog's node-scoped service: the destroy-side reads (the N5 checkpoint
-  # pre-flight) ride on it. The default answer is ABSENT — a machine with no
-  # chain; tests that mean a chain overwrite snapshot_out or make
-  # snapshot_error raise.
-  class ServiceDouble
-    attr_accessor :snapshot_out, :snapshot_error
-
-    def initialize
-      @snapshot_out = ShellOut.new('ABSENT', '', 0)
-    end
-
-    def run_cmd(_script, _skip_json: false)
-      raise @snapshot_error if @snapshot_error
-
-      @snapshot_out
-    end
-  end
-
   # The machine fog's servers.get hands back, with every lifecycle step and
   # every destroy-side argument recorded — including the underlying flags the
-  # gate must never set true and the role flag the belt reads.
+  # gate must never set true and the role flag the belt reads. It carries no
+  # service, as fog's reads of this machine had none: everything the destroy
+  # asks over the wire rides the resource's own fog below.
   class VmDouble
     attr_accessor :id, :name, :computer_name, :path, :clustered, :is_clustered
-    attr_reader :calls, :service
+    attr_reader :calls
 
     def initialize
       @id = VM_GUID
@@ -183,7 +172,6 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @is_clustered = true
       @calls = []
       @hard_drives = [HddDouble.new('disk-1'), HddDouble.new('disk-2')]
-      @service = ServiceDouble.new
     end
 
     # The drive doubles without the call-recording side effect, for tests
@@ -193,7 +181,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
 
     def service
-      @service
+      nil
     end
 
     def clustered?
@@ -298,7 +286,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_a_machine_with_checkpoints_is_refused_before_anything_moves
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
-    vm.service.snapshot_out = ShellOut.new('PRESENT:2', '', 0)
+    fog.snapshot_out = ShellOut.new('PRESENT:2', '', 0)
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
 
@@ -309,7 +297,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def test_an_unanswered_checkpoint_read_refuses_the_destroy_too
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
-    vm.service.snapshot_error = SocketError.new('winrm went away')
+    fog.snapshot_out = SocketError.new('winrm went away')
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
 

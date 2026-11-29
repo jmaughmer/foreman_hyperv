@@ -2219,7 +2219,7 @@ module ForemanHyperv
         clusters.each do |cluster|
           next unless cluster.respond_to?(:shared_volumes)
 
-          cluster.shared_volumes.each do |volume|
+          cached_shared_volumes(cluster).each do |volume|
             roots << volume.volume_path if volume.respond_to?(:volume_path)
           end
         end
@@ -2310,13 +2310,11 @@ module ForemanHyperv
     # licenses the destroy; :present says why, and :unknown (no service to
     # ask, a raising read, an answer that is not a verdict word) refuses
     # because a chain that cannot be seen cannot be proven absent. The read
-    # rides the machine's own node-scoped service, exactly like the folder
-    # pre-flight beside it.
+    # rides the machine's own node-scoped service where it has one and the
+    # resource's client otherwise — the same routing the role removal runs on.
     # @return [Symbol] :absent, :present, or :unknown
     def checkpoint_verdict(vm)
-      service = vm.service
-      return :unknown if service.nil?
-
+      service = vm.service || client
       answer = begin
         script = format(CHECKPOINT_PREFLIGHT_SCRIPT, id: Fog::Hyperv::Utils::PsQuote.quote(vm.id.to_s))
         service.run_cmd(script, _skip_json: true)&.stdout.to_s.strip
@@ -2601,7 +2599,7 @@ module ForemanHyperv
         names << URI.parse(url.to_s).host
         names << hypervisor.name
         if (cluster = endpoint_cluster)
-          names.concat(cluster.nodes.map(&:name))
+          names.concat(cached_cluster_nodes(cluster).map(&:name))
         end
       rescue StandardError => e
         # The fog error's own text can echo the remote command line, so it is
@@ -2999,7 +2997,7 @@ module ForemanHyperv
     def cluster_backed_hosts(cluster = nil)
       return client.hosts.all unless cluster
 
-      cluster.nodes.each_with_object([]) do |node, hosts|
+      cached_cluster_nodes(cluster).each_with_object([]) do |node, hosts|
         hosts << begin
           client_for_node(node.name).hosts.first
         rescue StandardError => e
@@ -3113,7 +3111,7 @@ module ForemanHyperv
     def cluster_node_count(cluster)
       return nil unless cluster.respond_to?(:nodes)
 
-      cluster.nodes.count
+      cached_cluster_nodes(cluster).count
     rescue StandardError
       nil
     end
@@ -3394,6 +3392,51 @@ module ForemanHyperv
       :"#{host.name.to_s.parameterize.presence || host.name}-switches"
     end
 
+    # W6: the per-cluster reads the pages and the placement path make over
+    # and over — the node list, the shared-volume list, and the cluster's own
+    # address answer — ride the same scoped, TTL'd cache as the hypervisor
+    # listing. Each caches the fog attributes (or the raw JSON answer), never
+    # the live models, so every reader rebuilds models on a fresh collection
+    # and no stale model object is ever shared between requests.
+    def cluster_nodes_cache_key(cluster)
+      :"#{hyperv_cache_scope}-cluster-nodes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
+    end
+
+    def shared_volumes_cache_key(cluster)
+      :"#{hyperv_cache_scope}-shared-volumes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
+    end
+
+    def node_addresses_cache_key
+      :"#{hyperv_cache_scope}-node-addresses"
+    end
+
+    # The node list for one TTL: Get-ClusterNode runs once, and later renders
+    # and placement checks load the cached attributes onto a fresh collection
+    # (load asks the wire for nothing). A collection that cannot re-load —
+    # anything but fog's own — passes through uncached rather than lying.
+    def cached_cluster_nodes(cluster)
+      nodes = cluster.nodes
+      return nodes unless nodes.respond_to?(:load) && nodes.respond_to?(:all)
+
+      nodes.load(
+        cache.cache(cluster_nodes_cache_key(cluster)) do
+          nodes.all.map(&:attributes)
+        end
+      )
+    end
+
+    # The shared volumes for one TTL, by the same rule.
+    def cached_shared_volumes(cluster)
+      volumes = cluster.shared_volumes
+      return volumes unless volumes.respond_to?(:load) && volumes.respond_to?(:all)
+
+      volumes.load(
+        cache.cache(shared_volumes_cache_key(cluster)) do
+          volumes.all.map(&:attributes)
+        end
+      )
+    end
+
     # Drops a cached answer that has been shown wrong, so the next read asks the host
     # again rather than repeating a stale answer until core's expiry — or until someone
     # notices and saves the resource, which is the other way core's cache scope rolls.
@@ -3486,7 +3529,7 @@ module ForemanHyperv
 
       offered = []
       excluded = []
-      cluster.shared_volumes.each do |volume|
+      cached_shared_volumes(cluster).each do |volume|
         reason = placement_exclusion_reason(volume)
         if reason
           logger.info "Shared volume #{volume.name} of cluster #{cluster.name} is not placement storage: #{reason}"
@@ -4160,8 +4203,13 @@ module ForemanHyperv
     def read_cluster_node_addresses
       raise ForemanHyperv::OperationRefused, NODE_ADDRESS_CLIENT_REFUSAL unless client.respond_to?(:run_cmd)
 
+      # W6: the raw answer rides the scoped cache for one TTL — the envelope
+      # checks below run on every call regardless, so a cached answer is
+      # re-tested, never trusted, and a read that raised stored nothing.
       reply = begin
-        client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
+        cache.cache(node_addresses_cache_key) do
+          client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
+        end
       rescue StandardError => e
         raise ForemanHyperv::OperationRefused,
               format(_('the cluster address read did not answer (%<error>s).'), error: e.class)
