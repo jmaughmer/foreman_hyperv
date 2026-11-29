@@ -168,6 +168,11 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     end
   end
 
+  # The gate is private; the direct asks in the flap suite reach it the same way.
+  def cr_endpoint(cr)
+    cr.send(:cluster_endpoint?)
+  end
+
   def test_the_probed_cluster_verdict_is_answered_from_cache_on_the_next_request
     Rails.cache.clear
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
@@ -176,23 +181,23 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     first = ForemanHyperv::Hyperv.create!(attrs)
     yes = ProbeCounter.new(true)
     first.stubs(:client).returns(yes)
-    assert first.cluster_endpoint?
+    assert cr_endpoint(first)
     assert_equal 1, yes.calls
 
     second = ForemanHyperv::Hyperv.find_by(id: first.id)
     second.stubs(:client).returns(yes)
-    assert second.cluster_endpoint?, 'the stored verdict answers the next request'
+    assert cr_endpoint(second), 'the stored verdict answers the next request'
     assert_equal 1, yes.calls, 'the cached verdict must not re-probe'
 
     other = ForemanHyperv::Hyperv.create!(attrs.merge(name: 'verdict-cr-2'))
     no = ProbeCounter.new(false)
     other.stubs(:client).returns(no)
-    assert_not other.cluster_endpoint?
+    assert_not cr_endpoint(other)
     assert_equal 2, no.calls, 'a miss keeps the established single flap re-ask'
 
     saved = ForemanHyperv::Hyperv.find_by(id: other.id)
     saved.stubs(:client).returns(no)
-    assert_not saved.cluster_endpoint?, 'a stand-alone verdict is stored too — that is the fast path'
+    assert_not cr_endpoint(saved), 'a stand-alone verdict is stored too — that is the fast path'
     assert_equal 2, no.calls
   ensure
     Rails.cache.clear
