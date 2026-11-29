@@ -368,7 +368,7 @@ msgid ""
 " target. Nothing was asked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:44
+#: app/models/foreman_hyperv/hyperv.rb:56
 msgid ""
 "Automatic failback was asked for a machine that will not carry a cluster role:"
 " failback is a property of the role, so there is nothing to set it on. Choose "
@@ -376,7 +376,7 @@ msgid ""
 "sked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:55
+#: app/models/foreman_hyperv/hyperv.rb:67
 msgid ""
 "Destroying a virtual machine on a computer other than this compute resource’s "
 "own endpoint is refused until per-node addressing lands: the name the endpoint"
@@ -384,7 +384,7 @@ msgid ""
 "nd nothing was deleted."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:86
+#: app/models/foreman_hyperv/hyperv.rb:98
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: the "
 "cluster classification reads did not answer on this attempt, and an unreadable"
@@ -392,7 +392,7 @@ msgid ""
 "ted; the reads are made again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:97
+#: app/models/foreman_hyperv/hyperv.rb:109
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: the "
 "machine's cluster role did not answer, and a role that cannot be checked canno"
@@ -400,7 +400,7 @@ msgid ""
 "s are made again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:109
+#: app/models/foreman_hyperv/hyperv.rb:121
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: the "
 "machine has checkpoints, and deleting its disks would orphan the differencing "
@@ -408,7 +408,7 @@ msgid ""
 "ed, detached or deleted."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:114
+#: app/models/foreman_hyperv/hyperv.rb:126
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: the "
 "checkpoint read did not answer, and a chain that cannot be seen cannot be prov"
@@ -416,7 +416,7 @@ msgid ""
 " the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:127
+#: app/models/foreman_hyperv/hyperv.rb:139
 msgid ""
 "Removing that disk is refused: its file is not attributable to this machine’s "
 "folder or a storage root the hypervisor named, or its sharing state is not pro"
@@ -425,71 +425,71 @@ msgid ""
 "y as it is."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:194
+#: app/models/foreman_hyperv/hyperv.rb:206
 msgid "%<url>s did not return a Hyper-V host"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:869
+#: app/models/foreman_hyperv/hyperv.rb:884
 msgid "VM lacks generation"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:870
+#: app/models/foreman_hyperv/hyperv.rb:885
 msgid "VM lacks memory"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:871
+#: app/models/foreman_hyperv/hyperv.rb:886
 msgid "VM lacks CPUs"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:874
+#: app/models/foreman_hyperv/hyperv.rb:889
 msgid "VM lacks memory minimum"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:875
+#: app/models/foreman_hyperv/hyperv.rb:890
 msgid "VM lacks memory maximum"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:929
+#: app/models/foreman_hyperv/hyperv.rb:944
 msgid "Interface is missing access VLAN"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:931
+#: app/models/foreman_hyperv/hyperv.rb:946
 msgid "Interface is missing native VLAN"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:932
+#: app/models/foreman_hyperv/hyperv.rb:947
 msgid "Interface is missing allowed VLANs"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:935
+#: app/models/foreman_hyperv/hyperv.rb:950
 msgid "Interface is missing primary VLAN"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:942
+#: app/models/foreman_hyperv/hyperv.rb:957
 msgid "Interface is missing secondary VLANs"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:947
+#: app/models/foreman_hyperv/hyperv.rb:962
 msgid "Interface is missing secondary VLAN"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:951
+#: app/models/foreman_hyperv/hyperv.rb:966
 msgid "Interface has unknown VLAN mode"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1114
+#: app/models/foreman_hyperv/hyperv.rb:1129
 msgid "Volume lacks name"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1116
+#: app/models/foreman_hyperv/hyperv.rb:1131
 msgid "Volume name should not include a file extension"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1118
+#: app/models/foreman_hyperv/hyperv.rb:1133
 msgid "Volume lacks size"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1122
+#: app/models/foreman_hyperv/hyperv.rb:1137
 msgid "Volume names need to be unique"
 msgstr ""
 
@@ -841,7 +841,7 @@ msgid "Has effect only for network based provisioning"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:73
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:4
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:15
 msgid "CPUs"
 msgstr ""
 
@@ -910,7 +910,7 @@ msgid "Secondary VLANs"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:7
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:3
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:14
 msgid "Name"
 msgstr ""
 
@@ -933,23 +933,36 @@ msgid ""
 " files."
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:5
-msgid "Memory"
-msgstr ""
-
 #: app/views/compute_resources_vms/index/_hyperv.html.erb:6
-msgid "Computer"
-msgstr ""
-
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:7
-msgid "Registration"
+msgid ""
+"The cluster did not answer the list of its computers, so this page shows only "
+"the machines the endpoint itself reports. Other machines may exist."
 msgstr ""
 
 #: app/views/compute_resources_vms/index/_hyperv.html.erb:8
+msgid ""
+"The machines owned by these cluster computers are missing from this list becau"
+"se their registration could not be read: %{nodes}. This is a read failure, not"
+" a set of deleted machines."
+msgstr ""
+
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:16
+msgid "Memory"
+msgstr ""
+
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:17
+msgid "Computer"
+msgstr ""
+
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:18
+msgid "Registration"
+msgstr ""
+
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:19
 msgid "Power"
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:9
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:20
 msgid "Actions"
 msgstr ""
 
