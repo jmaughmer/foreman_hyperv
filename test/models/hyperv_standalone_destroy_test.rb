@@ -202,7 +202,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @calls << [:stop, kwargs]
     end
 
-    def destroy(underlying = nil)
+    def destroy(underlying: false)
       @calls << [:destroy, underlying]
     end
 
