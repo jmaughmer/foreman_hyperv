@@ -93,4 +93,45 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     base_src = File.read(ForemanHyperv::Engine.root.join('app/views/compute_resources_vms/form/hyperv/_base.html.erb'))
     assert_no_match(/\bonload:/, base_src, 'dead onload: select option back in _base.html.erb')
   end
+
+  # The show partial claims the one-shell display batch (get_vm_display_summary)
+  # before walking any association, and claims it exactly once; a fog without
+  # the batch (Mock, or an older pair) renders through the lazy path untouched.
+  def vm_double
+    stub(
+      name: 'web1', id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
+      generation: :UEFI, generation_num: 2, firmware: stub(secure_boot: 'On'),
+      processor_count: 2, memory_startup: 2.gigabytes, memory_maximum: 4.gigabytes,
+      memory_minimum: 1.gigabyte, dynamic_memory_enabled: false,
+      network_adapters: [], hard_drives: [],
+      computer_name: 'HV-NODE1', state: 'Running', status: 'Ok', notes: ''
+    )
+  end
+
+  def stub_show_context
+    @cr.stubs(:cluster_ha_settings).returns(stub(found?: false))
+    @cr.stubs(:persisted?).returns(true)
+    @cr.stubs(:id).returns(7)
+  end
+
+  test 'the vm show partial claims the display batch exactly once' do
+    stub_show_context
+    vm = vm_double
+    vm.expects(:load_display_summary!).once.returns(true)
+
+    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+
+    assert_includes html, 'web1'
+    assert_includes html, 'SecureBoot'
+  end
+
+  test 'the vm show partial renders through the lazy path without the batch' do
+    stub_show_context
+    vm = vm_double
+    vm.stubs(:respond_to?).returns(false)
+
+    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+
+    assert_includes html, 'web1'
+  end
 end
