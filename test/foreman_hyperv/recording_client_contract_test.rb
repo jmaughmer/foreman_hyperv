@@ -30,6 +30,29 @@ class RecordingClientContractTest < ActiveSupport::TestCase
     end
   end
 
+  # Canonical model doubles written from fog's live signatures; the full
+  # parameter list (names, kinds, defaults' presence) is compared, so a
+  # renamed keyword or a moved positional goes red even when the name holds.
+  class CanonicalServerDouble
+    def start; end
+
+    def stop(turn_off: false); end
+
+    def destroy(underlying: false); end
+  end
+
+  class CanonicalHardDriveDouble
+    def destroy(underlying: false); end
+  end
+
+  # Written from fog's live transport signatures; the equality below is the
+  # pin — a fog-side rename or moved positional turns it red.
+  class CanonicalTransportDouble
+    def run_cmd(cmd, _skip_json: false, _target_computer: nil, _operation_timeout: nil, **options); end
+
+    def run_wql(query, _namespace: 'root/virtualization/v2', **where); end
+  end
+
   def build_cr(double)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hyperv.example.com:5985/wsman',
                                    user: 'u', password: 'p')
@@ -64,6 +87,50 @@ class RecordingClientContractTest < ActiveSupport::TestCase
     positional = params.select { |(kind, _name)| %i[req opt rest].include?(kind) }
     assert_empty positional,
                  'a positional parameter would re-open the silent positional/keyword drift this pins'
+  end
+
+  # ---- R6: parameter shapes, not just names --------------------------------
+
+  def test_the_server_model_seams_match_the_canonical_double_signatures
+    verify_signature!(Fog::Hyperv::Compute::Server, CanonicalServerDouble,
+                      :start, :stop, :destroy)
+  end
+
+  # The disk seam took the same keyword-only shape as Server#destroy; a
+  # double that quietly widened it to positional re-opens the same drift.
+  def test_the_hard_drive_model_destroy_matches_the_canonical_double_signature
+    verify_signature!(Fog::Hyperv::Compute::HardDrive, CanonicalHardDriveDouble, :destroy)
+
+    params = Fog::Hyperv::Compute::HardDrive.instance_method(:destroy).parameters
+    assert_includes params, [:key, :underlying]
+    positional = params.select { |(kind, _name)| %i[req opt rest].include?(kind) }
+    assert_empty positional, 'HardDrive#destroy must stay keyword-only like Server#destroy'
+  end
+
+  # The recording double shadows Real, so its transport seams must answer
+  # Real's exact parameter list. It collects into **options, which swallows
+  # renamed keywords (the plugin passes _skip_json: and _namespace: straight
+  # through), so pin it against a canonical double instead and let the
+  # canonical double carry the documented shape.
+  def test_the_recording_double_cannot_swallow_renamed_transport_keywords
+    verify_signature!(Fog::Hyperv::Compute::Real, CanonicalTransportDouble,
+                      :run_cmd, :run_wql)
+  end
+
+  # The recording double must still accept every argument the plugin sends
+  # today: positional script plus Real's underscored keywords. If Real's
+  # shape above drifts, this fails alongside it.
+  def test_the_recording_double_answers_every_transport_call_the_plugin_makes
+    double = TestSupport::RecordingFogDouble.new
+
+    double.run_cmd('Get-Something', _skip_json: true)
+    double.run_wql('SELECT * FROM Msvm_ComputerSystem', _namespace: 'root/cimv2')
+
+    assert_equal :run_cmd, double.recorded_shells.first[0]
+    assert_equal 'Get-Something', double.recorded_shells.first[1]
+    assert_equal 'SELECT * FROM Msvm_ComputerSystem', double.recorded_wql.first[0]
+    assert_equal({ _skip_json: true }, double.recorded_shells.first.last)
+    assert_equal({ _namespace: 'root/cimv2' }, double.recorded_wql.first.last)
   end
 
   # ---- S13: the listing cost is a pinned constant --------------------------

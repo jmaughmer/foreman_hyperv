@@ -24,6 +24,17 @@ module ContractHelper
     end
   end
 
+  # Parameter-shape contract: a name-only check still passes when a double
+  # answers a renamed keyword or a moved positional, so compare the full
+  # `parameters` list of every seam on both sides.
+  def verify_signature!(real_class, double_class, *methods)
+    methods.each do |m|
+      assert_equal real_class.instance_method(m).parameters,
+                   double_class.instance_method(m).parameters,
+                   "Contract drift: #{double_class}##{m} does not take #{real_class}##{m}'s parameters"
+    end
+  end
+
   # The fog client surface the plugin consumes today (keep in sync with the
   # contract document; extend both together, never one).
   # Two names this list once carried are NOT fog client methods and came out
