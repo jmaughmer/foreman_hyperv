@@ -187,12 +187,12 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     other = ForemanHyperv::Hyperv.create!(attrs.merge(name: 'verdict-cr-2'))
     no = ProbeCounter.new(false)
     other.stubs(:client).returns(no)
-    refute other.cluster_endpoint?
+    assert_not other.cluster_endpoint?
     assert_equal 2, no.calls, 'a miss keeps the established single flap re-ask'
 
     saved = ForemanHyperv::Hyperv.find_by(id: other.id)
     saved.stubs(:client).returns(no)
-    refute saved.cluster_endpoint?, 'a stand-alone verdict is stored too — that is the fast path'
+    assert_not saved.cluster_endpoint?, 'a stand-alone verdict is stored too — that is the fast path'
     assert_equal 2, no.calls
   ensure
     Rails.cache.clear

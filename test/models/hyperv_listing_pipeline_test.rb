@@ -146,7 +146,10 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
           # Thread#kill runs no rescue, so only what the hop does on the way
           # OUT can answer the consumer waiting on this hop's future.
           victim = Thread.current
-          killer = Thread.new { sleep 0.05; victim.kill }
+          killer = Thread.new do
+            sleep 0.05
+            victim.kill
+          end
           sleep 1
           killer.join
         end
@@ -505,12 +508,10 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     pipeline = ForemanHyperv::ListingPipeline.start(cr) { |_client| [] }
 
     consumer = Thread.new do
-      begin
-        pipeline.take_probe
-        :answered
-      rescue RuntimeError => e
-        e.message
-      end
+      pipeline.take_probe
+      :answered
+    rescue RuntimeError => e
+      e.message
     end
     finished = consumer.join(5)
     begin

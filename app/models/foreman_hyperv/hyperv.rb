@@ -851,9 +851,7 @@ module ForemanHyperv
     # all: on a stand-alone endpoint no cluster read can ever change the
     # answer, so the page pays zero cluster hops.
     def vms(attrs = {})
-      unless instance_variable_defined?(:@listing_pipeline) || cached_cluster_verdict == false
-        launch_listing_pipeline
-      end
+      launch_listing_pipeline unless instance_variable_defined?(:@listing_pipeline) || cached_cluster_verdict == false
 
       return client.servers(attrs) unless cluster_endpoint?
 

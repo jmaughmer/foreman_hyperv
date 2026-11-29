@@ -91,7 +91,7 @@ module ForemanHyperv
     # NOT scope-prefixed like the listing keys: the scope is derived from the
     # cluster the verdict names, so a scoped verdict key would ask the
     # verdict it is storing.
-    CLUSTER_VERDICT_CACHE_KEY = :hyperv-cluster-verdict
+    CLUSTER_VERDICT_CACHE_KEY = :hyperv_cluster_verdict
 
     private
 
