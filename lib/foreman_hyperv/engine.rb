@@ -9,6 +9,7 @@ module ForemanHyperv
       app.reloader.to_prepare do
         Foreman::Plugin.register :foreman_hyperv do
           requires_foreman '>= 3.14'
+          path File.expand_path('../..', __dir__) # engine.root; core otherwise takes it from the gemspec
           register_gettext
 
           compute_resource ForemanHyperv::Hyperv
