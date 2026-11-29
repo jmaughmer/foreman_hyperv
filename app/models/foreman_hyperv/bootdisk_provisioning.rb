@@ -314,9 +314,10 @@ module ForemanHyperv
     # When no root is derivable the refusal names every fact it looked at.
     def bootdisk_placement_root!(server, step, phase, roots)
       path = server.respond_to?(:path) ? server.path.to_s : ''
-      under = roots.to_a.map { |root| root.to_s.chomp('\\') }
-                        .select { |root| !root.empty? && path.downcase.start_with?("#{root.downcase}\\") }
-                        .max_by(&:length)
+      under = roots.to_a
+                   .map { |root| root.to_s.chomp('\\') }
+                   .select { |root| !root.empty? && path.downcase.start_with?("#{root.downcase}\\") }
+                   .max_by(&:length)
       return under if under
 
       default = hypervisor_vm_path
