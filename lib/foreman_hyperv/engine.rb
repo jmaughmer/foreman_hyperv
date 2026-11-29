@@ -67,6 +67,16 @@ module ForemanHyperv
                                       'for TCP reachability before staging; the node\'s own pull ' \
                                       'is the end-to-end proof. Blank with a blank unattended ' \
                                       'URL keeps transfers dormant.'))
+              setting(:hyperv_bootdisk_async_pull_mb,
+                      type: :integer,
+                      default: 64,
+                      full_name: N_('Hyper-V boot disk async pull threshold (MB)'),
+                      description: N_('Boot disk images larger than this many megabytes transfer ' \
+                                      'to the host in a background task, so a multi-minute wide-' \
+                                      'area-network pull never occupies a build worker; the task ' \
+                                      'mounts the image and applies the power step the queue ' \
+                                      'deferred once the transfer lands. 0 transfers every boot ' \
+                                      'disk image inline.'))
             end
           end
         end

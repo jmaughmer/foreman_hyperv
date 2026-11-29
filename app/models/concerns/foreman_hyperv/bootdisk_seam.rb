@@ -124,11 +124,11 @@ module ForemanHyperv
     # Core's setComputePowerUp contract (orchestration/compute.rb:232), one
     # priority after the attach moved the DVD first; the fog start dials the
     # node holding the machine.
-    def setBootdiskPowerUp
+    def setBootdiskPowerUp # rubocop:disable Naming/MethodName
       logger.info "Powering on the boot disk machine #{uuid} for #{name} after the ISO attach"
       compute_resource.start_vm(uuid)
     rescue StandardError => e
-      failure format(_('Failed to power on a compute %{compute_resource} instance %{name}: %{e}'),
+      failure format(_('Failed to power on a compute %<compute_resource>s instance %<name>s: %<e>s'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
   end

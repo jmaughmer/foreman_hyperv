@@ -71,7 +71,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # node that printed the row — the same reading_node input every other
   # cluster decision in this plugin uses.
   class MachineStub
-    attr_reader :id, :state, :generation, :computer_name, :service, :path
+    attr_reader :id, :state, :generation, :computer_name, :service, :path, :starts
 
     def initialize(id = HypervBootdiskIsoTest::UUID, state: :Off, generation: :UEFI,
                    computer_name: 'HV-NODE1', secure_boot: false, service: nil, path: nil)
@@ -98,6 +98,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
       @secure_boot ? 'uefi_secure_boot' : 'uefi'
     end
+
+    # The fog model power-on the task and the un-deferred start_vm reach.
+    def start
+      @starts = (starts || 0) + 1
+      true
+    end
   end
 
   setup do
@@ -123,6 +129,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   teardown do
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
+    # The async handoff tests mint ride claims; one leaking into an unrelated
+    # attach/detach/delete test turns it into a silent no-op (measured).
+    Rails.cache.delete(TICKET_KEY)
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
     FileUtils.remove_entry(@staging) if @staging && File.directory?(@staging)
   end
@@ -592,6 +601,247 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert cr.iso_attach('host.example.com.iso', UUID)
     attach = fog.calls.find { |c| c.first == :attach_vm_boot_dvd }
     assert_equal 'C:\ClusterStorage\Volume1\host.example.com.iso', attach[2]
+  end
+
+  # ---- async transfer (the wide-link fallback) -------------------------------------
+
+  TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{UUID}"
+
+  # The setup catch-all answers every Setting with the pull URL, whose to_i
+  # is 0: async is dormant suite-wide. These tests raise the threshold.
+  def async_threshold(mb)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_async_pull_mb).returns(mb)
+    Rails.cache.delete(TICKET_KEY)
+  end
+
+  def make_big_iso(dir)
+    make_iso(dir, bytes: 'x' * 2_000_000)
+  end
+
+  test 'an ISO over the threshold stages, hands the ride to a task, and no shell leaves the plugin' do
+    async_threshold(1)
+    iso = make_big_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+
+    ForemanTasks.expects(:async_task).with do |klass, cr_id, key|
+      klass == ForemanHyperv::BootdiskPull && key == TICKET_KEY && cr_id == cr.id
+    end.returns(stub(id: 'ep-1'))
+
+    assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+    assert_empty fog.calls, 'the multi-minute pull lives in the task, not in the build queue'
+    ticket = Rails.cache.read(TICKET_KEY)
+    assert_equal 2_000_000, ticket[:bytes]
+    assert_equal 'C:\VMs\host.example.com.iso', ticket[:target]
+    assert_includes Dir.children(@served), "#{ticket[:nonce]}.iso", 'the staged bytes belong to the task now'
+  end
+
+  test 'a dispatch that cannot reach the scheduler pulls inline and releases the claim' do
+    async_threshold(1)
+    iso = make_big_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+
+    ForemanTasks.stubs(:async_task).raises(RuntimeError, 'the scheduler is unreachable')
+
+    assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+    refute_empty fog.calls.select { |c| c.first == :fetch_url_to_path }, 'the fallback rides the inline pull'
+    assert_nil Rails.cache.read(TICKET_KEY)
+    assert_empty Dir.children(@served)
+  end
+
+  test 'a threshold of zero, the shipped always-sync answer, pulls inline regardless of size' do
+    async_threshold(0)
+    iso = make_big_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+
+    ForemanTasks.expects(:async_task).never
+
+    assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+    refute_empty fog.calls.select { |c| c.first == :fetch_url_to_path }
+  end
+
+  test 'attach, detach and delete under a live claim answer true and touch no endpoint' do
+    cr, fog = build_cr(FogBootdisk.new)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+
+    assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
+    assert cr.iso_detach(UUID)
+    assert cr.iso_delete('host.example.com.iso', UUID)
+
+    assert_empty fog.calls, 'the transfer owns the ride; the queue steps stand down'
+  ensure
+    Rails.cache.delete(TICKET_KEY)
+  end
+
+  test 'a power step under a live claim marks the ticket instead of booting a media-less machine' do
+    cr, fog = build_cr(FogBootdisk.new)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+
+    assert_equal true, cr.start_vm(UUID)
+
+    assert Rails.cache.read(TICKET_KEY)[:power], 'the task answers for the power-on'
+    assert_empty fog.calls
+  ensure
+    Rails.cache.delete(TICKET_KEY)
+  end
+
+  test 'a power step with no claim runs the compute resources own start' do
+    machine = MachineStub.new(UUID)
+    cr, = build_cr(FogBootdisk.new, machine: machine)
+
+    cr.start_vm(UUID)
+
+    assert_equal 1, machine.starts
+  end
+
+  test 'the task finishes the ride and powers on only what the deferred step asked for' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: UUID)
+    machine = MachineStub.new(UUID)
+    cr, fog = build_cr(FogBootdisk.new, machine: machine)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
+                                    sha256: staged.sha256, bytes: staged.bytes, power: true,
+                                    target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs',
+                                    node: 'HV-NODE1' }, expires_in: 60)
+
+    assert cr.bootdisk_finish_pull(TICKET_KEY)
+
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert_equal [staged.url, 'C:\VMs\host.example.com.iso', staged.sha256, staged.bytes], pull[1..4]
+    assert_equal 'HV-NODE1', pull[5][:computer_name], 'the pull rides the holding node like the sync path'
+    attach = fog.calls.find { |c| c.first == :attach_vm_boot_dvd }
+    assert_equal 'C:\VMs\host.example.com.iso', attach[2]
+    assert_equal 1, machine.starts, 'the deferred power step lands after the attach'
+    assert_nil Rails.cache.read(TICKET_KEY), 'the claim is released under the finished ride'
+  end
+
+  test 'a task whose pull came up short discards the staged bytes and leaves the claim to retry' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: UUID)
+    fog = FogBootdisk.new
+    fog.fetch_answer = 3
+    cr, = build_cr(fog)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
+                                    sha256: staged.sha256, bytes: staged.bytes,
+                                    target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs',
+                                    node: 'HV-NODE1' }, expires_in: 60)
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+
+    assert_empty Dir.children(@served), 'the single-use nonce is spent even on the failure'
+    assert_not_nil Rails.cache.read(TICKET_KEY), 'the claim survives so a retry sees the same ride'
+    assert fog.calls.none? { |c| c.first == :attach_vm_boot_dvd }, 'nothing is mounted under a short pull'
+  ensure
+    Rails.cache.delete(TICKET_KEY)
+  end
+
+  test 'a retried task under an already-released claim does nothing at all' do
+    cr, fog = build_cr(FogBootdisk.new)
+    Rails.cache.delete(TICKET_KEY)
+
+    assert cr.bootdisk_finish_pull(TICKET_KEY)
+
+    assert_empty fog.calls
+  end
+
+  test 'the task plans the ticket and hands the finished ride to the compute resource' do
+    finished = []
+    compute = Object.new
+    compute.define_singleton_method(:bootdisk_finish_pull) do |key|
+      finished << key
+      true
+    end
+    task = ForemanHyperv::BootdiskPull.allocate
+    task.instance_variable_set(:@input, {})
+    task.instance_variable_set(:@output, {})
+
+    task.plan(7, 'TK-9')
+    assert_equal({ cr_id: 7, ticket_key: 'TK-9' }, task.input)
+
+    ::ComputeResource.stubs(:unscoped).returns(stub(find: compute))
+    task.run
+
+    assert_equal ['TK-9'], finished
+    assert_equal true, task.output[:transferred]
+  end
+
+  # ---- light media (the small config image) ----------------------------------------
+
+  def light_host(attrs = {})
+    host = Host::Managed.new(name: 'light.example.com', provision_method: 'bootdisk')
+    host.compute_attributes = attrs
+    host.stubs(:provider).returns('Hyper-V')
+    host
+  end
+
+  test 'the media mode follows the firmware unless the attribute says otherwise' do
+    assert_equal 'light', light_host({}).bootdisk_media_mode
+    assert_equal 'full', light_host('generation' => '1').bootdisk_media_mode
+    assert_equal 'full', light_host('foreman_firmware' => 'bios').bootdisk_media_mode
+    assert_equal 'full', light_host('bootdisk_mode' => 'full').bootdisk_media_mode
+    assert_equal 'light', light_host('generation' => '1', 'bootdisk_mode' => 'light').bootdisk_media_mode
+  end
+
+  # Mocha hands an implementation block the CALLER arguments but not the
+  # callers block, and ISOGenerator.generate delivers its image through
+  # exactly that block, so the generator is captured with an alias chain
+  # that restores itself.
+  def capture_generate
+    calls = []
+    singleton = ForemanBootdisk::ISOGenerator.singleton_class
+    singleton.send(:alias_method, :__hyperv_orig_generate__, :generate)
+    singleton.send(:define_method, :generate) do |opts, &blk|
+      calls << opts
+      blk&.call('/tmp/mock-boot-disk.iso')
+    end
+    yield calls
+  ensure
+    singleton.send(:alias_method, :generate, :__hyperv_orig_generate__)
+    singleton.send(:remove_method, :__hyperv_orig_generate__)
+  end
+
+  test 'the light image renders through the base bootdisk scope and fetches no media files' do
+    host = light_host('bootdisk_mode' => 'light')
+    host.build = true
+    host.stubs(:provisioning_template).returns(stub)
+    ForemanBootdisk::ISOGenerator.stubs(:render_template)
+                                .with(host, :PXELinux, ForemanBootdisk::Scope::Bootdisk).returns('cfg')
+    ForemanBootdisk::ISOGenerator.stubs(:render_template)
+                                .with(host, :PXEGrub2, ForemanBootdisk::Scope::Bootdisk).returns('cfg')
+    FileUtils.stubs(:mv).with('/tmp/mock-boot-disk.iso', host.bootdisk_isofile)
+
+    capture_generate do |calls|
+      host.bootdisk_generate_iso_image
+
+      assert_equal 1, calls.size
+      assert_equal 'cfg', calls[0][:isolinux]
+      assert_equal 'cfg', calls[0][:grub]
+      assert_nil calls[0][:files], 'no kernel and no initrd inside: that is what makes the image small'
+    end
+  end
+
+  test 'a full-mode image rides the gems own generator untouched' do
+    host = light_host('bootdisk_mode' => 'full')
+    host.stubs(:bootdisk_template_render).returns('ipxe script')
+    FileUtils.stubs(:mv).with('/tmp/mock-boot-disk.iso', host.bootdisk_isofile)
+
+    capture_generate do |calls|
+      host.bootdisk_generate_iso_image
+
+      assert_equal 'ipxe script', calls[0][:ipxe], 'the gems own branch, verbatim'
+    end
+  end
+
+  test 'a non-Hyper-V host never reaches the light branch: the gems generator answers it' do
+    host = Host::Managed.new(name: 'kvm.example.com', provision_method: 'bootdisk')
+    host.stubs(:provider).returns('Libvirt')
+    host.stubs(:bootdisk_template_render).returns('ipxe script')
+    FileUtils.stubs(:mv).with('/tmp/mock-boot-disk.iso', host.bootdisk_isofile)
+
+    capture_generate do |calls|
+      host.bootdisk_generate_iso_image
+
+      assert_equal 'ipxe script', calls[0][:ipxe]
+    end
   end
 
   test 'iso_attach refuses a path-shaped or traversing name with ArgumentError' do

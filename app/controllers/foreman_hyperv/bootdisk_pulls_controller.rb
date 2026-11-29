@@ -71,15 +71,15 @@ module ForemanHyperv
       response.headers['Content-Disposition'] =
         ActionDispatch::Http::ContentDisposition.format(disposition: 'attachment', filename: File.basename(path))
       response.headers['Content-Transfer-Encoding'] = 'binary'
-      partial = File.open(path, 'rb')
+      partial = File.new(path, 'rb')
       partial.seek(offset, IO::SEEK_SET)
       self.response_body = ChunkedFile.new(partial)
       self.status = 206
     end
 
     class ChunkedFile
-      def initialize(io)
-        @io = io
+      def initialize(stream)
+        @io = stream
       end
 
       def each

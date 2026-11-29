@@ -89,9 +89,9 @@ end %>
              help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the host reports.') %>
 <%= select_f f, :bootdisk_mode, [['light', _('Small config image (the machine fetches its kernel)')],
                                  ['full', _('Complete ISO image')]], :first, :last,
-             { :selected => (f.object.bootdisk_mode.presence || (firmware_type == 'bios' ? 'full' : 'light')) },
+             { include_blank: _('Automatic (the complete image on BIOS machines, the small config image otherwise)') },
              label: _('Boot disk media'), label_size: 'col-md-2',
-             help_inline: _('Has effect only for boot disk provisioning; BIOS machines boot the complete image.') %>
+             help_inline: _('Has effect only for boot disk provisioning.') %>
 
 <%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
 <%= byte_size_f f, :memory_startup, label: _('Memory (Startup)'), label_size: 'col-md-2' %>

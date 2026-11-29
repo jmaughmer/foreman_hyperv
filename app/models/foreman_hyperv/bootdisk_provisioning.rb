@@ -37,6 +37,12 @@ module ForemanHyperv
          'was attached; the build is aborted rather than left to hang on a missing ' \
          'disc (measured failure mode).')
 
+    # W3 option B's ride claim: while an async transfer owns a machine, the
+    # Rails.cache entry under this key names it. Four hours is the same
+    # patience the janitor grants a crashed ride.
+    BOOTDISK_TICKET_PREFIX = 'foreman_hyperv/bootdisk_pull/'
+    BOOTDISK_TICKET_TTL = 4.hours
+
     # foreman_bootdisk before_build prio 6: put the generated ISO on the
     # host's storage so attach can mount it. The file RIDES, it is not pushed
     # (WinRM 0.54-0.75 MB/s against the host's pull at 148.9 MB/s): stage
@@ -67,6 +73,7 @@ module ForemanHyperv
       node_client = bootdisk_node_client(server)
 
       nonce = nil
+      handed_off = false
       begin
         staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
         nonce = staged.nonce
@@ -75,6 +82,9 @@ module ForemanHyperv
         # no refusal — the verified pull moves over it, and the checks ran on
         # the .part, so what lands under this name is exactly this build's ISO.
         target = bootdisk_host_path(root, File.basename(isofile))
+        handed_off = bootdisk_ticket_async?(vm_id, staged, target: target, root: root, node: node)
+        return staged.bytes if handed_off
+
         received = node_client.fetch_url_to_path(url: staged.url, path: target,
                                                  sha256: staged.sha256, size: staged.bytes,
                                                  computer_name: node)
@@ -84,8 +94,53 @@ module ForemanHyperv
         end
         staged.bytes
       ensure
-        ForemanHyperv::BootdiskTransfer.discard(nonce) if nonce
+        ForemanHyperv::BootdiskTransfer.discard(nonce) if nonce && !handed_off
       end
+    end
+
+    # The BootdiskPull task's whole side of an async ride: pull the staged
+    # file to the target, release the ride claim, run the normal attach under
+    # it, and power on ONLY if a power step deferred itself to the ticket. A
+    # failed pull discards the staged bytes and raises into the task: the
+    # machine stays off, the claim expires, and the operator retries the build.
+    def bootdisk_finish_pull(ticket_key) # rubocop:disable Naming/PredicateMethod
+      raw = Rails.cache.read(ticket_key)
+      return true if raw.blank? # a retried task after a finished ride: nothing left to do
+
+      ticket = raw.with_indifferent_access
+      server = find_vm_by_uuid(ticket[:vm_id])
+      node_client = bootdisk_node_client(server)
+      begin
+        received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target],
+                                                 sha256: ticket[:sha256], size: ticket[:bytes],
+                                                 computer_name: ticket[:node])
+        unless received == ticket[:bytes].to_i
+          raise ForemanHyperv::OperationRefused,
+                format(BOOTDISK_TRANSFER_FAILED, requested: ticket[:bytes], received: received.inspect)
+        end
+      ensure
+        ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
+      end
+      Rails.cache.delete(ticket_key)
+      # split, not File.basename: the target is a Windows path and Foreman
+      # runs on Linux, where basename never sees the backslash.
+      iso_attach(ticket[:target].to_s.split('\\').last.to_s, ticket[:vm_id], storage_id: ticket[:root])
+      find_vm_by_uuid(ticket[:vm_id]).start if ticket[:power]
+      true
+    end
+
+    # Core's power steps (creations setComputePowerUp at prio 1000, rebuilds
+    # the seams 901) land while an async pull still owns the ride: booting
+    # now would boot with no media mounted, so the step marks the ticket and
+    # the task powers the machine once the ISO is attached.
+    def start_vm(uuid)
+      ticket = Rails.cache.read(bootdisk_ticket_key(uuid))
+      return super if ticket.blank?
+
+      Rails.cache.write(bootdisk_ticket_key(uuid), ticket.merge(power: true),
+                        expires_in: BOOTDISK_TICKET_TTL)
+      logger.info "Hyperv #{name}: the boot disk transfer owns #{uuid}; it answers for the power-on"
+      true
     end
 
     # foreman_bootdisk before_build prio 900: fog's attach compound mounts the
@@ -95,6 +150,10 @@ module ForemanHyperv
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       name = bootdisk_filename!(filename, 'iso_attach')
       raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
+      if bootdisk_ticket(vm_id).present?
+        logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; it attaches under itself"
+        return true
+      end
 
       server = bootdisk_ride_check!(vm_id)
       roots = storage_roots
@@ -121,6 +180,10 @@ module ForemanHyperv
     # rescue, and leaves the bootdisk mounted for every later reboot.
     def iso_detach(vm_id) # rubocop:disable Naming/PredicateMethod
       raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
+      if bootdisk_ticket(vm_id).present?
+        logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the eject waits for it"
+        return true
+      end
 
       begin
         server = find_vm_by_uuid(vm_id)
@@ -160,6 +223,10 @@ module ForemanHyperv
       # where the compute resource name belongs (measured).
       disk_name = bootdisk_filename!(isofile.nil? ? nil : File.basename(isofile.to_s), 'iso_delete')
       raise ArgumentError, _('iso_delete requires a virtual machine id') if vm_id.blank?
+      if bootdisk_ticket(vm_id).present?
+        logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the sweep waits for it"
+        return true
+      end
 
       begin
         roots = storage_roots
@@ -244,21 +311,15 @@ module ForemanHyperv
     # the UI and API may leave blank (review P1.2). Blank then rides the
     # machine's OWN placement: the longest host-reported root its config path
     # sits under, separator-bounded so Volume1 never answers for Volume10.
-    # Both derivable roots are already in storage_roots; when neither is,
-    # the refusal names every fact it looked at.
+    # When no root is derivable the refusal names every fact it looked at.
     def bootdisk_placement_root!(server, step, phase, roots)
       path = server.respond_to?(:path) ? server.path.to_s : ''
-      under = roots.to_a
-                  .map { |root| root.to_s.chomp('\\') }
-                  .select { |root| !root.empty? && path.downcase.start_with?("#{root.downcase}\\") }
-                  .max_by(&:length)
+      under = roots.to_a.map { |root| root.to_s.chomp('\\') }
+                        .select { |root| !root.empty? && path.downcase.start_with?("#{root.downcase}\\") }
+                        .max_by(&:length)
       return under if under
 
-      default = begin
-                  hypervisor.virtual_machine_path.to_s
-                rescue StandardError
-                  ''
-                end
+      default = hypervisor_vm_path
       match = roots.to_a.find { |root| !default.empty? && root.to_s.chomp('\\').casecmp(default.chomp('\\')).zero? }
       return match.to_s.chomp('\\') if match
 
@@ -267,6 +328,49 @@ module ForemanHyperv
           'and the endpoint default %<default>s is not one of %<roots>s. Nothing was %<phase>s.'),
         step: step, path: path.inspect, default: default.inspect, roots: roots.to_a.inspect, phase: phase
       )
+    end
+
+    # The endpoints default VM directory; an endpoint that will not answer
+    # it simply has none, which the refusal above then names.
+    def hypervisor_vm_path
+      hypervisor.virtual_machine_path.to_s
+    rescue StandardError
+      ''
+    end
+
+    # W3 option B: past the configured megabyte threshold the multi-minute
+    # WAN pull moves to a foreman-tasks task, and the cache entry is the ride
+    # claim the build queue stands down under (attach, power, detach and
+    # delete all check it). The task re-reads the ticket, so everything the
+    # pull needs travels in it. A dispatch failure answers false and the
+    # sync pull proceeds: the async path is an optimization, never a new
+    # single point of failure.
+    def bootdisk_ticket_async?(vm_id, staged, target:, root:, node:)
+      limit = Setting[:hyperv_bootdisk_async_pull_mb].to_i
+      return false if limit <= 0 || staged.bytes <= limit.megabytes
+
+      key = bootdisk_ticket_key(vm_id)
+      Rails.cache.write(key, { vm_id: vm_id, url: staged.url, nonce: staged.nonce,
+                               sha256: staged.sha256, bytes: staged.bytes,
+                               target: target, root: root, node: node },
+                        expires_in: BOOTDISK_TICKET_TTL)
+      begin
+        ForemanTasks.async_task(ForemanHyperv::BootdiskPull, id, key)
+        true
+      rescue StandardError => e
+        Rails.cache.delete(key)
+        logger.warn "Hyperv #{name}: the boot disk transfer task could not start (#{e.message}); " \
+                    'the pull runs inline instead'
+        false
+      end
+    end
+
+    def bootdisk_ticket_key(vm_id)
+      "#{BOOTDISK_TICKET_PREFIX}#{vm_id}"
+    end
+
+    def bootdisk_ticket(vm_id)
+      Rails.cache.read(bootdisk_ticket_key(vm_id))
     end
 
     # The host-side path: the root the HOST reported joined to a name validated

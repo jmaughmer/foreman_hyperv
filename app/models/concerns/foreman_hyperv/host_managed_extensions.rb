@@ -23,6 +23,39 @@ module ForemanHyperv
       true
     end
 
+    # W3 option A: the bootdisk_mode attribute says which media the ride
+    # mounts. 'light' builds the SAME host config foreman_bootdisk puts in a
+    # full-host ISO, but rendered through the gems base bootdisk scope — the
+    # scope answers kernel and initrd as HTTP URLs, so the ISO carries only
+    # boot bits and the machine fetches the OS kernel from the site smart
+    # proxy. The 245 MB crossing stays off the wire per build.
+    def bootdisk_generate_iso_image
+      return super unless provider == 'Hyper-V' && bootdisk_media_mode == 'light'
+      # The gems own full-host gate (orchestration/compute.rb:47): without
+      # both templates there is no host config to render light.
+      return super unless build? && provisioning_template(kind: :PXELinux) && provisioning_template(kind: :PXEGrub2)
+
+      logger.info "Generating LIGHT boot disk config image for #{name}: the machine fetches its kernel"
+      ForemanBootdisk::ISOGenerator.generate(
+        isolinux: ForemanBootdisk::ISOGenerator.render_template(self, :PXELinux, ForemanBootdisk::Scope::Bootdisk),
+        grub: ForemanBootdisk::ISOGenerator.render_template(self, :PXEGrub2, ForemanBootdisk::Scope::Bootdisk),
+        dir: Dir.tmpdir
+      ) do |image|
+        FileUtils.mv image, bootdisk_isofile
+      end
+    end
+
+    # Explicit wins; the default follows the firmware, because the ISOs BIOS
+    # side (isolinux) has no network stack and needs the complete image.
+    def bootdisk_media_mode
+      mode = compute_attributes&.with_indifferent_access&.dig(:bootdisk_mode).to_s
+      return mode if %w[light full].include?(mode)
+
+      attrs = compute_attributes&.with_indifferent_access || {}
+      bios = attrs[:generation].to_s == '1' || attrs[:foreman_firmware].to_s == 'bios'
+      bios ? 'full' : 'light'
+    end
+
     private
 
     # Reconcile the mapping between Hyper-V and Foreman interfaces
