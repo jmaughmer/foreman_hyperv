@@ -525,7 +525,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     )
     cr = base_cr
     cr.stubs(:cluster_named).returns(nil)
-    cr.stubs(:hosts).returns([HostDouble.new(HOST, tracker)])
+    cr.stubs(:hypervisors).returns([HostDouble.new(HOST, tracker)])
 
     networks = cr.available_networks(nil)
 
@@ -538,7 +538,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     tracker = TrackingSwitches.new([switch_model('LAN', GUID_A)], overlap: overlap)
     cr = base_cr
     cr.stubs(:cluster_named).returns(ClusterDouble.new(CLUSTER, []))
-    cr.stubs(:hosts).returns([HostDouble.new(HOST, tracker)])
+    cr.stubs(:hypervisors).returns([HostDouble.new(HOST, tracker)])
 
     names = cr.available_networks(CLUSTER).map(&:name)
 

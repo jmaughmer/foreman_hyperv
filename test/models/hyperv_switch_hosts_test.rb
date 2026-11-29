@@ -104,8 +104,9 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
   # The resource's own client as far as the reads below see it. #switches
   # plays fog's collection: #load receives the attribute hashes the cache
   # block produced and hands back the models available_networks and the
-  # helpers consume. #hosts answers the endpoint host (switches(nil) reads
-  # hosts.first) and #new(name:) the name-only hosts fog-core injects a
+  # helpers consume. #hosts answers the endpoint host (the resource's
+  # #hypervisors listing rides it, and switches(nil) takes the listing's
+  # first) and #new(name:) the name-only hosts fog-core injects a
   # service onto — the shape own_client_host swaps through.
   class MainFog
     attr_reader :endpoint_switches

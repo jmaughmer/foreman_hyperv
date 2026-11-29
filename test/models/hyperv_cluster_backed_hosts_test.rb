@@ -125,7 +125,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
 
   def test_a_node_that_will_not_answer_stays_in_the_listing_name_only
     nodes = [FakeNode.new('HV-NODE1'), FakeNode.new('HV-NODE2')]
-    cr.expects(:client_for_node).with('HV-NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-node1')))
+    cr.expects(:client_for_node).with('HV-NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-host1')))
     # A real failure this time — the node client dialed and WinRM did not answer.
     cr.expects(:client_for_node).with('HV-NODE2').raises(
       Fog::Hyperv::Errors::PSError.new(
@@ -146,11 +146,11 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   def test_form_computers_routes_by_cluster_name
     cluster = FakeCluster.new('HV-CL01', [FakeNode.new('HV-NODE1')])
     cr.stubs(:cluster_named).with('HV-CL01').returns(cluster)
-    cr.expects(:cluster_backed_hosts).with(cluster).returns([FakeHost.new('hv-node1'), FakeHost.new('hv-node2')])
-    assert_equal %w[hv-node1 hv-node2], cr.form_computers('HV-CL01').map(&:name)
+    cr.expects(:cluster_backed_hosts).with(cluster).returns([FakeHost.new('hv-host1'), FakeHost.new('hv-host2')])
+    assert_equal %w[hv-host1 hv-host2], cr.form_computers('HV-CL01').map(&:name)
 
     cr.stubs(:cluster_named).with(nil).returns(nil)
-    cr.stubs(:hosts).returns([FakeHost.new('hv-node1')])
-    assert_equal ['hv-node1'], cr.form_computers(nil).map(&:name)
+    cr.stubs(:hypervisors).returns([FakeHost.new('hv-host1')])
+    assert_equal ['hv-host1'], cr.form_computers(nil).map(&:name)
   end
 end

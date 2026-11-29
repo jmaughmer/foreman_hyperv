@@ -670,15 +670,19 @@ module ForemanHyperv
         end
       )
     end
-    alias hosts available_hypervisors
+    # The public name of the listing. NOT #hosts: core owns that name for the
+    # Foreman machines built on this resource, and this plugin shadowing it
+    # with the hypervisor inventory took core's relation away from every
+    # caller that reached a Hyper-V compute resource.
+    alias hypervisors available_hypervisors
 
     # The public accessor the VM form and the API use. Routed through
     # cluster_named, which compares a cached listing in Ruby: fog's
     # clusters.get(name) interpolated the name into a Get-Cluster filter, so
     # this was the one public method a view-permission parameter could push
     # into the builder by itself. A name that is not a member now answers nil
-    # — the form falls back to the resource's own hosts — where it used to
-    # raise Fog::Errors::NotFound and error the page.
+    # — the form falls back to the resource's own hypervisor listing — where
+    # it used to raise Fog::Errors::NotFound and error the page.
     def cluster(name)
       cluster_named(name)
     end
@@ -693,7 +697,7 @@ module ForemanHyperv
     # cached.
     def form_computers(cluster_name = nil)
       cluster = cluster_named(cluster_name)
-      return hosts if cluster.nil?
+      return hypervisors if cluster.nil?
 
       cluster_backed_hosts(cluster)
     end
@@ -755,7 +759,7 @@ module ForemanHyperv
     delegate :servers, to: :client
 
     def switches(host)
-      host ||= hosts.first
+      host ||= hypervisors.first
       client.switches.load(
         cache.cache(switches_cache_key(host)) do
           host.switches.all.map(&:attributes)
@@ -840,14 +844,15 @@ module ForemanHyperv
     end
 
     # PLG-59: the stand-alone arm of switch_hosts_map. The endpoint's name is
-    # whatever the endpoint's hosts listing reports — the same name the form's
-    # Computer Name select would hold (form_computers answers #hosts here).
+    # whatever the endpoint's hypervisor listing reports — the same name the
+    # form's Computer Name select would hold (form_computers answers
+    # #hypervisors here).
     # The value is the list of NAMES, matching the clustered arm's shape: the
     # pairs live only in endpoint_switch_list, for consumers that must turn a
     # dropdown GUID back into a name. Public like its siblings; it is an
     # internal arm, not a consumer API.
     def endpoint_switch_hosts
-      { hosts.first&.name => endpoint_switch_list&.pluck(:name) }
+      { hypervisors.first&.name => endpoint_switch_list&.pluck(:name) }
     end
 
     # Core's base #available_storage_domains answers "Not implemented for Hyper-V",
