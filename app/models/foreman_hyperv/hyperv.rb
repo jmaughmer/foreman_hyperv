@@ -355,9 +355,9 @@ module ForemanHyperv
 
     # The CA file the hardened per-node composition verifies against,
     # read on the FOREMAN host (fog builds the trust store there), so it is an
-    # absolute POSIX path and nothing shell- or normalization-flavoured. The
-    # PLG-15 discipline again: refused at save, not repaired. The same rule
-    # answers for the client certificate and key of a certificate transport.
+    # absolute POSIX path and nothing shell- or normalization-flavoured.
+    # Refused at save, not repaired. The same rule answers for the client
+    # certificate and key of a certificate transport.
     CA_TRUST_PATH_SHAPE = %r{\A/[A-Za-z0-9._\-/]+\z}
 
     # The auth transports an endpoint may be pinned to; blank means let fog
@@ -445,15 +445,6 @@ module ForemanHyperv
          'address read routed the target. Nothing was asked of the host and nothing ' \
          'was created.')
 
-    # B6: a cluster reading the ledger could not hold is a reading no future
-    # decision may lean on, so the write failing is itself a refusal.
-    SIGHTING_WRITE_REFUSAL =
-      N_('Refusing to act on this cluster reading because the sightings record ' \
-         'could not be written: the ledger is what keeps a later destroy from ' \
-         'trusting a host that once answered as a cluster, and an unreadable ' \
-         'ledger is not a safe one. Nothing was asked of the host and nothing ' \
-         'was created.')
-
     validates :url, :user, :password, presence: true
     validate :hyperv_node_overrides_shape
     validate :hyperv_ca_trust_path_shape
@@ -467,15 +458,12 @@ module ForemanHyperv
     #
     # Provider settings live in core's serialized attrs hash — adding one is a
     # field here plus a line in the engine's parameter filter, never a schema
-    # change. The keys carry the hyperv_ prefix because attrs is ONE hash
-    # shared by every provider's settings, and they keep the names the form,
-    # the API and the validators already use. Writers normalize so every
-    # reader — this model, the fog composition, the validators — sees the same
-    # handful of shapes: nil (unset), a stripped String, an Integer, or a real
-    # boolean. Blank input stores as absent, never as an empty string.
+    # change. The keys keep the names the form, the API and the validators
+    # already use. Writers normalize: blank stores as absent, text arrives
+    # stripped, checkboxes arrive as real booleans.
 
-    # Verifying the https peer certificate is fog's own default and stays the
-    # plugin's: an unset key answers true, and the wire opt-out goes out only
+    # Verifying the https peer certificate is fog's default and stays the
+    # plugin's: an unset key answers true, the wire opt-out goes out only
     # when the operator switched it off.
     def hyperv_ssl_verify
       value = attrs[:hyperv_ssl_verify]
@@ -497,8 +485,7 @@ module ForemanHyperv
     end
 
     # The operator's node→endpoint override map: one NODE = host[:port] line
-    # per node this endpoint does not serve. Kept exactly as written (the
-    # line breaks are the value); the shape validator names any bad line.
+    # per node this endpoint does not serve. Kept exactly as written.
     def hyperv_node_overrides
       attrs[:hyperv_node_overrides]
     end
@@ -507,9 +494,9 @@ module ForemanHyperv
       attrs[:hyperv_node_overrides] = value.to_s.presence
     end
 
-    # The auth transport pin: blank lets fog choose (a realm answers
-    # Kerberos, a client certificate answers the certificate transport,
-    # Negotiate otherwise).
+    # The auth transport pin: blank lets fog choose (a realm answers Kerberos,
+    # a client certificate answers the certificate transport, Negotiate
+    # otherwise).
     def hyperv_transport
       attrs[:hyperv_transport]
     end
@@ -518,8 +505,8 @@ module ForemanHyperv
       attrs[:hyperv_transport] = value.to_s.strip.downcase.presence
     end
 
-    # The Kerberos realm, and the service class it asks a ticket for
-    # (fog defaults the class to WSMAN when the key is absent).
+    # The Kerberos realm, and the service class it asks a ticket for (fog
+    # defaults the class to WSMAN when the key is absent).
     def hyperv_realm
       attrs[:hyperv_realm]
     end
@@ -536,11 +523,10 @@ module ForemanHyperv
       attrs[:hyperv_service] = value.to_s.strip.presence
     end
 
-    # Certificate transport: the client certificate and key Fog presents to
-    # an https listener that authenticates by certificate, and the passphrase
-    # of a key that has one. Paths follow the CA-file rule (they are read on
-    # the Foreman host too); the passphrase is stored like any core password,
-    # in this hash.
+    # Certificate transport: the pair Fog presents to an https listener that
+    # authenticates by certificate, read on the Foreman host under the CA-file
+    # rule, and the passphrase of a key that has one — stored, like every
+    # other secret here, in this hash.
     def hyperv_client_cert
       attrs[:hyperv_client_cert]
     end
@@ -565,8 +551,7 @@ module ForemanHyperv
       attrs[:hyperv_key_pass] = value.to_s.presence
     end
 
-    # The two WinRM wire waits, per resource: how long one operation may run
-    # and how long a receive may wait for it. Absent, the plugin's measured
+    # The two WinRM wire waits, per resource: absent, the plugin's measured
     # defaults ride (WINRM_OPERATION_TIMEOUT / WINRM_RECEIVE_TIMEOUT).
     def hyperv_operation_timeout
       attrs[:hyperv_operation_timeout]
@@ -586,7 +571,7 @@ module ForemanHyperv
       attrs[:hyperv_receive_timeout] = value.empty? ? nil : value.to_i
     end
 
-    # How long this endpoint's cached listings live. Absent, a cluster
+    # How long this endpoint's cached listings live; absent, a cluster
     # endpoint gets the plugin's cluster lifetime and a stand-alone one gets
     # core's default.
     def hyperv_cache_ttl_seconds
@@ -1601,8 +1586,8 @@ module ForemanHyperv
       vm = find_vm_by_uuid(uuid)
       return true if vm.nil?
 
-      # The enabled era. The classification reads are still made — they record
-      # sightings and they still refuse an unknown — but a clustered answer is
+      # The enabled era. The classification reads are still made, and they
+      # still refuse an unknown — but a clustered answer is
       # now a shape, not a refusal: the machine is un-clustered first, then
       # deleted. Everything decidable is decided BEFORE anything is mutated:
       # the folder verdict (one pre-flight script, fog's literal-path guard on
@@ -2557,9 +2542,7 @@ module ForemanHyperv
     # answering). A row means membership; the two measured wire faults mean
     # the opposite; everything else — auth failures, transport errors, a
     # provider that answers with no row at all — says nothing, and N3 makes
-    # everything that says nothing indeterminate. A positive reading is a
-    # cluster sighting (B6): it goes into the insert-only ledger before this
-    # method answers, and a ledger that cannot take the row is a refusal.
+    # everything that says nothing indeterminate.
     def cluster_membership_state
       unless client.respond_to?(:run_wql)
         logger.warn 'The cluster membership read could not run: this fog exposes no WQL query path'
@@ -2568,7 +2551,6 @@ module ForemanHyperv
 
       rows = client.run_wql(CLUSTER_MEMBERSHIP_QUERY, _namespace: CLUSTER_MEMBERSHIP_NAMESPACE)
       if rows.is_a?(Hash) && rows[:name].to_s.strip.present?
-        record_cluster_sighting(cluster_name: rows[:name].to_s.strip)
         :clustered
       else
         # The measured not-joined machine raises 1359 rather than answering an
@@ -2576,11 +2558,6 @@ module ForemanHyperv
         # that carries no name, is a shape that has not been measured.
         :indeterminate
       end
-    rescue ForemanHyperv::OperationRefused
-      # The ledger's own refusal (write-fail, B6) is a decision, not an
-      # unreadable wire: it travels up as itself instead of being folded into
-      # the indeterminate class that says "the read did not answer".
-      raise
     rescue StandardError => e
       arm_a_consistent_wire_error?(e) ? :not_clustered : :indeterminate
     end
@@ -2665,39 +2642,25 @@ module ForemanHyperv
     # --- PLG-15c: the stand-alone destroy gate ---------------------------------------
 
     # The rule as plan §2 item 9 writes it, in the plan's own order, and every
-    # reading is made again on this attempt — there is nothing to configure and
-    # nothing is cached. The answers it gives: :standalone (every condition
-    # provably met), :clustered (any reading that makes this a cluster compute
-    # resource by the definition — a stored sighting, a reported role, a
-    # membership row, a present marker, a joined or maintenance service state),
-    # :indeterminate (anything that says nothing: denied reads, unparsable
-    # tokens, rc≠0, a raising P/Invoke, an unreadable ledger), and :not_self
-    # (the machine's computer name re-read at destroy time is not the name the
-    # endpoint gives itself — per-node addressing is PLG-5a's). Destroy-side
-    # safety on the accepted-on-argument broken-node shape (§47.4, d23g) rides
-    # on the ledger alone, with its pre-15b blind spot — stated plainly in the
-    # plan and nowhere hidden here.
+    # reading is made again on this attempt — there is nothing to configure,
+    # nothing is cached, and nothing from an earlier attempt is remembered.
+    # The answers it gives: :standalone (every condition provably met),
+    # :clustered (any reading that makes this a cluster compute resource by
+    # the definition — a reported role, a membership row, a present marker, a
+    # joined or maintenance service state), :indeterminate (anything that says
+    # nothing: denied reads, unparsable tokens, rc≠0, a raising P/Invoke), and
+    # :not_self (the machine's computer name re-read at destroy time is not
+    # the name the endpoint gives itself — per-node addressing is the routed
+    # client's business, not this endpoint's).
     def standalone_destroy_state(vm)
-      return :clustered if sticky_cluster_sighting?
-
       # The machine's own reported role, before any gate read: a role is a
       # claim on config and disks no stand-alone proof can talk anyone out of.
-      # B6's mirror on the destroy side (plan §2 item 9): every clustered
-      # observation the gate makes lands on the insert-only ledger before the
-      # refusal returns — the membership read already records its own row, so
-      # the readings this gate adds append theirs here, and a later run of
-      # clean reads can never unlock this endpoint.
-      if vm.respond_to?(:clustered?) && vm.clustered?
-        persist_cluster_sighting(kind: 'sighting', reason: 'the machine fog reported a cluster role')
-        return :clustered
-      end
+      return :clustered if vm.respond_to?(:clustered?) && vm.clustered?
 
       case cluster_membership_state
       when :not_clustered
         nil
       when :clustered
-        # The sighting went out with the read itself (cluster_membership_state
-        # appends it); this branch only decides and refuses.
         logger.warn 'Refusing to destroy a virtual machine: the endpoint answered a cluster membership row'
         return :clustered
       else
@@ -2714,7 +2677,6 @@ module ForemanHyperv
           # Both stores present under a not-clustered membership read is the
           # measured maintenance shape (d22): "not proven stand-alone" is
           # exactly what the definition of a cluster compute resource turns on.
-          persist_cluster_sighting(kind: 'sighting', reason: "the #{marker} cluster marker read answered present")
           logger.warn "Refusing to destroy a virtual machine: the #{marker} marker read answered present"
           return :clustered
         else
@@ -2727,7 +2689,6 @@ module ForemanHyperv
       when :standalone
         nil
       when :clustered
-        persist_cluster_sighting(kind: 'sighting', reason: 'the cluster-service state read answered joined')
         logger.warn 'Refusing to destroy a virtual machine: the cluster-service state read answered joined'
         return :clustered
       else
@@ -2741,26 +2702,6 @@ module ForemanHyperv
       return :not_self unless self_rung?(vm)
 
       :standalone
-    end
-
-    # B6's ledger read, on the destroy side: a sticky sighting is the endpoint's
-    # own past, and the definition is a SIGHTING row — a strand record is one
-    # machine with an unresolved role write, not an endpoint that ever answered
-    # as a cluster, and it does not make a host sticky. An endpoint that does
-    # not parse to a host, or a ledger that cannot be read, answers sticky: the
-    # gate's "no sticky sighting" is not provable there, and B6's rule is that
-    # an unreadable ledger is a refusal, not an absence.
-    def sticky_cluster_sighting?
-      host = endpoint_host_name
-      unless host
-        logger.warn 'The destroy gate could not ask the ledger: the configured endpoint does not name a host'
-        return true
-      end
-
-      ForemanHyperv::ClusterSighting.exists?(endpoint_host: host, kind: 'sighting')
-    rescue ActiveRecord::ActiveRecordError => e
-      logger.warn "The destroy gate could not read the sightings ledger: #{e.class}"
-      true
     end
 
     # The clusapi leg, read entirely server-side as one command answering one
@@ -2911,42 +2852,14 @@ module ForemanHyperv
       false
     end
 
-    # --- B6: the insert-only sightings ledger -------------------------------------
-
-    # The endpoint host in the shape the ledger stores: the configured
-    # endpoint's host, trimmed and downcased — the identity a later destroy
-    # gate reads by. An endpoint that does not parse to a host is not a
-    # host the ledger can hold a row for.
+    # The configured endpoint's host, trimmed and downcased — the identity
+    # node self-attribution and the gate's self-check compare against. An
+    # endpoint that does not parse to a host answers nil, and every caller
+    # treats that as "cannot be established".
     def endpoint_host_name
       URI.parse(url.to_s).host.to_s.strip.downcase.presence
     rescue URI::Error
       nil
-    end
-
-    def record_cluster_sighting(cluster_name:)
-      persist_cluster_sighting(kind: 'sighting', cluster_name: cluster_name)
-    end
-
-    # The write-fail rule (B6): every cluster-row sighting appends, and a
-    # ledger that will not take the row means the reading cannot be recorded —
-    # so the reading is refused, not trusted and not silently dropped. Values
-    # go through the same sanitizers the strand log record uses: cluster and
-    # machine names are machine-sourced text.
-    def persist_cluster_sighting(kind:, vm_uuid: nil, vm_name: nil, cluster_name: nil, reason: nil)
-      host = endpoint_host_name
-      raise ForemanHyperv::OperationRefused, SIGHTING_WRITE_REFUSAL if host.nil?
-
-      ForemanHyperv::ClusterSighting.create!(
-        endpoint_host: host,
-        kind: kind,
-        vm_uuid: strand_param(vm_uuid).presence,
-        vm_name: strand_param(vm_name).presence,
-        cluster_name: sanitize_text(cluster_name.to_s).presence,
-        reason: sanitize_text(reason.to_s).presence
-      )
-    rescue ActiveRecord::ActiveRecordError => e
-      logger.error "The sightings ledger refused a #{kind} record and the reading goes with it: #{e.class}"
-      raise ForemanHyperv::OperationRefused, SIGHTING_WRITE_REFUSAL
     end
 
     # The cluster listing as a TRI-STATE (PLG-44, review F12): [] is a
@@ -3768,15 +3681,10 @@ module ForemanHyperv
       [false, e]
     end
 
-    # The strand record (B6): what was asked for, where it was left, and why the
-    # plugin will not guess — in the log for the operator in front of the console,
-    # and in the sightings ledger (kind strand, PLG-21b's migration) for every
-    # later decision that must not forget this machine. The ledger write is
-    # best-effort in one specific sense: if it fails, the touch-nothing contract
-    # still holds, because the StrandIndeterminate raise that follows is the
-    # refusal with or without the row — but the failed write is said out loud,
-    # because an operator who later trusts the ledger needs to know this strand
-    # only made it to the log.
+    # The strand record: what was asked for, where the machine was left, and
+    # why the plugin will not guess — in the log, for the operator who has to
+    # reconcile it by hand. The StrandIndeterminate raise that follows is the
+    # refusal itself; this is the record of what the refusal is about.
     def record_role_strand(vm, error)
       logger.warn format(
         'Hyper-V cluster role strand: virtual machine %<uuid>s (name %<name>s) at %<path>s was asked ' \
@@ -3785,9 +3693,6 @@ module ForemanHyperv
         uuid: strand_param(vm&.id), name: strand_param(vm&.name), path: strand_param(vm&.path),
         reason: strand_reason(error)
       )
-      persist_cluster_sighting(kind: 'strand', vm_uuid: vm&.id, vm_name: vm&.name, reason: strand_reason(error))
-    rescue StandardError => e
-      logger.error "The strand ledger record could not be written (the log record above is all there is): #{e.class}"
     end
 
     # Either the send's own first line, or the fact that no readback ever
@@ -4330,7 +4235,7 @@ module ForemanHyperv
     # The identities that name a transport partner: a realm and a service
     # class are built into host-side arguments, the certificate pair are read
     # on the Foreman host under the CA-file rule. All four blank is the normal
-    # Negotiate-over-http configuration and nothing here fires.
+    # Negotiate configuration and nothing here fires.
     def hyperv_transport_identities
       [[hyperv_realm, :hyperv_realm], [hyperv_service, :hyperv_service]].each do |value, field|
         next if value.nil? || REALM_SHAPE.match?(value)
@@ -4350,8 +4255,8 @@ module ForemanHyperv
     end
 
     # The waits are seconds in range, and the receive strictly outlives the
-    # operation — with either side absent the defaults stand in for the
-    # comparison, because the pair that reaches fog always includes them.
+    # operation; absent sides stand in with their defaults for the comparison,
+    # because the pair that reaches fog always includes both.
     def hyperv_wire_waits
       [[hyperv_operation_timeout, :hyperv_operation_timeout],
        [hyperv_receive_timeout, :hyperv_receive_timeout]].each do |value, field|

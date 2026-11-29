@@ -166,17 +166,13 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
   # One fog role row, shaped like Fog's ClusterVirtualMachineRole model.
   RoleDouble = Struct.new(:virtual_machine_id, :name, :owner_node)
 
-  # Captures the log lines the strand record is asserted on. The error sink
-  # exists because PLG-21b's strand record also writes the sightings ledger,
-  # and a database without that migration answered must surface as a logged
-  # error, not as a crash of the touch-nothing contract.
+  # Captures the log lines the strand record is asserted on.
   class LogRecorder
-    attr_reader :warnings, :infos, :errors
+    attr_reader :warnings, :infos
 
     def initialize
       @warnings = []
       @infos = []
-      @errors = []
     end
 
     def warn(message)
@@ -187,9 +183,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       @infos << message.to_s
     end
 
-    def error(message)
-      @errors << message.to_s
-    end
+    def error(message); end
 
     def debug(message); end
   end

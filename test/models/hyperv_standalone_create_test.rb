@@ -187,21 +187,19 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     end
   end
 
+  # Captures the log lines the strand record is asserted on.
   class LogRecorder
-    attr_reader :warnings, :errors
+    attr_reader :warnings
 
     def initialize
       @warnings = []
-      @errors = []
     end
 
     def warn(message)
       @warnings << message.to_s
     end
 
-    def error(message)
-      @errors << message.to_s
-    end
+    def error(message); end
 
     def info(message); end
 
@@ -216,18 +214,6 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       require 'mocha/minitest'
     rescue LoadError
       skip 'mocha is not available outside the Foreman bundle.'
-    end
-  end
-
-  # The ledger rows can only be asserted where the plugin migration has run;
-  # the suite says so out loud instead of pretending the insert was checked.
-  def sightings_table?
-    return @sightings_table unless @sightings_table.nil?
-
-    @sightings_table = begin
-      ActiveRecord::Base.connection.table_exists?('foreman_hyperv_cluster_sightings')
-    rescue ActiveRecord::ActiveRecordError
-      false
     end
   end
 
@@ -300,21 +286,14 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
                  'arm (a) is exactly the reviewed query on the reviewed namespace, fog appending the /* itself'
   end
 
-  def test_a_cluster_row_refuses_and_appends_the_sighting
-    skip 'the sightings table has not been migrated in this test database' unless sightings_table?
+  def test_a_cluster_row_answers_clustered_before_any_marker
     fog = GateFog.new
     fog.wql_rows = { name: 'hv-cluster' }
     fog.params_out = tok('absent')
     fog.clusdb_out = tok('absent')
     cr, _fog, _vm = build_cr(fog: fog)
 
-    before = ForemanHyperv::ClusterSighting.count
     assert_equal :clustered, cr.send(:cluster_membership_state)
-    assert_equal before + 1, ForemanHyperv::ClusterSighting.count, 'every cluster-row sighting appends'
-    row = ForemanHyperv::ClusterSighting.order(:id).last
-    assert_equal 'sighting', row.kind
-    assert_equal HOST, row.endpoint_host, 'the ledger stores the endpoint host normalized'
-    assert_equal 'hv-cluster', row.cluster_name
     assert_empty fog.cmd_calls, 'a clustered reading is refused before any marker is asked'
   end
 
@@ -446,14 +425,6 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_equal :clustered, cr.send(:standalone_destroy_state, vm),
                  'a concordant not-clustered classifier does not outrank a present marker'
 
-    # The clustered answer just persisted a sighting, and stickiness is a
-    # one-way latch: wipe the ledger before asking what the markers alone say.
-    begin
-      ForemanHyperv::ClusterSighting.delete_all
-    rescue ActiveRecord::ActiveRecordError
-      nil
-    end
-
     fog.clusdb_out = denied
     assert_equal :indeterminate, cr.send(:standalone_destroy_state, vm), 'a denied read is not an absent read'
 
@@ -540,62 +511,20 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     end
   end
 
-  # --- B6: the ledger -------------------------------------------------------------
+  # --- the strand record ------------------------------------------------------------
 
-  def test_a_sighting_recorded_without_a_parseable_endpoint_is_a_refusal
-    fog = allow_standalone(GateFog.new)
-    fog.wql_error = nil
-    fog.wql_rows = { name: 'hv-cluster' }
-    cr, _fog, _vm = build_cr(fog: fog, url: 'not a uri at all')
-
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:cluster_membership_state) }
-    assert_includes error.message, 'the sightings record could not be written'
-  end
-
-  def test_the_strand_record_logs_even_when_the_ledger_cannot_take_the_row
-    skip 'the sightings table has not been migrated in this test database' unless sightings_table?
+  def test_the_strand_record_is_written_to_the_log_once_with_the_answer_it_lacks
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
     log = LogRecorder.new
     cr.stubs(:logger).returns(log)
 
     cr.send(:record_role_strand, vm, nil)
-    assert(log.warnings.any? { |line| line.include?('cluster role strand') })
 
-    strand_rows = ForemanHyperv::ClusterSighting.where(kind: 'strand', vm_uuid: VM_GUID)
-    if strand_rows.exists?
-      assert_equal 1, strand_rows.count
-      assert_equal 'readback-empty', strand_rows.last.reason
-    else
-      # The table exists (the guard above) but the write failed: the contract
-      # is that the raise still follows and the failed write is said out loud.
-      assert(log.errors.any? { |line| line.include?('could not be written') })
-    end
-  end
-
-  # --- the model: insert-only by construction ---------------------------------------
-
-  def test_a_valid_sighting_inserts_once
-    skip 'the sightings table has not been migrated in this test database' unless sightings_table?
-    row = ForemanHyperv::ClusterSighting.create!(endpoint_host: HOST, kind: 'sighting', cluster_name: 'hv-cluster')
-
-    assert row.persisted?
-    # A sighting that could be rewritten is not a sighting, and one that
-    # could be deleted could erase a cluster for a later destroy.
-    assert_raises(ActiveRecord::ActiveRecordError) { row.update!(cluster_name: 'rewritten') }
-    assert_raises(ActiveRecord::ActiveRecordError) { row.destroy! }
-    assert ForemanHyperv::ClusterSighting.exists?(row.id), 'the refused mutation left the row exactly as it was'
-  end
-
-  def test_the_model_refuses_hosts_that_are_not_normalized_and_kinds_it_does_not_know
-    skip 'the sightings table has not been migrated in this test database' unless sightings_table?
-    unnormalized = ForemanHyperv::ClusterSighting.new(endpoint_host: ' HV-Node1.Lab ', kind: 'sighting')
-    assert_not unnormalized.valid?
-    assert_includes unnormalized.errors[:endpoint_host].join, 'normalized',
-                    'the ledger is read back by endpoint host, so the stored shape is fixed at write time'
-
-    unknown_kind = ForemanHyperv::ClusterSighting.new(endpoint_host: HOST, kind: 'guess')
-    assert_not unknown_kind.valid?
-    assert_includes unknown_kind.errors.details[:kind].pluck(:error), :inclusion
+    strand_lines = log.warnings.grep(/cluster role strand/)
+    assert_equal 1, strand_lines.size, 'the strand is on the log exactly once'
+    assert_includes strand_lines.first, VM_GUID.to_s
+    assert_includes strand_lines.first, 'readback-empty',
+                    'with no send error the record says the readback never answered'
   end
 end

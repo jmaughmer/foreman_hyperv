@@ -12,8 +12,8 @@ require 'active_support/test_case'
 # deleted, with files and folders kept unless their attribution and the folder
 # pre-flight license the delete (those live in the folder/drive suites). rc!=0
 # or a raising P-Invoke is ALWAYS indeterminate, never a feature-absent
-# reading; joined and maintenance service states answer clustered, and so do a
-# sticky ledger sighting, a present marker, and a role the machine reports.
+# reading; joined and maintenance service states answer clustered, and so do
+# a present marker and a role the machine reports.
 # These need a booted Foreman (compute resources are Active Record), so the
 # file looks for the app around the plugin and says so out loud where none
 # exists.
@@ -206,20 +206,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     end
   end
 
-  def sightings_table?
-    return @sightings_table unless @sightings_table.nil?
-
-    @sightings_table = begin
-      ActiveRecord::Base.connection.table_exists?('foreman_hyperv_cluster_sightings')
-    rescue ActiveRecord::ActiveRecordError
-      false
-    end
-  end
-
-  # The sticky leg is about the LEDGER, and it is read for real: this suite
-  # never writes a sighting for HOST except in the tests that mean to (the
-  # transaction rolls them back). The self rung reads the endpoint's own name
-  # case-insensitively, on purpose, so the hypervisor answers uppercase.
+  # The self rung reads the endpoint's own name case-insensitively, on
+  # purpose, so the hypervisor answers uppercase.
   def build_cr(fog: GateFog.new, vm: VmDouble.new, host_name: HOST.upcase, url: "http://#{HOST}:5985/wsman")
     fog.servers_default = ServersDouble.new(vm)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
@@ -285,42 +273,6 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   # --- the gate's reading order ----------------------------------------------------
 
-  def test_a_sticky_sighting_answers_clustered_without_a_single_read
-    cr, fog, vm = build_cr(fog: allow_standalone(GateFog.new))
-    cr.stubs(:sticky_cluster_sighting?).returns(true)
-
-    cr.destroy_vm(VM_GUID)
-
-    # The ledger alone decides the classification — no membership, no marker,
-    # no service read — and the destroy then takes the clustered path.
-    assert_empty fog.wql_calls
-    assert_empty fog.cmd_calls
-    assert_un_clustered_then_deleted(vm, fog)
-  end
-
-  def test_a_stored_sighting_for_the_endpoint_makes_it_sticky
-    skip 'the sightings table has not been migrated in this test database' unless sightings_table?
-    cr, _fog, _vm = build_cr
-    ForemanHyperv::ClusterSighting.create!(endpoint_host: HOST, kind: 'sighting', cluster_name: 'hv-cluster')
-
-    assert cr.send(:sticky_cluster_sighting?)
-  end
-
-  def test_a_strand_row_alone_does_not_make_the_endpoint_sticky
-    skip 'the sightings table has not been migrated in this test database' unless sightings_table?
-    cr, _fog, _vm = build_cr
-    ForemanHyperv::ClusterSighting.create!(endpoint_host: HOST, kind: 'strand', vm_uuid: VM_GUID, reason: 'x')
-
-    assert_not cr.send(:sticky_cluster_sighting?),
-               'a strand is a machine with an unresolved write, not an endpoint that answered as a cluster'
-  end
-
-  def test_an_endpoint_that_does_not_parse_to_a_host_is_sticky
-    cr, _fog, _vm = build_cr(url: 'not a uri at all')
-
-    assert cr.send(:sticky_cluster_sighting?), 'an unnamed endpoint cannot be proven clean'
-  end
-
   def test_a_machine_that_reports_a_cluster_role_is_un_clustered_before_it_is_deleted
     fog = allow_standalone(GateFog.new)
     vm = VmDouble.new
@@ -336,18 +288,14 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_un_clustered_then_deleted(vm, fog)
   end
 
-  def test_a_clustered_membership_reading_answers_clustered_and_appends_the_sighting
-    skip 'the sightings table has not been migrated in this test database' unless sightings_table?
+  def test_a_clustered_membership_reading_answers_clustered
     fog = allow_standalone(GateFog.new)
     fog.wql_error = nil
     fog.wql_rows = { name: 'hv-cluster' }
     cr, fog, vm = build_cr(fog: fog)
 
-    before = ForemanHyperv::ClusterSighting.count
     cr.destroy_vm(VM_GUID)
 
-    assert_equal before + 1, ForemanHyperv::ClusterSighting.count,
-                 'a clustered reading lands on the ledger with the read that made it'
     assert_empty fog.cmd_calls, 'a clustered reading decides before any marker is asked'
     assert_un_clustered_then_deleted(vm, fog)
   end
