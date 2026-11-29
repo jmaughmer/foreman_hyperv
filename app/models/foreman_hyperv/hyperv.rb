@@ -47,6 +47,12 @@ module ForemanHyperv
     WINRM_OPERATION_TIMEOUT = 90
     WINRM_RECEIVE_TIMEOUT = 120
 
+    # Candidates tried, per adapter, when assigning static MAC addresses from
+    # the host's administered range. The walk is spread across the range, not
+    # stepped cell by cell: the listener refuses an in-use MAC at write time,
+    # and a spread finds a free one in one try outside adversarial occupancy.
+    MAC_ASSIGN_ATTEMPTS = 16
+
     # The enablement era still refuses a destroy whose classification reads did
     # not answer: indeterminate is not a decision enablement can spend. The
     # machine stays exactly as it is, with the reads made again on the next
@@ -4422,12 +4428,65 @@ module ForemanHyperv
         nic.save
       end
 
-      unless vm.network_adapters.all(_return_fields: %i[dynamic_mac_address_enabled])
-               .any?(&:dynamic_mac_address_enabled)
-        return
+      if vm.network_adapters.all(_return_fields: %i[dynamic_mac_address_enabled])
+           .any?(&:dynamic_mac_address_enabled)
+        assign_static_macs(vm)
+      end
+    end
+
+    # A brand-new synthetic adapter starts dynamic, and the old path ran the
+    # machine once to let the hypervisor populate the MAC before pinning it:
+    # that restart fires PXE attempts on a Gen2 machine before the build is
+    # recorded, and pays two shells every create. The adapters are assigned
+    # static MACs from the host's own administered range instead. The listener
+    # — not the plugin — owns the set of MACs in use and refuses a duplicate
+    # at write time, so the candidate walk steps through the range, skipping
+    # MACs this machine's other adapters already carry. A NIC whose walk is
+    # exhausted stays dynamic; if any NIC is still dynamic at the end, the
+    # measured populate-by-restart cycle finishes the job exactly as before.
+    def assign_static_macs(vm)
+      bounds = hypervisor_mac_range
+      if bounds.nil?
+        logger.warn 'The host MAC range did not answer; new adapters take the populate-by-restart path'
+        return populate_macs_by_restart(vm)
       end
 
-      # Populate all non-populated MAC addresses
+      min, max = bounds
+      span = max - min + 1
+      step = [span / MAC_ASSIGN_ATTEMPTS, 1].max
+      taken = vm.network_adapters.all(_return_fields: %i[mac_address])
+                                 .filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
+      walk = 0
+
+      vm.network_adapters.reload.each do |nic|
+        next unless nic.dynamic_mac_address_enabled
+
+        MAC_ASSIGN_ATTEMPTS.times do
+          candidate = format('%012X', min + (walk * step % span))
+          walk += 1
+          next if taken.include?(candidate)
+
+          nic.dynamic_mac_address_enabled = false
+          nic.mac_address = candidate
+          nic.save
+          taken << candidate
+          break
+        rescue StandardError => e
+          # A refusal is the host saying no to this candidate, not to the
+          # machine: the walk moves on.
+          logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
+        end
+      end
+
+      return unless vm.network_adapters.reload.any?(&:dynamic_mac_address_enabled)
+
+      populate_macs_by_restart(vm)
+    end
+
+    # The pre-assignment answer, kept whole as the fallback: run the machine
+    # once so the hypervisor populates the dynamic MACs, then pin them by
+    # switching the dynamic flag off.
+    def populate_macs_by_restart(vm)
       vm.start
       vm.stop turn_off: true
 
@@ -4435,6 +4494,21 @@ module ForemanHyperv
         nic.dynamic_mac_address_enabled = false
         nic.save if nic.dirty?
       end
+    end
+
+    # The host's administered MAC range as integers, or nil when the host
+    # model does not answer it: a bound that is not twelve hex digits is not
+    # a bound.
+    def hypervisor_mac_range
+      host = hypervisor
+      min = host.mac_address_minimum.to_s.delete(':').upcase
+      max = host.mac_address_maximum.to_s.delete(':').upcase
+      return nil unless /\A\h{12}\z/.match?(min) && /\A\h{12}\z/.match?(max)
+
+      [min.to_i(16), max.to_i(16)]
+    rescue StandardError => e
+      logger.warn "The host MAC range read failed: #{e.class}"
+      nil
     end
 
     def update_interfaces(vm, attr)
