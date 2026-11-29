@@ -44,8 +44,9 @@ jobs:
   #                 when no same-named ref exists), built and installed as a gem
   #                 so its runtime dependencies come with it;
   #   min-gemspec — the LOWEST published fog-hyperv the plugin gemspec allows.
-  # min-gemspec is expected RED until N1 lands (gemspec floor ~> 0.3, or the
-  # fork-only require guarded); that red is the point of the job.
+  # min-gemspec is expected RED until N1 lands (gemspec floor >= 0.3.0.pre —
+  # no published fog-hyperv reaches it while the fork is unpublished; the
+  # lowest published, 0.2.0, sits below the floor); that red is the point of the job.
   fog-pairing:
     name: fog-hyperv pairing (${{ matrix.fog }})
     runs-on: ubuntu-latest
