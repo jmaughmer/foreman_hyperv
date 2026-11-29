@@ -13,8 +13,8 @@ require 'ostruct'
 # `assigns:` turns every `f.` into an undefined-name error, which is why the
 # first version of this file could never pass.
 #
-# The onload assertion is EXPECTED RED until hyperv_review Fix P5 replaces the
-# `onload:` select options in _base.html.erb with DOM-ready JS binding.
+# The onload assertions pin the fix: <select> never fires onload, so the
+# first-load pass now rides a DOM-ready binding in the plugin's JS.
 # Core's form partial chain (layouts/base.html.erb via core's form_computers)
 # pulls in javascript_include_tag('late_load'); the packaged test env has no
 # webpack entry for it and sprockets-rails froze its resolution options at boot,

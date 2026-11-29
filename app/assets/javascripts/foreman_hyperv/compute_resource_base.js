@@ -1,3 +1,16 @@
+// <select> never fires an onload event, so the first-load pass these selects
+// need (storage domains for the named cluster, switch dimming for the named
+// host) is made here instead of an inline attribute. The handlers are the
+// onchange handlers themselves: one fetch, one apply, and every answer they
+// can give is fail-open — an empty selection or a failed fetch leaves the
+// server-rendered choices standing.
+$(document).ready(function () {
+  $('#host_compute_attributes_cluster_name, #compute_attribute_vm_attrs_cluster_name')
+    .each(function () { hypervClusterChange(this); });
+  $('#host_compute_attributes_computer_name, #compute_attribute_vm_attrs_computer_name')
+    .each(function () { hypervHostChange(this); });
+});
+
 function hypervDynamicMemoryChange(item) {
   var toIter = [
     '#host_compute_attributes_memory_maximum',

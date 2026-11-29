@@ -22,11 +22,11 @@
       prefix rides the member helper's own path (which carries the
       RELATIVE_URL_ROOT a sub-URI deploy serves Foreman from — a hardcoded
       /api/v2/... would 404 there and the refill would fail open forever). -%>
-  <%= select_f f, :cluster_name, clusters, :to_s, :to_s, { include_blank: true }, label: _('Cluster'), disabled: !new_host, onload: 'hypervClusterChange(this);', onchange: 'hypervClusterChange(this);', data: { hyperv_storage_domains_base_url: "#{api_compute_resource_path(compute_resource)}/available_clusters" } %>
+  <%= select_f f, :cluster_name, clusters, :to_s, :to_s, { include_blank: true }, label: _('Cluster'), disabled: !new_host, onchange: 'hypervClusterChange(this);', data: { hyperv_storage_domains_base_url: "#{api_compute_resource_path(compute_resource)}/available_clusters" } %>
   <% if computers.count > 1 -%>
     <%# PLG-59: the switch-hosts endpoint URL rides the host select the hook
         is wired to; the JS reads it off the element (hypervFilterSwitchesForHost). -%>
-    <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onload: 'hypervHostChange(this);', onchange: 'hypervHostChange(this);', data: { hyperv_switch_hosts_url: switch_hosts_api_compute_resource_path(compute_resource) } %>
+    <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onchange: 'hypervHostChange(this);', data: { hyperv_switch_hosts_url: switch_hosts_api_compute_resource_path(compute_resource) } %>
   <% end -%>
   <%# PLG-30: create-only. Failback is a property of the cluster role, and this
       is the one HA setting the cluster takes as a write (fog evidence §60): it
