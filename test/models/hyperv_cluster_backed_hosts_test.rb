@@ -111,7 +111,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       cr.expects(:client_for_node).with(node.name).returns(FakeNodeClient.new(host))
     end
 
-    hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL01', nodes))
+    hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
 
     # The listing is the nodes' own hosts — the objects the per-node clients
     # answered — and the resource client's node-dialing fog read (node.host)
@@ -133,7 +133,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       )
     )
 
-    hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL01', nodes))
+    hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
 
     assert_equal %w[hv-host1 HV-NODE2], hosts.map(&:name)
   end
@@ -144,10 +144,10 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   # and takes the whole listing down with the first refusal — is not what the
   # form renders.
   def test_form_computers_routes_by_cluster_name
-    cluster = FakeCluster.new('HV-CL01', [FakeNode.new('HV-NODE1')])
-    cr.stubs(:cluster_named).with('HV-CL01').returns(cluster)
+    cluster = FakeCluster.new('HV-CL9', [FakeNode.new('HV-NODE1')])
+    cr.stubs(:cluster_named).with('HV-CL9').returns(cluster)
     cr.expects(:cluster_backed_hosts).with(cluster).returns([FakeHost.new('hv-host1'), FakeHost.new('hv-host2')])
-    assert_equal %w[hv-host1 hv-host2], cr.form_computers('HV-CL01').map(&:name)
+    assert_equal %w[hv-host1 hv-host2], cr.form_computers('HV-CL9').map(&:name)
 
     cr.stubs(:cluster_named).with(nil).returns(nil)
     cr.stubs(:hypervisors).returns([FakeHost.new('hv-host1')])
