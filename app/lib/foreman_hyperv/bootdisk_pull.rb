@@ -5,7 +5,11 @@ module ForemanHyperv
   # all ride facts come from the cache ticket, which it clears.
   class BootdiskPull < ::Actions::Base
     def plan(cr_id, ticket_key)
-      input.update(cr_id: cr_id, ticket_key: ticket_key)
+      # plan_self is what puts a RUN step in the execution plan. An override
+      # that only stores the input — as this did — leaves the plan with meta
+      # steps alone: the task "succeeds" in milliseconds having transferred
+      # nothing (measured live across four rides).
+      plan_self(cr_id: cr_id, ticket_key: ticket_key)
     end
 
     def run

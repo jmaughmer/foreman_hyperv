@@ -5,6 +5,7 @@ require 'active_support/test_case'
 require 'digest'
 require 'tmpdir'
 require 'fileutils'
+require 'foreman_tasks/test_helpers'
 
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
@@ -56,6 +57,10 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 # computer_name is the node that answered) — review's point #2 was that the
 # previous stub answered a power_state no Hyper-V server has.
 class HypervBootdiskIsoTest < ActiveSupport::TestCase
+  # Makes ForemanTasks.async_task execute the real plan inline, so the ride
+  # task is tested through dynflow rather than by hand-calling phases.
+  include ForemanTasks::TestHelpers::WithInThreadExecutor
+
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
   CR_URL = 'https://hyperv.example.com:5985'
   BOOT_ORDER_ROWS = [
@@ -883,25 +888,27 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty fog.calls
   end
 
-  test 'the task plans the ticket and hands the finished ride to the compute resource' do
+  test 'the dispatched task rides a real plan: run executes the transfer' do
     finished = []
     compute = Object.new
     compute.define_singleton_method(:bootdisk_finish_pull) do |key|
       finished << key
       true
     end
-    task = ForemanHyperv::BootdiskPull.allocate
-    task.instance_variable_set(:@input, {})
-    task.instance_variable_set(:@output, {})
-
-    task.plan(7, 'TK-9')
-    assert_equal({ cr_id: 7, ticket_key: 'TK-9' }, task.input)
-
     ::ComputeResource.stubs(:unscoped).returns(stub(find: compute))
-    task.run
+    ForemanHyperv::ClientRegistry.stubs(:close_all)
 
+    task = ForemanTasks.async_task(ForemanHyperv::BootdiskPull, 7, 'TK-9')
+    ep = ForemanTasks.dynflow.world.persistence.load_execution_plan(task.external_id)
+
+    # Live truth: a plan() that only stores input leaves meta steps alone —
+    # the task "succeeded" in milliseconds and transferred nothing. The plan
+    # must SCHEDULE run (plan_self) and the dispatched run must reach the CR.
+    assert ep.run_flow.any? { |step| step.is_a?(Dynflow::Dsl::Run) },
+           'the execution plan carries no run step: the ride is vacuous'
+    assert_equal :stopped, ep.result.state
+    assert_equal :success, ep.result.result
     assert_equal ['TK-9'], finished
-    assert_equal true, task.output[:transferred]
   end
 
   # ---- light media (the small config image) ----------------------------------------
