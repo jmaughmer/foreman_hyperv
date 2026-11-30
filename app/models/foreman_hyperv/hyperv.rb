@@ -43,6 +43,17 @@ module ForemanHyperv
          'uncheck failback. Nothing was asked of the host and nothing was ' \
          'created.')
 
+    # The boot disk foreman builds is BIOS-bootable only — measured on the
+    # node 2026-11-30: the uploaded ISO carries isolinux.bin and no EFI
+    # loader — and a Gen2 machine with the disc first in boot order sat 50
+    # minutes in front of it and never phoned home.
+    BOOTDISK_UEFI_REFUSAL =
+      N_('The boot disk image boots through the legacy BIOS loader: a UEFI ' \
+         'machine would ride it past its own bootloader into an empty disk ' \
+         'and never phone home. Choose BIOS firmware (or leave it Automatic) ' \
+         'for a boot-disk machine, or provision it without the boot disk. ' \
+         'Nothing was asked of the host and nothing was created.')
+
     # Destroy of a VM on a node other than this resource's own endpoint.
     DESTROY_SELF_RUNG_REFUSAL =
       N_('Destroying a virtual machine on a computer other than this compute ' \
@@ -639,6 +650,18 @@ module ForemanHyperv
     def apply_firmware_attributes(attr, set_generation: true)
       firmware_type = attr.delete(:firmware_type).to_s
       attr.merge!(process_firmware_attributes(attr[:foreman_firmware], firmware_type, attr[:provision_method]))
+
+      # A bootdisk machine is a BIOS machine: the disc it boots cannot be read
+      # by EFI (measured, see BOOTDISK_UEFI_REFUSAL). Automatic — or no
+      # firmware at all — means the PRODUCT chooses, and for the disc it
+      # chooses BIOS; only the explicit UEFI choices refuse. The generation
+      # override rides the merge so it beats vm_instance_defaults' generation.
+      if set_generation && attr[:provision_method].to_s == 'bootdisk'
+        raise ForemanHyperv::OperationRefused, BOOTDISK_UEFI_REFUSAL if attr[:foreman_firmware].to_s.include?('efi')
+
+        attr[:generation] = 1
+        return attr
+      end
 
       # The generation is only set when a firmware was actually chosen, hosts that
       # carry no firmware at all keep the default generation.

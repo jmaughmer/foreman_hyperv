@@ -148,20 +148,25 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     }
   end
 
-  test 'a bootdisk create that resolves to Secure Boot rides the flow: the first-pass refusal is GONE' do
+  test 'a bootdisk create that NAMES UEFI firmware refuses: the disc cannot boot there' do
     cr = create_cr
 
-    # PR 4 deleted Decision 5's refusal: the attach step carries the UEFI
-    # certificate template under Secure Boot, so the create must REACH the
-    # endpoint write. The tripwire message is the proof it was not refused.
-    error = assert_raises(RuntimeError) { cr.create_vm(bootdisk_create_attrs) }
-    assert_includes error.message, 'fog reads started'
-    assert_not_includes error.message, 'Secure Boot'
+    # PR 4 deleted Decision 5 because the ATTACH step carries the Secure Boot
+    # certificate template — true as far as it goes. The 2026-11-30 e2e
+    # measured the other half on the node: the built ISO ships isolinux.bin
+    # and no EFI loader, so a machine that names UEFI rides the disc past its
+    # own bootloader into an empty disk (50 minutes of silence, no phone
+    # home). The refusal lands BEFORE any fog read — the tripwire must not ring.
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(bootdisk_create_attrs) }
+    assert_includes error.message, 'boot disk image'
   end
 
   test 'an automatic firmware resolved to Secure Boot by the PXE loader rides too' do
     cr = create_cr
 
+    # Automatic means the PRODUCT chooses — for the boot disc it chooses the
+    # BIOS generation the disc can actually boot (the PXE loader says nothing
+    # about a machine that boots from media). Only NAMING UEFI refuses.
     # host_compute_attrs merges host.firmware_type — here the symbol the
     # Secure-Boot PXE loaders answer (pxe_loader_support.rb) — and
     # resolve_automatic_firmware turns 'automatic' into it BEFORE the

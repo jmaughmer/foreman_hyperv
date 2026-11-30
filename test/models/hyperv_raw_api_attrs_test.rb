@@ -444,4 +444,47 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal 1_073_741_824, vm.memory_minimum
     assert_equal 4_294_967_296, vm.memory_maximum
   end
+
+  # ---- bootdisk machines are BIOS machines (2026-11-30 live e2e) ------------
+
+  def test_bootdisk_new_vm_forces_generation_1
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+
+    # The uploaded ISO carries isolinux.bin and no EFI loader (measured by
+    # mounting it on the node); a Gen2 machine with the disc first in boot
+    # order boots past it into an empty disk. Automatic — or no firmware —
+    # means the product chooses, and for the disc it chooses BIOS.
+    vm = cr.new_vm(raw_create_attrs(provision_method: 'bootdisk'))
+
+    assert_equal :BIOS, vm.generation
+  end
+
+  def test_bootdisk_new_vm_refuses_a_named_uefi_firmware
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'uefi'))
+    end
+    assert_includes error.message, 'boot disk'
+  end
+
+  def test_named_secure_boot_uefi_is_refused_too
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'uefi_secure_boot'))
+    end
+  end
+
+  def test_a_named_bios_bootdisk_machine_builds_at_generation_1
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+
+    vm = cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'bios'))
+
+    assert_equal :BIOS, vm.generation
+  end
 end
