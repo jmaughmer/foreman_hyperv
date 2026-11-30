@@ -70,7 +70,9 @@ module ForemanHyperv
 
     # Whether the role's owner is the node this endpoint itself serves — the one
     # rule behind the bootdisk ride, the owner-node read and the listing's skip.
-    # A miss, never a wrong machine.
+    # A miss, never a wrong machine. The free URL rule answers first; only a
+    # miss reads the names, and only from the resource's own client — the read
+    # composes nothing beyond the client the caller already needed.
     def endpoint_serves_node?(node_name)
       return false if node_name.blank?
 

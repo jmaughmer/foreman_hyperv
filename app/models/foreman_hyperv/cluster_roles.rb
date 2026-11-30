@@ -112,13 +112,19 @@ module ForemanHyperv
     end
 
     # A false from the membership probe is confirmed by ONE more probe a pause
-    # later. Two consistent answers ARE the verdict — no third attempt.
+    # later. Two consistent answers ARE the verdict — no third attempt. The
+    # confirmed answer also seeds the instance's cluster verdict, so a caller
+    # that asks again on the same request reads the memo, not the wire.
     def cluster_membership_confirmed?
       (1..ROLE_INDEX_PROBE_ATTEMPTS).each do |attempt|
-        return true if client.supports_clusters?
+        if client.supports_clusters?
+          @cluster_endpoint = true
+          return true
+        end
 
         flap_pause if attempt < ROLE_INDEX_PROBE_ATTEMPTS
       end
+      @cluster_endpoint = false
       false
     end
 
@@ -147,6 +153,15 @@ module ForemanHyperv
     # the strand record goes to the log and StrandIndeterminate stops the
     # caller from tearing anything down.
     def add_cluster_role_proven(vm, service: client, target: vm.computer_name)
+      # The pre-send check is not a compatibility relic: fog answers unknown
+      # messages with nil, so a fog without the Add would "succeed" silently
+      # and strand forever. A fog that cannot add roles is a deterministic
+      # refusal before anything is sent, and rollback survives it.
+      unless service.respond_to?(:add_cluster_virtual_machine_role)
+        raise Foreman::Exception,
+              _('Placing a virtual machine in a cluster needs a fog-hyperv that can add cluster roles')
+      end
+
       send_error = nil
       begin
         # Everything from here on is post-send: every exception class — including

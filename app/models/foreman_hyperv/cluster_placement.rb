@@ -152,6 +152,10 @@ module ForemanHyperv
     end
 
     def placement_storage_domains(cluster)
+      # An identifier that names no cluster answers "no domains", not a crash:
+      # a nil cluster has no volumes to sweep.
+      return [[], []] unless cluster.respond_to?(:shared_volumes)
+
       offered = []
       excluded = []
       cached_shared_volumes(cluster).each do |volume|

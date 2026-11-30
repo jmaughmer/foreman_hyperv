@@ -98,7 +98,7 @@ module ForemanHyperv
 
     # The cluster an endpoint belongs to, or nil for a stand-alone host.
     def endpoint_cluster
-      return nil unless client.supports_clusters?
+      return nil unless cluster_endpoint?
 
       clusters.first
     rescue StandardError
