@@ -73,17 +73,22 @@ module ForemanHyperv
       nil
     end
 
-    # Asked once per listing; nil degrades to the endpoint's rows.
+    # Asked once per listing; a hop that raised is named and answered nil,
+    # and nil degrades to the endpoint's live cluster_nodes read.
     def node_names
       @node_names ||= begin
-        raw = @pipeline&.take_nodes
+        raw = pipelined_nodes
         raw = @cr.client.cluster_nodes if raw.nil?
         Array(raw).map { |node| node.name.to_s.strip }.reject(&:empty?).presence
-      rescue StandardError => e
-        Rails.logger.warn "Hyper-V cluster node list for #{@cr.name} could not be read: " \
-                          "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
-        nil
       end
+    end
+
+    def pipelined_nodes
+      @pipeline&.take_nodes
+    rescue StandardError => e
+      Rails.logger.warn "The pipelined node read for #{@cr.name} failed " \
+                        "(#{e.class}: #{e.message.to_s.lines.first.to_s.strip}); re-reading the cluster nodes live"
+      nil
     end
 
     # Endpoint's own rows first, then every node the endpoint does not speak for.

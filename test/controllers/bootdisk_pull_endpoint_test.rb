@@ -234,7 +234,7 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
 
   test 'the streaming body releases its descriptor when Rack closes it' do
     payload = 'AB' * 200_000
-    staged = stage_file(bytes: payload)
+    stage_file(bytes: payload)
 
     # The raw Rack answer (body NOT iterated): an early client disconnect
     # has Rack call close on the body instead of draining each, and the
@@ -251,7 +251,12 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     assert_nothing_raised do
       body.close
     end
-    assert File.closed?(staged), 'no leaked file descriptor behind a closed ride'
+    # Rack hands back the RESPONSE, not the stream it carries; the descriptor
+    # lives on the ChunkedFile underneath, and that is the close to prove.
+    stream = body.respond_to?(:body) ? body.body : body
+    assert_instance_of ForemanHyperv::BootdiskPullsController::ChunkedFile, stream,
+                       'the 206 ride streams through the chunking body the controller defines'
+    assert stream.instance_variable_get(:@io).closed?, 'no leaked file descriptor behind a closed ride'
   end
 
   test 'close after a full drain is answer-free' do
