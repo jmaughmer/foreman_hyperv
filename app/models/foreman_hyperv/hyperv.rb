@@ -759,11 +759,22 @@ module ForemanHyperv
         first_provisioned = true
 
         nic ||= vm.network_adapters.new
+
+        # New-VM's automatic generation 1 NIC is a legacy adapter, and its driver
+        # (the tulip family) is gone from enterprise Linux installers: the machine
+        # boots its media blind to the network. Unless the caller explicitly asked
+        # for legacy, the pre-created NIC is converted into a synthetic one in
+        # place — the fog update composes the compound for a legacy→synthetic
+        # change and the answer's identity (new adapter id included) merges
+        # through its own save path, so the writes below land on live hardware.
+        nic.is_legacy = false if nic.persisted? && nic.is_legacy && !Foreman::Cast.to_bool(iface[:is_legacy])
+
         resolve_nic_switch(iface.except(:identity, :ip, :ip6)).each do |k, v|
           nic.send(:"#{k}=", v.presence)
         end
-        # nic.is_legacy = Foreman::Cast.to_bool(iface[:is_legacy]) if
-        #   vm.generation == :BIOS && iface[:is_legacy].present?
+        # What the raw pass-through wrote is a form string; what fog must see is a
+        # boolean, as an existing NIC's Set carries no legacy-shaped parameter at all.
+        nic.is_legacy = Foreman::Cast.to_bool(iface[:is_legacy]) if iface[:is_legacy].present?
         nic.save
       end
 

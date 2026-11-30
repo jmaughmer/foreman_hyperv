@@ -49,10 +49,17 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
   # what the NIC was assigned, not about what fog eventually sent.
   class FakeNic
     attr_accessor :switch_id, :switch_name, :vlan_operation_mode, :mac, :identity
+    attr_accessor :is_legacy
     attr_reader :saved
 
     def initialize
       @saved = false
+    end
+
+    # The fog rows these fakes stand in for: the pre-created NIC comes back
+    # persisted, and synthetic is its shape unless a caller asks for legacy.
+    def persisted?
+      true
     end
 
     def save
