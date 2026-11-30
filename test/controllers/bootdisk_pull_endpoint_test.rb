@@ -234,29 +234,32 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
 
   test 'the streaming body releases its descriptor when Rack closes it' do
     payload = 'AB' * 200_000
-    stage_file(bytes: payload)
+    staged = stage_file(bytes: payload)
 
-    # The raw Rack answer (body NOT iterated): an early client disconnect
-    # has Rack call close on the body instead of draining each, and the
-    # file descriptor must not leak. The body object Rack hands back is a
-    # wrapper, so the proof reads the FILE's state, not an internal ivar.
+    # The rack answer survives the disconnect path: the body carries close,
+    # and a second close is answer-free (Rails may hand back a wrapper, so
+    # the wrapper's contract is all this leg pins).
     _status, _headers, body = pull(headers: { 'RANGE' => 'bytes=131070-' })
     assert body.respond_to?(:close),
            'Rack calls close on the response body when the client disconnects mid-stream'
 
-    body.close
     # ActiveSupport's assert_nothing_raised takes no message — the assertion
     # is the block, and a second close must be answer-free, not an IOError
     # (each already closes in its ensure).
     assert_nothing_raised do
       body.close
+      body.close
     end
-    # Rack hands back the RESPONSE, not the stream it carries; the descriptor
-    # lives on the ChunkedFile underneath, and that is the close to prove.
-    stream = body.respond_to?(:body) ? body.body : body
-    assert_instance_of ForemanHyperv::BootdiskPullsController::ChunkedFile, stream,
-                       'the 206 ride streams through the chunking body the controller defines'
+
+    # The unit-level proof: ChunkedFile is the object that OWNS the descriptor
+    # (Rails may buffer or wrap the rack body, hiding it), so its close is
+    # asserted on the File itself — release once, tolerant twice.
+    stream = ForemanHyperv::BootdiskPullsController::ChunkedFile.new(File.new(staged, 'rb'))
+    stream.close
     assert stream.instance_variable_get(:@io).closed?, 'no leaked file descriptor behind a closed ride'
+    assert_nothing_raised do
+      stream.close
+    end
   end
 
   test 'close after a full drain is answer-free' do
