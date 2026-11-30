@@ -96,9 +96,13 @@ module ForemanHyperv
               .detect { |domain| domain.id == name || domain.name == name }
     end
 
-    # The cluster an endpoint belongs to, or nil for a stand-alone host.
+    # The cluster an endpoint belongs to, or nil for a stand-alone host. The
+    # vocabulary check is the gate: a fog without the cluster reads cannot
+    # answer, and the one supports_clusters? here is fog's own memoized probe,
+    # not a fresh dial.
     def endpoint_cluster
-      return nil unless cluster_endpoint?
+      return nil unless client.respond_to?(:supports_clusters?) && client.respond_to?(:cluster_nodes)
+      return nil unless client.supports_clusters?
 
       clusters.first
     rescue StandardError

@@ -112,19 +112,13 @@ module ForemanHyperv
     end
 
     # A false from the membership probe is confirmed by ONE more probe a pause
-    # later. Two consistent answers ARE the verdict — no third attempt. The
-    # confirmed answer also seeds the instance's cluster verdict, so a caller
-    # that asks again on the same request reads the memo, not the wire.
+    # later. Two consistent answers ARE the verdict — no third attempt.
     def cluster_membership_confirmed?
       (1..ROLE_INDEX_PROBE_ATTEMPTS).each do |attempt|
-        if client.supports_clusters?
-          @cluster_endpoint = true
-          return true
-        end
+        return true if client.supports_clusters?
 
         flap_pause if attempt < ROLE_INDEX_PROBE_ATTEMPTS
       end
-      @cluster_endpoint = false
       false
     end
 

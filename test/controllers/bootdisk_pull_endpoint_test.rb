@@ -234,11 +234,12 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
 
   test 'the streaming body releases its descriptor when Rack closes it' do
     payload = 'AB' * 200_000
-    stage_file(bytes: payload)
+    staged = stage_file(bytes: payload)
 
     # The raw Rack answer (body NOT iterated): an early client disconnect
     # has Rack call close on the body instead of draining each, and the
-    # file descriptor must not leak.
+    # file descriptor must not leak. The body object Rack hands back is a
+    # wrapper, so the proof reads the FILE's state, not an internal ivar.
     _status, _headers, body = pull(headers: { 'RANGE' => 'bytes=131070-' })
     assert body.respond_to?(:close),
            'Rack calls close on the response body when the client disconnects mid-stream'
@@ -250,7 +251,7 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     assert_nothing_raised do
       body.close
     end
-    assert body.instance_variable_get(:@io).closed?, 'no leaked file descriptor behind a closed ride'
+    assert File.closed?(staged), 'no leaked file descriptor behind a closed ride'
   end
 
   test 'close after a full drain is answer-free' do

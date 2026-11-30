@@ -56,11 +56,21 @@ module ForemanHyperv
     private
 
     # The plain listing ({}) consumes the speculative endpoint read; a filtered
-    # listing re-reads with its filters.
+    # listing re-reads with its filters. A hop that could not compose (or died)
+    # is named once and answers nil — the live re-read below is the degradation,
+    # and only a failure of THAT read fails the page.
     def endpoint_vms(filters)
-      raw = filters.empty? ? @pipeline&.take_rows : nil
+      raw = filters.empty? ? pipelined_rows : nil
       raw = @cr.client.servers.all(filters) if raw.nil?
       Array(raw).flatten.compact
+    end
+
+    def pipelined_rows
+      @pipeline&.take_rows
+    rescue StandardError => e
+      Rails.logger.warn "The pipelined rows read for #{@cr.name} failed " \
+                        "(#{e.class}: #{e.message.to_s.lines.first.to_s.strip}); re-reading the endpoint live"
+      nil
     end
 
     # Asked once per listing; nil degrades to the endpoint's rows.

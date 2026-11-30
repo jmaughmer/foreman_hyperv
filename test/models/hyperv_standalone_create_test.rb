@@ -115,9 +115,13 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
   class HddDouble
     attr_reader :calls
+    # fog's drive carries the file path; the rollback folder keeper decides
+    # on it, so a double of that drive answers it too.
+    attr_accessor :path
 
-    def initialize
+    def initialize(index = nil)
       @calls = []
+      @path = index ? "C:\\VMs\\#{VM_NAME}\\disk-#{index}.vhdx" : "C:\\VMs\\#{VM_NAME}\\disk.vhdx"
     end
 
     def destroy(underlying: false)

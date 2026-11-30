@@ -235,6 +235,13 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @hard_drives
     end
 
+    # fog's Server reads the owner through the machine's cluster role and
+    # falls back to the computer name; these doubles carry no role, so the
+    # answer is the fallback the real Server gives on a role-less machine.
+    def owner_node
+      computer_name
+    end
+
     def service
       nil
     end
