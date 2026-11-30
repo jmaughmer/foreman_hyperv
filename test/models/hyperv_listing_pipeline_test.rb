@@ -335,7 +335,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
   def test_a_pipeline_that_cannot_compose_degrades_to_todays_sequential_path
     overlap = Overlap.new
-    cr = build_cr(overlap: overlap, fresh_client_error: Foreman::Exception)
+    cr = build_cr(overlap: overlap, fresh_client_error: Foreman::Exception.new('the composition refused (test)'))
     ids = nil
 
     warns = capture_warns { ids = listed_ids(cr) }
@@ -382,20 +382,21 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
                  'an answered yes is not a fold'
   end
 
-  def test_a_failing_probe_re_asked_no_twice_answers_standalone
+  def test_a_failing_probe_asked_directly_answers_standalone_at_once
     overlap = Overlap.new
     cr = build_cr(overlap: overlap, probe_error: Timeout::Error)
-    # The re-ask is the doctrine: ONE more ask, and two consistent noes are
-    # the verdict — the stand-alone collection exactly as before the contract.
-    @client_fog.expects(:supports_clusters?).twice.returns(false)
+    # The new doctrine (see HypervClusterCacheFlapTest): a CONFIRMED no from
+    # the direct ask is the verdict at once — fog's tri-state probe owns the
+    # flap discrimination, so the gate re-probes nothing in-request.
+    @client_fog.expects(:supports_clusters?).once.returns(false)
     result = nil
 
     warns = capture_warns { result = cr.vms }
 
     assert_same @client_fog.servers, result,
-                'asked directly and re-asked, two noes are the stand-alone page, unchanged'
+                'asked directly, one confirmed no is the stand-alone page, unchanged'
     assert_equal 1, warns.count { |m| m.include?('pipelined cluster probe for lab-cr failed') },
-                 'the failed hop is named even when the re-ask resolves it'
+                 'the failed hop is named even when the direct ask resolves it'
   end
 
   def test_a_failing_probe_asked_directly_and_raising_folds_to_standalone_as_today
@@ -417,28 +418,10 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
                  'the established words still close the raise leg'
   end
 
-  def test_a_failing_probe_re_asked_no_then_raising_folds_to_standalone
-    overlap = Overlap.new
-    # The leg the gate's comment documents and the legs above left unrun:
-    # the hop raises, the direct ask answers NO, and the RE-ASK — the one
-    # the pause comes before — is what raises. It rides the same outer
-    # rescue: the established fold, the established words, on top of the
-    # named hop.
-    cr = build_cr(overlap: overlap, probe_error: Timeout::Error)
-    # twice: the direct ask (NO) and the re-ask (the raise) are the two
-    # invocations this leg drives; mocha's default is exactly one.
-    @client_fog.expects(:supports_clusters?).twice.returns(false).raises(Timeout::Error)
-    result = nil
-
-    warns = capture_warns { result = cr.vms }
-
-    assert_same @client_fog.servers, result,
-                'a re-ask that RAISES folds exactly like a first ask that raises'
-    assert_equal 1, warns.count { |m| m.include?('pipelined cluster probe for lab-cr failed') },
-                 'the failed hop is still named with its own words'
-    assert_equal 1, warns.count { |m| m.include?('cluster support for lab-cr could not be read') },
-                 'the established words close the re-ask leg too'
-  end
+  # The in-request RE-ASK leg this file used to pin is gone by design: the
+  # gate accepts a confirmed no at once (HypervClusterCacheFlapTest owns that
+  # doctrine), so the only direct legs left are the answered no — pinned
+  # above — and the raise — pinned by the test above.
 
   # ---- 5: the unbounded pop has a bounded reason (review observation 3) ----
 
@@ -512,12 +495,31 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       @calls << Thread.current.object_id
       []
     end
+
+    # The reads the pipeline hops actually run, answered so the pin exercises
+    # the real hop bodies rather than dying on a missing seam.
+    def supports_clusters?
+      false
+    end
+
+    def cluster_nodes
+      []
+    end
+
+    def servers
+      Struct.new(:rows) { def all(_f = {}); rows; end }.new([])
+    end
+
+    def close; end
   end
 
   def test_composing_a_client_reads_no_self_reported_names
     calls = Queue.new
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     Fog::Compute.expects(:new).twice.returns(NameReadRecorder.new(calls))
+
+    cr.send(:fresh_endpoint_client)
+    cr.send(:client)
 
     assert_equal 0, calls.size, 'fresh_endpoint_client must not read the endpoint names'
     assert_equal 0, calls.size, 'the resource client must not read the endpoint names either'

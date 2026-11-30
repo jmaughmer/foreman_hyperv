@@ -208,7 +208,11 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     cr, fog = build_cr(overrides: 'node9 = 192.0.2.9')
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
     assert_includes error.message.downcase, 'node2', 'the refusal must name the node it could not address'
-    assert_empty fog.fog_calls, 'a client that cannot answer the address read is refused without calling it'
+    # The address read IS asked of the cluster (the membership reads and the
+    # Get-ClusterNetworkInterface sweep); what must stay unanswered is anything
+    # beyond it — no node client composed, no machine call sent.
+    assert_empty fog.fog_calls.reject { |(name, _args)| %i[clusters run_cmd].include?(name) },
+                 'the cluster address read is asked; nothing else reaches fog'
   end
 
   # R17, post-the matrix row is measured, so the check names its

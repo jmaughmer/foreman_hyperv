@@ -144,7 +144,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
   # The listed machine: the three attributes the column reads.
-  VmDouble = Struct.new(:id, :name, :path, keyword_init: true)
+  VmDouble = Struct.new(:id, :name, :path, :computer_name, keyword_init: true)
 
   def build_cr(fog)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
@@ -154,19 +154,21 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
 
   # The machine the acceptance row created: a role, and the node that owns it.
   def clustered_vm
-    VmDouble.new(id: VM_WEB01, name: 'web-vm01.example.com', path: "#{CSV}\\web-vm01.example.com")
+    VmDouble.new(id: VM_WEB01, name: 'web-vm01.example.com', path: "#{CSV}\\web-vm01.example.com",
+                 computer_name: HOST)
   end
 
   # The machine the operator released from the cluster and never deleted: same
   # storage class, no role (measured: the cluster answered with only its core
   # WMI resource while Get-VM on the node still answered this VM).
   def leftover_vm
-    VmDouble.new(id: NICK, name: 'nick-abril.example.com', path: "#{CSV}\\nick-abril.example.com")
+    VmDouble.new(id: NICK, name: 'nick-abril.example.com', path: "#{CSV}\\nick-abril.example.com",
+                 computer_name: HOST)
   end
 
   def standalone_vm
     VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.example.com',
-                 path: 'C:\Users\Public\Documents\Hyper-V\Virtual hard disks')
+                 path: 'C:\Users\Public\Documents\Hyper-V\Virtual hard disks', computer_name: HOST)
   end
 
   def test_a_machine_the_cluster_names_by_guid_reads_as_clustered_with_its_owner

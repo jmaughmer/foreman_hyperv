@@ -276,7 +276,9 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     fog.servers_default = ServersDouble.new(vm)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
-    cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name))
+    cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name,
+                                       virtual_machine_path: nil,
+                                       virtual_hard_disk_path: nil))
     [cr, fog, vm]
   end
 

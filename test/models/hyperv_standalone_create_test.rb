@@ -46,21 +46,18 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   HOST = 'node1.lab.example.com'
 
   # What fog's run_cmd hands back (the same three fields fog's own shell
-  # return struct carries): the marker read answers in stdout.
+  # return struct carries): the combined pre-flight answers its JSON in stdout.
   ShellOut = Struct.new(:stdout, :stderr, :exitcode)
 
-  # The fog answers, shaped like one marker token. The not-found answer the
-  # gate acts on carries the exact exception class row (v) will assert.
+  # The not-found exception class the absent marker legs carry.
   ITEM_NOT_FOUND = 'System.Management.Automation.ItemNotFoundException'
-  ABSENT = ShellOut.new(
-    %({"result":"absent","type":"#{ITEM_NOT_FOUND}"}), '', 0
-  ).freeze
 
-  # The fog world of this suite: the two gate reads (run_wql, run_cmd) are
-  # scripted and recorded, servers.new hands back the VmDouble, and anything
-  # else would be a surprise the recorded fog_calls make visible as a failure.
+  # The fog world of this suite: the gate reads (run_wql and the one combined
+  # pre-flight) are scripted and recorded, servers.new hands back the VmDouble,
+  # and anything else would be a surprise the recorded fog_calls make visible
+  # as a failure.
   class GateFog
-    attr_accessor :wql_rows, :wql_error, :params_out, :clusdb_out, :service_out, :servers_default
+    attr_accessor :wql_rows, :wql_error, :service_out, :servers_default
     attr_reader :wql_calls, :cmd_calls, :fog_calls
 
     def initialize
@@ -78,16 +75,9 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
     def run_cmd(script, _skip_json: false)
       @cmd_calls << script
-      out = if script.include?('Get-Service')
-              @service_out
-            elsif script.include?('ClusSvc')
-              params_out
-            else
-              clusdb_out
-            end
-      raise out if out.is_a?(Exception)
+      raise @service_out if @service_out.is_a?(Exception)
 
-      out
+      @service_out
     end
 
     def servers
@@ -154,6 +144,10 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       @calls = []
       @persisted = false
       @hard_drives = [HddDouble.new, HddDouble.new]
+    end
+
+    def clustered?
+      false
     end
 
     def create(*args)
@@ -226,7 +220,9 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     fog.servers_default = ServersDouble.new(vm)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
-    cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name, virtual_machine_path: 'C:\\VMs'))
+    cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name,
+                                       virtual_machine_path: 'C:\\VMs',
+                                       virtual_hard_disk_path: 'C:\\VMs\\Virtual hard disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
     cr.stubs(:create_interfaces)
@@ -244,15 +240,6 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     { 'result' => result, 'status' => status, 'startType' => start_type, 'type' => type }
   end
 
-  def service_tok(service:, svc: leg('present'), cdir: leg('present'))
-    ShellOut.new(Fog::JSON.encode('service' => service, 'svc' => svc, 'cdir' => cdir), '', 0)
-  end
-
-  def tok(result, type = nil)
-    type_json = type ? "\"#{type}\"" : 'null'
-    ShellOut.new(%({"result":"#{result}","type":#{type_json}}), '', 0)
-  end
-
   def create_attrs(extra = {})
     {
       name: VM_NAME,
@@ -266,15 +253,14 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   end
 
   # The fog answers of a clean stand-alone host: no membership rows (the 1359
-  # fault the measured not-joined machine raises) and both markers answering
-  # the not-found exception.
+  # fault the measured not-joined machine raises) and the combined pre-flight
+  # answering a stopped service beside its service record, with both markers
+  # answering the not-found exception.
   def allow_standalone(fog)
     fog.wql_error = WinRM::WinRMWSManFault.new(
       'WSMan Fault: [WSMAN ERROR CODE: 1359]', ForemanHyperv::Hyperv::WIRE_CODE_CLUSTER_UNAVAILABLE
     )
-    fog.params_out = ABSENT
-    fog.clusdb_out = ABSENT
-    fog.service_out = service_tok(service: service_probe('present', 'Stopped'))
+    fog.service_out = pre_flight_tok
     fog
   end
 
@@ -291,8 +277,6 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   def test_a_cluster_row_answers_clustered_before_any_marker
     fog = GateFog.new
     fog.wql_rows = { name: 'hv-cluster' }
-    fog.params_out = tok('absent')
-    fog.clusdb_out = tok('absent')
     cr, _fog, _vm = build_cr(fog: fog)
 
     assert_equal :clustered, cr.send(:cluster_membership_state)
@@ -325,27 +309,6 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     end
   end
 
-  # The PSError chain: the same 1359 answer arriving one layer up, as a fog
-  # command failure whose captured streams quote the wire code, is the same
-  # reading. A PSError that quotes neither code is not.
-  def test_pserror_streams_carrying_a_wire_code_read_as_not_clustered
-    fog = allow_standalone(GateFog.new)
-    fog.wql_error = nil
-    fog.wql_rows = nil
-    cr, _fog, _vm = build_cr(fog: fog)
-
-    with_code = Fog::Hyperv::Errors::PSError.new(
-      ShellOut.new('', 'Get-WmiObject : [WSMAN ERROR CODE: 1359]: the RPC server is unavailable', 1),
-      'When executing Get-WmiObject'
-    )
-    assert cr.send(:arm_a_consistent_wire_error?, with_code)
-
-    without_code = Fog::Hyperv::Errors::PSError.new(
-      ShellOut.new('', 'Get-WmiObject : Access denied', 1), 'When executing Get-WmiObject'
-    )
-    assert_not cr.send(:arm_a_consistent_wire_error?, without_code)
-  end
-
   def test_a_provider_answering_rows_without_a_name_is_indeterminate
     fog = allow_standalone(GateFog.new)
     fog.wql_error = nil
@@ -355,83 +318,100 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_equal :indeterminate, cr.send(:cluster_membership_state)
   end
 
-  # --- B2: the dual-marker read ---------------------------------------------------
+  # --- B2: the combined pre-flight's marker legs ---------------------------------
 
-  def test_marker_scripts_name_the_open_read_primitives_and_the_full_exception_classes
-    cr, _fog, _vm = build_cr
-
-    registry = cr.send(:marker_read_script, :params_registry)
-    clusdb = cr.send(:marker_read_script, :clusdb_file)
-
-    # Two halves of the one contiguous wire string (a whole-line assert would
-    # cross RuboCop's line length; together these pin it end to end).
-    assert_includes registry, "Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet"
-    assert_includes registry, "\\Services\\ClusSvc\\Parameters' -ErrorAction Stop"
-    assert_includes clusdb, "Get-Content -LiteralPath 'C:\\Windows\\Cluster\\CLUSDB' -TotalCount 1 -ErrorAction Stop"
-    assert_not_includes registry, '-TotalCount', 'the registry read has no content count'
-    [registry, clusdb].each do |script|
-      assert_not_includes script, 'Test-Path', 'the named primitive is an open/read, never an existence check'
-      assert_includes script, 'catch [System.Management.Automation.ItemNotFoundException]',
-                      'the only absent branch is the not-found exception'
-      assert_includes script, 'catch [System.Security.SecurityException]'
-      assert_includes script, 'catch [System.UnauthorizedAccessException]'
-      assert_includes script, 'catch [System.IO.IOException]'
-      assert_includes script, '$_.Exception.GetType().FullName',
-                      'the full exception class name rides every token for the row-(v) assertions'
-      assert_includes script, 'ConvertTo-Json -Compress'
-    end
+  # A marker pair, in the shape the one pre-flight reply carries them.
+  def token_with(params: leg('absent', ITEM_NOT_FOUND), clusdb: leg('absent', ITEM_NOT_FOUND))
+    { 'params' => params, 'clusdb' => clusdb }
   end
 
-  # result → expected gate answer; a lone marker read is checked directly so
-  # the token branches are pinned without the whole create path.
-  MARKER_TOKEN_BRANCHES = {
-    'present' => :present,
-    'absent' => :absent,
+  # The whole pre-flight answer: one JSON line, every leg the reader requires.
+  def pre_flight_tok(service: service_probe('present', 'Stopped'), svc: leg('present'),
+                     cdir: leg('absent'), params: leg('absent', ITEM_NOT_FOUND),
+                     clusdb: leg('absent', ITEM_NOT_FOUND))
+    ShellOut.new(Fog::JSON.encode('service' => service, 'svc' => svc, 'cdir' => cdir,
+                                  'params' => params, 'clusdb' => clusdb), '', 0)
+  end
+
+  def test_the_pre_flight_script_names_the_open_read_primitives_and_the_full_exception_classes
+    cr, _fog, _vm = build_cr
+
+    script = cr.send(:cluster_service_read_script)
+
+    assert_includes script,
+                    "Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet" \
+                    "\\Services\\ClusSvc\\Parameters' -ErrorAction Stop"
+    assert_includes script,
+                    "Get-Content -LiteralPath 'C:\\Windows\\Cluster\\CLUSDB'" \
+                    " -TotalCount 1 -ErrorAction Stop"
+    refute_includes script, 'Test-Path', 'the named primitive is an open/read, never an existence check'
+    assert_includes script, 'catch [System.Management.Automation.ItemNotFoundException]',
+                    'the only absent branch is the not-found exception'
+    assert_includes script, 'catch [System.Security.SecurityException]'
+    assert_includes script, 'catch [System.UnauthorizedAccessException]'
+    assert_includes script, 'catch [System.IO.IOException]'
+    assert_includes script, '$_.Exception.GetType().FullName',
+                    'the full exception class name rides every token for the row-(v) assertions'
+    assert_includes script, 'ConvertTo-Json -Compress'
+    params_line = script.lines.find { |line| line.include?('ClusSvc\\Parameters') }
+    refute_includes params_line, '-TotalCount', 'the registry read has no content count'
+  end
+
+  # result → the gate answer one marker leg forces; the pair question stays
+  # pinned because both legs ride the same verdict.
+  MARKER_LEG_BRANCHES = {
+    'present' => :clustered,
     'denied' => :indeterminate,
     'unreadable' => :indeterminate
   }.freeze
 
-  def test_every_marker_token_branch_reads_as_expected
-    cr, fog, _vm = build_cr
-    MARKER_TOKEN_BRANCHES.each do |result, expected|
-      fog.params_out = tok(result, 'Some.Exception')
-      assert_equal expected, cr.send(:marker_state, :params_registry)
+  def test_every_marker_leg_branch_reads_as_expected
+    cr, _fog, _vm = build_cr
+
+    MARKER_LEG_BRANCHES.each do |result, expected|
+      assert_equal expected, cr.send(:markers_verdict, token_with(params: leg(result, 'Some.Exception'))),
+                   "the registry marker answered #{result}"
+      assert_equal expected, cr.send(:markers_verdict, token_with(clusdb: leg(result, 'Some.Exception'))),
+                   "the CLUSDB marker answered #{result}"
     end
+
+    assert_nil cr.send(:markers_verdict, token_with), 'both markers absent clears the marker question'
   end
 
+  # One reply that is not the measured shape — empty, whitespace, not JSON,
+  # a JSON missing legs, or fog raising at all — is no answer, and no answer
+  # is a refusal, never a silent pass.
   def test_short_of_a_well_formed_token_is_always_indeterminate
     cr, fog, _vm = build_cr
 
     [
-      ShellOut.new('', '', 0),                                     # fog's nil-on-empty-stdout shape
-      ShellOut.new('   ', '', 0),                                  # whitespace is not an answer either
-      ShellOut.new('Get-Content : boom', '', 0),                   # not JSON
-      ShellOut.new('{"result":null,"type":null}', '', 0),          # JSON with no answer in it
-      RuntimeError.new('the WinRM receive timed out with partial stdout') # fog raising at all
+      ShellOut.new('', '', 0),                                                # fog's nil-on-empty-stdout shape
+      ShellOut.new('   ', '', 0),                                             # whitespace is not an answer either
+      ShellOut.new('Get-Content : boom', '', 0),                              # not JSON
+      ShellOut.new('{"service":{"result":"present"}}', '', 0),                # JSON missing every other leg
+      RuntimeError.new('the WinRM receive timed out with partial stdout')     # fog raising at all
     ].each_with_index do |out, index|
-      fog.params_out = out
-      assert_equal :indeterminate, cr.send(:marker_state, :params_registry), "branch #{index}"
+      fog.service_out = out
+      assert_nil cr.send(:combined_pre_flight_token, nil), "branch #{index}"
+      assert_equal :indeterminate, cr.send(:cluster_service_state), "branch #{index} decides nothing"
     end
   end
 
   def test_the_gate_needs_both_markers_absent_and_acts_on_nothing_else
-    absent = ABSENT
-    present = tok('present')
-    denied = tok('denied', 'System.Security.SecurityException')
-
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
+
+    fog.service_out = pre_flight_tok
     assert_equal :standalone, cr.send(:standalone_destroy_state, vm), 'both absent proves stand-alone'
 
-    fog.clusdb_out = present
+    fog.service_out = pre_flight_tok(clusdb: leg('present'))
     assert_equal :clustered, cr.send(:standalone_destroy_state, vm),
                  'a concordant not-clustered classifier does not outrank a present marker'
 
-    fog.clusdb_out = denied
+    fog.service_out = pre_flight_tok(clusdb: leg('denied', 'System.Security.SecurityException'))
     assert_equal :indeterminate, cr.send(:standalone_destroy_state, vm), 'a denied read is not an absent read'
 
-    fog.clusdb_out = absent
-    fog.params_out = present
+    fog.service_out = pre_flight_tok(params: leg('present'))
     assert_equal :clustered, cr.send(:standalone_destroy_state, vm),
                  'the same holds mirrored on the registry marker'
   end

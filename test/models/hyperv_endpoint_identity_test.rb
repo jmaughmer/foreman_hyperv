@@ -11,12 +11,12 @@ require 'test_helper'
 # exactly, without even that rule — both missed the endpoint's own node on
 # IP and CNAME URLs, live in production at the time this was written.
 #
-# The names are READ, never dialed for: they are noted on the resource when
-# an ENDPOINT client is composed (the memo and the pipeline's fresh copies;
-# never a node client — a node client's report names that node), so every
-# consumer, which has necessarily already dialed the endpoint to be asking
-# at all, sees them, and a listing backed by the pipeline's copies is not
-# made to dial a fifth serial client just to learn an identity.
+# The names are READ lazily and dialed at most once: no ENDPOINT client is
+# composed for the question, and the self-report read rides the resource's
+# OWN client only after the free URL rule missed (a node client's report
+# names that node and may never answer for the endpoint). The read notes, so
+# a page asking the question a hundred times pays the one discovery read on
+# the miss — never a fresh client per miss.
 class HypervEndpointIdentityTest < ActiveSupport::TestCase
   IP_URL = 'http://192.0.2.5:5985/wsman'
   NAMES = ['node1', 'node1.lab.example'].freeze
@@ -92,7 +92,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     assert_nil cr.instance_variable_get(:@endpoint_self_names), 'a fog with no self-report vocabulary leaves no note'
     assert_not serves?(cr, 'NODE1'),
                'with old fog the IP miss is kept — the capability gate degrades, it does not guess'
-    assert serves?(cr, '10'), 'the first-label rule survives exactly as it was'
+    assert serves?(cr, '192'), 'the first-label rule survives exactly as it was'
     assert serves?(cr, '192.0.2.5'), 'the whole URL host matches, as it did'
   end
 
@@ -108,9 +108,9 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     assert_not serves?(cr, 'NODE1')
   end
 
-  def test_the_rule_never_dials_to_answer
-    # The listing may sit behind the pipeline's fresh copies; answering this
-    # question must never become a fifth serial dial (see the note method).
+  def test_the_free_url_rule_answers_without_dialing_and_a_miss_dials_once
+    # The URL hit composes nothing. Only a miss reads the names, and it reads
+    # them through the resource's own client — once, because the read notes.
     compositions = 0
     @original_new = Fog::Compute.method(:new)
     Fog::Compute.define_singleton_method(:new) do |_opts = {}|
@@ -119,19 +119,29 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     end
     cr = build_cr
 
-    assert_not serves?(cr, 'NODE1'), 'with no endpoint dialed yet the rule answers from the URL alone'
-    assert_equal 0, compositions, 'the rule composed no client to answer'
+    assert serves?(cr, '192.0.2.5'), 'the URL hit answers from the URL alone'
+    assert_equal 0, compositions, 'the free rule composed no client to answer'
+
+    assert serves?(cr, 'NODE1'), 'the miss falls back to the endpoint self-report'
+    assert_equal 1, compositions, 'the miss reads through the resource client, once'
+
+    assert serves?(cr, 'node1.lab.example')
+    assert_equal 1, compositions, 'the read is noted: later misses never dial again'
+    assert_not serves?(cr, 'NODE2')
+    assert_equal 1, compositions
   end
 
-  def test_the_pipeline_fresh_copy_records_the_names_it_composes
-    # with the pipeline the resource's own client may never be
-    # dialed, yet the listing still must recognize the endpoint's own node.
+  def test_a_pipeline_backed_listing_learns_the_names_from_the_resource_read
+    # The pipeline's fresh copies compose name-free (pinned in
+    # HypervListingPipelineTest); the identity question is still answered —
+    # through the resource's own client, on the miss, once.
     cr = build_cr
-    stage_compositions(ReportingFog.new(NAMES))
+    stage_compositions(ReportingFog.new(NAMES), ReportingFog.new(NAMES))
 
     cr.send(:fresh_endpoint_client)
+    assert_nil cr.instance_variable_get(:@endpoint_self_names), 'the fresh copy notes nothing'
 
-    assert serves?(cr, 'NODE1'), 'the identity a fresh endpoint copy learned belongs to the endpoint'
+    assert serves?(cr, 'NODE1'), 'the endpoint is still recognized after a pipeline composed a copy'
   end
 
   def test_a_node_client_composition_is_not_an_endpoint_report
@@ -144,6 +154,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
 
     cr.send(:client_for_node, 'NODE2')
 
+    assert serves?(cr, 'NODE1'), 'the endpoint read rides the endpoint client'
     assert_equal NAMES, cr.instance_variable_get(:@endpoint_self_names),
                  'a node client’s self-report names that node, never the endpoint'
     assert_not serves?(cr, 'NODE2'), 'the endpoint does not serve a node only a NODE client reported'

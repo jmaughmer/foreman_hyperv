@@ -199,12 +199,12 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     no = ProbeCounter.new(false)
     other.stubs(:client).returns(no)
     assert_not cr_endpoint(other)
-    assert_equal 2, no.calls, 'a miss keeps the established single flap re-ask'
+    assert_equal 1, no.calls, 'a confirmed no is the verdict at once — the gate re-probes nothing'
 
     saved = ForemanHyperv::Hyperv.unscoped.find_by(id: other.id)
     saved.stubs(:client).returns(no)
     assert_not cr_endpoint(saved), 'a stand-alone verdict is stored too — that is the fast path'
-    assert_equal 2, no.calls
+    assert_equal 1, no.calls
   ensure
     User.current = previous_user if defined?(previous_user)
     Rails.cache.clear

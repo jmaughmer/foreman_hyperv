@@ -317,7 +317,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     end
   end
 
-  VmDouble = Struct.new(:id, :name, :path, keyword_init: true)
+  VmDouble = Struct.new(:id, :name, :path, :computer_name, keyword_init: true)
 
   def display_cr(fog)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
@@ -386,11 +386,11 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
 
   def test_the_other_registration_states_never_mention_failback
     standalone = VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.example.com',
-                              path: 'C:\VMs\plain.example.com')
+                              path: 'C:\VMs\plain.example.com', computer_name: HOST)
     fog = DisplayFog.new(RolesDouble.new([]))
 
     [standalone, VmDouble.new(id: 'dddd1111-2222-3333-4444-555566667777', name: 'left.example.com',
-                              path: "#{CSV}\\left.example.com")].each do |vm|
+                              path: "#{CSV}\\left.example.com", computer_name: HOST)].each do |vm|
       registration = display_cr(fog).vm_registration(vm)
 
       assert_nil registration.auto_failback

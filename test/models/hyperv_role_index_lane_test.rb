@@ -396,7 +396,9 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   def test_the_role_lane_starts_once_and_is_taken_once
     overlap = Overlap.new
     cr = build_cr(overlap: overlap)
-    pipeline = ForemanHyperv::ListingPipeline.new([@pipeline_fog, @pipeline_fog, @pipeline_fog])
+    # The pipeline composes its own hop clients through the resource; the
+    # old constructor's array of pre-built fogs is gone.
+    pipeline = ForemanHyperv::ListingPipeline.new(cr)
 
     assert_nil pipeline.take_role_lane, 'a listing that never gated cluster has no lane to take'
 

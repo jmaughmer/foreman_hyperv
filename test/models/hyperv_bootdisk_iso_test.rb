@@ -139,6 +139,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   # ---- the recording fog ------------------------------------------------------
 
+  # The three fields fog's PSError carries a failed shell out with it.
+  ShellOut = Struct.new(:stdout, :stderr, :exitcode)
+
   class FogBootdisk
     attr_reader :calls
     attr_accessor :dvd_rows, :fetch_answer, :remove_answers,
@@ -195,7 +198,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     def eject_vm_dvd_drive(id:, vm_id:, **rest)
       gate_host!(rest[:computer_name])
       @calls << [:eject_vm_dvd_drive, id, vm_id]
-      raise Fog::Hyperv::Errors::PSError, 'eject failed (test)' if @raise_eject
+      raise Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'eject failed (test)', 1),
+                                             'eject failed (test)') if @raise_eject
 
       true
     end
@@ -207,7 +211,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       # flight, and raise_fetch answers the transport failure a real pull
       # meets as a raised error rather than a short byte count.
       on_fetch&.call
-      raise Fog::Hyperv::Errors::PSError, 'the pull connection died (test)' if @raise_fetch
+      raise Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'the pull connection died (test)', 1),
+                                             'the pull connection died (test)') if @raise_fetch
 
       fetch_answer.nil? ? size : fetch_answer
     end
@@ -790,6 +795,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     staged = stage_ticket # NO power mark yet: the step arrives WHILE the bytes move
     machine = MachineStub.new(UUID)
     fog = FogBootdisk.new
+    cr, = build_cr(fog, machine: machine)
     fog.on_fetch = lambda do
       # Core's power step running concurrently with the task's pull: the
       # ticket this task read at entry is already stale, so a mark written
@@ -797,7 +803,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       assert_equal true, cr.start_vm(UUID)
       assert_equal 0, machine.starts.to_i, 'the step defers: booting now boots with no media mounted'
     end
-    cr, = build_cr(fog, machine: machine)
 
     assert cr.bootdisk_finish_pull(TICKET_KEY)
 
