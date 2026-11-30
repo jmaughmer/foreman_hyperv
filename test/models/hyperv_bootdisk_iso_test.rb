@@ -921,8 +921,11 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # must SCHEDULE run (plan_self) and the dispatched run must reach the CR.
     assert run_steps(ep).any?,
            'the execution plan carries no run step: the ride is vacuous'
-    assert_equal :stopped, ep.result.state
-    assert_equal :success, ep.result.result
+    # dynflow 2.x: ExecutionPlan#state (Stateful) and #result answer with
+    # plain symbols — the 1.x ep.result.state/ep.result.result objects are
+    # gone (measured: NoMethodError undefined method `state' for :success).
+    assert_equal :stopped, ep.state
+    assert_equal :success, ep.result
     assert_equal ['TK-9'], finished
   end
 
