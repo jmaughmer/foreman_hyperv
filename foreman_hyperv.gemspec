@@ -21,7 +21,11 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = '>= 3.0'
 
   # Pre-release floor for 0.3.x lab builds; switch to '~> 0.3' for the final release PR.
-  spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre'
+  # The '.a' is load-bearing: rubygems' segment comparison lets '>= 0.3.0.pre' match
+  # digit-led SHA builds (0.3.0.pre.71750be) but NOT letter-led ones (0.3.0.pre.ba39445),
+  # so the bare floor silently rejects exactly the builds deploys must resolve. '>=
+  # 0.3.0.pre.a' accepts every 0.3.0.pre.<hex-sha> and the eventual 0.3.0 release.
+  spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre.a'
 
   spec.add_development_dependency 'bundler'
   spec.add_development_dependency 'minitest'
