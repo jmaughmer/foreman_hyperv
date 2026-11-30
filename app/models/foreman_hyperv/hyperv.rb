@@ -176,6 +176,11 @@ module ForemanHyperv
       attr.delete :id
 
       vm = super
+      # Core's new_vm returns nil when the connection test failed (and callers
+      # like pretty_vm_attrs tolerate that). Assigning onto nil here turned a
+      # dead WinRM endpoint into a NoMethodError 500 instead of a clean error.
+      return nil if vm.nil?
+
       iface_nested_attrs = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       vm.network_adapters = iface_nested_attrs.map do |attr|
         attr.delete :id

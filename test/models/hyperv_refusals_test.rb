@@ -121,6 +121,18 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     assert_empty @fog.calls
   end
 
+  def test_new_vm_passes_a_broken_connection_through_as_nil
+    # 2026-11-30: with a dead WinRM endpoint, core's new_vm returned nil (its
+    # errors-guard) and our NIC assignment ran onto the nil — the host create
+    # died with a NoMethodError 500 instead of core's own connection error.
+    # nil must ride through untouched; the caller tolerates it.
+    @cr.stubs(:test_connection)
+    @cr.errors.add(:base, 'WinRM endpoint refused the handshake')
+    # FogSpy answers every chained call with itself, so if servers.new ran,
+    # the result would not be nil: assert_nil is the proof the guard held.
+    assert_nil @cr.new_vm(name: 'vm')
+  end
+
   def test_a_quote_in_a_machine_name_reaches_fog_which_quotes_it
     # Quoting is the wire boundary's job now: the name is honest form
     # traffic, so it rides to fog instead of dying in the validator.
