@@ -888,14 +888,19 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty fog.calls
   end
 
-  # run_flow is a flow TREE (a lone step is a bare Dsl::Run atom, more steps
-  # sit inside Flows::Composite sequences/concurrences), not an array.
-  def run_steps(flow)
-    case flow
-    when Dynflow::Flows::Composite then flow.children.flat_map { |child| run_steps(child) }
-    when Dynflow::Dsl::Run then [flow]
-    else []
+  # run_flow is a flow TREE of atoms over the plan's step table (dynflow
+  # 2.x: Flows::Atom#step_id -> ExecutionPlan#steps), not an array of steps.
+  def run_steps(plan)
+    atoms = []
+    collect = lambda do |flow|
+      if flow.is_a?(Dynflow::Flows::AbstractComposed)
+        flow.flows.each { |child| collect.call(child) }
+      elsif flow.is_a?(Dynflow::Flows::Atom)
+        atoms << flow
+      end
     end
+    collect.call(plan.run_flow)
+    atoms.map { |atom| plan.steps[atom.step_id] }.grep(Dynflow::ExecutionPlan::Steps::RunStep)
   end
 
   test 'the dispatched task rides a real plan: run executes the transfer' do
@@ -914,7 +919,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # Live truth: a plan() that only stores input leaves meta steps alone —
     # the task "succeeded" in milliseconds and transferred nothing. The plan
     # must SCHEDULE run (plan_self) and the dispatched run must reach the CR.
-    assert run_steps(ep.run_flow).any?,
+    assert run_steps(ep).any?,
            'the execution plan carries no run step: the ride is vacuous'
     assert_equal :stopped, ep.result.state
     assert_equal :success, ep.result.result
