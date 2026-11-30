@@ -176,7 +176,10 @@ module ForemanHyperv
     end
 
     def cache_checkpoint_verdict(vm_id, token)
-      return if vm_id.blank? || !token.key?('checkpoints')
+      # The script bag pre-declares checkpoints, so a no-vm_id pre-flight
+      # answers null; null rides the same road as an absent key — the live
+      # fallback probe owns the chain question then.
+      return if vm_id.blank? || token['checkpoints'].nil?
 
       answer = token['checkpoints'].to_s
       verdict = if answer == 'ABSENT'
@@ -237,7 +240,11 @@ module ForemanHyperv
             [pscustomobject]@{ result = 'unreadable'; type = $_.Exception.GetType().FullName }
           }
         }
-        $ForemanHypervServiceRead = [pscustomobject]@{ service = $null; svc = $null; cdir = $null; params = $null; clusdb = $null }
+        # PS comment kept in the script: this bag gains a leg property ONLY
+        # through pre-declaration — assigning a property absent from a fixed
+        # pscustomobject is a runtime failure that parses clean and passes
+        # every fake, and it only ever speaks on a real host (measured).
+        $ForemanHypervServiceRead = [pscustomobject]@{ service = $null; svc = $null; cdir = $null; params = $null; clusdb = $null; checkpoints = $null }
         $ForemanHypervServiceRead.service = try {
           $ForemanHypervClusSvc = Get-Service -Name ClusSvc -ErrorAction Stop
           [pscustomobject]@{

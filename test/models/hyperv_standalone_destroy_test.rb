@@ -73,6 +73,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   class GateFog
     attr_accessor :wql_rows, :wql_error, :servers_default, :preflight_out,
                   :snapshot_out, :checkpoints_answer, :omit_checkpoints_leg,
+                  :null_checkpoints_leg,
                   :service_leg, :svc_leg, :cdir_leg, :params_leg, :clusdb_leg
     attr_reader :wql_calls, :cmd_calls, :fog_calls
 
@@ -110,7 +111,13 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     def combined_token
       token = { 'service' => service_leg, 'svc' => svc_leg, 'cdir' => cdir_leg,
                 'params' => params_leg, 'clusdb' => clusdb_leg }
-      token['checkpoints'] = checkpoints_answer.nil? ? 'ABSENT' : checkpoints_answer unless omit_checkpoints_leg
+      if null_checkpoints_leg
+        # The fixed bag pre-declares the leg: a no-probe pre-flight answers
+        # JSON null, which must ride the same road as an absent key.
+        token['checkpoints'] = nil
+      else
+        token['checkpoints'] = checkpoints_answer.nil? ? 'ABSENT' : checkpoints_answer unless omit_checkpoints_leg
+      end
       ShellOut.new(Fog::JSON.encode(token), '', 0)
     end
 
@@ -381,6 +388,21 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_equal [], vm.calls
   end
 
+  # The pre-declared bag answers a never-emitted chain leg with JSON null.
+  # Null is not an answer about the chain: the question rides the live
+  # fallback, exactly as for an absent key — never a refusal of its own.
+  def test_a_null_chain_leg_is_no_answer_and_the_chain_question_rides_the_live_fallback
+    fog = allow_standalone(GateFog.new)
+    fog.null_checkpoints_leg = true
+    fog.snapshot_out = ShellOut.new('ABSENT', '', 0)
+    cr, _fog, _vm = build_cr(fog: fog)
+
+    cr.destroy_vm(VM_GUID)
+
+    assert_equal 1, fog.pre_flight_calls.size
+    assert_equal 1, fog.checkpoint_cmd_calls.size, 'null is no leg: the live probe answers the chain once'
+  end
+
   def test_a_machine_that_reports_a_cluster_role_is_un_clustered_before_it_is_deleted
     fog = allow_standalone(GateFog.new)
     vm = VmDouble.new
@@ -498,6 +520,10 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
                     'absent is only ever the not-found exception the cmdlet raises'
     assert_includes script, 'catch [System.Management.Automation.ItemNotFoundException]',
                     'absent is only ever the not-found exception'
+    assert_includes script, 'clusdb = $null; checkpoints = $null }',
+                    'the bag pre-declares every leg property: assigning a property absent from a ' \
+                    'fixed pscustomobject is a runtime failure that parses clean, passes every fake, ' \
+                    'and speaks only on a real host'
     %w[System.Security.SecurityException System.UnauthorizedAccessException System.IO.IOException].each do |klass|
       assert_includes script, "catch [#{klass}]"
     end
