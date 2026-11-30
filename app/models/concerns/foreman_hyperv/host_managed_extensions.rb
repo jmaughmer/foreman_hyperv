@@ -24,7 +24,10 @@ module ForemanHyperv
     end
 
     # Light mode renders bootdisk-scope templates so the ISO carries only boot
-    # bits; the machine fetches its kernel from the smart proxy.
+    # bits; the machine fetches its kernel from the smart proxy. It stays an
+    # explicit opt-in: unstated firmware IS bios for this provider (bootdisk with
+    # automatic firmware is created Gen 1), and a config-only ISO is unbootable
+    # through the BIOS isolinux path — so the default is the full disk.
     def bootdisk_generate_iso_image
       return super unless provider == 'Hyper-V' && bootdisk_media_mode == 'light'
       return super unless build? && provisioning_template(kind: :PXELinux) && provisioning_template(kind: :PXEGrub2)
@@ -44,8 +47,8 @@ module ForemanHyperv
       return mode if %w[light full].include?(mode)
 
       attrs = compute_attributes&.with_indifferent_access || {}
-      bios = attrs[:generation].to_s == '1' || attrs[:foreman_firmware].to_s == 'bios'
-      bios ? 'full' : 'light'
+      uefi = attrs[:generation].to_s == '2' || attrs[:foreman_firmware].to_s == 'uefi'
+      uefi ? 'light' : 'full'
     end
 
     private

@@ -914,9 +914,13 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'the media mode follows the firmware unless the attribute says otherwise' do
-    assert_equal 'light', light_host({}).bootdisk_media_mode
+    # unstated firmware IS bios for this provider, and a config-only ISO is
+    # unbootable through the BIOS isolinux path: the default is the full disk.
+    assert_equal 'full', light_host({}).bootdisk_media_mode
     assert_equal 'full', light_host('generation' => '1').bootdisk_media_mode
     assert_equal 'full', light_host('foreman_firmware' => 'bios').bootdisk_media_mode
+    assert_equal 'light', light_host('generation' => '2').bootdisk_media_mode
+    assert_equal 'light', light_host('foreman_firmware' => 'uefi').bootdisk_media_mode
     assert_equal 'full', light_host('bootdisk_mode' => 'full').bootdisk_media_mode
     assert_equal 'light', light_host('generation' => '1', 'bootdisk_mode' => 'light').bootdisk_media_mode
   end
