@@ -244,8 +244,9 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
            'Rack calls close on the response body when the client disconnects mid-stream'
 
     body.close
-    assert_nothing_raised { body.close },
-                         'each already closes in its ensure: a second close must be answer-free, not an IOError'
+    assert_nothing_raised('each already closes in its ensure: a second close must be answer-free, not an IOError') do
+      body.close
+    end
     assert body.instance_variable_get(:@io).closed?, 'no leaked file descriptor behind a closed ride'
   end
 
