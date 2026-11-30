@@ -404,11 +404,31 @@ module ForemanHyperv
     end
 
     # On a cluster the endpoint's Get-VM goes stale when a role moves; ask the
-    # cluster which node owns the machine and ask that node.
+    # cluster which node owns the machine and ask that node. While an async
+    # boot disk transfer claims the machine, power answers from the claim:
+    # core's PowerManager::Virt constructor wraps this exact read in a hard
+    # 15-second Timeout, and one WinRM round trip on a satellite link
+    # exceeds it every time — the request died before the deferring start_vm
+    # could mark the ride, stranding the machine attached but off forever.
+    # The alias captures core's finder before this override installs over
+    # it; `super` inside find_real_vm_by_uuid could not reach it (super
+    # resolves by name, and no ancestor answers that name).
+    alias_method :find_vm_by_uuid_core, :find_vm_by_uuid
+
     def find_vm_by_uuid(uuid)
-      # GUID-only before super: fog's name path is a builder-sink surface.
+      # GUID-only before the claim lookup: fog's name path is a builder-sink
+      # surface, and the stand-in must never answer a name-shaped id.
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      super
+      return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if bootdisk_ticket(uuid).present?
+
+      find_real_vm_by_uuid(uuid)
+    end
+
+    # The node read itself: the ride's own steps and the ride's stand-in
+    # decide on this real read, never on the claim.
+    def find_real_vm_by_uuid(uuid)
+      ForemanHyperv::InputValidation.validate_id!(uuid)
+      find_vm_by_uuid_core(uuid)
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError => e
       vm = vm_from_cluster_owner(uuid)
       raise e unless vm

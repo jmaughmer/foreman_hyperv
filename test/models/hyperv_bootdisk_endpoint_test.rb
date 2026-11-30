@@ -119,7 +119,11 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:storage_roots).returns(['C:\VMs'])
-    cr.stubs(:find_vm_by_uuid).returns(MachineStub.new)
+    machine = MachineStub.new
+    cr.stubs(:find_vm_by_uuid).returns(machine)
+    # The ride steps read the machine through the real-read seam (the
+    # claim-backed stand-in lives on find_vm_by_uuid only).
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
     cr.stubs(:endpoint_cluster).returns(nil)
     cr.stubs(:endpoint_serves_node?).returns(true)
     [cr, fog]

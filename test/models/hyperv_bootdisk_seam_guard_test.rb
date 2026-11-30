@@ -339,7 +339,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     # ride read. Dying there rather than on a storage-id message is the
     # proof the input gate let it through; the build derives the machines
     # own root instead of failing the host.
-    cr.stubs(:find_vm_by_uuid).raises(Fog::Hyperv::Errors::ServiceError.new('the endpoint is unreachable'))
+    cr.stubs(:find_real_vm_by_uuid).raises(Fog::Hyperv::Errors::ServiceError.new('the endpoint is unreachable'))
 
     error = assert_raises(Fog::Hyperv::Errors::ServiceError) { cr.iso_upload(__FILE__, EXISTING_UUID, storage_id: storage_id) }
 

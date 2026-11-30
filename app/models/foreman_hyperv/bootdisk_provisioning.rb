@@ -89,7 +89,9 @@ module ForemanHyperv
 
       ticket = raw.with_indifferent_access
       vm_id = ticket[:vm_id]
-      server = find_vm_by_uuid(vm_id)
+      # The claim is live right now: the real read, never the stand-in —
+      # this step mounts media on the actual machine.
+      server = find_real_vm_by_uuid(vm_id)
       if server.nil?
         ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
         Rails.cache.delete(ticket_key)
@@ -168,7 +170,7 @@ module ForemanHyperv
       end
 
       begin
-        server = find_vm_by_uuid(vm_id)
+        server = find_real_vm_by_uuid(vm_id)
         node = reading_node(server)
         node_client = bootdisk_node_client(server)
         drives = dvd_drive_list(node_client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
@@ -267,10 +269,11 @@ module ForemanHyperv
     end
 
     # The ride's machine gate: fog's own state read decides power (measured:
-    # Set-VMDvdDrive refuses a running machine). The row's computer_name names
-    # the node every step dials through.
+    # Set-VMDvdDrive refuses a running machine) — the real read, never the
+    # claim-backed stand-in. The row's computer_name names the node every
+    # step dials through.
     def bootdisk_ride_check!(vm_id)
-      server = find_vm_by_uuid(vm_id)
+      server = find_real_vm_by_uuid(vm_id)
       raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: vm_id) unless server
 
       state = server.state

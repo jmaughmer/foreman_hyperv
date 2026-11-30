@@ -261,6 +261,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
     cr.stubs(:storage_roots).returns(roots)
     cr.stubs(:find_vm_by_uuid).returns(machine)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
     cr.stubs(:endpoint_cluster).returns(cluster)
     cr.stubs(:endpoint_serves_node?).returns(serves)
     [cr, fog]
@@ -721,6 +722,67 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_nil Rails.cache.read(TICKET_KEY)[:power],
                'the mark rides its own key: a read-modify-write of the ticket races the task release'
     assert_empty fog.calls
+  end
+
+  # ---- the claim-backed stand-in (PowerManager reads the machine, not the claim) ----
+
+  # Core's PowerManager::Virt constructor dials find_vm_by_uuid inside a hard
+  # 15-second Timeout (power_manager/virt.rb, measured live): on a satellite
+  # link the round trip exceeds it and the power request dies before any
+  # deferral can be marked. Under a live claim the answer must come from the
+  # claim, with zero node traffic.
+  test 'a machine read under a live claim answers off from the claim, never dialing' do
+    machine = MachineStub.new(UUID, state: :Running)
+    cr, fog = build_cr(FogBootdisk.new, machine: machine)
+    cr.unstub(:find_vm_by_uuid) # ride these real; build_cr stubs them away
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+
+    vm = cr.find_vm_by_uuid(UUID)
+
+    assert_equal :Off, vm.state, 'the claim owns power while it lives'
+    assert_same vm, vm.reload
+    refute_predicate vm, :nil?
+    assert_empty fog.calls, 'no WinRM round trip on the answer PathManager budgets'
+    assert_nil machine.starts
+  end
+
+  test 'a power-on through the stand-in under a live claim marks the deferral' do
+    machine = MachineStub.new(UUID)
+    cr, fog = build_cr(FogBootdisk.new, machine: machine)
+    cr.unstub(:find_vm_by_uuid)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+
+    assert_equal true, cr.find_vm_by_uuid(UUID).start
+
+    assert Rails.cache.read(POWER_KEY), 'PowerManager reaches the deferral through the stand-in'
+    assert_nil machine.starts, 'a media-less boot waits for the ride to attach'
+    assert_empty fog.calls
+  end
+
+  test 'the stand-in hands every other read to the real machine' do
+    machine = MachineStub.new(UUID)
+    cr, = build_cr(FogBootdisk.new, machine: machine)
+    cr.unstub(:find_vm_by_uuid)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+
+    vm = cr.find_vm_by_uuid(UUID)
+
+    assert_equal 'NODE1', vm.computer_name
+    assert_equal machine.id, vm.id
+    assert vm.respond_to?(:computer_name)
+    refute vm.respond_to?(:no_such_method_at_all)
+  end
+
+  test 'a released claim answers power off the node again' do
+    machine = MachineStub.new(UUID, state: :Running)
+    cr, = build_cr(FogBootdisk.new, machine: machine)
+    cr.unstub(:find_vm_by_uuid)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+
+    assert_equal :Running, cr.find_vm_by_uuid(UUID).state
   end
 
   test 'a power step whose claim is released mid-write powers on itself rather than stay off' do
