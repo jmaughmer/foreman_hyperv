@@ -274,6 +274,11 @@ class HypervRefusalsTest < ActiveSupport::TestCase
   def render_path_cr(password: 'p')
     resource = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman',
                                          user: 'u', password: password)
+    # Foreman's ComputeResourceCache only caches for a persisted resource with
+    # caching enabled (cache_enabled? asks both) — the form always renders a
+    # saved row, so the cache tests stand in one too.
+    resource.stubs(:persisted?).returns(true)
+    resource.stubs(:caching_enabled).returns(true)
     resource
   end
 

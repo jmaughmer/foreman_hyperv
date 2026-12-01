@@ -92,13 +92,14 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   end
 
   # The resource's own fog client, only as far as this listing touches it:
-  # hosts.new is the shape every listed computer arrives in.
+  # hosts.new is the shape every listed computer arrives in — fog's real
+  # Collection#new takes the attributes POSITIONALLY, so the fake does too.
   class FakeCrFog
     def hosts
       self
     end
 
-    def new(**attrs)
+    def new(attrs = {})
       FakeHost.new(attrs[:name], attrs)
     end
   end
@@ -119,6 +120,15 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     yield
   ensure
     Rails.cache = previous
+  end
+
+  # Foreman's ComputeResourceCache only caches for a persisted resource with
+  # caching enabled (cache_enabled? asks both); a form always renders a saved
+  # row, so the cache tests stand in one too.
+  def caching_cr
+    cr.stubs(:persisted?).returns(true)
+    cr.stubs(:caching_enabled).returns(true)
+    cr
   end
 
   def test_per_node_reads_route_through_the_per_node_client
@@ -143,15 +153,16 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   # inventory cache between renders. Only a failed or expired read dials again.
   def test_a_second_render_asks_the_nodes_nothing
     with_memory_cache do
+      resource = caching_cr
       nodes = %w[NODE1 NODE2].map { |name| FakeNode.new(name) }
       clients = {}
       nodes.each do |node|
         clients[node.name] = FakeNodeClient.new(FakeHost.new(node.name.downcase, name: node.name.downcase))
-        cr.stubs(:client_for_node).with(node.name).returns(clients[node.name])
+        resource.stubs(:client_for_node).with(node.name).returns(clients[node.name])
       end
 
-      first = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
-      second = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+      first = resource.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+      second = resource.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
 
       assert_equal first.map(&:name), second.map(&:name), 'the cached listing answers the same computers'
       assert_equal({ 'NODE1' => 1, 'NODE2' => 1 }, clients.transform_values(&:first_calls),
