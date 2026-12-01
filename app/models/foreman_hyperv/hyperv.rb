@@ -148,10 +148,14 @@ module ForemanHyperv
     end
 
     # Get-VMHost proves the account can manage Hyper-V, unlike fog's valid?.
+    # The proof rides the cached hypervisor read: core's new_vm runs
+    # test_connection on every machine-form render, and a cold shell there
+    # alone outran the WAN budget. The cache key fingerprints url, user and
+    # password, so an edit that moves any of them re-asks live.
     #
     # @return [String, nil] the reason the connection can not be used
     def connection_error
-      client.hosts.first ? nil : format(_('%<url>s did not return a Hyper-V host'), url: url)
+      hypervisor_attributes ? nil : format(_('%<url>s did not return a Hyper-V host'), url: url)
     rescue StandardError => e
       e.message
     end

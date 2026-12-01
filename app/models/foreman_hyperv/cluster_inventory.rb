@@ -72,11 +72,13 @@ module ForemanHyperv
     end
 
     def hypervisor
-      client.hosts.new(
-        cache.cache(hypervisor_cache_key) do
-          client.hosts.first.attributes
-        end
-      )
+      client.hosts.new(hypervisor_attributes || {})
+    end
+
+    # The hypervisor's own report, shared across renders for the cache life;
+    # nil (no report) is never cached.
+    def hypervisor_attributes
+      cache.cache(hypervisor_cache_key) { client.hosts.first&.attributes }
     end
 
     def associated_host(vm)
@@ -155,18 +157,63 @@ module ForemanHyperv
     def cluster_backed_hosts(cluster = nil)
       return client.hosts.all unless cluster
 
-      cached_cluster_nodes(cluster).each_with_object([]) do |node, hosts|
-        hosts << begin
-          client_for_node(node.name).hosts.first
-        rescue StandardError => e
-          Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
-                            "but not reachable over WinRM: #{e.message.lines.first}"
-          node_only = client.hosts.new(name: node.name)
-          # A switch list read through an outage is a placement guess.
-          invalidate_hyperv_cache(switches_cache_key(node_only))
-          node_only
+      nodes = cached_cluster_nodes(cluster)
+      answers = read_node_hosts(nodes, cluster)
+      nodes.each_with_index.map do |node, index|
+        attrs = answers[index]
+        next client.hosts.new(attrs) if attrs
+
+        node_only = client.hosts.new(name: node.name)
+        # A switch list read through an outage is a placement guess.
+        invalidate_hyperv_cache(switches_cache_key(node_only))
+        node_only
+      end
+    end
+
+    # The per-node Get-VMHost reports ride the inventory cache and the switch
+    # listing's bounded fan out: the machine form re-renders constantly, and a
+    # serialized cold shell per node outran the 60 s proxy budget.
+    def read_node_hosts(nodes, cluster)
+      answers = Array.new(nodes.size)
+      queue = Queue.new
+      nodes.each_with_index do |node, index|
+        # The dial happens on this thread so the request's client registry
+        # owns the client even when a worker reads through it.
+        node_client = begin
+          client_for_node(node.name)
+        rescue StandardError
+          nil # the reader retries once and reports the failure
+        end
+        queue << [index, node, node_client]
+      end
+      workers = [nodes.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
+        Thread.new do
+          Rails.application.executor.wrap do
+            until (item = pop_drain(queue)).nil?
+              index, node, node_client = item
+              answers[index] = node_host_attributes(node, node_client, cluster)
+            end
+          end
         end
       end
+      workers.each(&:join)
+      answers
+    end
+
+    def node_host_attributes(node, node_client, cluster)
+      cache.cache(node_hosts_cache_key(node.name)) do
+        client = node_client || client_for_node(node.name)
+        host = client.hosts.first
+        host&.attributes
+      end
+    rescue StandardError => e
+      Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
+                        "but not reachable over WinRM: #{e.message.lines.first}"
+      nil
+    end
+
+    def node_hosts_cache_key(node_name)
+      :"node-hosts-#{node_name.to_s.parameterize.presence || node_name}"
     end
 
     # Delegator for callers reached through Hyperv; the drain lives in QueueDrain.
@@ -212,7 +259,10 @@ module ForemanHyperv
     end
 
     def hypervisor_cache_key
-      :"#{hyperv_cache_scope}-hypervisor"
+      # url|user|password fingerprint: an edit that moves the credentials the
+      # proof depends on reads live, an untouched render rides the cache.
+      credentials = Digest::SHA256.hexdigest("#{url}|#{user}|#{password}")[0, 10]
+      :"#{hyperv_cache_scope}-hypervisor-#{credentials}"
     end
 
     def switches_cache_key(host)
