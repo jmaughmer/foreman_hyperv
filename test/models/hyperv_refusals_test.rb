@@ -251,4 +251,86 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     get_calls = @fog.calls.select { |(name, _args)| name == :get }
     assert_empty get_calls
   end
+
+  # --- the connection proof on the render path (WAN budget) --------------------
+
+  class ConnectionHostSpy
+    attr_reader :first_calls
+
+    def initialize
+      @first_calls = 0
+    end
+
+    def hosts
+      self
+    end
+
+    def first
+      @first_calls += 1
+      Struct.new(:attributes).new({ name: 'HV-N1' })
+    end
+  end
+
+  def render_path_cr(password: 'p')
+    resource = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman',
+                                         user: 'u', password: password)
+    resource
+  end
+
+  # core's new_vm runs test_connection on EVERY machine-form render; a cold
+  # Get-VMHost shell there alone outran the 60 s proxy budget on the WAN link.
+  # The proof rides the cached hypervisor read.
+  def test_the_connection_proof_rides_the_cached_hypervisor_read
+    previous = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    spy = ConnectionHostSpy.new
+    cr = render_path_cr
+    cr.stubs(:client).returns(spy)
+
+    assert_nil cr.connection_error
+    assert_nil cr.connection_error
+    assert_equal 1, spy.first_calls, 'a second render rides the cached proof, not a fresh shell'
+  ensure
+    Rails.cache = previous
+  end
+
+  # Credentials are part of the proof: an edit that moves a password must
+  # never be served yesterday's success.
+  def test_a_credential_edit_rereads_the_connection_proof
+    previous = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    spy = ConnectionHostSpy.new
+    cr = render_path_cr
+    cr.stubs(:client).returns(spy)
+    assert_nil cr.connection_error
+
+    cr.password = 'moved-secret'
+    assert_nil cr.connection_error
+    assert_equal 2, spy.first_calls, 'a moved password re-asks instead of riding the old proof'
+  ensure
+    Rails.cache = previous
+  end
+
+  # An endpoint that answers but names no Hyper-V host is an honest refusal,
+  # not a crash on nil.
+  def test_an_endpoint_without_a_hyper_v_report_refuses_by_name
+    previous = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    empty = Class.new do
+      def hosts
+        self
+      end
+
+      def first
+        nil
+      end
+    end.new
+    cr = render_path_cr
+    cr.stubs(:client).returns(empty)
+
+    error = cr.connection_error
+    assert_includes error, 'did not return a Hyper-V host'
+  ensure
+    Rails.cache = previous
+  end
 end

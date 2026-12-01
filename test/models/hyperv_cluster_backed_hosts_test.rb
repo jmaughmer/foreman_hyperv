@@ -18,6 +18,11 @@ require 'active_support/test_case'
 # only its name — the form lists the cluster's nodes whatever one of them is
 # doing — but that rescue is for a real failure, not for the plugin's own
 # routing.
+#
+# The per-node Get-VMHost reports ride the inventory cache and a bounded fan
+# out: core renders the form through test_connection and this listing on every
+# page, and a serialized cold shell per node outran the 60 s proxy budget on
+# the WAN link.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -62,13 +67,17 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     end
   end
 
-  FakeHost = Struct.new(:name)
+  FakeHost = Struct.new(:name, :attributes)
 
   # The per-node fog client: its endpoint IS the node, so hosts.first is that
   # node's Get-VMHost and the set check passes by construction.
   class FakeNodeClient
-    def initialize(host)
+    attr_reader :first_calls
+
+    def initialize(host, slow: 0)
       @host = host
+      @slow = slow
+      @first_calls = 0
     end
 
     def hosts
@@ -76,19 +85,21 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     end
 
     def first
+      @first_calls += 1
+      sleep(@slow) if @slow.positive?
       @host
     end
   end
 
   # The resource's own fog client, only as far as this listing touches it:
-  # hosts.new is the rescue's name-only stand-in.
+  # hosts.new is the shape every listed computer arrives in.
   class FakeCrFog
     def hosts
       self
     end
 
     def new(**attrs)
-      FakeHost.new(attrs[:name])
+      FakeHost.new(attrs[:name], attrs)
     end
   end
 
@@ -102,32 +113,74 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     end
   end
 
+  def with_memory_cache
+    previous = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    yield
+  ensure
+    Rails.cache = previous
+  end
+
   def test_per_node_reads_route_through_the_per_node_client
     nodes = %w[NODE1 NODE2 NODE3].map { |name| FakeNode.new(name) }
-    answered = {}
+    clients = {}
     nodes.each do |node|
-      host = FakeHost.new(node.name.downcase)
-      answered[node.name] = host
-      cr.expects(:client_for_node).with(node.name).returns(FakeNodeClient.new(host))
+      clients[node.name] = FakeNodeClient.new(FakeHost.new(node.name.downcase, name: node.name.downcase))
+      cr.expects(:client_for_node).with(node.name).returns(clients[node.name])
     end
 
     hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
 
-    # The listing is the nodes' own hosts — the objects the per-node clients
-    # answered — and the resource client's node-dialing fog read (node.host)
-    # was never reached for any of them.
+    # The listing names the hosts the per-node clients answered, and fog's
+    # heavy Cluster#hosts (node.host through the resource client) was never
+    # reached for any of them.
     assert_equal %w[node1 node2 node3], hosts.map(&:name)
-    assert_same answered['NODE1'], hosts.first
-    assert_same answered['NODE2'], hosts[1]
-    assert_same answered['NODE3'], hosts[2]
+    assert_equal({ 'NODE1' => 1, 'NODE2' => 1, 'NODE3' => 1 }, clients.transform_values(&:first_calls))
     assert_equal [0, 0, 0], nodes.map(&:host_calls)
+  end
+
+  # The form renders over and over; the node's Get-VMHost report rides the
+  # inventory cache between renders. Only a failed or expired read dials again.
+  def test_a_second_render_asks_the_nodes_nothing
+    with_memory_cache do
+      nodes = %w[NODE1 NODE2].map { |name| FakeNode.new(name) }
+      clients = {}
+      nodes.each do |node|
+        clients[node.name] = FakeNodeClient.new(FakeHost.new(node.name.downcase, name: node.name.downcase))
+        cr.stubs(:client_for_node).with(node.name).returns(clients[node.name])
+      end
+
+      first = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+      second = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+
+      assert_equal first.map(&:name), second.map(&:name), 'the cached listing answers the same computers'
+      assert_equal({ 'NODE1' => 1, 'NODE2' => 1 }, clients.transform_values(&:first_calls),
+                   'the second render rides the cache, not the wire')
+    end
+  end
+
+  # The fan out is bounded but real: three cold shells overlap instead of
+  # queueing behind each other's handshake (the switch-listing pattern).
+  def test_cold_node_reads_overlap
+    with_memory_cache do
+      nodes = %w[NODE1 NODE2 NODE3].map { |name| FakeNode.new(name) }
+      nodes.each do |node|
+        cr.stubs(:client_for_node).with(node.name).returns(
+          FakeNodeClient.new(FakeHost.new(node.name.downcase, name: node.name.downcase), slow: 0.25)
+        )
+      end
+
+      took = Benchmark.realtime { cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes)) }
+
+      assert_operator took, :<, 0.6, "three 0.25 s cold reads took #{took.round(2)} s — that is serialized"
+    end
   end
 
   def test_a_node_that_will_not_answer_stays_in_the_listing_name_only
     nodes = [FakeNode.new('NODE1'), FakeNode.new('NODE2')]
-    cr.expects(:client_for_node).with('NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-host1')))
+    cr.expects(:client_for_node).with('NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-host1', name: 'hv-host1')))
     # A real failure this time — the node client dialed and WinRM did not answer.
-    cr.expects(:client_for_node).with('NODE2').raises(
+    cr.expects(:client_for_node).with('NODE2').at_least_once.raises(
       Fog::Hyperv::Errors::PSError.new(
         Fog::Hyperv::Utils::Winrm::LocalExecOutput.new('', 'WinRM cannot complete the request', 1), 'wsman'
       )
@@ -150,7 +203,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     assert_equal %w[hv-host1 hv-host2], cr.form_computers('HV-CL9').map(&:name)
 
     cr.stubs(:cluster_named).with(nil).returns(nil)
-    cr.stubs(:hypervisors).returns([FakeHost.new('hv-host1')])
+    cr.stubs(:hypervisors).returns([FakeHost.new('hv-host1', nil)])
     assert_equal ['hv-host1'], cr.form_computers(nil).map(&:name)
   end
 end
