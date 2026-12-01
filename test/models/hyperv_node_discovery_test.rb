@@ -159,6 +159,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
 
   def build_cr(overrides: nil, url: CR_URL, fog: CrFog.new, ca_trust_path: nil)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    cr.stubs(:id).returns(7) # a persisted resource: the route cache is keyed by it
     cr.hyperv_node_overrides = overrides
     cr.hyperv_ca_trust_path = ca_trust_path
     cr.stubs(:client).returns(fog)
@@ -428,6 +429,9 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
                  'the read goes to the per-node client addressed by the DISCOVERED address — the ' \
                  'unqualified name still never reaches fog\'s completion sink (R22)'
     assert_empty fog.servers_get_calls
+    assert_equal DISCOVERED_IP, cr.cluster_route_identity(VM_GUID),
+                 'the routed read warms the route: the next power request reaches the node without ' \
+                 'the endpoint-read dead end (measured 5.5 s to NotFound for clustered machines)'
   end
 
   def test_a_discovery_refusal_travels_up_naming_the_node_rather_than_faking_no_owner

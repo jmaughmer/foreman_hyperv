@@ -14,6 +14,12 @@ module ForemanHyperv
     # this shape; a name outside it is refused before anything is sent.
     NODE_NAME_SHAPE = /\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z/
 
+    # A cached cluster route names the endpoint identity that served a machine
+    # last; owners move only through live migration or failover, and every
+    # refused cached read re-routes through the role, so the TTL only bounds
+    # how long an unmoved machine keeps a stale shortcut.
+    CLUSTER_ROUTE_TTL = 4.hours
+
     # A fog write over WinRM is indeterminate once sent (a successful Add can
     # raise on decoding its own empty reply), so the only proof is a post-write
     # readback keyed on the machine's id. Absent after the attempts is
@@ -53,7 +59,35 @@ module ForemanHyperv
     ROLE_INDEX_PROBE_ATTEMPTS = 2
     ROLE_INDEX_READ_ATTEMPTS = 2
 
+    # The cached identity of the endpoint that currently serves this machine,
+    # written by every read the cluster routed and by every bootdisk attach.
+    # A shortcut only: ClusterRoutedMachine re-reads through the role the
+    # moment the cached identity refuses.
+    def cluster_route_identity(uuid)
+      Rails.cache.read(cluster_route_cache_key(uuid))
+    end
+
+    def cache_cluster_route(uuid, identity)
+      return if id.blank? || uuid.blank? || identity.blank?
+
+      Rails.cache.write(cluster_route_cache_key(uuid), identity.to_s, expires_in: CLUSTER_ROUTE_TTL)
+    end
+
+    def drop_cluster_route(uuid)
+      Rails.cache.delete(cluster_route_cache_key(uuid))
+    end
+
+    # Public door to the role-routed read: the lazy machine re-reads through
+    # this when its cached identity refuses, and the read itself re-warms.
+    def read_clustered_vm(uuid)
+      vm_from_cluster_owner(uuid)
+    end
+
     private
+
+    def cluster_route_cache_key(uuid)
+      "foreman_hyperv/cluster-machine-route/#{id}/#{uuid}"
+    end
 
     # The cluster's roles keyed by BOTH identities that name a machine: the
     # reported machine id (case-insensitively) and the group name the cluster
@@ -288,17 +322,23 @@ module ForemanHyperv
       if override
         identity_host = override.split(':', 2).first
         logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading it from its override endpoint"
-        return client_for_node(owner).servers.get(uuid, computer_name: identity_host)
+        vm = client_for_node(owner).servers.get(uuid, computer_name: identity_host)
+        cache_cluster_route(uuid, identity_host)
+        return vm
       end
 
       if endpoint_serves_node?(owner)
         logger.info "Virtual machine #{uuid} is owned by this endpoint's own node, reading it here"
-        return client.servers.get(uuid, computer_name: endpoint_host_name)
+        vm = client.servers.get(uuid, computer_name: endpoint_host_name)
+        cache_cluster_route(uuid, endpoint_host_name)
+        return vm
       end
 
       address = discover_node_address(owner)
       logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading it at the cluster's address"
-      client_for_node(owner).servers.get(uuid, computer_name: address)
+      vm = client_for_node(owner).servers.get(uuid, computer_name: address)
+      cache_cluster_route(uuid, address)
+      vm
     rescue StandardError => e
       raise if e.is_a?(ForemanHyperv::UnsafeIdentifier)
 

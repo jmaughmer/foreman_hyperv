@@ -421,6 +421,12 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if bootdisk_ticket(uuid).present?
 
+      # A route the cluster drew recently answers lazily: no WinRM session to
+      # the holding node fits PowerManager's 15-second constructor window, and
+      # that window wraps only this finder — the lazy machine reads after it.
+      identity = cluster_route_identity(uuid)
+      return ForemanHyperv::ClusterRoutedMachine.new(self, uuid, identity) if identity
+
       find_real_vm_by_uuid(uuid)
     end
 

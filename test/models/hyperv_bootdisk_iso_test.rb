@@ -258,6 +258,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
                machine: MachineStub.new(UUID, state: state, generation: generation, secure_boot: sb, service: fog),
                cluster: nil, serves: true)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(:id).returns(7) # a persisted resource: the route cache is keyed by it
     cr.stubs(:client).returns(fog)
     cr.stubs(:storage_roots).returns(roots)
     cr.stubs(:find_vm_by_uuid).returns(machine)
@@ -527,6 +528,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # and the call threads the machine-owning node.
     assert_equal [[:attach_vm_boot_dvd, UUID, 'C:\VMs\host.example.com.iso', nil,
                    { computer_name: 'NODE1' }]], fog.calls
+    assert_equal 'NODE1', cr.cluster_route_identity(UUID),
+                 'the attach just proved this identity serves the machine: power requests after ' \
+                 'the ride must reach the node without the endpoint-read dead end'
   end
 
   test 'iso_attach refuses a machine that is not powered off, rendering the state fog answered' do
