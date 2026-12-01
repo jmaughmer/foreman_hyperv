@@ -138,6 +138,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # attach/detach/delete test turns it into a silent no-op (measured).
     Rails.cache.delete(TICKET_KEY)
     Rails.cache.delete(POWER_KEY)
+    # Attaches warm the cluster route (the identity proof); one leaking into
+    # an unrelated test turns its eager find_vm_by_uuid into a lazy routed
+    # machine its doubles never agreed to answer.
+    route_cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    route_cr.stubs(:id).returns(7) # the id every build_cr answers with
+    route_cr.drop_cluster_route(UUID)
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
     FileUtils.remove_entry(@staging) if @staging && File.directory?(@staging)
   end
