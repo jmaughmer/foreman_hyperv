@@ -109,6 +109,16 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       @starts = (starts || 0) + 1
       true
     end
+
+    # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments; the
+    # ride stand-in's method_missing must forward them as keywords (measured:
+    # a folded positional hash kills host delete with ArgumentError).
+    def teardown(delete_vhd_paths: [], underlying: false)
+      @teardowns = (@teardowns || []) << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
+      true
+    end
+
+    attr_reader :teardowns
   end
 
   setup do
@@ -769,6 +779,20 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert Rails.cache.read(POWER_KEY), 'PowerManager reaches the deferral through the stand-in'
     assert_nil machine.starts, 'a media-less boot waits for the ride to attach'
     assert_empty fog.calls
+  end
+
+  test 'a destroy through the stand-in forwards keyword arguments as keywords' do
+    machine = MachineStub.new(UUID)
+    cr, = build_cr(FogBootdisk.new, machine: machine)
+    cr.unstub(:find_vm_by_uuid)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+
+    assert_equal true, cr.find_vm_by_uuid(UUID).teardown(delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true)
+
+    assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true }], machine.teardowns,
+                 'fog teardown accepts only keywords; a stand-in that folds them into a ' \
+                 'positional hash dies mid-destroy as ArgumentError'
   end
 
   test 'the stand-in hands every other read to the real machine' do

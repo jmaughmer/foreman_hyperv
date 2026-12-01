@@ -43,11 +43,12 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   end
 
   class VmDouble
-    attr_reader :saw
+    attr_reader :saw, :teardowns
 
     def initialize(state: :Running)
       @state = state
       @saw = []
+      @teardowns = []
     end
 
     def state
@@ -62,6 +63,15 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     def reload
       @saw << :reload
       self
+    end
+
+    # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments
+    # (delete_vhd_paths:, underlying:); a proxy that folds them into a
+    # positional hash dies as ArgumentError "given 1, expected 0" — measured
+    # when a host delete destroyed through a cluster-routed machine.
+    def teardown(delete_vhd_paths: [], underlying: false)
+      @teardowns << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
+      true
     end
   end
 
@@ -157,6 +167,17 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     machine = @cr.find_vm_by_uuid(VM_GUID)
 
     assert_raises(Fog::Errors::NotFound) { machine.state }
+  end
+
+  def test_keyword_arguments_reach_the_routed_model_as_keywords_not_a_positional_hash
+    warm
+
+    machine = @cr.find_vm_by_uuid(VM_GUID)
+
+    assert_equal true, machine.teardown(delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true)
+    assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true }], @vm.teardowns,
+                 'Ruby 3 keeps keywords and positional hashes apart: fog teardown accepts only '\
+                 'keywords, and a proxy that folds them over dies mid-destroy'
   end
 
   def test_the_route_cache_is_scoped_to_the_machine
