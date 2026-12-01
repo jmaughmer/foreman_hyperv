@@ -75,6 +75,10 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   end
 
   teardown do
+    # The scoped test re-stubs the id after warming, so drop under the id the
+    # warm actually used: a leaked warm route would hand the next test a lazy
+    # machine it never asked for.
+    @cr.stubs(:id).returns(7)
     @cr.drop_cluster_route(VM_GUID)
   end
 
