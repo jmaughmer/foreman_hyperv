@@ -425,11 +425,18 @@ module ForemanHyperv
     end
 
     # The node read itself: the ride's own steps and the ride's stand-in
-    # decide on this real read, never on the claim.
+    # decide on this real read, never on the claim. Timeout::Error rides the
+    # rescue because PowerManager::Virt wraps this finder in a hard 15-second
+    # Timeout, and a cluster-aware Get-VM on a non-owner endpoint exceeds it
+    # over a WAN link (measured: a CR5 power stop died at Virt with the
+    # machine still Running — the stop was never dispatched). The fallback is
+    # proof-bound: with no cluster role naming an owner the endpoint error
+    # stands untouched.
     def find_real_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       find_vm_by_uuid_core(uuid)
-    rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError => e
+    rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError,
+           ::Timeout::Error => e
       vm = vm_from_cluster_owner(uuid)
       raise e unless vm
 
