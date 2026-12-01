@@ -70,7 +70,9 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   FakeHost = Struct.new(:name, :attributes)
 
   # The per-node fog client: its endpoint IS the node, so hosts.first is that
-  # node's Get-VMHost and the set check passes by construction.
+  # node's Get-VMHost and the set check passes by construction. new is the
+  # cached-attributes rebuild — fog-core's Collection#new binds the rebuilt
+  # host to the client it came from, so the rebuild stays node-routed.
   class FakeNodeClient
     attr_reader :first_calls
 
@@ -88,6 +90,10 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       @first_calls += 1
       sleep(@slow) if @slow.positive?
       @host
+    end
+
+    def new(attributes = {})
+      FakeHost.new(attributes[:name], attributes)
     end
   end
 

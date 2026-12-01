@@ -160,8 +160,8 @@ module ForemanHyperv
       nodes = cached_cluster_nodes(cluster)
       answers = read_node_hosts(nodes, cluster)
       nodes.each_with_index.map do |node, index|
-        attrs = answers[index]
-        next client.hosts.new(attrs) if attrs
+        host = answers[index]
+        next host if host
 
         node_only = client.hosts.new(name: node.name)
         # A switch list read through an outage is a placement guess.
@@ -172,26 +172,25 @@ module ForemanHyperv
 
     # The per-node Get-VMHost reports ride the inventory cache and the switch
     # listing's bounded fan out: the machine form re-renders constantly, and a
-    # serialized cold shell per node outran the 60 s proxy budget.
+    # serialized cold shell per node outran the 60 s proxy budget. A cold read
+    # hands over the node client's own host object — fog binds it to that
+    # client, which is what routes every later read through the node. The
+    # cached attributes rebuild rides the SAME per-node client for the same
+    # reason; only a failed read costs the node its row's detail.
     def read_node_hosts(nodes, cluster)
       answers = Array.new(nodes.size)
       queue = Queue.new
       nodes.each_with_index do |node, index|
         # The dial happens on this thread so the request's client registry
         # owns the client even when a worker reads through it.
-        node_client = begin
-          client_for_node(node.name)
-        rescue StandardError
-          nil # the reader retries once and reports the failure
-        end
-        queue << [index, node, node_client]
+        queue << [index, node, dial_node_client(node)]
       end
       workers = [nodes.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
           Rails.application.executor.wrap do
             until (item = pop_drain(queue)).nil?
               index, node, node_client = item
-              answers[index] = node_host_attributes(node, node_client, cluster)
+              answers[index] = node_host(node, node_client, cluster)
             end
           end
         end
@@ -200,16 +199,29 @@ module ForemanHyperv
       answers
     end
 
-    def node_host_attributes(node, node_client, cluster)
-      cache.cache(node_hosts_cache_key(node.name)) do
-        client = node_client || client_for_node(node.name)
-        host = client.hosts.first
-        host&.attributes
+    def dial_node_client(node)
+      client_for_node(node.name)
+    rescue StandardError
+      nil # the reader retries once and reports the failure
+    end
+
+    def node_host(node, node_client, cluster)
+      host = nil
+      attributes = cache.cache(node_hosts_cache_key(node.name)) do
+        host = (node_client || client_for_node(node.name)).hosts.first
+        host.respond_to?(:attributes) ? host.attributes : nil
       end
+      host || rebuild_node_host(node, node_client, attributes)
     rescue StandardError => e
       Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
                         "but not reachable over WinRM: #{e.message.lines.first}"
       nil
+    end
+
+    def rebuild_node_host(node, node_client, attributes)
+      return nil if attributes.nil?
+
+      (node_client || client_for_node(node.name)).hosts.new(**attributes)
     end
 
     def node_hosts_cache_key(node_name)
