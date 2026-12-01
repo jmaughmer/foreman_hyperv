@@ -28,9 +28,13 @@ module ForemanHyperv
       real_vm.respond_to?(method_name, include_private) || super
     end
 
-    def method_missing(method_name, *args, &block)
+    # Ruby 3 keeps keywords separate from positional hashes: a *args-only
+    # proxy folds vm.teardown(delete_vhd_paths:, underlying:) into one
+    # positional Hash, and fog's keywords-only teardown answers ArgumentError
+    # (measured: host delete died mid-destroy through a routed machine).
+    def method_missing(method_name, *args, **kwargs, &block)
       if real_vm.respond_to?(method_name)
-        real_vm.public_send(method_name, *args, &block)
+        real_vm.public_send(method_name, *args, **kwargs, &block)
       else
         super
       end
