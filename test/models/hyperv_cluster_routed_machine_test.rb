@@ -174,7 +174,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   def test_a_vanished_machine_raises_record_not_found_from_the_finder_and_the_attributes_answer_empty
     # Core's finder contract: a confirmed miss is ActiveRecord::RecordNotFound,
     # which is what vm_compute_attributes_for swallows to its empty hash.
-    @cr.stubs(:find_vm_by_uuid_core).raises(Fog::Errors.NotFound.new('gone'))
+    @cr.stubs(:find_vm_by_uuid_core).raises(Fog::Errors::NotFound.new('gone'))
     @cr.stubs(:vm_from_cluster_owner).returns(nil)
 
     assert_raises(ActiveRecord::RecordNotFound) { @cr.find_vm_by_uuid(VM_GUID) }

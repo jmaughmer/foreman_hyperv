@@ -166,7 +166,7 @@ class HypervNicConvertTest < ActiveSupport::TestCase
   # generation 2 machine at all. An answer that never spoke about the shape
   # (key absent, nil, blank) is not an intent and must not move the shape.
 
-  NIC_ID = '44a2b1c0-1111-2222-3333-444455556666'.freeze
+  NIC_ID = '44a2b1c0-1111-4222-3333-444455556666'.freeze
 
   # An adapter for the edit path: records writes and the save in order.
   class EditNic < FakeNic
@@ -244,11 +244,55 @@ class HypervNicConvertTest < ActiveSupport::TestCase
       @network_adapters = EditAdapters.new(nic)
       @state = state
       @generation = generation
+      @dirty = false
+      @saved = false
     end
 
     def attributes
       { memory_startup: 1_073_741_824, memory_minimum: 536_870_912, memory_maximum: 2_147_483_648,
         processor_count: 1, dynamic_memory_enabled: false, notes: '', generation: generation }
+    end
+
+    # save_vm writes machine-level intents through these and then asks
+    # dirty? whether a vm.save is owed — the fake tracks exactly that.
+    attr_reader :saved
+
+    def processor_count=(value)
+      @processor_count = value
+      @dirty = true
+    end
+
+    def notes=(value)
+      @notes = value
+      @dirty = true
+    end
+
+    def dynamic_memory_enabled=(value)
+      @dynamic_memory_enabled = value
+      @dirty = true
+    end
+
+    def memory_minimum=(value)
+      @memory_minimum = value
+      @dirty = true
+    end
+
+    def memory_maximum=(value)
+      @memory_maximum = value
+      @dirty = true
+    end
+
+    def secure_boot_enabled=(value)
+      @secure_boot_enabled = value
+      @dirty = true
+    end
+
+    def dirty?
+      @dirty
+    end
+
+    def save
+      @saved = true
     end
   end
 
