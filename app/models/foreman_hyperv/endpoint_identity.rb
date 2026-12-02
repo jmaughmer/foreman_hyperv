@@ -355,9 +355,9 @@ module ForemanHyperv
     end
 
     def cluster_verdict_cache
-      @cluster_verdict_cache ||= ComputeResourceCache.new(
+      @cluster_verdict_cache ||= ForemanHyperv::ShortLivedCache.new(
         self,
-        cache_duration: (hyperv_cache_ttl_seconds || ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY).seconds
+        entry_duration: (hyperv_cache_ttl_seconds || ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY).seconds
       )
     end
 

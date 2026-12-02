@@ -270,9 +270,9 @@ module ForemanHyperv
 
     def cache
       @cache ||= if (ttl = hyperv_cache_ttl_seconds)
-                   ComputeResourceCache.new(self, cache_duration: ttl.seconds)
+                   ForemanHyperv::ShortLivedCache.new(self, entry_duration: ttl.seconds)
                  elsif cluster_endpoint?
-                   ComputeResourceCache.new(self, cache_duration: CLUSTER_CACHE_EXPIRY)
+                   ForemanHyperv::ShortLivedCache.new(self, entry_duration: CLUSTER_CACHE_EXPIRY)
                  else
                    ComputeResourceCache.new(self)
                  end

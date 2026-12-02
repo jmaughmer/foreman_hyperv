@@ -327,8 +327,11 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
     cleared = build_cr(fog)
     listed = cleared.clusters
 
-    assert_equal 5.minutes, cleared.send(:cache).cache_duration,
-                 'the cleared-link yes must not pick core 180.minutes'
+    cache = cleared.send(:cache)
+    assert_equal 5.minutes, cache.entry_duration,
+                 'the cleared-link yes must not give its entries core 180.minutes'
+    assert_equal 180.minutes, cache.cache_duration,
+                 'and the shared cache scope keeps the lifetime core gives it, young entries notwithstanding'
     assert_equal ['lab-cluster'], listed.pluck(:name),
                  'the cluster the re-ask confirmed keeps its listing'
   end
