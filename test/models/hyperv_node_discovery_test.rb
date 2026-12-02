@@ -85,6 +85,20 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   # everything unscripted is recorded, so "the address read never ran" is a
   # claim over the fog surface, not a guess.
   class CrFog
+    # Fog's collection contract the cache scope rides: #all answers the wire,
+    # #load rebuilds rows from cached attribute hashes.
+    ClusterRow = Struct.new(:name, :attributes)
+
+    class ClustersListing
+      def all
+        [ClusterRow.new('lab-cluster', { name: 'lab-cluster' })]
+      end
+
+      def load(list)
+        list.map { |attrs| ClusterRow.new(attrs[:name], attrs) }
+      end
+    end
+
     attr_reader :fog_calls, :servers_get_calls, :run_cmd_calls
 
     def initialize(roles: nil, address_answer: nil)
@@ -97,6 +111,15 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
 
     def supports_clusters?
       true
+    end
+
+    def clusters
+      @clusters ||= ClustersListing.new
+    end
+
+    # fog-core's Compute#_clusters: the raw collection answer behind clusters.
+    def _clusters(_filters = nil)
+      clusters.all
     end
 
     def cluster_virtual_machine_roles
@@ -124,7 +147,8 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     end
 
     def respond_to_missing?(name, include_all = false)
-      %i[servers get cluster_virtual_machine_roles supports_clusters? run_cmd].include?(name) || super
+      %i[servers get cluster_virtual_machine_roles supports_clusters? run_cmd clusters
+         _clusters].include?(name) || super
     end
   end
 
