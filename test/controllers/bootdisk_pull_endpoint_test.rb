@@ -99,7 +99,12 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
 
   def pull!(nonce = NONCE, headers: {})
     status, headers_out, body = pull(nonce, headers: headers)
-    chunks = body.map { |chunk| chunk }
+    chunks = []
+    # NOT body.map: the response body is ActionDispatch's RackBody — the rack
+    # contract is #each, the object is not Enumerable (the cop's rewrite broke
+    # every streamed assertion).
+    # rubocop:disable-next Style/MapIntoArray
+    body.each { |chunk| chunks << chunk }
     body.close if body.respond_to?(:close)
     [status, headers_out, chunks.join]
   end
