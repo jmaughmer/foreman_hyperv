@@ -420,8 +420,9 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
                  'the read goes to the per-node client addressed by the DISCOVERED address — the ' \
                  'unqualified name still never reaches fog\'s completion sink (R22)'
     assert_empty fog.servers_get_calls
-    assert_equal OWNER_NODE, cr.cluster_route_identity(VM_GUID),
-                 'the routed read warms the route with the NODE NAME: the next power request ' \
+    assert_equal OWNER_NODE.downcase, cr.cluster_route_identity(VM_GUID),
+                 'the routed read warms the route with the NODE NAME (canonical lower, as P-C1 ' \
+                 'stores it): the next power request ' \
                  're-resolves the address (a stored IP outlives its own move), reaching the node ' \
                  'without the endpoint-read dead end (measured 5.5 s to NotFound for clustered machines)'
   end

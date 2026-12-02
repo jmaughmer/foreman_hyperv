@@ -1252,8 +1252,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert(log.lines.any? { |line| line.include?('still reads') && line.start_with?('Hyperv lab-cr:') },
            "the surviving disc is an error naming the machine, got: #{log.lines.inspect}")
-    assert(log.lines.none? { |line| line.include?('ejected') },
-           'the eject did NOT happen: no line may claim it did')
+    assert(log.lines.none? { |line| line.match?(/ iso_detach ejected /) },
+           'the eject did NOT happen: no line may claim it did (the error line itself ' \
+           'says the disc stays there "until ejected" — the success line is what must be absent)')
   end
 
   test 'an eject that answers an emptied drive logs the ejected line' do
@@ -1448,6 +1449,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       Rails.cache.write(TASK_KEY, 'ep-dead', expires_in: 60)
       cr, = build_cr(FogBootdisk.new)
       cr.unstub(:find_vm_by_uuid)
+      cr.unstub(:find_real_vm_by_uuid) # the retired claim must reach the stubbed core read
       real = MachineStub.new(UUID, state: :Running)
       cr.stubs(:find_vm_by_uuid_core).returns(real)
       ForemanTasks::Task.stubs(:find_by).with(id: 'ep-dead').returns(stub(state: state))
@@ -1516,6 +1518,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     Rails.cache.write(TASK_KEY, 'ep-live', expires_in: 60)
     cr, = build_cr(FogBootdisk.new)
     real = MachineStub.new(UUID)
+    cr.unstub(:find_real_vm_by_uuid) # the writers finder rides the real read down to core
     cr.stubs(:find_vm_by_uuid_core).returns(real)
     ForemanHyperv::BootdiskRideMachine.expects(:new).never
 

@@ -166,7 +166,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     real = VmDouble.new(state: :Off)
     @cr.stubs(:read_routed_vm).with(VM_GUID, NODE2).returns(real)
 
-    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
+    machine = @cr.find_vm_by_uuid(VM_GUID)
 
     assert_same real, machine
   end
