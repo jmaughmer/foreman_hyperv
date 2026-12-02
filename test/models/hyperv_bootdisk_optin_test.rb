@@ -160,12 +160,36 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
   end
 
   test 'bootdisk automatic or blank firmware defaults to Gen 1 even when generation 2 was passed' do
-    cr = create_cr
-    attrs = bootdisk_create_attrs(foreman_firmware: 'automatic', firmware_type: :uefi_secure_boot)
-    attrs[:generation] = 2
+    # The generation the CALLER passed is not the contract — create_vm merges
+    # into its own hash and never writes back — so the proof rides the hash
+    # fog is actually handed at the second fog touch (servers.new).
+    [ 'automatic', '' ].each do |firmware|
+      cr = create_cr
+      cr.unstub(:hypervisor)
+      cr.stubs(:hypervisor).returns(Struct.new(:name).new('NODE1'))
+      fog = BuildTripwire.new
+      cr.stubs(:client).returns(fog)
+      attrs = bootdisk_create_attrs(foreman_firmware: firmware, firmware_type: :uefi_secure_boot)
+      attrs[:generation] = 2
 
-    error = assert_raises(RuntimeError) { cr.create_vm(attrs) }
-    assert_includes error.message, 'fog reads started'
-    assert_equal 1, attrs[:generation]
+      error = assert_raises(RuntimeError) { cr.create_vm(attrs) }
+      assert_includes error.message, 'fog build reached'
+      assert_equal 1, fog.attrs[:generation], "#{firmware.inspect} firmware hands fog a Gen 1 machine"
+    end
+  end
+end
+
+# The second fog touch: servers.new receives the built machine attrs, and
+# recording them before the raise pins what fog will build.
+class BuildTripwire
+  attr_reader :attrs
+
+  def servers
+    self
+  end
+
+  def new(hash = {})
+    @attrs = hash
+    raise 'fog build reached'
   end
 end

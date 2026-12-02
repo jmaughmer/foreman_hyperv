@@ -141,19 +141,24 @@ module ForemanHyperv
     # Eject the media and ALWAYS answer true: the answer runs inside the
     # /unattended/built save and core fails the whole save on a falsy one.
     # "Nothing to do" is normal; host refusals are logged, never raised. Rides
-    # the client the machine was read through.
+    # the client the machine was read through. The blank-id programming error
+    # stays OUTSIDE the rescue: a swallowed ArgumentError made the refusal
+    # answer true, which is exactly the silent failure this suite hunts.
     def iso_detach(vm_id) # rubocop:disable Naming/PredicateMethod
       raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
-      if live_bootdisk_ticket(vm_id).present?
-        logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the eject waits for it"
-        return true
-      end
 
-      eject_loaded_drives(vm_id)
-      true
-    rescue StandardError => e
-      logger.warn "Hyperv #{name}: bootdisk iso_detach for #{vm_id} refused (#{e.message}); the build proceeds"
-      true
+      begin
+        if live_bootdisk_ticket(vm_id).present?
+          logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the eject waits for it"
+          return true
+        end
+
+        eject_loaded_drives(vm_id)
+        true
+      rescue StandardError => e
+        logger.warn "Hyperv #{name}: bootdisk iso_detach for #{vm_id} refused (#{e.message}); the build proceeds"
+        true
+      end
     end
 
     # Sweep the basename from the host-reported roots and ALWAYS answer true

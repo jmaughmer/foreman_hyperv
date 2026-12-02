@@ -411,7 +411,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
                     address_answer: Fog::JSON.encode(measured_answer))
     cr, = build_cr(fog: fog)
     node_fog = NodeFog.new
-    cr.stubs(:client_for_node).with(OWNER_NODE).returns(node_fog)
+    cr.stubs(:client_for_node).with(OWNER_NODE.downcase).returns(node_fog)
 
     vm = cr.send(:vm_from_cluster_owner, VM_GUID)
 

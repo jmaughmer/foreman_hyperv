@@ -105,7 +105,11 @@ module ForemanHyperv
     # override host goes stale when addresses move, while the name stays the
     # cluster's own fact and every arm re-resolves it.
     def read_vm_on_node(uuid, node_name)
-      owner = node_name.to_s.strip
+      # The whole read ladder speaks the canonical (lower) node name: the
+      # machine states its own name however its OS spells it, while
+      # discovery, per-node clients, overrides and the warm route all key
+      # lower (P-C1 pins client_for_node('node2')).
+      owner = node_name.to_s.strip.downcase
       drop_hypervisor_list_unless_named(owner)
       override = node_override(owner)
       return read_vm_via_override(uuid, owner, override) if override

@@ -6,6 +6,7 @@ require 'digest'
 require 'tmpdir'
 require 'fileutils'
 require 'foreman_tasks/test_helpers'
+require_relative '../support/const_visibility'
 
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
@@ -618,9 +619,10 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_not_nil attach, 'the media mount and reorder ride the holding nodes client together'
     assert_equal 'NODE2', attach[4][:computer_name]
     assert_empty endpoint.calls
-    assert_equal 'NODE2', cr.cluster_route_identity(UUID),
+    assert_equal 'node2', cr.cluster_route_identity(UUID),
                  'a clustered attach just proved this node serves the machine: power requests ' \
-                 'after the ride reach it without the endpoint-read dead end'
+                 'after the ride reach it without the endpoint-read dead end (stored canonical ' \
+                 'lower, the same case the warm route stores)'
   end
 
   # ---- blank storage: the machines own placement -------------------------------

@@ -285,7 +285,7 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     fog = CrFog.new(roles: roles)
     cr, = build_cr(overrides: "node2 = #{OVERRIDE_HOST}", fog: fog)
     node_fog = NodeFog.new
-    cr.stubs(:client_for_node).with(OWNER_NODE).returns(node_fog)
+    cr.stubs(:client_for_node).with(OWNER_NODE.downcase).returns(node_fog)
 
     vm = cr.send(:vm_from_cluster_owner, VM_GUID)
 
