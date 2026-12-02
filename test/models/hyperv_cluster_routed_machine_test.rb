@@ -9,36 +9,75 @@ require 'test_helper'
 # The window wraps only the constructor, so a machine the cluster routed
 # recently answers with ClusterRoutedMachine — nothing dialed until something
 # asks, every answer read from the named node, and a refused identity
-# re-read through the cluster role exactly once.
+# re-read through the cluster role exactly once. The route stores the cluster
+# NODE NAME, never an address: read_vm_on_node re-resolves override, endpoint,
+# or discovered address at dial time, so a moved address re-routes instead of
+# dialing a dead IP.
 class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   CR_URL = 'http://node1.lab.example.com:5985/wsman'.freeze
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
-  IDENTITY = '192.0.2.72'.freeze
+  NODE2 = 'node2'.freeze
+  OVERRIDE_HOST = '192.0.2.67'.freeze
+  DISCOVERED_IP = '192.0.2.72'.freeze
+
+  # The three fields fog's PSError carries a failed shell out with it.
+  ShellOut = Struct.new(:stdout, :stderr, :exitcode)
 
   # A fog servers collection answering get(); errors shifts one prepared
-  # error per call, so a stale-identity leg raises before the re-route.
+  # error per call, so a stale-node leg raises before the re-route.
   class ServersDouble
     attr_reader :calls
 
-    def initialize(vm:, errors: [])
+    def initialize(vm:, errors: [], serve: nil)
       @vm = vm
       @errors = errors
+      @serve = serve
       @calls = []
     end
 
     def get(uuid, computer_name: nil)
       @calls << [uuid, computer_name]
+      # The endpoint double names the hosts it serves; any other computer_name
+      # is what Winrm#connection measures back as a PSError on the real wire —
+      # an endpoint asked for another node's machine must fail, not fudge.
+      if @serve && !@serve.include?(computer_name.to_s.downcase)
+        raise Fog::Hyperv::Errors::PSError.new(
+          ShellOut.new('', "winrm refuses #{computer_name}", 1),
+          'When reading a machine from a node this endpoint does not serve'
+        )
+      end
       raise @errors.shift unless @errors.empty?
 
       @vm
     end
   end
 
+  # The endpoint client: its own names only, and a cluster answering the role
+  # for one owner when the test says a role exists.
   class FogDouble
     attr_reader :servers
+    attr_accessor :role_owner, :supports_clusters, :role_reads
 
-    def initialize(servers)
+    def initialize(servers, serve: [])
       @servers = servers
+      @serve = serve
+      @role_reads = 0
+      @role_owner = nil
+      @supports_clusters = false
+    end
+
+    def supports_clusters?
+      @supports_clusters
+    end
+
+    def cluster_virtual_machine_roles
+      fog = self
+      Object.new.tap do |roles|
+        roles.define_singleton_method(:all) do |_opts|
+          fog.role_reads += 1
+          fog.role_owner ? [Struct.new(:owner_node).new(fog.role_owner)] : []
+        end
+      end
     end
   end
 
@@ -55,9 +94,13 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
       @state
     end
 
-    def stop
+    def stop(turn_off: false)
       @saw << :stop
       true
+    end
+
+    def hard_drives
+      []
     end
 
     def reload
@@ -77,11 +120,19 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
   setup do
     @vm = VmDouble.new
-    @servers = ServersDouble.new(vm: @vm)
+    @servers = ServersDouble.new(vm: @vm, serve: ['node1.lab.example.com', 'node1'])
+    @endpoint = FogDouble.new(@servers, serve: ['node1.lab.example.com', 'node1'])
+    @node_servers = ServersDouble.new(vm: @vm)
+    @node_client = FogDouble.new(@node_servers)
     @cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     @cr.stubs(:id).returns(7)
-    @cr.stubs(:client).returns(FogDouble.new(@servers))
+    @cr.stubs(:client).returns(@endpoint)
     @cr.stubs(:bootdisk_ticket).returns(nil)
+    # The default route is the discovered-address arm: node2 is neither the
+    # endpoint's own node nor overridden, and its client-role address is the
+    # one the discovery would answer.
+    @cr.stubs(:client_for_node).returns(@node_client)
+    @cr.stubs(:discover_node_address).with(NODE2).returns(DISCOVERED_IP)
   end
 
   teardown do
@@ -93,7 +144,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   end
 
   def warm
-    @cr.cache_cluster_route(VM_GUID, IDENTITY)
+    @cr.cache_cluster_route(VM_GUID, NODE2)
   end
 
   def test_a_warmed_route_answers_the_finder_without_dialing_anything
@@ -104,6 +155,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     assert_kind_of ForemanHyperv::ClusterRoutedMachine, machine
     assert_empty @servers.calls,
                  'the Virt constructor window is the whole budget: the finder must answer without a call'
+    assert_empty @node_servers.calls
     refute machine.nil?, 'a machine is never the NotFound the endpoint answered'
   end
 
@@ -122,6 +174,9 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     assert_empty @servers.calls
   end
 
+  # The route names a NODE; the read resolves how to dial it. The endpoint
+  # double refuses foreign names exactly as the real transport does, so this
+  # test failing on a PSError IS the routing assertion.
   def test_reads_and_writes_reach_the_named_node_once_and_stay_there
     warm
 
@@ -129,8 +184,10 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
     assert_equal :Running, machine.state
     assert_equal true, machine.stop
-    assert_equal [[VM_GUID, IDENTITY]], @servers.calls,
+    assert_equal [[VM_GUID, DISCOVERED_IP]], @node_servers.calls,
                  'one routed read serves the machine until its owner changes'
+    assert_empty @servers.calls,
+                 'the endpoint was never asked for node2, its IP, or its name'
     assert_includes @vm.saw, :stop
   end
 
@@ -144,10 +201,10 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
                     'PowerManager reloads before every state read; the routed row does that, honestly'
   end
 
-  def test_a_refused_identity_re_reads_through_the_role_and_replaces_the_route
+  def test_a_refused_node_re_reads_through_the_role_and_replaces_the_route
     warm
-    stale = ServersDouble.new(vm: @vm, errors: [Fog::Errors::NotFound.new('gone from the cached endpoint')])
-    @cr.stubs(:client).returns(FogDouble.new(stale))
+    stale = ServersDouble.new(vm: @vm, errors: [Fog::Errors::NotFound.new('gone from the cached node')])
+    @cr.stubs(:client_for_node).returns(FogDouble.new(stale))
     rerouted = VmDouble.new(state: :Off)
     @cr.expects(:read_clustered_vm).with(VM_GUID).returns(rerouted)
 
@@ -158,10 +215,24 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
                'the refused route is dropped; only the role-reread path may warm a new one'
   end
 
-  def test_a_refused_identity_with_no_role_owner_raises_the_machine_level_error
+  # A cached node whose address no longer resolves raises OperationRefused
+  # from discovery; that is a stale route too, not a verdict on the machine.
+  def test_a_node_that_no_longer_resolves_is_answered_as_a_stale_route
     warm
-    stale = ServersDouble.new(vm: @vm, errors: [Fog::Errors::NotFound.new('gone from the cached endpoint')])
-    @cr.stubs(:client).returns(FogDouble.new(stale))
+    @cr.stubs(:discover_node_address).with(NODE2)
+        .raises(ForemanHyperv::OperationRefused.new('the cluster answered no client-role address'))
+    rerouted = VmDouble.new(state: :Off)
+    @cr.stubs(:read_clustered_vm).returns(rerouted)
+
+    machine = @cr.find_vm_by_uuid(VM_GUID)
+
+    assert_equal :Off, machine.state
+  end
+
+  def test_a_refused_node_with_no_role_owner_raises_the_machine_level_error
+    warm
+    stale = ServersDouble.new(vm: @vm, errors: [Fog::Errors::NotFound.new('gone from the cached node')])
+    @cr.stubs(:client_for_node).returns(FogDouble.new(stale))
     @cr.stubs(:read_clustered_vm).returns(nil)
 
     machine = @cr.find_vm_by_uuid(VM_GUID)
@@ -186,5 +257,80 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
     assert_nil @cr.cluster_route_identity(VM_GUID),
                'one compute resource must not answer another resource\'s machine'
+  end
+
+  # The key is downcased at write AND read: core hands the finder a GUID whose
+  # case follows whoever created the machine, and a case-mismatched lookup is
+  # a silently cold cache on every request.
+  def test_the_route_lookup_is_case_insensitive_on_the_uuid
+    @cr.cache_cluster_route(VM_GUID.upcase, NODE2)
+
+    assert_equal NODE2, @cr.cluster_route_identity(VM_GUID.downcase)
+
+    @cr.drop_cluster_route(VM_GUID.downcase)
+
+    assert_nil @cr.cluster_route_identity(VM_GUID.upcase)
+  end
+
+  # The role warm is the origin of every route: it stores the node NAME the
+  # cluster answered — an override host or discovered IP stored instead would
+  # outlive its own address change. The override arm then answers the next
+  # read through the node's own client without paying a second role read.
+  def test_the_role_warm_stores_the_node_name_and_the_override_arm_answers_the_next_read
+    @endpoint.role_owner = 'NODE2'
+    @endpoint.supports_clusters = true
+    override_cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p',
+                                            hyperv_node_overrides: "node2 = #{OVERRIDE_HOST}:5986")
+    override_cr.stubs(:id).returns(7)
+    override_cr.stubs(:client).returns(@endpoint)
+    override_cr.stubs(:bootdisk_ticket).returns(nil)
+    override_cr.stubs(:client_for_node).returns(@node_client)
+    override_cr.expects(:discover_node_address).never
+
+    assert_kind_of VmDouble, override_cr.read_clustered_vm(VM_GUID)
+    assert_equal NODE2, override_cr.cluster_route_identity(VM_GUID)
+    assert_equal [[VM_GUID, OVERRIDE_HOST]], @node_servers.calls,
+                 'the override host dials through the node client, not the endpoint'
+    assert_empty @servers.calls, 'the endpoint client was never asked for the foreign machine'
+
+    role_reads_after_warm = @endpoint.role_reads
+    assert_kind_of ForemanHyperv::ClusterRoutedMachine, override_cr.find_vm_by_uuid(VM_GUID)
+    assert_equal :Running, override_cr.find_vm_by_uuid(VM_GUID).state
+    assert_equal role_reads_after_warm, @endpoint.role_reads,
+                 'the warm route re-resolves the name; it pays no second role read'
+    assert_equal [[VM_GUID, OVERRIDE_HOST], [VM_GUID, OVERRIDE_HOST]], @node_servers.calls
+  end
+
+  # The discovered-address case of the same warm: node2 with no override and
+  # not served by the endpoint is dialed at its cluster client-role address.
+  def test_the_role_warm_dials_the_discovered_address_and_warms_the_name
+    @endpoint.role_owner = 'NODE2'
+    @endpoint.supports_clusters = true
+
+    assert_kind_of VmDouble, @cr.read_clustered_vm(VM_GUID)
+
+    assert_equal NODE2, @cr.cluster_route_identity(VM_GUID)
+    assert_equal [[VM_GUID, DISCOVERED_IP]], @node_servers.calls
+    assert_empty @servers.calls,
+                 'the endpoint double would have raised PSError had it been dialed for node2'
+  end
+
+  # A destroyed machine's route is a promise to dial a node holding nothing;
+  # destroy drops it so the next finder reads the truth, not the machine that
+  # was.
+  def test_destroy_drops_the_route_so_a_later_find_is_not_the_dead_machine
+    warm
+    @cr.stubs(:standalone_destroy_state).returns(:standalone)
+    @cr.stubs(:storage_roots).returns([])
+    @cr.stubs(:folder_deletion_path).returns(nil)
+    @cr.stubs(:checkpoint_verdict).returns(:absent)
+    @cr.stubs(:find_real_vm_by_uuid).returns(nil)
+
+    assert_equal true, @cr.destroy_vm(VM_GUID)
+
+    assert_nil @cr.cluster_route_identity(VM_GUID)
+    refute_kind_of ForemanHyperv::ClusterRoutedMachine, @cr.find_vm_by_uuid(VM_GUID)
+    assert_equal [{ delete_vhd_paths: [], underlying: false }], @vm.teardowns,
+                 'the destroy ran exactly one routed teardown before dropping the route'
   end
 end

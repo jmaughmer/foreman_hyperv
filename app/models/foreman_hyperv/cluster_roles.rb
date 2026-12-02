@@ -59,10 +59,10 @@ module ForemanHyperv
     ROLE_INDEX_PROBE_ATTEMPTS = 2
     ROLE_INDEX_READ_ATTEMPTS = 2
 
-    # The cached identity of the endpoint that currently serves this machine,
-    # written by every read the cluster routed and by every bootdisk attach.
+    # The cached cluster node that serves this machine, written by every read
+    # the cluster routed and by every bootdisk attach on a clustered resource.
     # A shortcut only: ClusterRoutedMachine re-reads through the role the
-    # moment the cached identity refuses.
+    # moment the cached node refuses.
     def cluster_route_identity(uuid)
       Rails.cache.read(cluster_route_cache_key(uuid))
     end
@@ -83,10 +83,25 @@ module ForemanHyperv
       vm_from_cluster_owner(uuid)
     end
 
+    # Read one machine from a specific cluster node through that node's own
+    # client (or the endpoint client when the endpoint itself serves that
+    # node). The warm route stores the node NAME: a discovered address or an
+    # override host goes stale when addresses move, while the name stays the
+    # cluster's own fact and every arm re-resolves it.
+    def read_vm_on_node(uuid, node_name)
+      owner = node_name.to_s.strip
+      drop_hypervisor_list_unless_named(owner)
+      override = node_override(owner)
+      return read_vm_via_override(uuid, owner, override) if override
+      return read_vm_via_endpoint(uuid, owner) if endpoint_serves_node?(owner)
+
+      read_vm_via_discovered_address(uuid, owner)
+    end
+
     private
 
     def cluster_route_cache_key(uuid)
-      "foreman_hyperv/cluster-machine-route/#{id}/#{uuid}"
+      "foreman_hyperv/cluster-machine-route/#{id}/#{uuid.to_s.strip.downcase}"
     end
 
     # The cluster's roles keyed by BOTH identities that name a machine: the
@@ -304,9 +319,9 @@ module ForemanHyperv
     end
 
     # The machine as the node that owns it right now sees it, or nil when no
-    # cluster role claims it. The node is addressed by an identity that
-    # resolves — the override host, the endpoint host for the endpoint's own
-    # node, or the cluster's client-role address — never the unqualified name.
+    # cluster role claims it. The node is dialed by name; read_vm_on_node
+    # resolves behind it — the override host, the endpoint's own host for its
+    # own node, or the cluster's client-role address.
     def vm_from_cluster_owner(uuid)
       # Checked before the StandardError rescue can fold it into nil: a hostile
       # id must raise, not answer "no owner".
@@ -316,29 +331,7 @@ module ForemanHyperv
       role = [client.cluster_virtual_machine_roles.all(vm_id: uuid)].flatten.compact.first
       return nil unless role&.owner_node
 
-      owner = role.owner_node.to_s.strip
-      override = node_override(owner)
-      drop_hypervisor_list_unless_named(owner)
-      if override
-        identity_host = override.split(':', 2).first
-        logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading it from its override endpoint"
-        vm = client_for_node(owner).servers.get(uuid, computer_name: identity_host)
-        cache_cluster_route(uuid, identity_host)
-        return vm
-      end
-
-      if endpoint_serves_node?(owner)
-        logger.info "Virtual machine #{uuid} is owned by this endpoint's own node, reading it here"
-        vm = client.servers.get(uuid, computer_name: endpoint_host_name)
-        cache_cluster_route(uuid, endpoint_host_name)
-        return vm
-      end
-
-      address = discover_node_address(owner)
-      logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading it at the cluster's address"
-      vm = client_for_node(owner).servers.get(uuid, computer_name: address)
-      cache_cluster_route(uuid, address)
-      vm
+      read_vm_on_node(uuid, role.owner_node)
     rescue StandardError => e
       raise if e.is_a?(ForemanHyperv::UnsafeIdentifier)
 
@@ -348,6 +341,29 @@ module ForemanHyperv
 
       logger.warn "Clustered lookup of virtual machine #{uuid} failed: #{e.message.lines.first}"
       nil
+    end
+
+    def read_vm_via_override(uuid, owner, override)
+      identity_host = override.split(':', 2).first
+      logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading via override endpoint"
+      vm = client_for_node(owner).servers.get(uuid, computer_name: identity_host)
+      cache_cluster_route(uuid, owner)
+      vm
+    end
+
+    def read_vm_via_endpoint(uuid, owner)
+      logger.info "Virtual machine #{uuid} is owned by this endpoint's own node, reading it here"
+      vm = client.servers.get(uuid, computer_name: endpoint_host_name)
+      cache_cluster_route(uuid, owner)
+      vm
+    end
+
+    def read_vm_via_discovered_address(uuid, owner)
+      address = discover_node_address(owner)
+      logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading at cluster address"
+      vm = client_for_node(owner).servers.get(uuid, computer_name: address)
+      cache_cluster_route(uuid, owner)
+      vm
     end
   end
 end

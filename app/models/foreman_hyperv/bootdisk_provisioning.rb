@@ -265,9 +265,11 @@ module ForemanHyperv
       node_client.attach_vm_boot_dvd(vm_id: vm_id, path: bootdisk_host_path(root, disk_name),
                                      secure_boot_template: bootdisk_secure_boot_template(server),
                                      computer_name: node)
-      # The ride just proved this identity serves the machine; power requests
+      # The ride just proved this node serves the machine; power requests
       # after the ride reach it without paying the endpoint-read dead end.
-      cache_cluster_route(vm_id, node)
+      # The route is a cluster mechanism — a stand-alone resource has no role
+      # ladder behind the name, and caching there would dial through one.
+      cache_cluster_route(vm_id, node) if node.present? && cluster_endpoint?
       server
     end
 

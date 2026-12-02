@@ -49,11 +49,14 @@ module ForemanHyperv
     end
 
     def routed_read
-      compute_resource.client.servers.get(uuid, computer_name: identity)
-    rescue Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError => e
-      # The route went stale — the role moved, or the node refuses the name
-      # it answered before. One fresh read through the role itself; with no
-      # owner named, the machine-level error stays the verdict.
+      # The identity on the route is the cluster NODE NAME; read_vm_on_node
+      # re-resolves how to dial it — override, endpoint, or discovered address.
+      compute_resource.read_vm_on_node(uuid, identity)
+    rescue Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError, ForemanHyperv::OperationRefused => e
+      # The route went stale — the role moved, the node refuses the name it
+      # answered before, or the cached node's override or address no longer
+      # resolves. One fresh read through the role itself finds a moved owner;
+      # with none named, the machine-level error stays the verdict.
       compute_resource.drop_cluster_route(uuid)
       rerouted = compute_resource.read_clustered_vm(uuid)
       raise e unless rerouted

@@ -280,6 +280,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr.stubs(:find_vm_by_uuid).returns(machine)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
     cr.stubs(:endpoint_cluster).returns(cluster)
+    cr.stubs(:cluster_endpoint?).returns(!cluster.nil?)
     cr.stubs(:endpoint_serves_node?).returns(serves)
     [cr, fog]
   end
@@ -544,9 +545,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # and the call threads the machine-owning node.
     assert_equal [[:attach_vm_boot_dvd, UUID, 'C:\VMs\host.example.com.iso', nil,
                    { computer_name: 'NODE1' }]], fog.calls
-    assert_equal 'NODE1', cr.cluster_route_identity(UUID),
-                 'the attach just proved this identity serves the machine: power requests after ' \
-                 'the ride must reach the node without the endpoint-read dead end'
+    assert_nil cr.cluster_route_identity(UUID),
+               'the route cache is a cluster mechanism: a stand-alone attach has no role ladder ' \
+               'behind the name, and caching one there would dial through it'
   end
 
   test 'iso_attach refuses a machine that is not powered off, rendering the state fog answered' do
@@ -604,6 +605,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_not_nil attach, 'the media mount and reorder ride the holding nodes client together'
     assert_equal 'NODE2', attach[4][:computer_name]
     assert_empty endpoint.calls
+    assert_equal 'NODE2', cr.cluster_route_identity(UUID),
+                 'a clustered attach just proved this node serves the machine: power requests ' \
+                 'after the ride reach it without the endpoint-read dead end'
   end
 
   # ---- blank storage: the machines own placement -------------------------------

@@ -520,9 +520,13 @@ module ForemanHyperv
           vm.destroy(underlying: false)
         end
       end
+      # The machine is gone; a route naming the node that held it would only
+      # send the next lookup on a doomed dial.
+      drop_cluster_route(uuid)
       true
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       # if the VM does not exists, we don't really care.
+      drop_cluster_route(uuid)
       true
     end
 
