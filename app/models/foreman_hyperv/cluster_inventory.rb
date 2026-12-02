@@ -78,7 +78,13 @@ module ForemanHyperv
     # The hypervisor's own report, shared across renders for the cache life;
     # nil (no report) is never cached.
     def hypervisor_attributes
-      cache.cache(hypervisor_cache_key) { client.hosts.first&.attributes }
+      cache.cache(hypervisor_cache_key) { live_hypervisor_attributes }
+    end
+
+    # The dial itself: an explicit Test Connection takes this path, so a
+    # click is never answered from a warm cache.
+    def live_hypervisor_attributes
+      client.hosts.first&.attributes
     end
 
     def associated_host(vm)
@@ -172,25 +178,39 @@ module ForemanHyperv
 
     # The per-node Get-VMHost reports ride the inventory cache and the switch
     # listing's bounded fan out: the machine form re-renders constantly, and a
-    # serialized cold shell per node outran the 60 s proxy budget. A cold read
-    # hands over the node client's own host object — fog binds it to that
-    # client, which is what routes every later read through the node. The
-    # cached attributes rebuild rides the SAME per-node client for the same
-    # reason; only a failed read costs the node its row's detail.
+    # serialized cold shell per node outran the 60 s proxy budget. Clients are
+    # dialed on the CALLER thread — the request's registry owns them and no
+    # worker may write the client memo or close a sibling's reference — while
+    # a warm cache row answers without a thread at all. A cold read hands over
+    # the node client's own host object (fog binds it to that client, which is
+    # what routes every later read through the node); the cached attributes
+    # rebuild rides the SAME per-node client through the host's attribute
+    # shape, one positional hash, exactly what fog's hosts.new accepts.
     def read_node_hosts(nodes, cluster)
+      fingerprint = connection_fingerprint(hyperv_node_overrides)
       answers = Array.new(nodes.size)
-      queue = Queue.new
+      work = []
       nodes.each_with_index do |node, index|
-        # The dial happens on this thread so the request's client registry
-        # owns the client even when a worker reads through it.
-        queue << [index, node, dial_node_client(node)]
+        node_client = dial_node_client(node, cluster)
+        next if node_client.nil?
+
+        cached = cache.cache_enabled? ? cache.read(node_hosts_cache_key(node.name, fingerprint)) : nil
+        if cached
+          answers[index] = node_client.hosts.new(cached)
+        else
+          work << [index, node, node_client]
+        end
       end
-      workers = [nodes.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
+      return answers if work.empty?
+
+      queue = Queue.new
+      work.each { |item| queue << item }
+      workers = [work.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
           Rails.application.executor.wrap do
             until (item = pop_drain(queue)).nil?
               index, node, node_client = item
-              answers[index] = node_host(node, node_client, cluster)
+              answers[index] = cold_node_host(node, node_client, cluster, fingerprint)
             end
           end
         end
@@ -199,33 +219,27 @@ module ForemanHyperv
       answers
     end
 
-    def dial_node_client(node)
+    def dial_node_client(node, cluster)
       client_for_node(node.name)
-    rescue StandardError
-      nil # the reader retries once and reports the failure
+    rescue StandardError => e
+      Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} but could not be addressed: " \
+                        "#{e.class}: #{e.message.lines.first.to_s.strip}"
+      nil
     end
 
-    def node_host(node, node_client, cluster)
-      host = nil
-      attributes = cache.cache(node_hosts_cache_key(node.name)) do
-        host = (node_client || client_for_node(node.name)).hosts.first
-        host.respond_to?(:attributes) ? host.attributes : nil
-      end
-      host || rebuild_node_host(node, node_client, attributes)
+    def cold_node_host(node, node_client, cluster, fingerprint)
+      host = node_client.hosts.first
+      attributes = host.respond_to?(:attributes) ? host.attributes : nil
+      cache.write(node_hosts_cache_key(node.name, fingerprint), attributes) if attributes && cache.cache_enabled?
+      host
     rescue StandardError => e
       Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
                         "but not reachable over WinRM: #{e.message.lines.first}"
       nil
     end
 
-    def rebuild_node_host(node, node_client, attributes)
-      return nil if attributes.nil?
-
-      (node_client || client_for_node(node.name)).hosts.new(**attributes)
-    end
-
-    def node_hosts_cache_key(node_name)
-      :"node-hosts-#{node_name.to_s.parameterize.presence || node_name}"
+    def node_hosts_cache_key(node_name, fingerprint)
+      :"node-hosts-#{node_name.to_s.parameterize.presence || node_name}-#{fingerprint}"
     end
 
     # Delegator for callers reached through Hyperv; the drain lives in QueueDrain.
@@ -270,11 +284,20 @@ module ForemanHyperv
       :"#{hyperv_cache_scope}-hypervisors"
     end
 
+    # Secret-free and rotation-aware: an HMAC under the application's key
+    # generator, so a cache-key listing is not a password oracle, and any
+    # connection edit — credentials, transport posture, or the timeout window
+    # a read may succeed inside — reads live.
+    def connection_fingerprint(*extra)
+      material = [url, user, password, hyperv_ssl_verify, hyperv_ca_trust_path, hyperv_transport,
+                  hyperv_realm, hyperv_service, hyperv_client_cert, hyperv_client_key, hyperv_key_pass,
+                  hyperv_operation_timeout, hyperv_receive_timeout, *extra].map(&:to_s).join("\u0000")
+      key = Rails.application.key_generator.generate_key('foreman_hyperv/cache-fingerprint', 32)
+      OpenSSL::HMAC.hexdigest('SHA256', key, material)[0, 16]
+    end
+
     def hypervisor_cache_key
-      # url|user|password fingerprint: an edit that moves the credentials the
-      # proof depends on reads live, an untouched render rides the cache.
-      credentials = Digest::SHA256.hexdigest("#{url}|#{user}|#{password}")[0, 10]
-      :"#{hyperv_cache_scope}-hypervisor-#{credentials}"
+      :"hypervisor-#{connection_fingerprint}"
     end
 
     def switches_cache_key(host)

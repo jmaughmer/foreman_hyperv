@@ -93,7 +93,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     end
 
     def new(attributes = {})
-      FakeHost.new(attributes[:name], attributes)
+      FakeHost.new(attributes[:name] || attributes['name'], attributes)
     end
   end
 
@@ -206,6 +206,76 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
 
     assert_equal %w[hv-host1 NODE2], hosts.map(&:name)
+  end
+
+  # A warm row answers on the request thread with no fan-out at all — the
+  # threads exist only for cold shells — and the rebuild is the positional
+  # attributes hash fog-core's Collection#new takes, string- or symbol-keyed,
+  # never a kwargs splat a real fog collection answers TypeError for.
+  def test_a_warm_cache_answers_without_a_thread_and_rebuilds_string_keyed_rows
+    with_memory_cache do
+      resource = caching_cr
+      nodes = %w[NODE1 NODE2].map { |name| FakeNode.new(name) }
+      clients = {}
+      nodes.each do |node|
+        clients[node.name] = FakeNodeClient.new(FakeHost.new(node.name.downcase, name: node.name.downcase))
+        resource.stubs(:client_for_node).with(node.name).returns(clients[node.name])
+      end
+      fingerprint = resource.send(:connection_fingerprint, resource.hyperv_node_overrides)
+      nodes.each do |node|
+        resource.send(:cache).write(resource.send(:node_hosts_cache_key, node.name, fingerprint),
+                                    { 'name' => node.name.downcase, 'version' => '10.0' })
+      end
+
+      Thread.stubs(:new).never
+      hosts = resource.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+
+      assert_equal %w[node1 node2], hosts.map(&:name)
+      assert_equal({ 'NODE1' => 0, 'NODE2' => 0 }, clients.transform_values(&:first_calls),
+                   'the warm rows answer without a single Get-VMHost')
+    end
+  end
+
+  # A node the resource cannot even address is a dial-time failure, logged
+  # once with the refusal, and never retried from a worker: client_for_node
+  # is written only by the request thread, which is what keeps the client
+  # registry from having a client closed under it.
+  def test_a_failing_dial_is_logged_once_and_never_retried_from_a_worker
+    nodes = %w[NODE1 NODE2].map { |name| FakeNode.new(name) }
+    request_thread = Thread.current
+    dial_threads = []
+    warnings = []
+    cr.stubs(:client_for_node).with('NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-host1', name: 'hv-host1')))
+    cr.stubs(:client_for_node).with('NODE2') do
+      dial_threads << Thread.current
+      raise Fog::Hyperv::Errors::PSError.new(
+        Fog::Hyperv::Utils::Winrm::LocalExecOutput.new('', 'the override host does not resolve', 1), 'wsman'
+      )
+    end
+    Rails.logger.stubs(:warn) { |msg| warnings << msg.to_s }
+
+    hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+
+    assert_equal %w[hv-host1 NODE2], hosts.map(&:name)
+    assert_equal [request_thread], dial_threads.uniq,
+                 'the dial that failed ran on the request thread, and nowhere else'
+    refusals = warnings.select { |w| w.include?('could not be addressed') }
+    assert_equal 1, refusals.size, 'one refusal narrative, not one per worker retry'
+    assert_includes refusals.first, 'NODE2'
+    assert_includes refusals.first, 'HV-CL9'
+    assert_includes refusals.first, 'PSError'
+  end
+
+  # The node overrides steer WHERE a node is dialed, so an override edit must
+  # rotate the node-hosts key or the edit reads the pre-edit node's report.
+  def test_a_node_override_edit_rotates_the_node_hosts_key
+    plain = cr.send(:connection_fingerprint, cr.hyperv_node_overrides)
+    edited = cr.send(:connection_fingerprint, 'node2 = 192.0.2.67:5986')
+
+    refute_equal plain, edited, 'the override text is connection material: its edit rotates the key'
+    refute_equal cr.send(:node_hosts_cache_key, 'NODE2', plain),
+                 cr.send(:node_hosts_cache_key, 'NODE2', edited)
+    assert_match(/\Anode-hosts-node2-/, cr.send(:node_hosts_cache_key, 'NODE2', plain).to_s)
   end
 
   # The form's entry point: the named cluster gets the resilient listing, no
