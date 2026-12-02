@@ -8,7 +8,7 @@ module ForemanHyperv
   # an alias taken at include time: a concern's method must not depend on
   # which module happened to install over ComputeResource#find_vm_by_uuid
   # first. Tests keep stubbing find_vm_by_uuid_core as "the real read".
-  module VmFinder
+  module VMFinder
     extend ActiveSupport::Concern
 
     def find_vm_by_uuid(uuid)

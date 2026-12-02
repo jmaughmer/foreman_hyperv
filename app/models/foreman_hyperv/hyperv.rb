@@ -18,7 +18,7 @@ module ForemanHyperv
     include ForemanHyperv::ClusterInventory
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
-    include ForemanHyperv::VmFinder
+    include ForemanHyperv::VMFinder
 
     validates :url, :user, :password, presence: true
     validate :hyperv_node_overrides_shape
