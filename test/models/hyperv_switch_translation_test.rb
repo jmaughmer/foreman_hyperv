@@ -13,8 +13,8 @@ require 'active_support/test_case'
 # empty). So a create onto a second cluster node died in fog's NIC switch
 # save (create_interfaces sets the endpoint's switch_id on the VM's NIC, the
 # save sees a switch change, and the resolve dials Get-VMSwitch -Id on the
-# TARGET node), which is exactly the first clustered machine driven through
-# the form (2026-11-22, production.log 19:27:53).
+# TARGET node), which is exactly what the first clustered machine driven through
+# the form hit, in that create's own production-log lines.
 #
 # The name is the identifier the nodes share: the network list offers only
 # switches whose names every node answers (§28's shared-name listing), so

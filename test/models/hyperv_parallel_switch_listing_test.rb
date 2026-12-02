@@ -5,7 +5,7 @@ require 'test_helper'
 # the switch listing of a clustered compute resource reads its nodes
 # CONCURRENTLY.
 #
-# The measured reason (whole-fork review 2026-11-26): one cold node switch
+# The measured reason (whole-fork review): one cold node switch
 # read costs ~4-5 RTT of its own, and the sequential per-node loop serialized
 # a four-node cluster's cold host-form and /available_networks calls into
 # ~15-20 s of pure wire time at the satellite budget this fork documents.

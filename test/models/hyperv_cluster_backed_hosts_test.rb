@@ -10,7 +10,7 @@ require 'active_support/test_case'
 # compute resource's own client has not already spoken to, so a node.host read
 # rides the resource client and refuses EVERY non-endpoint node — not because
 # WinRM is down there, but because the plugin itself refuses to point its
-# credentials at a host it did not compose. On 2026-11-22 the first clustered
+# credentials at a host it did not compose. The first clustered
 # machine driven through the host form met exactly this: the VM tab died on
 # `Refusing to connect to "node2"`, the Cluster and Computer selects
 # vanished with it, and the submitted machine carried no cluster_name.
@@ -145,7 +145,8 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       cr.expects(:client_for_node).with(node.name).returns(clients[node.name])
     end
 
-    hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+    cr.stubs(:cluster_named).with('cluster-a').returns(FakeCluster.new('cluster-a', nodes))
+    hosts = cr.form_computers('cluster-a')
 
     # The listing names the hosts the per-node clients answered, and fog's
     # heavy Cluster#hosts (node.host through the resource client) was never
@@ -167,8 +168,9 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
         resource.stubs(:client_for_node).with(node.name).returns(clients[node.name])
       end
 
-      first = resource.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
-      second = resource.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+      resource.stubs(:cluster_named).with('cluster-a').returns(FakeCluster.new('cluster-a', nodes))
+      first = resource.form_computers('cluster-a')
+      second = resource.form_computers('cluster-a')
 
       assert_equal first.map(&:name), second.map(&:name), 'the cached listing answers the same computers'
       assert_equal({ 'NODE1' => 1, 'NODE2' => 1 }, clients.transform_values(&:first_calls),
@@ -187,7 +189,8 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
         )
       end
 
-      took = Benchmark.realtime { cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes)) }
+      cr.stubs(:cluster_named).with('cluster-a').returns(FakeCluster.new('cluster-a', nodes))
+      took = Benchmark.realtime { cr.form_computers('cluster-a') }
 
       assert_operator took, :<, 0.6, "three 0.25 s cold reads took #{took.round(2)} s — that is serialized"
     end
@@ -203,7 +206,8 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       )
     )
 
-    hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+    cr.stubs(:cluster_named).with('cluster-a').returns(FakeCluster.new('cluster-a', nodes))
+    hosts = cr.form_computers('cluster-a')
 
     assert_equal %w[hv-host1 NODE2], hosts.map(&:name)
   end
@@ -228,7 +232,8 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       end
 
       Thread.stubs(:new).never
-      hosts = resource.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+      resource.stubs(:cluster_named).with('cluster-a').returns(FakeCluster.new('cluster-a', nodes))
+      hosts = resource.form_computers('cluster-a')
 
       assert_equal %w[node1 node2], hosts.map(&:name)
       assert_equal({ 'NODE1' => 0, 'NODE2' => 0 }, clients.transform_values(&:first_calls),
@@ -254,7 +259,8 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     end
     Rails.logger.stubs(:warn) { |msg| warnings << msg.to_s }
 
-    hosts = cr.send(:cluster_backed_hosts, FakeCluster.new('HV-CL9', nodes))
+    cr.stubs(:cluster_named).with('cluster-a').returns(FakeCluster.new('cluster-a', nodes))
+    hosts = cr.form_computers('cluster-a')
 
     assert_equal %w[hv-host1 NODE2], hosts.map(&:name)
     assert_equal [request_thread], dial_threads.uniq,
@@ -262,7 +268,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     refusals = warnings.select { |w| w.include?('could not be addressed') }
     assert_equal 1, refusals.size, 'one refusal narrative, not one per worker retry'
     assert_includes refusals.first, 'NODE2'
-    assert_includes refusals.first, 'HV-CL9'
+    assert_includes refusals.first, 'cluster-a'
     assert_includes refusals.first, 'PSError'
   end
 
@@ -284,10 +290,10 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   # and takes the whole listing down with the first refusal — is not what the
   # form renders.
   def test_form_computers_routes_by_cluster_name
-    cluster = FakeCluster.new('HV-CL9', [FakeNode.new('NODE1')])
-    cr.stubs(:cluster_named).with('HV-CL9').returns(cluster)
+    cluster = FakeCluster.new('cluster-a', [FakeNode.new('NODE1')])
+    cr.stubs(:cluster_named).with('cluster-a').returns(cluster)
     cr.expects(:cluster_backed_hosts).with(cluster).returns([FakeHost.new('hv-host1'), FakeHost.new('hv-host2')])
-    assert_equal %w[hv-host1 hv-host2], cr.form_computers('HV-CL9').map(&:name)
+    assert_equal %w[hv-host1 hv-host2], cr.form_computers('cluster-a').map(&:name)
 
     cr.stubs(:cluster_named).with(nil).returns(nil)
     cr.stubs(:hypervisors).returns([FakeHost.new('hv-host1', nil)])

@@ -24,15 +24,15 @@ require 'fog/hyperv/compute/models/vhd'
 # cluster's own shared-volume listing and placement_storage composes the
 # placement from it) and sends them as STRINGS — the shape every console
 # produces. Three measured defects sat on that path, all hit by the first
-# Server-2022 clustered ride (host 8, hvcl02-ride1, 2026-11-27):
+# Server-2022 clustered machine driven through the raw API:
 #
 #   1. the create path hands the submitted flag straight to fog_extensions'
 #      secure_boot_enabled=, which read its TRUTHINESS — and '0', the string
 #      for "off", is truthy Ruby. The create seam had already cast the same
 #      string with Foreman::Cast.to_bool and answered off, so a create that
 #      asked for Secure Boot off passed the bootdisk seam, wrote
-#      -EnableSecureBoot On, and met the ride gate's refusal minutes later
-#      (ERF84-3870, measured with the request that produced it). The cast now
+#      -EnableSecureBoot On, and met the ride gate's refusal minutes later.
+#      The cast now
 #      sits in the setter, the one choke point every caller passes through;
 #      these tests pin '0'/'false'/false to :Off and '1'/'true'/true to :On,
 #      and pin the seam and the live write answering ONE string the same way.
@@ -47,8 +47,8 @@ require 'fog/hyperv/compute/models/vhd'
 #
 #   3. volumes_attributes datastore died in new_vm's volume assignment with
 #      NoMethodError (undefined method `datastore=' for
-#      Fog::Hyperv::Compute::HardDrive — measured traceback, request
-#      6bf7e44d) before placement was ever asked. The accessor on the
+#      Fog::Hyperv::Compute::HardDrive — a measured traceback) before
+#      placement was ever asked. The accessor on the
 #      plugin's HardDrive extension makes the assignment survive; the value
 #      is answered from the request hash, and fog never persists the key —
 #      it is not a declared fog attribute, so it stays out of every request
@@ -214,7 +214,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
     assert_equal :Off, vm.firmware.secure_boot,
                  "'0' is the string a console sends for off; truthiness called it On and the " \
-                 'endpoint booted Secure Boot on a machine that asked out of it (measured 2026-11-27)'
+                 'endpoint booted Secure Boot on a machine that asked out of it'
     assert_equal 1, vm.firmware.saves, 'the cast verb still rides the same single Set-VMFirmware save'
     assert_not vm.secure_boot_enabled, 'the getter reads the machine back off'
   end
@@ -282,7 +282,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
     assert_equal :Off, vm.firmware.secure_boot,
                  'the old gate required the form firmware selector, so a bare flag answered ' \
-                 '200 and wrote nothing (measured twice 2026-11-27); the key is the request now'
+                 '200 and wrote nothing (measured twice); the key is the request now'
     assert_equal 1, vm.firmware.saves
   end
 

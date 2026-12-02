@@ -8,9 +8,9 @@ require 'test_helper'
 # additional cluster cost.
 #
 # Why this is display-only: the three knobs are group properties this fog
-# fork already reads on every role listing (grounded against the live
-# cluster 2026-11-23: leah-navia answers PRIORITY=2000, AutoFailbackType=1,
-# window 4294967295..4294967295), and their WRITE is a separate, unmade
+# fork already reads on every role listing (grounded against a live
+# cluster: a node answers PRIORITY, AutoFailbackType and the quorum-window
+# group properties in their shipped defaults), and their WRITE is a separate, unmade
 # contract. A knob an operator can read but must change in Failover Cluster
 # Manager is honest; a half-editable knob is a trap.
 #

@@ -23,8 +23,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 # questions asked. The store names the janitor in four of its own comments —
 # this file makes the promise real.
 #
-# Cadence is not invented either: measured on the CI box 2026-11-25, foreman
-# 5.0.1 ships /etc/cron.d/foreman running foreman-rake cron:hourly at :30 each
+# Cadence is not invented either: shipped foreman 5.0.1 ships
+# /etc/cron.d/foreman running foreman-rake cron:hourly at :30 each
 # hour, and Foreman::Cron.register(cadence, task) is the documented plugin
 # hook (the comment above core's own registrations in cron.rake). The plugin's
 # rake file registers foreman_hyperv:bootdisk_janitor :hourly, and the last
@@ -251,8 +251,8 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
            'the janitor needs its rake entry point (the RPM cron file runs rake, not Ruby)'
     hourly = Foreman::Cron.send(:tasks_for, :hourly)
     assert_includes hourly, 'foreman_hyperv:bootdisk_janitor',
-                    'Decision 4 runs the janitor "on the same cadence as the existing scheduled work" — ' \
-                    'measured 2026-11-25, that cadence is /etc/cron.d/foreman cron:hourly'
+                    'the janitor runs on the same cadence as the existing scheduled work: ' \
+                    'Foreman ships /etc/cron.d/foreman running cron:hourly'
   end
 
   test 'the shipped age constant is four hours (documented patience, not a magic local)' do

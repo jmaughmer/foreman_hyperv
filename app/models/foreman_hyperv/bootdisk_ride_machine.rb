@@ -4,7 +4,7 @@ module ForemanHyperv
   # The machine a boot disk ride answers with while its claim is live. Core's
   # PowerManager::Virt constructor dials find_vm_by_uuid inside a hard
   # 15-second Timeout before any provider hook runs, and one WinRM round trip
-  # on a satellite link exceeds that budget every time (measured 15.2 s): the
+  # on a satellite link exceeds that budget every time: the
   # power request died as "Timeout has occurred while communicating with ..."
   # before the deferring start_vm could mark the ride, stranding the machine
   # attached but powered off forever. The ride knows this machine's power

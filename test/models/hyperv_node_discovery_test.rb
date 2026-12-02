@@ -6,8 +6,8 @@ require 'active_support/test_case'
 # the address the cluster gives its own nodes, and the hardened
 # transports row (w) finally measured. The override stays the operator's
 # word; discovery is the machine's — Get-ClusterNetworkInterface answers
-# node→address for EVERY node from any node of the cluster (measured
-# 2026-11-22, the (w) MSI row: three nodes, two cluster networks), and the
+# node→address for EVERY node from any node of the cluster (the transport
+# row's measured shape: three nodes, two cluster networks), and the
 # pick rule is the measured one: an interface counts for placement traffic
 # only when its cluster network carries Role = 3 (cluster AND client — the
 # lab's management net; the internal-only net answered Role = 1 and holds
@@ -46,7 +46,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   DISCOVERED_IP = '192.0.2.67'
   CA_FILE = '/etc/pki/hv-lab/ca.crt'
 
-  # The MSI row measured on CLUSTER1 on 2026-11-22, verbatim in shape: three
+  # The cluster's MSI-row answer in the measured shape: three
   # nodes on the client-role (3) management net, the same three on the
   # internal-only (1) net, and the answering cluster named.
   MEASURED_ANSWER = {

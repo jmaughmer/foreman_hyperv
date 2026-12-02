@@ -7,8 +7,8 @@ require 'test_helper'
 #
 # The VM form always names a mode (the partial renders a select over
 # VLAN_OPERATION_MODE), so the gate's else branch never saw a real form. The
-# first bare POST /api/v2/hosts against the restored standalone (2026-11-29,
-# the api_smoke mutating leg) proved the else branch wrong: an API NIC that
+# first bare POST /api/v2/hosts against the restored standalone (the
+# api_smoke mutating leg) proved the else branch wrong: an API NIC that
 # never spoke VLAN arrives with EMPTY compute attributes, and "did not say"
 # is not "said something unknown" — the create died with ERF42-1059
 # "Interface has unknown VLAN mode" before fog was ever asked. A NIC with no

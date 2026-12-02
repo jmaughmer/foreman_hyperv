@@ -72,6 +72,8 @@ Do bear in mind that this is still very early in development, so plenty of issue
 
 * **URL** — the endpoint, e.g. `https://node1.example.com:5986`. Routed
   per-node clients reuse its scheme and port and swap in the node identity.
+  The URL must address a single physical node's own name or address;
+  floating cluster IP/VIP endpoints are not supported.
 * **User / password** — the WinRM credentials.
 * **`hyperv_ssl_verify`** — on by default: an https endpoint is dialed only
   when its certificate verifies. Switching it off is a deliberate,
@@ -126,12 +128,16 @@ and `hyperv_bootdisk_async_pull_mb`. On multi-node Foreman both roots must be
 on storage every web process can read.
 
 Per machine: `bootdisk_mode` — `light` (a small config image, the machine
-fetches its kernel) or `full` (a complete ISO), blank meaning automatic — and
+fetches its kernel) or `full` (a complete ISO, the default; `light` is always
+an explicit choice, never inferred from firmware or generation) — and
 `iso_upload_storage`, a storage root the host reports (blank rides the root
 the machine is placed on). A rebuild must re-pass `iso_upload_storage` in the
 same request. The machine must be Off for the attach, which writes DVD-first
 into the boot order: the operator's move is one reboot after a create, one
-start after a rebuild.
+start after a rebuild. Power On, from the host page or the compute resource's
+Virtual Machines list, waits for the transfer and powers the machine on once
+the disc is attached. A transfer whose task stopped is retired, and the host
+must be rebuilt.
 
 The node pulls `/bootdisk-pull/<nonce>.iso` and verifies HTTP status, byte
 count and sha256 before moving it into place; confidentiality is whatever the
@@ -146,6 +152,15 @@ reach of the Foreman-side sweep until the next pull overwrites it; the hourly
 janitor `foreman_hyperv:bootdisk_janitor` removes served ISOs, staging
 sidecars and `staging-*.iso.part` files older than four hours and nothing
 else.
+
+### Network boot (build) on Generation 1
+
+Generation 1 machines PXE-boot only through a legacy network adapter, so a
+`build` host keeps the legacy adapter New-VM creates. Installers without a
+DEC 21140 (tulip) driver, which includes current enterprise Linux, then see
+no network once PXE hands over. For those, use Generation 2, whose synthetic
+adapter PXE-boots under UEFI, or provision with Boot disk, which converts the
+adapter to synthetic.
 
 ### Refusals and what they mean
 

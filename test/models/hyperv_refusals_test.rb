@@ -122,7 +122,7 @@ class HypervRefusalsTest < ActiveSupport::TestCase
   end
 
   def test_new_vm_passes_a_broken_connection_through_as_nil
-    # 2026-11-30: with a dead WinRM endpoint, core's new_vm returned nil (its
+    # With a dead WinRM endpoint, core's new_vm returns nil (its
     # errors-guard) and our NIC assignment ran onto the nil — the host create
     # died with a NoMethodError 500 instead of core's own connection error.
     # nil must ride through untouched; the caller tolerates it.

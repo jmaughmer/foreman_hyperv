@@ -439,7 +439,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   end
 
   # The pop in ListingPipeline::Future#value carries NO timeout of its own —
-  # the operator accepted it (review observation 3, 2026-11-25) on the
+  # accepted on the
   # invariant that no hop can run unbounded, because every client the pipeline
   # rides carries the the contract waits. (Queue#pop's own timeout keyword is not on
   # this runtime either — the suite's ruby is 3.0.7, the keyword is 3.2+ — so

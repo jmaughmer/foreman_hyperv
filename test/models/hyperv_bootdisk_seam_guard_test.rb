@@ -272,17 +272,17 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
                  'the interface injection must not touch keys it does not own'
   end
 
-  # ---- the omitted key on both entrypoints (probe-recorded state) -----------------
+  # ---- the omitted key on both entrypoints (installed-core read) --------------------
   #
   # Api::V2::HostsController#update (installed core, hosts_controller.rb:
-  # 158-164 — def at 158, attributes= at 162, save at 164, verified line-wise
-  # 2026-11-26) does @host.attributes = host_attributes(...) + @host.save —
+  # 158-164 — def at 158, attributes= at 162, save at 164, read line-wise in
+  # the installed gem) does @host.attributes = host_attributes(...) + @host.save —
   # #update is NEVER called; the UI controller DOES call it
-  # (hosts_controller.rb:120 @host.update(attributes), read the same day).
+  # (hosts_controller.rb:120 @host.update(attributes), read the same way).
   # compute_attributes is the plain attr_accessor Orchestration::Compute
   # declares (installed orchestration/compute.rb:9, inside included do — the
-  # raw accessor is owned by Host::Managed itself; probe 2026-11-26), and
-  # this install stores it in NO hosts column (same probe: assigning the key
+  # raw accessor is owned by Host::Managed itself), and
+  # this install stores it in NO hosts column (the same read: assigning the key
   # marks no dirty column — changes stayed name/type — and
   # columns_hash['compute_attributes'] is nil), so attributes= writes the
   # hash WHOLE and the save's own orchestration reads whatever THIS request
