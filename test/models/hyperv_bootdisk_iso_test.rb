@@ -1051,16 +1051,17 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     host
   end
 
-  test 'the media mode follows the firmware unless the attribute says otherwise' do
-    # unstated firmware IS bios for this provider, and a config-only ISO is
-    # unbootable through the BIOS isolinux path: the default is the full disk.
+  test 'the media mode is full unless bootdisk_mode explicitly says light' do
     assert_equal 'full', light_host({}).bootdisk_media_mode
     assert_equal 'full', light_host('generation' => '1').bootdisk_media_mode
+    assert_equal 'full', light_host('generation' => '2').bootdisk_media_mode
     assert_equal 'full', light_host('foreman_firmware' => 'bios').bootdisk_media_mode
-    assert_equal 'light', light_host('generation' => '2').bootdisk_media_mode
-    assert_equal 'light', light_host('foreman_firmware' => 'uefi').bootdisk_media_mode
+    assert_equal 'full', light_host('foreman_firmware' => 'uefi').bootdisk_media_mode
+    assert_equal 'full', light_host('foreman_firmware' => 'uefi_secure_boot').bootdisk_media_mode
     assert_equal 'full', light_host('bootdisk_mode' => 'full').bootdisk_media_mode
+    assert_equal 'light', light_host('bootdisk_mode' => 'light').bootdisk_media_mode
     assert_equal 'light', light_host('generation' => '1', 'bootdisk_mode' => 'light').bootdisk_media_mode
+    assert_equal 'light', light_host('generation' => '2', 'bootdisk_mode' => 'light').bootdisk_media_mode
   end
 
   # Mocha hands an implementation block the CALLER arguments but not the

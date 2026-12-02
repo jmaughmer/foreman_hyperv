@@ -42,13 +42,10 @@ module ForemanHyperv
       end
     end
 
+    # 'light' is always explicit; the default is the full disk.
     def bootdisk_media_mode
-      mode = compute_attributes&.with_indifferent_access&.dig(:bootdisk_mode).to_s
-      return mode if %w[light full].include?(mode)
-
-      attrs = compute_attributes&.with_indifferent_access || {}
-      uefi = attrs[:generation].to_s == '2' || attrs[:foreman_firmware].to_s == 'uefi'
-      uefi ? 'light' : 'full'
+      mode = compute_attributes&.with_indifferent_access&.dig(:bootdisk_mode).to_s.strip.downcase
+      %w[light full].include?(mode) ? mode : 'full'
     end
 
     private

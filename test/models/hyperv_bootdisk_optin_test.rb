@@ -119,7 +119,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     assert_equal 'light', server.bootdisk_mode
   end
 
-  # ---- Decision 5, superseded by PR 4: the Secure Boot ride ----------------------
+  # ---- the locked UEFI ride: firmware decides, nothing refuses ---------------------
 
   # A create that gets past the refusal reaches the endpoint, and this stub
   # makes the FIRST fog touch loud: create_vm's first read is hypervisor (the
@@ -148,34 +148,24 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     }
   end
 
-  test 'a bootdisk create that NAMES UEFI firmware refuses: the disc cannot boot there' do
+  test 'a bootdisk create that names UEFI or Secure Boot firmware rides as Gen 2 without refusal' do
     cr = create_cr
+    uefi_attrs = bootdisk_create_attrs(foreman_firmware: 'uefi', firmware_type: 'EFI')
+    error = assert_raises(RuntimeError) { cr.create_vm(uefi_attrs) }
+    assert_includes error.message, 'fog reads started'
 
-    # PR 4 deleted Decision 5 because the ATTACH step carries the Secure Boot
-    # certificate template — true as far as it goes. The 2026-11-30 e2e
-    # measured the other half on the node: the built ISO ships isolinux.bin
-    # and no EFI loader, so a machine that names UEFI rides the disc past its
-    # own bootloader into an empty disk (50 minutes of silence, no phone
-    # home). The refusal lands BEFORE any fog read — the tripwire must not ring.
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(bootdisk_create_attrs) }
-    assert_includes error.message, 'boot disk image'
+    sb_attrs = bootdisk_create_attrs(foreman_firmware: 'uefi_secure_boot', firmware_type: 'EFI')
+    error = assert_raises(RuntimeError) { cr.create_vm(sb_attrs) }
+    assert_includes error.message, 'fog reads started'
   end
 
-  test 'an automatic firmware resolved to Secure Boot by the PXE loader rides too' do
+  test 'bootdisk automatic or blank firmware defaults to Gen 1 even when generation 2 was passed' do
     cr = create_cr
-
-    # Automatic means the PRODUCT chooses — for the boot disc it chooses the
-    # BIOS generation the disc can actually boot (the PXE loader says nothing
-    # about a machine that boots from media). Only NAMING UEFI refuses.
-    # host_compute_attrs merges host.firmware_type — here the symbol the
-    # Secure-Boot PXE loaders answer (pxe_loader_support.rb) — and
-    # resolve_automatic_firmware turns 'automatic' into it BEFORE the
-    # generate step flips secure_boot_enabled. Under the first pass this
-    # resolved state refused; now it reaches the write like any other.
     attrs = bootdisk_create_attrs(foreman_firmware: 'automatic', firmware_type: :uefi_secure_boot)
-    attrs[:secure_boot_enabled] = true
+    attrs[:generation] = 2
 
     error = assert_raises(RuntimeError) { cr.create_vm(attrs) }
     assert_includes error.message, 'fog reads started'
+    assert_equal 1, attrs[:generation]
   end
 end

@@ -193,8 +193,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   # Stand-alone create args carrying the raw-API flags: strings exactly as a
-  # console sends them, no foreman_firmware — the shape the 2026-11-27 ride
-  # created with.
+  # console sends them, no foreman_firmware.
   def raw_create_attrs(extra = {})
     { name: 'plg58-row', start: '0', generation: 2,
       memory_startup: '512', memory_minimum: '0', memory_maximum: '0',
@@ -445,38 +444,38 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal 4_294_967_296, vm.memory_maximum
   end
 
-  # ---- bootdisk machines are BIOS machines (2026-11-30 live e2e) ------------
+  # ---- the boot disc follows its firmware: unnamed is Gen 1, named UEFI is Gen 2 ----
 
-  def test_bootdisk_new_vm_forces_generation_1
+  def test_bootdisk_new_vm_defaults_to_generation_1_when_firmware_is_unnamed
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
 
-    # The uploaded ISO carries isolinux.bin and no EFI loader (measured by
-    # mounting it on the node); a Gen2 machine with the disc first in boot
-    # order boots past it into an empty disk. Automatic — or no firmware —
-    # means the product chooses, and for the disc it chooses BIOS.
+    # Automatic — or no firmware at all — means the product chooses, and for
+    # the boot disc it chooses BIOS even when the form carried generation 2.
     vm = cr.new_vm(raw_create_attrs(provision_method: 'bootdisk'))
 
     assert_equal :BIOS, vm.generation
   end
 
-  def test_bootdisk_new_vm_refuses_a_named_uefi_firmware
+  def test_bootdisk_new_vm_with_a_named_uefi_firmware_builds_at_generation_2
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'uefi'))
-    end
-    assert_includes error.message, 'boot disk'
+    vm = cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'uefi'))
+
+    assert_equal :UEFI, vm.generation
+    refute vm.new_attributes[:secure_boot_enabled], 'plain UEFI carries no Secure Boot flag'
   end
 
-  def test_named_secure_boot_uefi_is_refused_too
+  def test_named_secure_boot_uefi_bootdisk_builds_at_generation_2_with_the_flag
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) do
-      cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'uefi_secure_boot'))
-    end
+    vm = cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'uefi_secure_boot'))
+
+    assert_equal :UEFI, vm.generation
+    assert_equal true, vm.new_attributes[:secure_boot_enabled],
+                 'the security setting core composes from the firmware rides the build'
   end
 
   def test_a_named_bios_bootdisk_machine_builds_at_generation_1
