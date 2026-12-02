@@ -508,8 +508,11 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
 
     names = cr.available_networks(CLUSTER).map(&:name)
 
-    assert_equal 1, warnings.grep(/NODE2.*not reachable over WinRM/).size
-    assert_equal 1, warnings.grep(/NODE3.*not reachable over WinRM/).size
+    # The fixture's down-node is a client_for_node raise, and the dial leg's
+    # own warning names it; the WinRM phrase belongs to a client that dialled
+    # and then failed the host read.
+    assert_equal 1, warnings.grep(/NODE2.*could not be addressed/).size
+    assert_equal 1, warnings.grep(/NODE3.*could not be addressed/).size
     assert_includes names, 'SRV-2', 'the endpoint redirect answers for the down node, so its switch is still offered'
     assert_includes names, 'SRV-3'
     assert_equal 1, warnings.grep(/SRV-1 is missing from/).size,

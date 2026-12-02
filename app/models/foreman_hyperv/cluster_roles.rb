@@ -70,7 +70,10 @@ module ForemanHyperv
     def cache_cluster_route(uuid, identity)
       return if id.blank? || uuid.blank? || identity.blank?
 
-      Rails.cache.write(cluster_route_cache_key(uuid), identity.to_s, expires_in: CLUSTER_ROUTE_TTL)
+      # Stored in canonical (lower) case: the machine states its own name
+      # however its OS spells it, while override maps, cache keys and client
+      # memos all look up lower. The raw name still rides every live call.
+      Rails.cache.write(cluster_route_cache_key(uuid), identity.to_s.downcase, expires_in: CLUSTER_ROUTE_TTL)
     end
 
     def drop_cluster_route(uuid)
@@ -102,10 +105,7 @@ module ForemanHyperv
     # override host goes stale when addresses move, while the name stays the
     # cluster's own fact and every arm re-resolves it.
     def read_vm_on_node(uuid, node_name)
-      # The name is stored and matched in its canonical (lower) case: the
-      # machine states its own name however its OS spells it, while overrides,
-      # cache keys and client memos all speak lower.
-      owner = node_name.to_s.strip.downcase
+      owner = node_name.to_s.strip
       drop_hypervisor_list_unless_named(owner)
       override = node_override(owner)
       return read_vm_via_override(uuid, owner, override) if override

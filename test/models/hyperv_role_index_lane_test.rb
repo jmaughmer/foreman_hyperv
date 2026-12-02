@@ -320,10 +320,13 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                    cr.node_fogs.values.sum { |f| f.roles_calls },
                  'one role listing answers the whole page, wherever it rode'
     assert_equal 0, @client_fog.roles_calls, 'and it was never the render re-asking'
-    assert_equal 1, @client_fog.probe_calls,
-                 'the resource client answers EXACTLY endpoint_cluster\'s gate check — the contract ' \
-                 'retired the second probe _clusters used to ask by riding this confirmed answer; ' \
-                 'the role index confirmed nothing again'
+    assert_equal 0, @client_fog.probe_calls,
+                 'the gate rides the pipelined probe: the resource client answers the membership ' \
+                 'question zero times — the contract retired the second probe _clusters used to ' \
+                 'ask by riding this confirmed answer'
+    assert_equal 1, @pipeline_fog.probe_calls,
+                 'and it was answered exactly once for the whole page: the role index confirmed ' \
+                 'nothing again'
   end
 
   # ---- 3: an empty lane is an answer, not a failure ----

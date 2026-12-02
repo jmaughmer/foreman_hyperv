@@ -416,11 +416,11 @@ class HypervNicConvertTest < ActiveSupport::TestCase
     cr, _vm = edit_cr(nic)
 
     cr.save_vm(VM_ID, interfaces_attributes: edit_attrs({ identity: NIC_ID, is_legacy: false,
-                                                          network_label: 'kept' }))
+                                                          name: 'kept' }))
 
     assert_equal false, nic.is_legacy, 'fog only composes a convert when the shape actually changes'
     refute_includes nic.writes, [:is_legacy=, true]
-    assert_includes nic.writes, [:network_label, 'kept'], 'the named writes still land'
+    assert_includes nic.writes, [:name, 'kept'], 'the named writes still land'
     assert nic.saved
   end
 
