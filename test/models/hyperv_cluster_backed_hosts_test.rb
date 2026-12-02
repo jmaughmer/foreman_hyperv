@@ -112,6 +112,29 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
 
   FakeCluster = Struct.new(:name, :nodes)
 
+  # A block passed to mocha's stubs is NOT reliably executed (the sibling
+  # parallel suite records that lesson), so refusals are captured by an
+  # ordinary recording object behind Rails.stubs(:logger).
+  class RecordingLogger
+    attr_reader :warnings
+
+    def initialize
+      @warnings = []
+    end
+
+    def warn(msg = nil)
+      @warnings << msg.to_s
+    end
+
+    def method_missing(_name, *_args)
+      nil
+    end
+
+    def respond_to_missing?(_name, _include_private = false)
+      true
+    end
+  end
+
   def cr
     @cr ||= begin
       resource = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
@@ -249,19 +272,25 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     nodes = %w[NODE1 NODE2].map { |name| FakeNode.new(name) }
     request_thread = Thread.current
     dial_threads = []
-    warnings = []
-    cr.stubs(:client_for_node).with('NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-host1', name: 'hv-host1')))
-    # NOT `with do ... end`: a block on #with is Mocha's ARGUMENT MATCHER, and a
-    # raising matcher fires inside match? for EVERY invocation — it failed the
-    # NODE1 dial too. The per-call behaviour rides #returns' block, which runs
-    # only once the arguments have matched.
-    cr.stubs(:client_for_node).with('NODE2').returns do
-      dial_threads << Thread.current
-      raise Fog::Hyperv::Errors::PSError.new(
-        Fog::Hyperv::Utils::Winrm::LocalExecOutput.new('', 'the override host does not resolve', 1), 'wsman'
-      )
+    # Not a Mocha chain: a block on #with is Mocha's ARGUMENT MATCHER (a raising
+    # matcher fired inside match? for EVERY invocation and failed the healthy
+    # NODE1 dial too), and mocha 2.8 gives #returns/#raises no per-call block.
+    # The dial's own behaviour — NODE1 answers, NODE2 refuses and records the
+    # dialing thread — is a singleton method on the throwaway instance.
+    node1_client = FakeNodeClient.new(FakeHost.new('hv-host1', name: 'hv-host1'))
+    cr.define_singleton_method(:client_for_node) do |name|
+      unless name == 'NODE2'
+        node1_client
+      else
+        dial_threads << Thread.current
+        raise Fog::Hyperv::Errors::PSError.new(
+          Fog::Hyperv::Utils::Winrm::LocalExecOutput.new('', 'the override host does not resolve', 1), 'wsman'
+        )
+      end
     end
-    Rails.logger.stubs(:warn) { |msg| warnings << msg.to_s }
+    recorder = RecordingLogger.new
+    Rails.stubs(:logger).returns(recorder)
+    warnings = recorder.warnings
 
     cr.stubs(:cluster_named).with('cluster-a').returns(FakeCluster.new('cluster-a', nodes))
     hosts = cr.form_computers('cluster-a')
