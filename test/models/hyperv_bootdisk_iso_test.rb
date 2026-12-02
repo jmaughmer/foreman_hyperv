@@ -1281,7 +1281,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert(log.lines.any? { |line| line.include?('could not eject') && line.include?(UUID) },
            "the per-drive error names the machine, got: #{log.lines.inspect}")
-    assert(log.lines.none? { |line| line.include?('ejected') })
+    assert(log.lines.none? { |line| line.match?(/ iso_detach ejected /) },
+           'the raise must not also produce the success line')
   end
 
   test 'iso_detach reads drive rows that are models, not only raw hashes' do

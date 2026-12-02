@@ -251,7 +251,11 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     dial_threads = []
     warnings = []
     cr.stubs(:client_for_node).with('NODE1').returns(FakeNodeClient.new(FakeHost.new('hv-host1', name: 'hv-host1')))
-    cr.stubs(:client_for_node).with('NODE2') do
+    # NOT `with do ... end`: a block on #with is Mocha's ARGUMENT MATCHER, and a
+    # raising matcher fires inside match? for EVERY invocation — it failed the
+    # NODE1 dial too. The per-call behaviour rides #returns' block, which runs
+    # only once the arguments have matched.
+    cr.stubs(:client_for_node).with('NODE2').returns do
       dial_threads << Thread.current
       raise Fog::Hyperv::Errors::PSError.new(
         Fog::Hyperv::Utils::Winrm::LocalExecOutput.new('', 'the override host does not resolve', 1), 'wsman'
