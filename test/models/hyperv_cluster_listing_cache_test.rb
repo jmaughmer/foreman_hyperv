@@ -82,9 +82,9 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   def build_cr
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:cache).returns(FakeCache.new)
-    # The cache keys are scoped by the endpoint's cluster; the key's scope is
-    # not what these tests assert, and an unstubbed read would dial.
-    cr.stubs(:endpoint_cluster).returns(nil)
+    # The cache keys are scoped by the endpoint's cluster verdict; the key's
+    # scope is not what these tests assert, and an unstubbed probe would dial.
+    cr.stubs(:cluster_endpoint?).returns(false)
     cr
   end
 

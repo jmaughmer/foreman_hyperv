@@ -241,7 +241,7 @@ module ForemanHyperv
     def read_cluster_node_addresses
       # A cached answer is re-tested on every call, never trusted.
       reply = begin
-        cache.cache(node_addresses_cache_key) do
+        scoped_cache(node_addresses_cache_key) do
           client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
         end
       rescue StandardError => e

@@ -24,8 +24,10 @@ require 'test_helper'
 class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   CR_URL = 'http://node1.lab.example:5985/wsman'
 
-  # A cluster as fog reports it: only the attributes hop matters here.
-  ClusterDouble = Struct.new(:name) do
+  # A cluster as fog reports it: only the attributes hop matters here. NODES
+  # rides as a plain array so the node listing passes through uncached and
+  # the tests watch only the answer the hypervisor listing writes.
+  ClusterDouble = Struct.new(:name, :nodes) do
     def attributes
       { name: name }
     end
@@ -38,16 +40,23 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   # stand-alone host answers false every time. The clusters listing counts
   # its asks and raises a scripted number of times before answering.
   class FlapFog
-    attr_reader :probe_calls, :listing_calls
+    attr_reader :probe_calls, :listing_calls, :host_calls, :address_calls
 
-    def initialize(probe_answers:, clusters: [], raise_times: 0, probe_raise_times: 0)
+    def initialize(probe_answers:, clusters: [], raise_times: 0, probe_raise_times: 0,
+                   hosts: [], raise_host_times: 0, address_answer: nil)
       @probe_answers = probe_answers
       @clusters = clusters
       @raise_times = raise_times
       @probe_raise_times = probe_raise_times
       @probe_calls = 0
       @listing_calls = 0
+      @host_calls = 0
+      @address_calls = 0
+      @hosts = hosts
+      @raise_host_times = raise_host_times
+      @address_answer = address_answer
       @collection = Listing.new(self)
+      @hosts_listing = HostsListing.new(self)
     end
 
     def supports_clusters?
@@ -59,6 +68,32 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
 
     def clusters
       @collection
+    end
+
+    # The stand-alone host listing: counted like the cluster one, so "the
+    # listing ran twice" is a claim over the fog surface.
+    def hosts
+      @hosts_listing
+    end
+
+    def next_host_listing
+      @host_calls += 1
+      raise Timeout::Error, 'simulated WinRM flap' if @host_calls <= @raise_host_times
+
+      @hosts
+    end
+
+    # The cluster address read, counted: two asks of this script is two cold
+    # shells on the wire.
+    def cluster_nodes
+      []
+    end
+
+    def run_cmd(_script, _skip_json: nil)
+      @address_calls += 1
+      raise Timeout::Error, 'simulated WinRM flap' if @address_answer.nil?
+
+      Struct.new(:stdout).new(@address_answer)
     end
 
     def next_listing
@@ -80,9 +115,74 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
         @fog.next_listing
       end
 
+      # Fog's #load hands back MODELS built from the attribute hashes; the
+      # fake rebuilds ClusterDoubles carrying the scripted node array, so
+      # endpoint_cluster receives exactly what the wire would give it.
       def load(list)
-        list
+        list.map do |attrs|
+          ClusterDouble.new(attrs[:name], @fog.scripted_nodes(attrs[:name]))
+        end
       end
+    end
+
+    # The same shape for the hypervisor listing available_hypervisors reads:
+    # #load rebuilds host models, exactly what the page and the tests consume.
+    class HostsListing
+      def initialize(fog)
+        @fog = fog
+      end
+
+      def all
+        @fog.next_host_listing
+      end
+
+      def load(list)
+        list.map { |attrs| HostDouble.new(attrs[:name] || attrs['name']) }
+      end
+
+      def new(name:, **_rest)
+        HostDouble.new(name)
+      end
+    end
+
+    def scripted_nodes(name)
+      @clusters.detect { |cluster| cluster.name == name }&.nodes
+    end
+  end
+
+  # A host, a cluster node, and the per-node client the listing fans out to.
+  # Nodes answer a plain array, so the node listing itself passes through
+  # uncached and these tests watch only the answer they write.
+  HostDouble = Struct.new(:name) do
+    def attributes
+      { name: name }
+    end
+  end
+  NodeDouble = Struct.new(:name)
+
+  class NodeHosts
+    attr_reader :first_calls
+
+    def initialize(name)
+      @name = name
+      @first_calls = 0
+    end
+
+    def first
+      @first_calls += 1
+      HostDouble.new(@name)
+    end
+
+    def new(attributes)
+      HostDouble.new(attributes[:name] || attributes['name'])
+    end
+  end
+
+  class NodeClientDouble
+    attr_reader :hosts
+
+    def initialize(name)
+      @hosts = NodeHosts.new(name)
     end
   end
 
@@ -118,7 +218,12 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   end
 
   def cleanup_cache(cr)
+    cache_key = cr.send(:cache).send(:cache_key)
     Rails.cache.delete(clusters_key(cr))
+    Rails.cache.delete("#{cache_key}standalone-hypervisors")
+    Rails.cache.delete("#{cache_key}cluster-a-hypervisors")
+    Rails.cache.delete("#{cache_key}standalone-node-addresses")
+    Rails.cache.delete("#{cache_key}cluster-a-node-addresses")
     Rails.cache.delete("#{cr.send(:cluster_verdict_cache).send(:cache_key)}hyperv_cluster_verdict")
     Rails.cache.delete("compute_resource_#{cr.id}-cache_scope_key")
   end
@@ -370,6 +475,152 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
       assert_equal 1, fog.probe_calls, 'the raise short-circuits the gate'
       assert_empty cluster_writes(writes),
                    'a raise-fold caches NOTHING (base wrote its [] at 180.minutes here)'
+    ensure
+      cleanup_cache(cr)
+    end
+  end
+
+  # ---- the listing scope: an indeterminate verdict reads live, caches nothing
+
+  # The listings' shape rides in the keys, so a flapped probe must not pin
+  # them under either shape: each call runs its own live read and writes
+  # nothing. Base folded the nil to stand-alone, keyed the listing under
+  # 'standalone', and served that for the whole TTL.
+  def test_a_flapped_probe_runs_each_hypervisor_listing_live_and_writes_no_key
+    fog = FlapFog.new(probe_answers: [nil], hosts: [HostDouble.new('hv-host1')])
+    cr = build_persisted_cr(fog)
+    cleanup_cache(cr)
+
+    begin
+      listed = nil
+      writes = watch_writes { listed = cr.available_hypervisors }
+      assert_equal ['hv-host1'], listed.map(&:name)
+
+      listed = nil
+      writes += watch_writes { listed = cr.available_hypervisors }
+
+      assert_equal 2, fog.host_calls,
+                   'the indeterminate scope writes nothing, so NOTHING can answer the next call: ' \
+                   'both calls dialed their own listing'
+      assert_empty writes.select { |(key, _v, _t)| key.end_with?('-hypervisors') },
+                   'an indeterminate verdict caches no listing under any shape'
+    ensure
+      cleanup_cache(cr)
+    end
+  end
+
+  # The address read follows the same rule: a flapped probe sends the script
+  # on every request, while a confirmed verdict caches the answer once. A
+  # stale shape here is a placement dial to a retired address.
+  def test_a_flapped_probe_sends_the_address_script_every_request_a_confirmed_verdict_once
+    answer = Fog::JSON.encode(
+      'clusterName' => 'CLUSTER1',
+      'interfaces' => [{ 'node' => 'node1', 'adapter' => 'node1 - External',
+                         'network' => 'Cluster Network 1', 'address' => '192.0.2.66', 'netRole' => 3 }]
+    )
+
+    flapped_fog = FlapFog.new(probe_answers: [nil])
+    first_cr = build_persisted_cr(flapped_fog)
+    second_cr = build_persisted_cr(flapped_fog)
+    cleanup_cache(first_cr)
+
+    begin
+      writes = []
+      writes += watch_writes { first_cr.cluster_node_addresses }
+      writes += watch_writes { second_cr.cluster_node_addresses }
+
+      assert_equal 2, flapped_fog.address_calls,
+                   'the indeterminate scope caches no answer: each request re-dials the address read'
+      assert_empty writes.select { |(key, _v, _t)| key.end_with?('-node-addresses') }
+    ensure
+      cleanup_cache(first_cr)
+    end
+
+    settled_fog = FlapFog.new(probe_answers: [false], address_answer: answer)
+    warm_first = build_persisted_cr(settled_fog)
+    warm_second = build_persisted_cr(settled_fog)
+    cleanup_cache(warm_first)
+
+    begin
+      watch_writes { warm_first.cluster_node_addresses }
+      watch_writes { warm_second.cluster_node_addresses }
+
+      assert_equal 1, settled_fog.address_calls,
+                   'the confirmed stand-alone scope owns the key: the second request rides the answer'
+    ensure
+      cleanup_cache(warm_first)
+    end
+  end
+
+  def test_a_confirmed_standalone_verdict_writes_the_standalone_hypervisors_key
+    fog = FlapFog.new(probe_answers: [false], hosts: [HostDouble.new('hv-host1')])
+    cr = build_persisted_cr(fog)
+    cleanup_cache(cr)
+
+    begin
+      listed = nil
+      writes = watch_writes { listed = cr.available_hypervisors }
+
+      assert_equal ['hv-host1'], listed.map(&:name)
+      scoped = writes.select { |(key, _v, _t)| key.end_with?('-hypervisors') }
+      assert_equal 1, scoped.size
+      assert_includes scoped.first[0], 'standalone-hypervisors'
+
+      cr.available_hypervisors
+      assert_equal 1, fog.host_calls, 'the confirmed shape owns the key: the second render rides it'
+    ensure
+      cleanup_cache(cr)
+    end
+  end
+
+  def test_a_confirmed_cluster_writes_its_own_scoped_hypervisors_key
+    nodes = [NodeDouble.new('NODE2')]
+    fog = FlapFog.new(probe_answers: [true], clusters: [ClusterDouble.new('cluster-a', nodes)])
+    cr = build_persisted_cr(fog)
+    cr.stubs(:client_for_node).returns(NodeClientDouble.new('node2'))
+    cleanup_cache(cr)
+
+    begin
+      listed = nil
+      writes = []
+      begin
+        writes += watch_writes { listed = cr.available_hypervisors }
+      ensure
+        writes.each { |(key, _v, _t)| Rails.cache.delete(key) }
+      end
+
+      assert_equal ['node2'], listed.map(&:name),
+                   'the cluster listing answered its node through the node client'
+      scoped = writes.select { |(key, _v, _t)| key.end_with?('-hypervisors') }
+      assert_equal 1, scoped.size
+      assert_includes scoped.first[0], 'cluster-a-hypervisors',
+                      'the cluster name is the shape: a node-listing resource never answers its ' \
+                      'old stand-alone entry'
+      refute(scoped.any? { |(key, _v, _t)| key.include?('standalone-hypervisors') })
+    ensure
+      cleanup_cache(cr)
+    end
+  end
+
+  # The W4 poisoning case: the verdict CONFIRMS cluster, but the listing read
+  # fails. Base composed endpoint_cluster through the raw supports_clusters?
+  # dial, fell to the stand-alone host list, and wrote THAT under the
+  # cluster-scoped key — one stand-alone host poisoning every later render.
+  # The raise is the verdict: empty to the page, nothing to the store.
+  def test_a_confirmed_cluster_whose_listing_fails_answers_empty_and_writes_no_hypervisors_key
+    fog = FlapFog.new(probe_answers: [true], clusters: [], raise_times: 5)
+    cr = build_persisted_cr(fog)
+    cleanup_cache(cr)
+
+    begin
+      listed = nil
+      writes = watch_writes { listed = cr.available_hypervisors }
+
+      assert_equal [], listed, 'the failed cluster listing degrades to the empty page, not a guess'
+      assert_equal 0, fog.host_calls,
+                   'the stand-alone host list is NEVER read behind a confirmed cluster verdict'
+      assert_empty writes.select { |(key, _v, _t)| key.end_with?('-hypervisors') },
+                   'nothing writable: no stand-alone answer may enter under the cluster shape'
     ensure
       cleanup_cache(cr)
     end

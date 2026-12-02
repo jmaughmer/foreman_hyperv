@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'openssl'
+
 module ForemanHyperv
   # What the endpoint says exists: clusters, nodes, shared volumes, the
   # hypervisor's own limits, and the cache that keeps a WAN page from re-asking.
@@ -22,10 +24,15 @@ module ForemanHyperv
 
     def available_hypervisors
       client.hosts.load(
-        cache.cache(hypervisors_cache_key) do
-          cluster_backed_hosts(endpoint_cluster).map(&:attributes)
+        scoped_cache(hypervisors_cache_key) do
+          cluster = endpoint_cluster
+          raise ClustersUnread if cluster.nil? && cluster_endpoint?
+
+          cluster_backed_hosts(cluster).map(&:attributes)
         end
       )
+    rescue ClustersUnread
+      client.hosts.load([])
     end
     # NOT #hosts: core owns that name for the Foreman machines on this resource.
     alias hypervisors available_hypervisors
@@ -110,7 +117,7 @@ module ForemanHyperv
     # not a fresh dial.
     def endpoint_cluster
       return nil unless client.respond_to?(:supports_clusters?) && client.respond_to?(:cluster_nodes)
-      return nil unless client.supports_clusters?
+      return nil unless cluster_endpoint?
 
       clusters.first
     rescue StandardError
@@ -272,16 +279,21 @@ module ForemanHyperv
     end
 
     # The listings' shape rides in the keys, so a node-listing resource is never
-    # served its old stand-alone answer.
+    # served its old stand-alone answer. nil = indeterminate: read live, cache
+    # nothing — a probe that raised or a cluster listing that failed to answer
+    # must not pin the listings under either shape.
     def hyperv_cache_scope
-      cluster = endpoint_cluster
-      return 'standalone' if cluster.nil?
+      verdict = cluster_endpoint?
+      return nil if @cluster_probe_raised
+      return 'standalone' unless verdict
 
-      cluster.name.to_s.parameterize.presence || 'cluster'
+      cluster = clusters.first
+      cluster && (cluster.name.to_s.parameterize.presence || 'cluster')
     end
 
     def hypervisors_cache_key
-      :"#{hyperv_cache_scope}-hypervisors"
+      scope = hyperv_cache_scope
+      scope && :"#{scope}-hypervisors"
     end
 
     # Secret-free and rotation-aware: an HMAC under the application's key
@@ -305,15 +317,25 @@ module ForemanHyperv
     end
 
     def cluster_nodes_cache_key(cluster)
-      :"#{hyperv_cache_scope}-cluster-nodes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
+      scope = hyperv_cache_scope
+      scope && :"#{scope}-cluster-nodes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
     end
 
     def shared_volumes_cache_key(cluster)
-      :"#{hyperv_cache_scope}-shared-volumes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
+      scope = hyperv_cache_scope
+      scope && :"#{scope}-shared-volumes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
     end
 
     def node_addresses_cache_key
-      :"#{hyperv_cache_scope}-node-addresses"
+      scope = hyperv_cache_scope
+      scope && :"#{scope}-node-addresses"
+    end
+
+    # A nil key is an indeterminate scope: the read runs live and nothing is written.
+    def scoped_cache(key, &block)
+      return yield if key.nil?
+
+      cache.cache(key, &block)
     end
 
     # The read runs once per TTL and later calls load cached attributes onto a
@@ -323,7 +345,7 @@ module ForemanHyperv
       return nodes unless nodes.respond_to?(:load) && nodes.respond_to?(:all)
 
       nodes.load(
-        cache.cache(cluster_nodes_cache_key(cluster)) do
+        scoped_cache(cluster_nodes_cache_key(cluster)) do
           nodes.all.map(&:attributes)
         end
       )
@@ -334,7 +356,7 @@ module ForemanHyperv
       return volumes unless volumes.respond_to?(:load) && volumes.respond_to?(:all)
 
       volumes.load(
-        cache.cache(shared_volumes_cache_key(cluster)) do
+        scoped_cache(shared_volumes_cache_key(cluster)) do
           volumes.all.map(&:attributes)
         end
       )
@@ -353,6 +375,8 @@ module ForemanHyperv
       return if node_name.blank?
 
       key = hypervisors_cache_key
+      return if key.nil?
+
       cached = cache.read(key)
       return if cached.blank?
 
