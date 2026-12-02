@@ -70,15 +70,20 @@ module ForemanHyperv
 
     # Whether the role's owner is the node this endpoint itself serves — the one
     # rule behind the bootdisk ride, the owner-node read and the listing's skip.
-    # A miss, never a wrong machine. The free URL rule answers first; only a
-    # miss reads the names, and only from the resource's own client — the read
-    # composes nothing beyond the client the caller already needed.
+    # A miss, never a wrong machine. The free URL rule answers first, and a
+    # cluster endpoint answers there alone: measured on a live cluster, the VIP
+    # reports the names of whichever node hosts the listener, and those names
+    # drift with failover — they name a node, never this endpoint. A standalone
+    # endpoint's own report is identity; only a miss reads it, and only from
+    # the resource's own client.
     def endpoint_serves_node?(node_name)
       return false if node_name.blank?
 
       asked = node_name.to_s.strip.downcase
       endpoint = endpoint_host_name
       return true if endpoint && (asked == endpoint || asked == endpoint.split('.').first)
+
+      return false if cluster_endpoint?
 
       @endpoint_self_names ||= begin
         reported = client.respond_to?(:local_host_names) ? client.local_host_names : nil

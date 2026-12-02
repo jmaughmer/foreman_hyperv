@@ -65,11 +65,28 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
 
   def test_the_names_the_endpoint_reported_match_where_the_ip_url_misses
     cr = build_cr
+    cr.stubs(:cluster_endpoint?).returns(false)
     stage_compositions(ReportingFog.new(NAMES))
     cr.send(:client)
 
     assert serves?(cr, 'NODE1'), 'the NETBIOS name the machine itself answered must match over an IP URL'
     assert serves?(cr, 'node1.lab.example'), 'the machine’s own FQDN is its name too'
+  end
+
+  def test_a_cluster_endpoint_never_takes_a_self_reported_name_as_identity
+    # Measured on a live cluster: the VIP answers the names of whichever node
+    # hosts the listener — a name that drifts with failover. Only the URL
+    # rule identifies a cluster endpoint; a routed read keeps its route.
+    cr = build_cr
+    cr.stubs(:cluster_endpoint?).returns(true)
+    stage_compositions(ReportingFog.new(NAMES))
+    cr.send(:client)
+
+    assert_not serves?(cr, 'NODE1'), 'the node hosting the listener is not the endpoint'
+    assert_not serves?(cr, 'node1.lab.example'), 'its FQDN is not the endpoint either'
+    assert serves?(cr, '192.0.2.5'), 'the URL rule stays open to a cluster endpoint'
+    assert_nil cr.instance_variable_get(:@endpoint_self_names),
+               'the gated miss never reads the names a cluster endpoint cannot answer with'
   end
 
   def test_the_url_rule_still_answers_beside_the_reported_names
@@ -217,7 +234,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
   # IP URL; the endpoint fog answers names only when the caller asks for a
   # the contract endpoint. Each node's ladder entry is a fog whose servers counter
   # records every read.
-  def build_listing_cr(endpoint_names:)
+  def build_listing_cr(endpoint_names:, url: IP_URL)
     endpoint_servers = ServersCounter.new([VmDouble.new(id: ENDPOINT_VM, name: 'a.example')])
     node1 = EndpointCounterFog.new(
       ServersCounter.new([VmDouble.new(id: ENDPOINT_VM, name: 'a.example')]), [], names: nil
@@ -227,7 +244,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     )
     fog = EndpointCounterFog.new(endpoint_servers, %w[NODE1 NODE2], names: endpoint_names)
     stage_compositions(fog)
-    cr = ListingCr.new(name: 'lab-cr', url: IP_URL, user: 'u', password: 'p')
+    cr = ListingCr.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
     cr.node_fogs = { 'node1' => node1, 'node2' => node2 }
     [cr, endpoint_servers, node1, node2]
   end
@@ -236,30 +253,48 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     rows.map(&:id).sort
   end
 
-  def test_the_listing_reads_the_endpoints_own_node_once_when_fog_reports_names
+  def test_a_cluster_endpoint_dials_every_node_though_it_reports_names
+    # The endpoint fog here answers supports_clusters?, so the gate closes
+    # the self-report leg: the names belong to whichever node hosts the
+    # listener, and the listing reads every node rather than skipping one
+    # whose identity the endpoint cannot hold.
     cr, endpoint_servers, node1, node2 = build_listing_cr(endpoint_names: NAMES)
 
     rows = ForemanHyperv::ClusterNodeServers.new(cr).all({})
 
     assert_equal 1, endpoint_servers.calls, 'the endpoint is read exactly once'
-    assert_equal 0, node1.servers_collection.calls,
-                 'the endpoint’s own node is not dialed a second time for the same answer'
-    assert_equal 1, node2.servers_collection.calls, 'the other node is still read'
+    assert_equal 1, node1.servers_collection.calls,
+                 'the node hosting the listener is a node like any other to a cluster endpoint'
+    assert_equal 1, node2.servers_collection.calls, 'the other node is read'
     assert_equal [ENDPOINT_VM, NODE2_VM], listing_ids(rows), 'the union keeps each machine once'
   end
 
+  def test_a_node_addressed_endpoint_still_skips_its_own_node
+    # The listing's skip survives on the URL rule: a resource addressed at
+    # the node itself never reads that node twice, name report or not.
+    cr, endpoint_servers, node1, node2 =
+      build_listing_cr(endpoint_names: nil, url: 'http://node1.lab.example:5985/wsman')
+
+    rows = ForemanHyperv::ClusterNodeServers.new(cr).all({})
+
+    assert_equal 1, endpoint_servers.calls
+    assert_equal 0, node1.servers_collection.calls,
+                 'the URL names this endpoint, so its node is not dialed a second time'
+    assert_equal 1, node2.servers_collection.calls
+    assert_equal [ENDPOINT_VM, NODE2_VM], listing_ids(rows)
+  end
+
   def test_the_listing_degrades_to_the_url_rule_when_fog_reports_no_names
-    # The gate's other leg: fog that ANSWERS local_host_names with nothing
-    # (the no-method-at-all leg is SilentFog, pinned above) keeps the IP
-    # miss — and the second read of the same machine — exactly as before
-    # the contract.
+    # A fog that answers local_host_names with nothing (the no-method-at-all
+    # leg is SilentFog, pinned above) reads every node — the same shape the
+    # cluster gate gives, reached by silence instead of by verdict.
     cr, endpoint_servers, node1, node2 = build_listing_cr(endpoint_names: nil)
 
     rows = ForemanHyperv::ClusterNodeServers.new(cr).all({})
 
     assert_equal 1, endpoint_servers.calls
     assert_equal 1, node1.servers_collection.calls,
-                 'a fog that reports no names keeps the legacy second read'
+                 'silence on the name report dials every node, as the cluster verdict does'
     assert_equal 1, node2.servers_collection.calls
     assert_equal [ENDPOINT_VM, NODE2_VM], listing_ids(rows)
   end
