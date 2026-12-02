@@ -86,6 +86,8 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     nics.stubs(:all).returns([])
     vm = mock('vm')
     vm.stubs(:network_adapters).returns(nics)
+    # The update path decides the legacy shape on the machine's power state.
+    vm.stubs(:state).returns(:Off)
     vm
   end
 

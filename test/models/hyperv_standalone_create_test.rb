@@ -129,6 +129,61 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     end
   end
 
+  # fog's adapter as the create path finds it: the legacy row New-VM leaves
+  # behind, or a fresh row for an extra interface. Every write and the save
+  # are recorded in order, so a test can read whether the tulip conversion
+  # landed before or after the save — fog composes its convert compound on
+  # the change that precedes the save.
+  class NicDouble
+    attr_accessor :id, :switch_name, :switch_id, :mac, :network_label
+    attr_accessor :dynamic_mac_address_enabled
+    attr_reader :is_legacy, :calls
+
+    def initialize(is_legacy:, persisted:, id: 'nic-1')
+      @is_legacy = is_legacy
+      @persisted = persisted
+      @id = id
+      @dynamic_mac_address_enabled = false
+      @calls = []
+    end
+
+    def is_legacy=(value)
+      @calls << [:is_legacy=, value]
+      @is_legacy = value
+    end
+
+    def persisted?
+      @persisted
+    end
+
+    def save
+      @calls << :save
+    end
+  end
+
+  # fog's per-machine adapter collection: the shape create_interfaces reads.
+  class NetworkAdaptersDouble
+    def initialize(*nics)
+      @nics = nics
+    end
+
+    def first
+      @nics.first
+    end
+
+    def new(_attributes = nil)
+      NicDouble.new(is_legacy: nil, persisted: false, id: nil)
+    end
+
+    def all(_opts = {})
+      @nics
+    end
+
+    def reload
+      @nics
+    end
+  end
+
   # The machine fog's servers.new builds: enough of the Server interface for
   # create_vm, with every lifecycle step recorded — including the underlying
   # argument the rollback must never set true.
@@ -137,6 +192,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
+    attr_accessor :network_adapters
     attr_reader :calls
 
     def initialize
@@ -148,6 +204,10 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       @calls = []
       @persisted = false
       @hard_drives = [HddDouble.new, HddDouble.new]
+      # New-VM's machine arrives with its one auto-created legacy adapter;
+      # the create tests replace this with a recording double when they watch
+      # the NIC path.
+      @network_adapters = NetworkAdaptersDouble.new(NicDouble.new(is_legacy: true, persisted: true))
     end
 
     def clustered?
@@ -512,6 +572,53 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       assert_includes hdd.calls, [:destroy, false], 'a rollback detaches; it does not delete the VHDX'
       assert_not_includes hdd.calls, [:destroy, true]
     end
+  end
+
+  # --- the create path's NIC shaping (the full create, not the seam) -------------
+
+  FakeSwitch = Struct.new(:name, :id)
+  EXTERNAL_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603'
+
+  # The PXE build keeps the machine exactly as New-VM built it: a generation 1
+  # guest boots its network media through the legacy adapter fine (that path
+  # ships a legacy driver), and converting it without being asked would rewrite
+  # hardware the build never requested.
+  def test_a_generation_one_pxe_build_keeps_the_pre_created_legacy_adapter
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    cr.unstub(:create_interfaces)
+    cr.stubs(:switches).returns([FakeSwitch.new('External', EXTERNAL_GUID)])
+    nic = NicDouble.new(is_legacy: true, persisted: true)
+    vm.network_adapters = NetworkAdaptersDouble.new(nic)
+
+    cr.create_vm(create_attrs(generation: 1,
+                              interfaces_attributes: { '0' => { switch_id: EXTERNAL_GUID } }))
+
+    assert_equal true, nic.is_legacy, 'a build never asked to reshape the NIC leaves its shape alone'
+    assert_equal 'External', nic.switch_name, 'the write path still lands: only the shape is untouched'
+    assert_includes nic.calls, :save
+  end
+
+  # The boot disk's media must see the network to fetch its payload, and the
+  # tulip driver behind the pre-created legacy NIC is gone from the enterprise
+  # installers: the conversion to synthetic rides the create itself, and it
+  # must be the change BEFORE the save — fog composes the convert compound
+  # from the model's dirty shape at save time.
+  def test_a_generation_one_bootdisk_build_makes_the_pre_created_nic_synthetic_before_the_save
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    cr.unstub(:create_interfaces)
+    cr.stubs(:switches).returns([FakeSwitch.new('External', EXTERNAL_GUID)])
+    nic = NicDouble.new(is_legacy: true, persisted: true)
+    vm.network_adapters = NetworkAdaptersDouble.new(nic)
+
+    cr.create_vm(create_attrs(generation: 1, provision_method: 'bootdisk',
+                              interfaces_attributes: { '0' => { switch_id: EXTERNAL_GUID } }))
+
+    assert_includes nic.calls, [:is_legacy=, false]
+    assert_operator nic.calls.index([:is_legacy=, false]), :<, nic.calls.index(:save),
+                    'the intent must precede the save: fog converts on this change'
+    assert_equal false, nic.is_legacy
   end
 
   # --- the strand record ------------------------------------------------------------

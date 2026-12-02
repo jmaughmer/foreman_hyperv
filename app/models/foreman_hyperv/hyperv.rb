@@ -734,40 +734,47 @@ module ForemanHyperv
       interfaces.reject! { |iface| iface[:_destroy] == '1' }
       interfaces.each do |iface|
         compute = iface[:compute_attributes] || iface
-        case compute[:vlan_operation_mode].to_s
-        when '', 'Untagged'
-          # A NIC that never spoke VLAN carries no VLAN intent: nothing to verify.
-        when 'Access'
-          raise Foreman::Exception, _('Interface is missing access VLAN') unless compute[:access_vlan_id].to_i.positive?
-        when 'Trunk'
-          raise Foreman::Exception, _('Interface is missing native VLAN') unless compute[:native_vlan_id].to_i.positive?
-          raise Foreman::Exception, _('Interface is missing allowed VLANs') if compute[:allowed_vlan_ids].blank?
-        when 'Private'
-          unless compute[:primary_vlan_id].to_i.positive?
-            raise Foreman::Exception, _('Interface is missing primary VLAN')
-          end
+        validate_interface_legacy_shape(compute, attr[:generation])
+        validate_interface_vlan(compute)
+      end
+    end
 
-          case compute[:vlan_private_mode].to_s
-          when 'Promiscuous'
-            if compute[:secondary_vlan_ids].blank?
-              raise Foreman::Exception,
-                    _('Interface is missing secondary VLANs')
-            end
-          else
-            unless compute[:secondary_vlan_id].to_i.positive?
-              raise Foreman::Exception,
-                    _('Interface is missing secondary VLAN')
-            end
-          end
-        else
-          raise Foreman::Exception, _('Interface has unknown VLAN mode')
-        end
+    def validate_interface_legacy_shape(compute, generation)
+      return unless explicit_legacy(compute) && %w[2 UEFI].include?(generation.to_s)
+
+      raise Foreman::Exception, _('A generation 2 virtual machine cannot carry a legacy network adapter')
+    end
+
+    def validate_interface_vlan(compute)
+      # A NIC that never spoke VLAN carries no VLAN intent: nothing to verify.
+      case compute[:vlan_operation_mode].to_s
+      when '', 'Untagged' then nil
+      when 'Access'
+        raise Foreman::Exception, _('Interface is missing access VLAN') unless compute[:access_vlan_id].to_i.positive?
+      when 'Trunk'
+        raise Foreman::Exception, _('Interface is missing native VLAN') unless compute[:native_vlan_id].to_i.positive?
+        raise Foreman::Exception, _('Interface is missing allowed VLANs') if compute[:allowed_vlan_ids].blank?
+      when 'Private'
+        validate_private_vlan(compute)
+      else
+        raise Foreman::Exception, _('Interface has unknown VLAN mode')
+      end
+    end
+
+    def validate_private_vlan(compute)
+      raise Foreman::Exception, _('Interface is missing primary VLAN') unless compute[:primary_vlan_id].to_i.positive?
+
+      if compute[:vlan_private_mode].to_s == 'Promiscuous'
+        raise Foreman::Exception, _('Interface is missing secondary VLANs') if compute[:secondary_vlan_ids].blank?
+      elsif !compute[:secondary_vlan_id].to_i.positive?
+        raise Foreman::Exception, _('Interface is missing secondary VLAN')
       end
     end
 
     # A switch GUID names one node's switch; translate back to the shared name
     # so fog dials Get-VMSwitch -Name on the node the machine lives on.
     def resolve_nic_switch(iface)
+      iface ||= {}
       guid = iface[:switch_id].presence
       return iface unless guid
 
@@ -780,38 +787,103 @@ module ForemanHyperv
     def create_interfaces(vm, attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       logger.debug "Creating interfaces with: #{interfaces}"
-
+      media_boot = attr[:provision_method].to_s == 'bootdisk'
       first_provisioned = false
       interfaces.each do |iface|
         # The VM is pre-created with one NIC regardless of given creation options, so configure that one first
-        nic = vm.network_adapters.first unless first_provisioned
+        nic = first_provisioned ? nil : vm.network_adapters.first
         first_provisioned = true
-
-        nic ||= vm.network_adapters.new
-
-        # New-VM's automatic generation 1 NIC is a legacy adapter, and its driver
-        # (the tulip family) is gone from enterprise Linux installers: the machine
-        # boots its media blind to the network. Unless the caller explicitly asked
-        # for legacy, the pre-created NIC is converted into a synthetic one in
-        # place — the fog update composes the compound for a legacy→synthetic
-        # change and the answer's identity (new adapter id included) merges
-        # through its own save path, so the writes below land on live hardware.
-        nic.is_legacy = false if nic.persisted? && nic.is_legacy && !Foreman::Cast.to_bool(iface[:is_legacy])
-
-        resolve_nic_switch(iface.except(:identity, :ip, :ip6)).each do |k, v|
-          nic.send(:"#{k}=", v.presence)
-        end
-        # What the raw pass-through wrote is a form string; what fog must see is a
-        # boolean, as an existing NIC's Set carries no legacy-shaped parameter at all.
-        nic.is_legacy = Foreman::Cast.to_bool(iface[:is_legacy]) if iface[:is_legacy].present?
-        nic.save
+        configure_created_nic(nic || vm.network_adapters.new, iface, media_boot)
       end
+      dynamic_adapters = vm.network_adapters.all(_return_fields: %i[dynamic_mac_address_enabled])
+      assign_static_macs(vm) if dynamic_adapters.any?(&:dynamic_mac_address_enabled)
+    end
 
-      if vm.network_adapters.all(_return_fields: %i[dynamic_mac_address_enabled])
-           .any?(&:dynamic_mac_address_enabled)
-        assign_static_macs(vm)
+    def configure_created_nic(nic, iface, media_boot)
+      apply_nic_writes(nic, iface.except(:identity, :ip, :ip6, :is_legacy))
+      apply_create_legacy_shape(nic, iface, media_boot)
+      nic.save
+    end
+
+    def update_interfaces(vm, attr)
+      interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
+      logger.debug "Updating interfaces with: #{interfaces}"
+      machine_off = vm.state == :Off
+      interfaces.each { |interface| save_updated_interface(vm, interface, machine_off) }
+    end
+
+    def save_updated_interface(vm, interface, machine_off)
+      compute = resolve_nic_switch(interface[:compute_attributes] || {})
+      legacy_asked = explicit_legacy(compute)
+      attrs = compute.except(:is_legacy)
+      if attrs[:identity].present?
+        nic = vm.network_adapters.get(attrs[:identity])
+        return nic.destroy if interface[:_destroy] == '1'
+      else
+        return if interface[:_destroy] == '1'
+
+        nic = vm.network_adapters.new
+      end
+      apply_nic_writes(nic, attrs)
+      apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
+      nic.mac ||= interface[:mac].presence
+      nic.save
+    end
+
+    # Only an answer that actually carries an intent: a key absent or blank
+    # means "the caller never spoke about the shape", not "synthetic".
+    def explicit_legacy(iface)
+      return nil unless iface.respond_to?(:key?) && iface.key?(:is_legacy)
+
+      raw = iface[:is_legacy]
+      return nil if raw.nil? || raw.to_s.strip.empty?
+
+      Foreman::Cast.to_bool(raw)
+    end
+
+    def apply_nic_writes(nic, attrs)
+      resolve_nic_switch(attrs).each do |k, v|
+        nic.send(:"#{k}=", v.is_a?(FalseClass) ? false : v.presence)
       end
     end
+
+    # New-VM's automatic generation 1 NIC is a legacy adapter, and its driver
+    # (the tulip family) is gone from enterprise Linux installers: the machine
+    # boots its media blind to the network. An explicit intent always wins;
+    # otherwise only the boot disk converts the pre-created NIC, because it is
+    # the only build whose media must see the network. The fog update composes
+    # the compound for a legacy→synthetic change and the answer's identity
+    # merges through the model's own save path, so this write lands on live
+    # hardware.
+    def apply_create_legacy_shape(nic, iface, media_boot)
+      legacy_asked = explicit_legacy(iface)
+      if !legacy_asked.nil?
+        nic.is_legacy = legacy_asked
+      elsif nic.persisted? && nic.is_legacy && media_boot
+        nic.is_legacy = false
+      end
+    end
+
+    # rubocop:disable Metrics/MethodLength
+    def apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
+      return if legacy_asked.nil?
+
+      if legacy_asked && nic.persisted? && nic.is_legacy != true
+        raise ForemanHyperv::OperationRefused,
+              _('Changing an existing synthetic network adapter to a legacy network adapter is not supported')
+      end
+      if legacy_asked && !nic.persisted? && vm.generation == :UEFI
+        raise ForemanHyperv::OperationRefused,
+              _('A generation 2 virtual machine cannot carry a legacy network adapter')
+      end
+      if !legacy_asked && nic.persisted? && nic.is_legacy && !machine_off
+        raise ForemanHyperv::OperationRefused,
+              _('Converting a legacy network adapter to a synthetic one needs the virtual machine to be off')
+      end
+
+      nic.is_legacy = legacy_asked
+    end
+    # rubocop:enable Metrics/MethodLength
 
     # Assign static MACs from the host's administered range instead of the
     # old populate-by-restart cycle; fall back to the restart when a walk fails.
@@ -876,34 +948,6 @@ module ForemanHyperv
     rescue StandardError => e
       logger.warn "The host MAC range read failed: #{e.class}"
       nil
-    end
-
-    def update_interfaces(vm, attr)
-      interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      logger.debug "Updating interfaces with: #{interfaces}"
-
-      interfaces.each do |interface|
-        compute = resolve_nic_switch(interface[:compute_attributes])
-        if compute[:identity].present?
-          nic = vm.network_adapters.get compute[:identity]
-          if interface[:_destroy] == '1'
-            nic.destroy
-          else
-            compute.each do |k, v|
-              nic.send(:"#{k}=", v.presence)
-            end
-            nic.mac ||= interface[:mac].presence
-            nic.save
-          end
-        elsif interface[:_destroy] != '1'
-          nic = vm.network_adapters.new
-          compute.each do |k, v|
-            nic.send(:"#{k}=", v.presence)
-          end
-          nic.mac ||= interface[:mac].presence
-          nic.save
-        end
-      end
     end
 
     def validate_volumes(attr)
