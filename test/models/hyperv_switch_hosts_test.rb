@@ -216,7 +216,9 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(MainFog.new(endpoint_models: endpoint_models, endpoint_raise: endpoint_raise))
     cr.stubs(:cluster_endpoint?).returns(false)
     cr.node_fogs = fogs
-    cr.stubs(:cluster_named).returns(cluster ? ClusterDouble.new(CLUSTER, answers.keys.map { |n| NodeDouble.new(n) }) : nil)
+    cr.stubs(:cluster_named).returns(cluster ? ClusterDouble.new(CLUSTER, answers.keys.map do |n|
+      NodeDouble.new(n)
+    end) : nil)
     cr
   end
 
@@ -441,7 +443,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     # return after the membership checks — a create with zero disks still
     # hears the switch refusal, so the gate runs before that return.
     cr = build_cr
-    cr.stubs(:placement_target_names).returns(['hv-ep01', 'node1', 'node2', 'node3'])
+    cr.stubs(:placement_target_names).returns(%w[hv-ep01 node1 node2 node3])
     silence_warnings
 
     error = assert_raises(ForemanHyperv::OperationRefused) do

@@ -135,8 +135,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   # landed before or after the save — fog composes its convert compound on
   # the change that precedes the save.
   class NicDouble
-    attr_accessor :id, :switch_name, :switch_id, :mac, :network_label
-    attr_accessor :dynamic_mac_address_enabled
+    attr_accessor :id, :switch_name, :switch_id, :mac, :network_label, :dynamic_mac_address_enabled
     attr_reader :is_legacy, :calls
 
     def initialize(is_legacy:, persisted:, id: 'nic-1')
@@ -167,9 +166,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       @nics = nics
     end
 
-    def first
-      @nics.first
-    end
+    delegate :first, to: :@nics
 
     def new(_attributes = nil)
       NicDouble.new(is_legacy: nil, persisted: false, id: nil)
@@ -188,11 +185,10 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   # create_vm, with every lifecycle step recorded — including the underlying
   # argument the rollback must never set true.
   class VmDouble
-    attr_accessor :id, :name, :computer_name, :path, :generation
+    attr_accessor :id, :name, :computer_name, :path, :generation, :network_adapters
     # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
-    attr_accessor :network_adapters
     attr_reader :calls
 
     def initialize
@@ -285,8 +281,8 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name,
-                                       virtual_machine_path: 'C:\\VMs',
-                                       virtual_hard_disk_path: 'C:\\VMs\\Virtual hard disks'))
+                                                     virtual_machine_path: 'C:\\VMs',
+                                                     virtual_hard_disk_path: 'C:\\VMs\\Virtual hard disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
     cr.stubs(:create_interfaces)
@@ -406,8 +402,8 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
                     "Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet" \
                     "\\Services\\ClusSvc\\Parameters' -ErrorAction Stop"
     assert_includes script,
-                    "Get-Content -LiteralPath 'C:\\Windows\\Cluster\\CLUSDB'" \
-                    " -TotalCount 1 -ErrorAction Stop"
+                    "Get-Content -LiteralPath 'C:\\Windows\\Cluster\\CLUSDB' " \
+                    '-TotalCount 1 -ErrorAction Stop'
     refute_includes script, 'Test-Path', 'the named primitive is an open/read, never an existence check'
     assert_includes script, 'catch [System.Management.Automation.ItemNotFoundException]',
                     'the only absent branch is the not-found exception'

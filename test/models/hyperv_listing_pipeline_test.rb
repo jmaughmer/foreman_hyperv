@@ -229,7 +229,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
                                     kill_probe: kill_probe)
     node_fogs = {
       'node2' => EndpointFog.new(overlap: overlap, machines: node2_machines,
-                                    node_names: nodes, sleep_s: sleep_s)
+                                 node_names: nodes, sleep_s: sleep_s)
     }
     cr = PipelineCr.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     cr.client_fog = @client_fog
@@ -507,7 +507,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     end
 
     def servers
-      Struct.new(:rows) { def all(_f = {}); rows; end }.new([])
+      Struct.new(:rows) { def all(_filters = {}) = rows }.new([])
     end
 
     def close; end
@@ -565,7 +565,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       end
 
       def servers
-        Struct.new(:rows) { def all(_f = {}); rows; end }.new([])
+        Struct.new(:rows) { def all(_filters = {}) = rows }.new([])
       end
 
       def close

@@ -225,6 +225,10 @@ module ForemanHyperv
         "#{base.chomp('/')}/bootdisk-pull"
       end
 
+      # Every keyword is a field of the sidecar receipt itself — the JSON
+      # written next to the shelf file — so an options hash would hide the
+      # on-disk shape this method exists to guarantee.
+      # rubocop:disable-next Metrics/ParameterLists
       def write_sidecar(path, nonce:, machine:, source:, bytes:, sha256:)
         meta = {
           nonce: nonce,

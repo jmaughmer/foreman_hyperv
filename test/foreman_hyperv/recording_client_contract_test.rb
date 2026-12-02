@@ -82,7 +82,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
   def test_the_server_model_destroy_takes_underlying_as_a_keyword
     params = Fog::Hyperv::Compute::Server.instance_method(:destroy).parameters
 
-    assert_includes params, [:key, :underlying],
+    assert_includes params, %i[key underlying],
                     'the plugin calls vm.destroy(underlying: …); fog must answer that keyword'
     positional = params.select { |(kind, _name)| %i[req opt rest].include?(kind) }
     assert_empty positional,
@@ -102,7 +102,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
     verify_signature!(Fog::Hyperv::Compute::HardDrive, CanonicalHardDriveDouble, :destroy)
 
     params = Fog::Hyperv::Compute::HardDrive.instance_method(:destroy).parameters
-    assert_includes params, [:key, :underlying]
+    assert_includes params, %i[key underlying]
     positional = params.select { |(kind, _name)| %i[req opt rest].include?(kind) }
     assert_empty positional, 'HardDrive#destroy must stay keyword-only like Server#destroy'
   end

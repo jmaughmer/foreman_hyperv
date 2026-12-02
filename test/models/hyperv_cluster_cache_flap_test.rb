@@ -531,7 +531,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
 
       assert_equal 2, flapped_fog.address_calls,
                    'the indeterminate scope caches no answer: each request re-dials the address read'
-      assert_empty writes.select { |(key, _v, _t)| key.end_with?('-node-addresses') }
+      assert_empty(writes.select { |(key, _v, _t)| key.end_with?('-node-addresses') })
     ensure
       cleanup_cache(first_cr)
     end

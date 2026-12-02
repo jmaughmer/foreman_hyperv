@@ -36,7 +36,8 @@ class HypervVlanModeValidationTest < ActiveSupport::TestCase
     # The exact NIC hash core's nested attributes produce for a host built
     # from hostgroup + subnet: switch/vlan keys absent entirely.
     cr = build_cr
-    cr.send(:validate_interfaces, interfaces_attributes: { '0' => { mac: '00:15:5D:0A:0B:0C', attributes: { ip: '192.0.2.10' } } })
+    cr.send(:validate_interfaces,
+            interfaces_attributes: { '0' => { mac: '00:15:5D:0A:0B:0C', attributes: { ip: '192.0.2.10' } } })
   end
 
   def test_named_modes_keep_their_demands

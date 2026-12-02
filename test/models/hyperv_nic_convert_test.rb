@@ -166,14 +166,15 @@ class HypervNicConvertTest < ActiveSupport::TestCase
   # generation 2 machine at all. An answer that never spoke about the shape
   # (key absent, nil, blank) is not an intent and must not move the shape.
 
-  NIC_ID = '44a2b1c0-1111-4222-3333-444455556666'.freeze
+  NIC_ID = '44a2b1c0-1111-4222-3333-444455556666'
 
   # An adapter for the edit path: records writes and the save in order.
   class EditNic < FakeNic
-    attr_reader :writes
+    attr_accessor :identity, :switch_name, :switch_id, :network_label, :management_os
+    attr_reader :writes, :mac
 
     def initialize(is_legacy:, persisted: true, id: NIC_ID)
-      super(is_legacy: is_legacy, persisted: persisted, id: id)
+      super
       @writes = []
       @destroyed = false
       @identity = nil
@@ -183,10 +184,7 @@ class HypervNicConvertTest < ActiveSupport::TestCase
       @network_label = nil
       @management_os = nil
     end
-
-    attr_reader :identity, :mac, :switch_name, :switch_id, :network_label, :management_os
     # mac= and is_legacy= stay method_missing so the record keeps their writes.
-    attr_writer :identity, :switch_name, :switch_id, :network_label, :management_os
 
     def destroyed?
       @destroyed
@@ -396,7 +394,7 @@ class HypervNicConvertTest < ActiveSupport::TestCase
 
   test 'turning a built synthetic adapter into a legacy one refuses whatever the power state' do
     [true, '1'].each do |intent|
-      [:Off, :Running].each do |state|
+      %i[Off Running].each do |state|
         nic = EditNic.new(is_legacy: false)
         cr, _vm = edit_cr(nic, state: state)
 

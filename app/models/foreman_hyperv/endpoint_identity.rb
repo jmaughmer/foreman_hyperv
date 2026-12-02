@@ -47,7 +47,7 @@ module ForemanHyperv
     PRE_FLIGHT_LEGS = %w[service svc cdir params clusdb].freeze
     MARKER_LEGS = %w[params clusdb].freeze
 
-    CHECKPOINT_PROBE_SCRIPT = "try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; " \
+    CHECKPOINT_PROBE_SCRIPT = 'try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; ' \
                               '$hvSnaps = @(Get-VMSnapshot -VM $hvVm -ErrorAction Stop); ' \
                               "if ($hvSnaps.Count -gt 0) { \\\"PRESENT:$($hvSnaps.Count)\\\" } else { 'ABSENT' } } " \
                               "catch { 'UNKNOWN' }"
@@ -83,6 +83,7 @@ module ForemanHyperv
 
       if defined?(::WinRM) && error.is_a?(::WinRM::WinRMWMIError)
         return true if error.error_code.to_i == WIRE_CODE_FEATURE_ABSENT
+
         return namespace_refused?(error.message) && error.error_code.to_i == WIRE_CODE_NAMESPACE_REFUSED
       end
 
@@ -220,6 +221,10 @@ module ForemanHyperv
 
     # Built-in cmdlets only (CLM/WDAC-safe); one JSON line per round trip.
     # Only path constants and a GUID-validated machine id are interpolated.
+    # One verb is one script: the heredoc template IS the body of this method,
+    # and splitting the template across methods would split the PowerShell AST
+    # gate's unit of proof.
+    # rubocop:disable-next Metrics/MethodLength
     def cluster_service_read_script(vm_id: nil)
       checkpoint_line = checkpoint_probe_line(vm_id)
       <<~CLUSTER_SERVICE_READ

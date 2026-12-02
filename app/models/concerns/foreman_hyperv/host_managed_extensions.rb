@@ -10,6 +10,9 @@ module ForemanHyperv
       super
     end
 
+    # The hook is named camelCase BY FOREMAN CORE; renaming here would orphan
+    # the override, so the cop yields to the upstream contract.
+    # rubocop:disable-next Naming/MethodName
     def setComputeUpdate
       ret = super
       return ret unless provider == 'Hyper-V'

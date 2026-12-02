@@ -30,7 +30,7 @@ class PowerWindowTest < ActiveSupport::TestCase
 
   def test_the_flag_is_restored_when_the_span_raises
     assert_raises(RuntimeError) do
-      ForemanHyperv::PowerWindow.open { raise RuntimeError, 'the signal that unwinds the constructor' }
+      ForemanHyperv::PowerWindow.open { raise 'the signal that unwinds the constructor' }
     end
 
     refute ForemanHyperv::PowerWindow.open?,

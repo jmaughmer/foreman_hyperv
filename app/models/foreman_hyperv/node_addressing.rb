@@ -238,6 +238,10 @@ module ForemanHyperv
 
     # Refuse-don't-guess: silence, undecodable JSON, a missing cluster witness and an
     # interface-less answer each refuse. Returns label → [addresses, saw-role?].
+    # The refuse ladder is the method: every branch answers its own refusal
+    # shape and the order of the tests is the contract, so the branches do not
+    # divide into helpers that would each re-pass the reply.
+    # rubocop:disable-next Metrics/MethodLength
     def read_cluster_node_addresses
       # A cached answer is re-tested on every call, never trusted.
       reply = begin
@@ -289,6 +293,5 @@ module ForemanHyperv
         map[label] = [candidates, client_role]
       end
     end
-
   end
 end

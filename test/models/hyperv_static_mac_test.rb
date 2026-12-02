@@ -73,7 +73,6 @@ class HypervStaticMacTest < ActiveSupport::TestCase
       @dirty = true
     end
 
-    # rubocop:disable Naming/PredicateMethod
     # The fog model's persistence verb: save answers true/false and must be
     # called save, not save?, to be the contract the plugin leans on.
     def save

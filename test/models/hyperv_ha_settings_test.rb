@@ -176,8 +176,10 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
   end
 
   def test_low_and_none_priorities_are_documented_words_not_mystery_numbers
-    low = build_cr(ContractFogDouble.new(RolesDouble.new([ha_role(priority: 1_000, auto_failback_type: 2, window_start: SENTINEL, window_end: SENTINEL)])))
-    none = build_cr(ContractFogDouble.new(RolesDouble.new([ha_role(priority: 0, auto_failback_type: 1, window_start: SENTINEL, window_end: SENTINEL)])))
+    low = build_cr(ContractFogDouble.new(RolesDouble.new([ha_role(priority: 1_000, auto_failback_type: 2,
+                                                                  window_start: SENTINEL, window_end: SENTINEL)])))
+    none = build_cr(ContractFogDouble.new(RolesDouble.new([ha_role(priority: 0, auto_failback_type: 1,
+                                                                   window_start: SENTINEL, window_end: SENTINEL)])))
 
     assert_equal 'Low (1000)', low.cluster_ha_settings(leah).priority_label
     assert_equal 'None (0)', none.cluster_ha_settings(leah).priority_label

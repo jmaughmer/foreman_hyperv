@@ -106,7 +106,6 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     end
   end
 
-
   def endpoint_machines
     [
       VmDouble.new(id: VM_WEB01, name: 'web-vm01.example.com'),
@@ -236,10 +235,9 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     # thread runs the read concurrently, and an unjoined thread next to a
     # call-count assert is a race, not a contract.
     pipeline = cr.instance_variable_get(:@listing_pipeline)
-    pipeline.take_rows if pipeline
+    pipeline&.take_rows
     assert_equal 2, endpoint.calls
   end
-
 
   def test_the_node_the_endpoint_runs_on_is_never_read_twice
     cr, fog, node_fogs = clustered_cr

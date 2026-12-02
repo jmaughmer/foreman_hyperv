@@ -168,7 +168,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     # The live checkpoint fallbacks only: the combined pre-flight also names
     # Get-VMSnapshot for its own chain leg, so the two must stay separable.
     def checkpoint_cmd_calls
-      cmd_calls.select { |script| script.include?('Get-VMSnapshot') && !script.include?('Get-Service') }
+      cmd_calls.select { |script| script.include?('Get-VMSnapshot') && script.exclude?('Get-Service') }
     end
   end
 
@@ -291,8 +291,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name,
-                                       virtual_machine_path: nil,
-                                       virtual_hard_disk_path: nil))
+                                                     virtual_machine_path: nil,
+                                                     virtual_hard_disk_path: nil))
     [cr, fog, vm]
   end
 
@@ -514,7 +514,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert_includes script, "Get-Item -LiteralPath 'C:\\Windows\\Cluster'"
     assert_includes script, "Get-Content -LiteralPath 'C:\\Windows\\Cluster\\CLUSDB' -TotalCount 1",
                     'the file marker is OPENED AND READ: Get-Item never opens an ACL-denied file'
-    assert_includes script, "Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\ClusSvc\\Parameters'"
+    assert_includes script,
+                    "Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\ClusSvc\\Parameters'"
     assert_not_includes script, 'Test-Path', 'every store is opened through the named primitive'
     assert_includes script, 'catch [Microsoft.PowerShell.Commands.ServiceCommandException]',
                     'absent is only ever the not-found exception the cmdlet raises'
@@ -532,7 +533,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   end
 
   def test_a_running_or_starting_cluster_service_answers_clustered
-    ['Running', 'StartPending'].each do |status|
+    %w[Running StartPending].each do |status|
       fog = allow_standalone(GateFog.new)
       fog.service_leg = service_probe('present', status)
       cr, fog, vm = build_cr(fog: fog)
@@ -727,9 +728,9 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # pre-answers steps of the NEXT build for the whole TTL. Both destroy
   # successes retire it; a refused destroy must leave a live build untouched.
 
-  RIDE_TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{VM_GUID}"
-  RIDE_POWER_KEY = "foreman_hyperv/bootdisk_power/#{VM_GUID}"
-  RIDE_TASK_KEY = "foreman_hyperv/bootdisk_task/#{VM_GUID}"
+  RIDE_TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{VM_GUID}".freeze
+  RIDE_POWER_KEY = "foreman_hyperv/bootdisk_power/#{VM_GUID}".freeze
+  RIDE_TASK_KEY = "foreman_hyperv/bootdisk_task/#{VM_GUID}".freeze
 
   def mint_live_ride
     Rails.cache.write(RIDE_TICKET_KEY, { vm_id: VM_GUID, nonce: 'nonce-destroy', bytes: 10 },

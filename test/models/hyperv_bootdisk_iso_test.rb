@@ -77,7 +77,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # node that printed the row — the same reading_node input every other
   # cluster decision in this plugin uses.
   class MachineStub
-    attr_reader :id, :state, :generation, :computer_name, :service, :path, :starts
+    attr_reader :id, :state, :generation, :computer_name, :service, :path, :starts, :teardowns
 
     def initialize(id = HypervBootdiskIsoTest::UUID, state: :Off, generation: :UEFI,
                    computer_name: 'NODE1', secure_boot: false, service: nil, path: nil)
@@ -127,8 +127,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       @teardowns = (@teardowns || []) << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
       true
     end
-
-    attr_reader :teardowns
   end
 
   setup do
@@ -230,8 +228,10 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     def eject_vm_dvd_drive(id:, vm_id:, **rest)
       gate_host!(rest[:computer_name])
       @calls << [:eject_vm_dvd_drive, id, vm_id]
-      raise Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'eject failed (test)', 1),
-                                             'eject failed (test)') if @raise_eject
+      if @raise_eject
+        raise Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'eject failed (test)', 1),
+                                               'eject failed (test)')
+      end
 
       # The eject's post-read: fog answers the drive row after the eject, and
       # a Path that survives it is the disc still sitting in the drive.
@@ -245,8 +245,10 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       # flight, and raise_fetch answers the transport failure a real pull
       # meets as a raised error rather than a short byte count.
       on_fetch&.call
-      raise Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'the pull connection died (test)', 1),
-                                             'the pull connection died (test)') if @raise_fetch
+      if @raise_fetch
+        raise Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'the pull connection died (test)', 1),
+                                               'the pull connection died (test)')
+      end
 
       fetch_answer.nil? ? size : fetch_answer
     end
@@ -261,7 +263,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
         if @raise_remove_paths.include?(path)
           { removed: false, error: 'remove failed (test)' }
         else
-          { removed: !!remove_answers[path.downcase] }
+          { removed: remove_answers[path.downcase] == true }
         end
       end
     end
@@ -304,9 +306,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     path
   end
 
-  TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{UUID}"
-  POWER_KEY = "foreman_hyperv/bootdisk_power/#{UUID}"
-  TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}"
+  TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{UUID}".freeze
+  POWER_KEY = "foreman_hyperv/bootdisk_power/#{UUID}".freeze
+  TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}".freeze
 
   # A staged ride exactly as bootdisk_ticket_async? mints it: the staged
   # bytes on the shelf and a ticket in the cache that names them.
@@ -362,7 +364,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
     mode = File.stat(File.join(@served, "#{staged.nonce}.iso")).mode & 0o777
 
-    assert_equal 0o644, mode, 'the pull endpoint (and any X-Sendfile front end) must read the shelf file whatever the worker umask was'
+    assert_equal 0o644, mode,
+                 'the pull endpoint (and any X-Sendfile front end) must read the shelf file ' \
+                 'whatever the worker umask was'
   end
 
   test 'a blank URL pair refuses BEFORE anything is staged — no orphan can enter the served root' do
@@ -466,7 +470,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty Dir.children(@served)
   end
 
-  test 'iso_upload rides a generation 1 machine: a BIOS machine boots the DVD through its legacy path, no gate needed' do
+  test 'iso_upload rides a generation 1 machine: the BIOS machine boots the DVD natively' do
     iso = make_iso(Dir.mktmpdir('bd-iso'))
     cr, fog = build_cr(FogBootdisk.new, generation: :BIOS)
 
@@ -645,7 +649,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     iso = make_iso(Dir.mktmpdir('bd-iso'))
     machine = MachineStub.new(UUID, path: 'C:\ClusterStorage\Volume10\web1\web1.xml')
     cr, fog = build_cr(FogBootdisk.new, machine: machine,
-                       roots: ['C:\VMs', 'C:\ClusterStorage\Volume1', 'C:\ClusterStorage\Volume10'])
+                                        roots: ['C:\VMs', 'C:\ClusterStorage\Volume1', 'C:\ClusterStorage\Volume10'])
 
     cr.iso_upload(iso, UUID)
     pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
@@ -735,7 +739,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ForemanTasks.expects(:async_task).never
 
     assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
-    refute_empty fog.calls.select { |c| c.first == :fetch_url_to_path }
+    refute_empty(fog.calls.select { |c| c.first == :fetch_url_to_path })
   end
 
   test 'attach, detach and delete under a live claim answer true and touch no endpoint' do
@@ -895,7 +899,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'a task whose pull came up short discards the staged bytes and releases the claim' do
-    staged = stage_ticket
+    stage_ticket
     fog = FogBootdisk.new
     fog.fetch_answer = 3
     cr, = build_cr(fog)
@@ -912,7 +916,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # ---- the deferred power-on races the pull (the ride's own keys) --------------------
 
   test 'a power step that lands mid-pull still powers the machine once the pull finishes' do
-    staged = stage_ticket # NO power mark yet: the step arrives WHILE the bytes move
+    stage_ticket # NO power mark yet: the step arrives WHILE the bytes move
     machine = MachineStub.new(UUID)
     fog = FogBootdisk.new
     cr, = build_cr(fog, machine: machine)
@@ -932,11 +936,11 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'a pull that raises in transport discards the bytes, releases the claim, and clears the mark' do
-    staged = stage_ticket
+    stage_ticket
     machine = MachineStub.new(UUID)
     fog = FogBootdisk.new
     fog.raise_fetch = true
-    fog.on_fetch = lambda { Rails.cache.write(POWER_KEY, true, expires_in: 60) }
+    fog.on_fetch = -> { Rails.cache.write(POWER_KEY, true, expires_in: 60) }
     cr, = build_cr(fog, machine: machine)
 
     assert_raises(Fog::Hyperv::Errors::PSError) { cr.bootdisk_finish_pull(TICKET_KEY) }
@@ -966,7 +970,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'a finish whose machine answers nothing cleans ticket, mark and bytes before any pull' do
-    staged = stage_ticket
+    stage_ticket
     fog = FogBootdisk.new
     cr, = build_cr(fog, machine: nil)
 
@@ -1089,9 +1093,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     host.build = true
     host.stubs(:provisioning_template).returns(stub)
     ForemanBootdisk::ISOGenerator.stubs(:render_template)
-                                .with(host, :PXELinux, ForemanBootdisk::Scope::Bootdisk).returns('cfg')
+                                 .with(host, :PXELinux, ForemanBootdisk::Scope::Bootdisk).returns('cfg')
     ForemanBootdisk::ISOGenerator.stubs(:render_template)
-                                .with(host, :PXEGrub2, ForemanBootdisk::Scope::Bootdisk).returns('cfg')
+                                 .with(host, :PXEGrub2, ForemanBootdisk::Scope::Bootdisk).returns('cfg')
     FileUtils.stubs(:mv).with('/tmp/mock-boot-disk.iso', host.bootdisk_isofile)
 
     capture_generate do |calls|
@@ -1444,8 +1448,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'a claim whose task stopped or paused is retired on sight: keys gone, bytes discarded, real read' do
-    ['stopped', 'paused'].each do |state|
-      staged = stage_ticket
+    %w[stopped paused].each do |state|
+      stage_ticket
       Rails.cache.write(POWER_KEY, true, expires_in: 60)
       Rails.cache.write(TASK_KEY, 'ep-dead', expires_in: 60)
       cr, = build_cr(FogBootdisk.new)
@@ -1568,7 +1572,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-quiet'))
     original = Rails.cache.method(:write)
     Rails.cache.define_singleton_method(:write) do |key, value, options = nil, &blk|
-      raise RuntimeError, 'store down' if key.to_s == TASK_KEY
+      raise 'store down' if key.to_s == TASK_KEY
 
       original.call(key, value, options, &blk)
     end
@@ -1590,7 +1594,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.bootdisk_finish_pull(TICKET_KEY)
 
-    assert_equal 1, log.lines.count { |line| line.include?('no live claim') }
+    assert_equal(1, log.lines.count { |line| line.include?('no live claim') })
     assert_empty fog.calls, 'nothing to attach, nothing pulled, nothing discarded'
   end
 

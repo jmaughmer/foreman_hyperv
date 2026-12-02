@@ -457,7 +457,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal :BIOS, vm.generation
   end
 
-  def test_bootdisk_new_vm_with_a_named_uefi_firmware_builds_at_generation_2
+  def test_bootdisk_new_vm_with_a_named_uefi_firmware_builds_at_generation2
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
 
@@ -478,7 +478,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'the security setting core composes from the firmware rides the build'
   end
 
-  def test_a_named_bios_bootdisk_machine_builds_at_generation_1
+  def test_a_named_bios_bootdisk_machine_builds_at_generation1
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
 

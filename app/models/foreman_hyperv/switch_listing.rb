@@ -79,7 +79,8 @@ module ForemanHyperv
                 begin
                   switches(worker_host)
                 rescue StandardError => e
-                  Rails.logger.warn "Hyper-V switches for #{worker_host.name} could not be read: #{e.message.lines.first}"
+                  Rails.logger.warn "Hyper-V switches for #{worker_host.name} could not be read: " \
+                                    "#{e.message.lines.first}"
                   nil
                 ensure
                   if swapped && worker_host.respond_to?(:service) && worker_host.service.respond_to?(:close)

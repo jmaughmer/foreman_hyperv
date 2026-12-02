@@ -20,8 +20,9 @@ module ForemanHyperv
         N_('List the virtual-switch names each node of a Hyper-V compute resource answers')
     param :id, :number, desc: N_('ID of a compute resource')
     param :cluster_name, String, desc: N_('Optional name of the cluster whose nodes to map. ' \
-                                          'A stand-alone resource, and a clustered one asked without this, answer their endpoint alone.'),
-          allow_blank: true
+                                          'A stand-alone resource, and a clustered one asked without this, ' \
+                                          'answer their endpoint alone.'),
+                                 allow_blank: true
     def switch_hosts
       unless @compute_resource.is_a?(ForemanHyperv::Hyperv)
         render_error :custom_error,

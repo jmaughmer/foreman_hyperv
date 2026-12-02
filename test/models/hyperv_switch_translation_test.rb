@@ -48,8 +48,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
   # switch_id GUID surviving into the NIC, so the assertion has to be about
   # what the NIC was assigned, not about what fog eventually sent.
   class FakeNic
-    attr_accessor :switch_id, :switch_name, :vlan_operation_mode, :mac, :identity
-    attr_accessor :is_legacy
+    attr_accessor :switch_id, :switch_name, :vlan_operation_mode, :mac, :identity, :is_legacy
     attr_reader :saved
 
     def initialize

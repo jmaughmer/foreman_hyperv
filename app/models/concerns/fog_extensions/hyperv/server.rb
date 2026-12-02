@@ -30,7 +30,8 @@ module FogExtensions
 
       def volumes_attributes=(_attributes); end
 
-      # Fog declares placement_path and owns the disk-folder join; the compute resource names the placement in servers.new.
+      # Fog declares placement_path and owns the disk-folder join; the compute
+      # resource names the placement in servers.new.
 
       def cluster
         @cluster
@@ -144,14 +145,12 @@ module FogExtensions
         match ||= fog_nics.detect { |fn| fn.mac == nic.mac }
         # match ||= fog_nics.detect { |fn| fn.name == nic_attrs['name'].presence }
 
-        unless match
-          # No stated intent and no MAC: a single-adapter machine matches its one adapter; more, no guess.
-          if nic_attrs.blank? && nic.mac.blank? && fog_nics.size == 1
-            match = fog_nics.first
-          else
-            match = network_match(fog_nics, nic_attrs)
-          end
-        end
+        # No stated intent and no MAC: a single-adapter machine matches its one adapter; more, no guess.
+        match ||= if nic_attrs.blank? && nic.mac.blank? && fog_nics.size == 1
+                    fog_nics.first
+                  else
+                    network_match(fog_nics, nic_attrs)
+                  end
         return unless match
 
         # Store Hyper-V ID in compute attributes
@@ -171,7 +170,9 @@ module FogExtensions
             fn.switch_name == nic_attrs['switch_name'].presence ||
             (endpoint_name.present? && fn.switch_name == endpoint_name)
         end
-        potential.select! { |fn| fn.vlan_operation_mode.to_s == (nic_attrs['vlan_operation_mode'].presence || 'Untagged') }
+        potential.select! do |fn|
+          fn.vlan_operation_mode.to_s == (nic_attrs['vlan_operation_mode'].presence || 'Untagged')
+        end
         case nic_attrs['vlan_operation_mode']
         when 'Access'
           potential.select! { |fn| fn.access_vlan_id.to_s == nic_attrs['access_vlan_id'] }

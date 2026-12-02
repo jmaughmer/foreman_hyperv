@@ -236,7 +236,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   end
 
   def leah_role
-    RoleDouble.new(name: "Virtual Machine leah-navia.example.com",
+    RoleDouble.new(name: 'Virtual Machine leah-navia.example.com',
                    virtual_machine_id: LEAH.upcase, owner_node: 'NODE1')
   end
 
@@ -254,8 +254,8 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                                     supports: supports, roles_error: roles_error)
     node_fogs = {
       'node2' => EndpointFog.new(overlap: overlap,
-                                    machines: [VmDouble.new(id: NODE2_VM, name: 'on-node2.example.com')],
-                                    node_names: nodes, roles: roles)
+                                 machines: [VmDouble.new(id: NODE2_VM, name: 'on-node2.example.com')],
+                                 node_names: nodes, roles: roles)
     }
     # caching_enabled false: core's Rails.cache is shared across tests and the
     # :clusters key is name+url scoped — a stand-alone test caching [] would
@@ -317,7 +317,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     assert_equal :clustered, registration.state
     assert_equal 'CLUSTER1', registration.cluster_name
     assert_equal 1, @pipeline_fog.roles_calls + @client_fog.roles_calls +
-                   cr.node_fogs.values.sum { |f| f.roles_calls },
+                    cr.node_fogs.values.sum(&:roles_calls),
                  'one role listing answers the whole page, wherever it rode'
     assert_equal 0, @client_fog.roles_calls, 'and it was never the render re-asking'
     assert_equal 0, @client_fog.probe_calls,
@@ -387,10 +387,10 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     index = cr.send(:cluster_role_index)
 
     assert index.key?(LEAH)
-    assert_equal 1, @client_fog.probe_calls, "confirmation probe..."
+    assert_equal 1, @client_fog.probe_calls, 'confirmation probe...'
     assert_equal 1, @client_fog.roles_calls, '...and its read, exactly once each'
     assert_equal 0, @pipeline_fog.probe_calls + @pipeline_fog.nodes_calls +
-                   @pipeline_fog.rows_calls + @pipeline_fog.roles_calls,
+                    @pipeline_fog.rows_calls + @pipeline_fog.roles_calls,
                  'no listing, no pipeline traffic at all'
   end
 

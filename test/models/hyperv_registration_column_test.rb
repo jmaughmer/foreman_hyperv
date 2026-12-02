@@ -101,7 +101,6 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     end
   end
 
-
   # a probe whose answers are scripted in order. A flap IS this
   # shape from the plugin's seat: fog's Real#supports_clusters? rescues
   # every transport error into false, so a WinRM hiccup and a genuinely
@@ -232,7 +231,6 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
                  'the absence: every machine it holds is stand-alone by definition, and that is the ' \
                  'useful true thing to print — not a shrug over a healthy machine'
   end
-
 
   def test_a_machine_with_no_id_cannot_be_asked_about
     cr = build_cr(FogDouble.new(RolesDouble.new([])))

@@ -3,7 +3,7 @@
 require 'test_helper'
 
 # the query-side NIC match crosses nodes too — the endpoint's GUID is
-# resolved to the shared switch name it names, exactly as the write side 
+# resolved to the shared switch name it names, exactly as the write side
 # resolves it before fog dials the target.
 #
 # The acceptance row proved the shape end to end (evidence §57): the machine was
@@ -258,7 +258,8 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
   def test_a_switch_only_nic_does_not_claim_an_adapter_wearing_a_vlan
     trunk = adapter(switch_id: ENDPOINT_GUID, vlan_operation_mode: :Trunk)
 
-    assert_nil vm_model.select_nic([trunk], NicDouble.new(mac: nil, compute_attributes: { 'switch_id' => ENDPOINT_GUID })),
+    assert_nil vm_model.select_nic([trunk],
+                                   NicDouble.new(mac: nil, compute_attributes: { 'switch_id' => ENDPOINT_GUID })),
                'a NIC that never spoke VLAN does not take an adapter someone explicitly dressed ' \
                'for a trunk — silence means the default, not any adapter'
   end

@@ -303,7 +303,7 @@ module ForemanHyperv
     def connection_fingerprint(*extra)
       material = [url, user, password, hyperv_ssl_verify, hyperv_ca_trust_path, hyperv_transport,
                   hyperv_realm, hyperv_service, hyperv_client_cert, hyperv_client_key, hyperv_key_pass,
-                  hyperv_operation_timeout, hyperv_receive_timeout, *extra].map(&:to_s).join("\u0000")
+                  hyperv_operation_timeout, hyperv_receive_timeout, *extra].join("\u0000")
       key = Rails.application.key_generator.generate_key('foreman_hyperv/cache-fingerprint', 32)
       OpenSSL::HMAC.hexdigest('SHA256', key, material)[0, 16]
     end

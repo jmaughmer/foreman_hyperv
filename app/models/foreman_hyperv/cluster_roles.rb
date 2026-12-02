@@ -235,9 +235,7 @@ module ForemanHyperv
       end
 
       ROLE_READBACK_ATTEMPTS.times do |attempt|
-        if attempt.positive?
-          sleep(ROLE_READBACK_DELAYS[attempt - 1] || ROLE_READBACK_DELAYS.last)
-        end
+        sleep(ROLE_READBACK_DELAYS[attempt - 1] || ROLE_READBACK_DELAYS.last) if attempt.positive?
 
         found, readback_error = readback_finds_role?(vm)
         return true if found

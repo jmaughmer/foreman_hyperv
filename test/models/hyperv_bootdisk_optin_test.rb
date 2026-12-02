@@ -163,7 +163,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     # The generation the CALLER passed is not the contract — create_vm merges
     # into its own hash and never writes back — so the proof rides the hash
     # fog is actually handed at the second fog touch (servers.new).
-    [ 'automatic', '' ].each do |firmware|
+    ['automatic', ''].each do |firmware|
       cr = create_cr
       cr.unstub(:hypervisor)
       cr.stubs(:hypervisor).returns(Struct.new(:name).new('NODE1'))

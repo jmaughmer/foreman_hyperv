@@ -44,9 +44,9 @@ module ForemanHyperv
     # Ruby 3 keeps keywords separate from positional hashes: a *args-only
     # proxy folds vm.teardown(delete_vhd_paths:, underlying:) into one
     # positional Hash, and fog's keywords-only teardown answers ArgumentError.
-    def method_missing(method_name, *args, **kwargs, &block)
+    def method_missing(method_name, ...)
       if real_vm.respond_to?(method_name)
-        real_vm.public_send(method_name, *args, **kwargs, &block)
+        real_vm.public_send(method_name, ...)
       else
         super
       end

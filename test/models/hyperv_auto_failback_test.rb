@@ -104,7 +104,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       []
     end
 
-    def destroy(underlying: false)
+    def destroy(*, **)
       @destroyed = true
     end
   end

@@ -79,6 +79,7 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     def store.load_session(_request)
       [nil, {}]
     end
+
     def store.session_exists?(_request)
       false
     end
@@ -98,8 +99,7 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
 
   def pull!(nonce = NONCE, headers: {})
     status, headers_out, body = pull(nonce, headers: headers)
-    chunks = []
-    body.each { |chunk| chunks << chunk }
+    chunks = body.map { |chunk| chunk }
     body.close if body.respond_to?(:close)
     [status, headers_out, chunks.join]
   end
@@ -119,7 +119,7 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
       "#{NONCE.upcase}.iso",                  # uppercase hex is not what SecureRandom.hex writes
       '0123456789abcdef0123456789abcde.iso',  # 31 hex cannot be a 128-bit nonce
       "#{NONCE}deadbeef.iso",                 # longer is not the contract either
-      "#{NONCE}.iso/../#{NONCE}.iso",         # a traversal probe never reaches code
+      "#{NONCE}.iso/../#{NONCE}.iso" # a traversal probe never reaches code
     ].each do |name|
       assert_raises(ActionController::RoutingError, "#{name} must not be routable") do
         Rails.application.routes.recognize_path("/bootdisk-pull/#{name}")
@@ -134,8 +134,8 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     # skips remove them here, leaving core's ApplicationController untouched).
     # A filter still in the chain would answer the pull with a login redirect
     # — an HTML body where a machine image should be.
-    [:require_login, :check_user_enabled, :session_expiry, :update_activity_time,
-     :set_taxonomy, :authorize, :verify_authenticity_token].each do |filter|
+    %i[require_login check_user_enabled session_expiry update_activity_time
+       set_taxonomy authorize verify_authenticity_token].each do |filter|
       assert_not_includes chain, filter, "#{filter} must not answer the pull"
     end
   end
@@ -228,8 +228,8 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     status, headers, body = pull!(headers: { 'RANGE' => 'bytes=131070-' })
 
     assert_equal 206, status
-    assert_equal payload[131070..], body
-    assert_equal (payload.bytesize - 131070).to_s, headers['Content-Length']
+    assert_equal payload[131_070..], body
+    assert_equal (payload.bytesize - 131_070).to_s, headers['Content-Length']
   end
 
   test 'the streaming body releases its descriptor when Rack closes it' do
@@ -271,6 +271,6 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     body.each { |chunk| drained += chunk.bytesize }
 
     assert_nothing_raised { body.close }
-    assert_equal payload.bytesize - 131070, drained
+    assert_equal payload.bytesize - 131_070, drained
   end
 end

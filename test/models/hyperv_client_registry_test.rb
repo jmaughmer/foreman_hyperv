@@ -36,6 +36,9 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
     end
   end
 
+  # The emptiness is the contract: the registry must hold and evict this
+  # client without ever sending it a message.
+  # rubocop:disable-next Lint/EmptyClass
   class UnclosableClient; end
 
   def setup

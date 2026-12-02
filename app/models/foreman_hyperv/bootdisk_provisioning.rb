@@ -86,7 +86,7 @@ module ForemanHyperv
     # The staged bytes are consumed on both outcomes; a failed pull also
     # releases the claim (a stranded claim stands every later step down for
     # the whole TTL), then raises so the operator retries the build.
-    def bootdisk_finish_pull(ticket_key) # rubocop:disable Naming/PredicateMethod
+    def bootdisk_finish_pull(ticket_key)
       raw = Rails.cache.read(ticket_key)
       if raw.blank?
         logger.warn "Hyperv #{name}: #{ticket_key} has no live claim (finished or retired); rebuild if still waiting"
@@ -123,12 +123,13 @@ module ForemanHyperv
 
     # Mount the transferred ISO and move the DVD first in one shell. Off
     # required (measured); the call rides the holding node.
-    def iso_attach(filename, vm_id, options = {}) # rubocop:disable Naming/PredicateMethod
+    def iso_attach(filename, vm_id, options = {})
       storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
       # NOT named `name`: a local by that word shadows ComputeResource#name
       # for the whole method body, corrupting the log line below.
       disk_name = bootdisk_filename!(filename, 'iso_attach')
       raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
+
       if live_bootdisk_ticket(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; it attaches under itself"
         return true
@@ -144,7 +145,7 @@ module ForemanHyperv
     # the client the machine was read through. The blank-id programming error
     # stays OUTSIDE the rescue: a swallowed ArgumentError made the refusal
     # answer true, which is exactly the silent failure this suite hunts.
-    def iso_detach(vm_id) # rubocop:disable Naming/PredicateMethod
+    def iso_detach(vm_id)
       raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
 
       begin
@@ -163,7 +164,7 @@ module ForemanHyperv
 
     # Sweep the basename from the host-reported roots and ALWAYS answer true
     # (a raise wedges the machine in build mode). Absence is the common answer.
-    def iso_delete(isofile, vm_id) # rubocop:disable Naming/PredicateMethod
+    def iso_delete(isofile, vm_id)
       # NOT named `name`: a local by that word shadowed ComputeResource#name
       # for the whole method body (measured).
       if isofile.blank?
@@ -172,6 +173,7 @@ module ForemanHyperv
       end
       disk_name = bootdisk_filename!(File.basename(isofile.to_s), 'iso_delete')
       raise ArgumentError, _('iso_delete requires a virtual machine id') if vm_id.blank?
+
       if live_bootdisk_ticket(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the sweep waits for it"
         return true
@@ -219,7 +221,7 @@ module ForemanHyperv
       return ticket if task_id.blank? || !defined?(ForemanTasks::Task)
 
       task = ForemanTasks::Task.find_by(id: task_id)
-      return ticket if task && !%w[stopped paused].include?(task.state)
+      return ticket if task && %w[stopped paused].exclude?(task.state)
 
       abandon_bootdisk_ride(vm_id)
       nil
@@ -502,7 +504,11 @@ module ForemanHyperv
     # answer to the caller stays true — the /unattended/built save fails on a
     # falsy return and wedges the host in build mode.
     def eject_loaded_drive(node_client, node, vm_id, drive)
-      drive_id = drive.is_a?(Hash) ? (drive['id'] || drive[:id]) : (drive.respond_to?(:id) ? drive.id : nil)
+      drive_id = if drive.is_a?(Hash)
+                   drive['id'] || drive[:id]
+                 else
+                   (drive.respond_to?(:id) ? drive.id : nil)
+                 end
       return if drive_id.blank?
 
       path = extract_dvd_path(drive)

@@ -14,11 +14,11 @@ require 'test_helper'
 # or discovered address at dial time, so a moved address re-routes instead of
 # dialing a dead IP.
 class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
-  CR_URL = 'http://node1.lab.example.com:5985/wsman'.freeze
+  CR_URL = 'http://node1.lab.example.com:5985/wsman'
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
-  NODE2 = 'node2'.freeze
-  OVERRIDE_HOST = '192.0.2.67'.freeze
-  DISCOVERED_IP = '192.0.2.72'.freeze
+  NODE2 = 'node2'
+  OVERRIDE_HOST = '192.0.2.67'
+  DISCOVERED_IP = '192.0.2.72'
 
   # The three fields fog's PSError carries a failed shell out with it.
   ShellOut = Struct.new(:stdout, :stderr, :exitcode)
@@ -40,7 +40,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
       # The endpoint double names the hosts it serves; any other computer_name
       # is what Winrm#connection measures back as a PSError on the real wire —
       # an endpoint asked for another node's machine must fail, not fudge.
-      if @serve && !@serve.include?(computer_name.to_s.downcase)
+      if @serve&.exclude?(computer_name.to_s.downcase)
         raise Fog::Hyperv::Errors::PSError.new(
           ShellOut.new('', "winrm refuses #{computer_name}", 1),
           'When reading a machine from a node this endpoint does not serve'
@@ -82,7 +82,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   end
 
   class VmDouble
-    attr_reader :saw, :teardowns
+    attr_reader :saw, :teardowns, :state
 
     def initialize(state: :Running)
       @state = state
@@ -90,11 +90,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
       @teardowns = []
     end
 
-    def state
-      @state
-    end
-
-    def stop(turn_off: false)
+    def stop(*, **)
       @saw << :stop
       true
     end
@@ -254,7 +250,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   def test_a_node_that_no_longer_resolves_is_answered_as_a_stale_route
     warm
     @cr.stubs(:discover_node_address).with(NODE2)
-        .raises(ForemanHyperv::OperationRefused.new('the cluster answered no client-role address'))
+       .raises(ForemanHyperv::OperationRefused.new('the cluster answered no client-role address'))
     rerouted = VmDouble.new(state: :Off)
     @cr.stubs(:read_clustered_vm).returns(rerouted)
 
@@ -281,7 +277,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
     assert_equal true, machine.teardown(delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true)
     assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true }], @vm.teardowns,
-                 'Ruby 3 keeps keywords and positional hashes apart: fog teardown accepts only '\
+                 'Ruby 3 keeps keywords and positional hashes apart: fog teardown accepts only ' \
                  'keywords, and a proxy that folds them over dies mid-destroy'
   end
 

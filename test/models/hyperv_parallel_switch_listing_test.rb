@@ -177,7 +177,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     end
 
     def switches
-      @load ||= LoadDouble.new
+      @switches ||= LoadDouble.new
     end
 
     def hosts

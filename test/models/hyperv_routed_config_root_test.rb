@@ -6,7 +6,8 @@ require 'test_helper'
 # node is that NODE's own answer. create_vm took its config path from
 # `storage&.id || hypervisor.virtual_machine_path`, and the hypervisor half is
 # the ENDPOINT's host read — Get-VMHost through the endpoint's client. On the
-# self rung that is the machine's own host and the fallback is honest ; on a machine routed to another node the endpoint's root
+# self rung that is the machine's own host and the fallback is honest ; on a
+# machine routed to another node the endpoint's root
 # may be the endpoint's LOCAL disk, and the config files named on it land off
 # the node that owns and runs the machine — the same one-machine-local-disk
 # fact the contract refuses for a blank volume path, arriving from the route instead

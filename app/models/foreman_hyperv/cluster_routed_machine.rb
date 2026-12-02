@@ -39,9 +39,9 @@ module ForemanHyperv
     # proxy folds vm.teardown(delete_vhd_paths:, underlying:) into one
     # positional Hash, and fog's keywords-only teardown answers ArgumentError
     # (measured: host delete died mid-destroy through a routed machine).
-    def method_missing(method_name, *args, **kwargs, &block)
+    def method_missing(method_name, ...)
       if real_vm.respond_to?(method_name)
-        real_vm.public_send(method_name, *args, **kwargs, &block)
+        real_vm.public_send(method_name, ...)
       else
         super
       end

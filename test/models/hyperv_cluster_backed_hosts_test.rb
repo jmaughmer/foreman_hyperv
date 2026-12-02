@@ -279,13 +279,13 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     # dialing thread — is a singleton method on the throwaway instance.
     node1_client = FakeNodeClient.new(FakeHost.new('hv-host1', name: 'hv-host1'))
     cr.define_singleton_method(:client_for_node) do |name|
-      unless name == 'NODE2'
-        node1_client
-      else
+      if name == 'NODE2'
         dial_threads << Thread.current
         raise Fog::Hyperv::Errors::PSError.new(
           Fog::Hyperv::Utils::Winrm::LocalExecOutput.new('', 'the override host does not resolve', 1), 'wsman'
         )
+      else
+        node1_client
       end
     end
     recorder = RecordingLogger.new
