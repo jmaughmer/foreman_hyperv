@@ -178,4 +178,70 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
     assert_includes error.message, 'hyperv_ssl_verify'
   end
+
+  # ---- the hypervisor read's key: every connection dial moves it, no secret rides it ----
+
+  # The key must answer without a dial: the strict double below dies on any
+  # client call at all, so a green test is itself the zero-WinRM proof.
+  def test_every_connection_dial_the_wire_reads_moves_the_hypervisor_key
+    base = build_cr.send(:hypervisor_cache_key).to_s
+
+    flipped = build_cr(ssl_verify: false)
+    refute_includes flipped.send(:hypervisor_cache_key).to_s, base[10..],
+                    'flipping the verification opt-out must read live, not ride the old entry'
+    refute_equal base, flipped.send(:hypervisor_cache_key).to_s
+
+    trusted = build_cr(ca_trust_path: CA_FILE)
+    refute_equal base, trusted.send(:hypervisor_cache_key).to_s,
+                 'a CA file changes what the same endpoint answer means'
+
+    certified = build_cr
+    certified.hyperv_client_cert = '/etc/pki/hv-lab/client.crt'
+    refute_equal base, certified.send(:hypervisor_cache_key).to_s,
+                 'a client certificate is a different identity at the same url'
+  end
+
+  def test_the_key_carries_no_secret_digest_and_answered_it_costs_no_dial
+    cr = build_cr
+    digest = Digest::SHA256.hexdigest("#{CR_URL}|u|p")
+
+    key = cr.send(:hypervisor_cache_key).to_s
+
+    refute_includes key, digest,
+                    'a cache-key listing must never be a password oracle'
+    refute_includes key, 'u|p'
+  end
+
+  # ---- explicit Test Connection: the click reads live ----
+
+  def test_a_fresh_connection_error_dials_past_a_warm_cache_and_rewarms_it
+    cr = build_cr
+    live = { name: 'NODE2' }
+    hosts = stub('hosts')
+    hosts.stubs(:first).returns(stub(attributes: live))
+    cr.stubs(:client).returns(stub(hosts: hosts))
+    # The cache holds a warm answer for this very key: fresh must still dial,
+    # and the live answer must go back under the key.
+    cr.stubs(:hypervisor_attributes).returns({ name: 'STALE-NODE' })
+    cache = stub('compute resource cache', cache_enabled?: true)
+    cache.expects(:write).with(cr.send(:hypervisor_cache_key), live)
+    cr.stubs(:cache).returns(cache)
+
+    assert_nil cr.connection_error(fresh: true)
+  end
+
+  def test_a_forced_connectivity_test_on_a_dead_host_reports_the_error_live
+    cr = build_cr
+    cr.stubs(:client).returns(stub(hosts: []))
+    cr.stubs(:cache).returns(stub('compute resource cache', cache_enabled?: true))
+    cr.stubs(:connection_properties_valid?).returns(true)
+    cr.stubs(:new_record?).returns(false)
+    cr.stubs(:changed?).returns(false)
+    errors = mock('errors')
+    errors.expects(:any?).returns(false)
+    errors.expects(:add).with(:base, kind_of(String))
+    cr.stubs(:errors).returns(errors)
+
+    cr.validate_connectivity(force: true)
+  end
 end

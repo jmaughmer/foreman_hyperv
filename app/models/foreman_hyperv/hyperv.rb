@@ -139,23 +139,23 @@ module ForemanHyperv
       validate_connectivity(options)
     end
 
-    def validate_connectivity(_options = {})
+    def validate_connectivity(options = {})
       return unless connection_properties_valid?
       return false if errors.any?
 
-      error = connection_error
+      error = connection_error(fresh: options[:force] || new_record? || changed?)
       errors.add(:base, error) if error
     end
 
     # Get-VMHost proves the account can manage Hyper-V, unlike fog's valid?.
-    # The proof rides the cached hypervisor read: core's new_vm runs
-    # test_connection on every machine-form render, and a cold shell there
-    # alone outran the WAN budget. The cache key fingerprints url, user and
-    # password, so an edit that moves any of them re-asks live.
+    # An explicit or edited test reads live; form renders ride the
+    # fingerprinted cache.
     #
     # @return [String, nil] the reason the connection can not be used
-    def connection_error
-      hypervisor_attributes ? nil : format(_('%<url>s did not return a Hyper-V host'), url: url)
+    def connection_error(fresh: false)
+      attributes = fresh ? live_hypervisor_attributes : hypervisor_attributes
+      cache.write(hypervisor_cache_key, attributes) if fresh && attributes && cache.cache_enabled?
+      attributes ? nil : format(_('%<url>s did not return a Hyper-V host'), url: url)
     rescue StandardError => e
       e.message
     end
