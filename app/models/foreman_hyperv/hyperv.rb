@@ -18,6 +18,7 @@ module ForemanHyperv
     include ForemanHyperv::ClusterInventory
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
+    include ForemanHyperv::VmFinder
 
     validates :url, :user, :password, presence: true
     validate :hyperv_node_overrides_shape
@@ -395,57 +396,6 @@ module ForemanHyperv
       apply_preferred_owners(vm, attr[:preferred_owners]) if attr.key?(:preferred_owners)
       vm
     end
-
-    # On a cluster the endpoint's Get-VM goes stale when a role moves; ask the
-    # cluster which node owns the machine and ask that node. While an async
-    # boot disk transfer claims the machine, power answers from the claim:
-    # core's PowerManager::Virt constructor wraps this exact read in a hard
-    # 15-second Timeout, and one WinRM round trip on a satellite link
-    # exceeds it every time — the request died before the deferring start_vm
-    # could mark the ride, stranding the machine attached but off forever.
-    # The alias captures core's finder before this override installs over
-    # it; `super` inside find_real_vm_by_uuid could not reach it (super
-    # resolves by name, and no ancestor answers that name).
-    alias_method :find_vm_by_uuid_core, :find_vm_by_uuid
-
-    # A live ride answers every caller (its start defers, and task liveness bounds
-    # it); a warm route answers lazily only inside PowerManager::Virt's 15 s constructor.
-    def find_vm_by_uuid(uuid)
-      ForemanHyperv::InputValidation.validate_id!(uuid)
-      return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
-
-      node = cluster_route_identity(uuid)
-      return ForemanHyperv::ClusterRoutedMachine.new(self, uuid, node) if node && ForemanHyperv::PowerWindow.open?
-
-      core_miss_contract { node ? read_routed_vm(uuid, node) : find_real_vm_by_uuid(uuid) }
-    end
-
-    # The node read itself: the ride's own steps and the ride's stand-in
-    # decide on this real read, never on the claim.
-    def find_real_vm_by_uuid(uuid)
-      ForemanHyperv::InputValidation.validate_id!(uuid)
-      find_vm_by_uuid_core(uuid)
-    rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError => e
-      vm = vm_from_cluster_owner(uuid)
-      raise e unless vm
-
-      vm
-    end
-
-    # The machine a change acts on: always the real read, never a stand-in.
-    def find_vm_for_change(uuid)
-      ForemanHyperv::InputValidation.validate_id!(uuid)
-      node = cluster_route_identity(uuid)
-      node ? read_routed_vm(uuid, node) : find_real_vm_by_uuid(uuid)
-    end
-
-    # Core's finder contract: a confirmed miss is ActiveRecord::RecordNotFound.
-    def core_miss_contract
-      yield
-    rescue Fog::Errors::NotFound => e
-      raise ActiveRecord::RecordNotFound, e.message
-    end
-    private :core_miss_contract
 
     def destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
