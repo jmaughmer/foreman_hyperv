@@ -149,32 +149,10 @@ module ForemanHyperv
         return true
       end
 
-      begin
-        server = find_real_vm_by_uuid(vm_id)
-        node = reading_node(server)
-        node_client = bootdisk_node_client(server)
-        drives = dvd_drive_list(node_client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
-        loaded = drives.select { |drive| drive.is_a?(Hash) && (drive['path'] || drive[:path]).present? }
-        if loaded.empty?
-          logger.debug "Hyperv #{name}: bootdisk iso_detach: no drive holds media for #{vm_id}, nothing to eject"
-        else
-          loaded.each do |drive|
-            drive_id = drive['id'] || drive[:id]
-            next if drive_id.blank?
-
-            path = drive['path'] || drive[:path]
-            begin
-              node_client.eject_vm_dvd_drive(id: drive_id, vm_id: vm_id, computer_name: node)
-              logger.info "Hyperv #{name}: bootdisk iso_detach ejected #{path} from #{vm_id}"
-            rescue StandardError => e
-              logger.warn "Hyperv #{name}: bootdisk iso_detach could not eject #{path} from #{vm_id} " \
-                          "(#{e.message}); the machine stays as it is and the build proceeds"
-            end
-          end
-        end
-      rescue StandardError => e
-        logger.warn "Hyperv #{name}: bootdisk iso_detach for #{vm_id} refused (#{e.message}); the build proceeds"
-      end
+      eject_loaded_drives(vm_id)
+      true
+    rescue StandardError => e
+      logger.warn "Hyperv #{name}: bootdisk iso_detach for #{vm_id} refused (#{e.message}); the build proceeds"
       true
     end
 
@@ -500,6 +478,48 @@ module ForemanHyperv
       when Array then answer
       else [answer]
       end
+    end
+
+    def eject_loaded_drives(vm_id)
+      server = find_real_vm_by_uuid(vm_id)
+      node = reading_node(server)
+      node_client = bootdisk_node_client(server)
+      drives = dvd_drive_list(node_client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
+      loaded = drives.select { |drive| extract_dvd_path(drive).present? }
+      return logger.debug("Hyperv #{name}: bootdisk iso_detach: no media for #{vm_id}") if loaded.empty?
+
+      loaded.each { |drive| eject_loaded_drive(node_client, node, vm_id, drive) }
+    end
+
+    # The eject is proven by the read that follows it: an answer still naming
+    # a path says the disc is in the drive and first in boot order, and that
+    # is an operator fact, not a warn-and-forget. Like every detach path the
+    # answer to the caller stays true — the /unattended/built save fails on a
+    # falsy return and wedges the host in build mode.
+    def eject_loaded_drive(node_client, node, vm_id, drive)
+      drive_id = drive.is_a?(Hash) ? (drive['id'] || drive[:id]) : (drive.respond_to?(:id) ? drive.id : nil)
+      return if drive_id.blank?
+
+      path = extract_dvd_path(drive)
+      answer = node_client.eject_vm_dvd_drive(id: drive_id, vm_id: vm_id, computer_name: node)
+      left = extract_dvd_path([answer].flatten.compact.first)
+      if left.present?
+        logger.error "Hyperv #{name}: bootdisk iso_detach asked #{vm_id} to eject #{path}, " \
+                     "but the drive still reads #{left}; the disc stays first in boot order until ejected"
+      else
+        logger.info "Hyperv #{name}: bootdisk iso_detach ejected #{path} from #{vm_id}"
+      end
+    rescue StandardError => e
+      logger.error "Hyperv #{name}: bootdisk iso_detach could not eject #{path} from #{vm_id} " \
+                   "(#{e.message}); the disc stays first in boot order until ejected"
+    end
+
+    # A drive row is a Hash from the raw answer or a fog model on its way
+    # through the collection path; the path is the same question either way.
+    def extract_dvd_path(row)
+      return row['path'] || row[:path] if row.is_a?(Hash)
+
+      row.respond_to?(:path) ? row.path : nil
     end
   end
 end

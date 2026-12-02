@@ -176,7 +176,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   class FogBootdisk
     attr_reader :calls
     attr_accessor :dvd_rows, :fetch_answer, :remove_answers,
-                  :raise_eject, :raise_remove_paths, :on_fetch, :raise_fetch
+                  :raise_eject, :raise_remove_paths, :on_fetch, :raise_fetch, :eject_answer
 
     # dvd_rows carries fog's MEASURED live answers: nil (no drive), ONE bare
     # Hash (the VM has one drive), an Array of Hashes (several).
@@ -232,7 +232,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       raise Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'eject failed (test)', 1),
                                              'eject failed (test)') if @raise_eject
 
-      true
+      # The eject's post-read: fog answers the drive row after the eject, and
+      # a Path that survives it is the disc still sitting in the drive.
+      @eject_answer
     end
 
     def fetch_url_to_path(url:, path:, sha256:, size:, **options)
@@ -1229,6 +1231,64 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_raises(ArgumentError) { cr.iso_detach('') }
     assert_empty fog.calls
+  end
+
+  # The eject is proven, not hoped for: fog answers the drive row AFTER the
+  # eject, and a Path surviving in it means the disc is still in the drive and
+  # still first in boot order — an operator fact, logged at error whatever the
+  # caller's answer-true contract needs.
+
+  test 'an eject whose drive still reads a path is an error line, never an ejected line' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\VMs\host.example.com.iso' })
+    fog.eject_answer = { 'id' => 'dvd-1', 'path' => 'C:\VMs\host.example.com.iso' }
+    cr, = build_cr(fog)
+    log = LogCapture.new
+    cr.stubs(:logger).returns(log)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert(log.lines.any? { |line| line.include?('still reads') && line.start_with?('Hyperv lab-cr:') },
+           "the surviving disc is an error naming the machine, got: #{log.lines.inspect}")
+    assert(log.lines.none? { |line| line.include?('ejected') },
+           'the eject did NOT happen: no line may claim it did')
+  end
+
+  test 'an eject that answers an emptied drive logs the ejected line' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\VMs\host.example.com.iso' })
+    fog.eject_answer = { 'id' => 'dvd-1', 'path' => nil }
+    cr, = build_cr(fog)
+    log = LogCapture.new
+    cr.stubs(:logger).returns(log)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert(log.lines.any? { |line| line.include?('ejected C:\VMs\host.example.com.iso') })
+    assert(log.lines.none? { |line| line.include?('still reads') })
+  end
+
+  test 'an eject that raises is an error line naming the machine, and the answer stays true' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\VMs\host.example.com.iso' })
+    fog.raise_eject = true
+    cr, = build_cr(fog)
+    log = LogCapture.new
+    cr.stubs(:logger).returns(log)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert(log.lines.any? { |line| line.include?('could not eject') && line.include?(UUID) },
+           "the per-drive error names the machine, got: #{log.lines.inspect}")
+    assert(log.lines.none? { |line| line.include?('ejected') })
+  end
+
+  test 'iso_detach reads drive rows that are models, not only raw hashes' do
+    drive = stub('dvd drive', id: 'dvd-1', path: 'C:\VMs\host.example.com.iso')
+    fog = FogBootdisk.new(dvd_rows: [drive])
+    cr, = build_cr(fog)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert_includes fog.calls, [:eject_vm_dvd_drive, 'dvd-1', UUID],
+                    'a model row is as loaded, and as ejectable, as the raw answer it came from'
   end
 
   # ---- iso_delete ---------------------------------------------------------------
