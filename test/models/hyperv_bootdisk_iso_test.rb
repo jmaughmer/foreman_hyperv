@@ -110,6 +110,15 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       true
     end
 
+    # Fog models answer ready? for a machine that answers its reads.
+    def ready?
+      @state == :Running
+    end
+
+    def reload
+      self
+    end
+
     # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments; the
     # ride stand-in's method_missing must forward them as keywords (measured:
     # a folded positional hash kills host delete with ArgumentError).
@@ -148,6 +157,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # attach/detach/delete test turns it into a silent no-op (measured).
     Rails.cache.delete(TICKET_KEY)
     Rails.cache.delete(POWER_KEY)
+    Rails.cache.delete(TASK_KEY)
     # Attaches warm the cluster route (the identity proof); one leaking into
     # an unrelated test turns its eager find_vm_by_uuid into a lazy routed
     # machine its doubles never agreed to answer.
@@ -293,6 +303,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{UUID}"
   POWER_KEY = "foreman_hyperv/bootdisk_power/#{UUID}"
+  TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}"
 
   # A staged ride exactly as bootdisk_ticket_async? mints it: the staged
   # bytes on the shelf and a ticket in the cache that names them.
@@ -1344,4 +1355,226 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     Rails.cache.delete(TICKET_KEY)
   end
 
+  # ---- ticket liveness: a claim is honored only while its task can act ------
+
+  # A crashed or cancelled worker leaves its claim standing until the TTL: every
+  # gate reads the claim, so the machine stays attached-but-off to the page and
+  # every step answers no-op. The task's own state retires the claim on sight.
+
+  test 'a claim whose task runs answers the ride stand-in to every caller, outside the power window too' do
+    stage_ticket
+    Rails.cache.write(TASK_KEY, 'ep-live', expires_in: 60)
+    fog = FogBootdisk.new
+    cr, = build_cr(fog)
+    cr.unstub(:find_vm_by_uuid)
+    ForemanTasks::Task.stubs(:find_by).with(id: 'ep-live').returns(stub(state: 'running'))
+    cr.expects(:find_vm_by_uuid_core).never
+
+    machine = cr.find_vm_by_uuid(UUID)
+
+    assert_kind_of ForemanHyperv::BootdiskRideMachine, machine
+    assert_equal :Off, machine.state, 'the ride owns the machine and keeps it off until the media is mounted'
+    assert_equal true, machine.start
+    assert_equal true, Rails.cache.read(POWER_KEY), 'the power step defers to the live task'
+  end
+
+  test 'a claim whose task stopped or paused is retired on sight: keys gone, bytes discarded, real read' do
+    ['stopped', 'paused'].each do |state|
+      staged = stage_ticket
+      Rails.cache.write(POWER_KEY, true, expires_in: 60)
+      Rails.cache.write(TASK_KEY, 'ep-dead', expires_in: 60)
+      cr, = build_cr(FogBootdisk.new)
+      cr.unstub(:find_vm_by_uuid)
+      real = MachineStub.new(UUID, state: :Running)
+      cr.stubs(:find_vm_by_uuid_core).returns(real)
+      ForemanTasks::Task.stubs(:find_by).with(id: 'ep-dead').returns(stub(state: state))
+
+      machine = cr.find_vm_by_uuid(UUID)
+
+      assert_same real, machine,
+                  "a #{state} task will never act on this claim again: the finder reads the real machine"
+      assert_nil Rails.cache.read(TICKET_KEY)
+      assert_nil Rails.cache.read(POWER_KEY)
+      assert_nil Rails.cache.read(TASK_KEY)
+      assert_empty Dir.children(@served), 'the retired ride discards its staged bytes'
+      ForemanTasks::Task.unstub(:find_by)
+    end
+  end
+
+  test 'a claim with no recorded task id still answers the stand-in: the dispatch may be in flight' do
+    stage_ticket
+    cr, = build_cr(FogBootdisk.new)
+    cr.unstub(:find_vm_by_uuid)
+
+    assert_kind_of ForemanHyperv::BootdiskRideMachine, cr.find_vm_by_uuid(UUID)
+  end
+
+  # A deployment without foreman-tasks has no vocabulary for task liveness;
+  # the claim is all it has, and reading it must not die on a NameError.
+  test 'a deployment without foreman-tasks reads the claim without a NameError' do
+    stage_ticket
+    Rails.cache.write(TASK_KEY, 'ep-x', expires_in: 60)
+    cr, = build_cr(FogBootdisk.new)
+    cr.unstub(:find_vm_by_uuid)
+    Object.hide_const 'ForemanTasks::Task'
+
+    assert_kind_of ForemanHyperv::BootdiskRideMachine, cr.find_vm_by_uuid(UUID)
+  ensure
+    Object.show_const 'ForemanTasks::Task'
+  end
+
+  test 'the ride stand-in answers its identity without a dial and stops claiming Off once the claim is gone' do
+    stage_ticket
+    cr, = build_cr(FogBootdisk.new)
+    cr.unstub(:find_vm_by_uuid)
+    machine = cr.find_vm_by_uuid(UUID)
+
+    assert_equal UUID, machine.id
+    assert_equal UUID, machine.identity
+    assert_equal :Off, machine.state
+    assert_equal false, machine.ready?
+    assert_same machine, machine.reload, 'while the ride lives, reload answers itself: no dial, no lie'
+
+    on = MachineStub.new(UUID, state: :Running)
+    Rails.cache.delete(TICKET_KEY)
+    cr.stubs(:find_real_vm_by_uuid).returns(on)
+
+    assert_equal :Running, machine.state,
+                 'a finished ride must not keep reporting the Off it held while it lived'
+    assert_equal true, machine.ready?
+    assert_same on, machine.reload
+  end
+
+  # The writers — save_vm, destroy_vm, the ride's own steps — must never act on
+  # a stand-in: a claim decides what READERS see, never what WRITERS write.
+
+  test 'the writers finder reads the machine for real while a ride lives, never the stand-in' do
+    stage_ticket
+    Rails.cache.write(TASK_KEY, 'ep-live', expires_in: 60)
+    cr, = build_cr(FogBootdisk.new)
+    real = MachineStub.new(UUID)
+    cr.stubs(:find_vm_by_uuid_core).returns(real)
+    ForemanHyperv::BootdiskRideMachine.expects(:new).never
+
+    assert_same real, cr.find_vm_for_change(UUID)
+  end
+
+  test 'save_vm asks the writers finder, so a live ride never intercepts a saved change' do
+    stage_ticket
+    cr, = build_cr(FogBootdisk.new)
+    cr.stubs(:validate_placement!)
+    cr.expects(:find_vm_for_change).with(UUID).raises(ActiveRecord::RecordNotFound)
+
+    assert_raises(ActiveRecord::RecordNotFound) { cr.save_vm(UUID, { notes: 'x' }) }
+  end
+
+  test 'a new ride clears the previous ride power mark and task id even when the dispatch fails' do
+    async_threshold(1)
+    iso = make_big_iso(Dir.mktmpdir('bd-iso'))
+    cr, = build_cr(FogBootdisk.new)
+    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    Rails.cache.write(TASK_KEY, 'ep-old', expires_in: 60)
+    ForemanTasks.stubs(:async_task).raises(RuntimeError, 'the scheduler is unreachable')
+
+    assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+
+    assert_nil Rails.cache.read(TASK_KEY), 'a previous ride task id must never speak for this one'
+    assert_nil Rails.cache.read(POWER_KEY)
+  end
+
+  test 'the ride records its task id after the dispatch so a stopped task retires the claim' do
+    async_threshold(1)
+    iso = make_big_iso(Dir.mktmpdir('bd-iso'))
+    cr, = build_cr(FogBootdisk.new)
+    ForemanTasks.expects(:async_task).returns(stub(id: 'ep-new'))
+
+    cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+
+    assert_equal 'ep-new', Rails.cache.read(TASK_KEY)
+    assert_not_nil Rails.cache.read(TICKET_KEY), 'recording rides beside the claim, never rewrites it'
+  end
+
+  test 'a cache failure while recording the task id keeps the ride: the claim stands and the answer holds' do
+    async_threshold(1)
+    iso = make_big_iso(Dir.mktmpdir('bd-iso'))
+    cr, = build_cr(FogBootdisk.new)
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-quiet'))
+    original = Rails.cache.method(:write)
+    Rails.cache.define_singleton_method(:write) do |key, value, options = nil, &blk|
+      raise RuntimeError, 'store down' if key.to_s == TASK_KEY
+
+      original.call(key, value, options, &blk)
+    end
+
+    assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
+
+    assert_not_nil Rails.cache.read(TICKET_KEY),
+                   'a recording error must never delete the claim: an inline pull beside the running ' \
+                   'task would write the same target twice'
+    assert_nil Rails.cache.read(TASK_KEY)
+  ensure
+    Rails.cache.define_singleton_method(:write, original)
+  end
+
+  test 'a finish run with no claim left logs once and succeeds: the ride finished or was retired' do
+    cr, fog = build_cr(FogBootdisk.new)
+    log = LogCapture.new
+    cr.stubs(:logger).returns(log)
+
+    assert_equal true, cr.bootdisk_finish_pull(TICKET_KEY)
+
+    assert_equal 1, log.lines.count { |line| line.include?('no live claim') }
+    assert_empty fog.calls, 'nothing to attach, nothing pulled, nothing discarded'
+  end
+
+  test 'a finish whose machine died mid-pull discards the bytes, clears all three keys, and refuses' do
+    stage_ticket
+    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    Rails.cache.write(TASK_KEY, 'ep-run', expires_in: 60)
+    fog = FogBootdisk.new
+    cr, = build_cr(fog)
+    cr.stubs(:find_real_vm_by_uuid).raises(ActiveRecord::RecordNotFound, 'the machine is gone')
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+
+    assert_empty Dir.children(@served)
+    assert_nil Rails.cache.read(TICKET_KEY)
+    assert_nil Rails.cache.read(POWER_KEY)
+    assert_nil Rails.cache.read(TASK_KEY), 'the claim, the mark and the task id leave together'
+  end
+
+  test 'an attach that fails after the pull still spends the power mark' do
+    stage_ticket
+    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    machine = MachineStub.new(UUID, state: :Running)
+    fog = FogBootdisk.new
+    cr, = build_cr(fog, machine: machine)
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+
+    assert_nil Rails.cache.read(POWER_KEY), 'a mark surviving a failed attach would boot a LATER build early'
+    assert_equal 0, machine.starts.to_i
+  end
+
+  test 'a stopped task does not stand the sweep down; a running one does' do
+    stage_ticket
+    Rails.cache.write(TASK_KEY, 'ep-gone', expires_in: 60)
+    fog = FogBootdisk.new
+    cr, = build_cr(fog)
+    ForemanTasks::Task.stubs(:find_by).with(id: 'ep-gone').returns(stub(state: 'stopped'))
+
+    assert cr.iso_delete('host.example.com.iso', UUID)
+
+    assert fog.calls.any? { |c| c.first == :remove_files },
+           'a retired claim must not stand the post-build sweep down until its TTL expires'
+
+    fog.calls.clear
+    stage_ticket
+    Rails.cache.write(TASK_KEY, 'ep-live', expires_in: 60)
+    ForemanTasks::Task.stubs(:find_by).with(id: 'ep-live').returns(stub(state: 'running'))
+
+    assert cr.iso_delete('host.example.com.iso', UUID)
+
+    assert fog.calls.none? { |c| c.first == :remove_files }, 'the live task sweeps after its own attach'
+  end
 end

@@ -113,6 +113,10 @@ module ForemanHyperv
       Host::Managed.prepend ::ForemanHyperv::HostManagedExtensions
       Host::Managed.include ::ForemanHyperv::BootdiskSeam
 
+      # The constructor is the power window: the only span in which the finder
+      # may answer a lazy stand-in instead of dialing past its 15-second Timeout.
+      PowerManager::Virt.prepend ::ForemanHyperv::PowerManagerVirtExtension if defined?(PowerManager::Virt)
+
       # switch_hosts API: prepend for authorization, include for the action body.
       Api::V2::ComputeResourcesController.prepend Api::V2::ComputeResourcesControllerHyperv
       Api::V2::ComputeResourcesController.include ForemanHyperv::SwitchHostsAction

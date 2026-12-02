@@ -150,13 +150,47 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   def test_a_warmed_route_answers_the_finder_without_dialing_anything
     warm
 
-    machine = @cr.find_vm_by_uuid(VM_GUID)
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     assert_kind_of ForemanHyperv::ClusterRoutedMachine, machine
     assert_empty @servers.calls,
                  'the Virt constructor window is the whole budget: the finder must answer without a call'
     assert_empty @node_servers.calls
     refute machine.nil?, 'a machine is never the NotFound the endpoint answered'
+  end
+
+  # Outside the constructor there is no Timeout to dodge: every other caller
+  # (the VM tab, the writers) gets the real routed read and its real NotFound.
+  def test_outside_the_power_window_a_warm_route_answers_the_eager_routed_read
+    warm
+    real = VmDouble.new(state: :Off)
+    @cr.stubs(:read_routed_vm).with(VM_GUID, NODE2).returns(real)
+
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
+
+    assert_same real, machine
+  end
+
+  def test_a_vanished_machine_raises_record_not_found_from_the_finder_and_the_attributes_answer_empty
+    # Core's finder contract: a confirmed miss is ActiveRecord::RecordNotFound,
+    # which is what vm_compute_attributes_for swallows to its empty hash.
+    @cr.stubs(:find_vm_by_uuid_core).raises(Fog::Errors.NotFound.new('gone'))
+    @cr.stubs(:vm_from_cluster_owner).returns(nil)
+
+    assert_raises(ActiveRecord::RecordNotFound) { @cr.find_vm_by_uuid(VM_GUID) }
+    assert_equal({}, @cr.vm_compute_attributes_for(VM_GUID))
+  end
+
+  def test_id_and_identity_answer_the_uuid_without_a_dial
+    warm
+
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
+
+    assert_equal VM_GUID, machine.id
+    assert_equal VM_GUID, machine.identity
+    assert_empty @servers.calls
+    assert_empty @node_servers.calls,
+                 'a caller comparing identities must never pay a routed read'
   end
 
   def test_the_ride_claim_outranks_the_cached_route
@@ -180,7 +214,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   def test_reads_and_writes_reach_the_named_node_once_and_stay_there
     warm
 
-    machine = @cr.find_vm_by_uuid(VM_GUID)
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     assert_equal :Running, machine.state
     assert_equal true, machine.stop
@@ -193,7 +227,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
   def test_reload_passes_through_so_fresh_state_is_a_fresh_read
     warm
-    machine = @cr.find_vm_by_uuid(VM_GUID)
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     machine.reload
 
@@ -208,7 +242,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     rerouted = VmDouble.new(state: :Off)
     @cr.expects(:read_clustered_vm).with(VM_GUID).returns(rerouted)
 
-    machine = @cr.find_vm_by_uuid(VM_GUID)
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     assert_equal :Off, machine.state
     assert_nil @cr.cluster_route_identity(VM_GUID),
@@ -224,7 +258,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     rerouted = VmDouble.new(state: :Off)
     @cr.stubs(:read_clustered_vm).returns(rerouted)
 
-    machine = @cr.find_vm_by_uuid(VM_GUID)
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     assert_equal :Off, machine.state
   end
@@ -235,7 +269,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     @cr.stubs(:client_for_node).returns(FogDouble.new(stale))
     @cr.stubs(:read_clustered_vm).returns(nil)
 
-    machine = @cr.find_vm_by_uuid(VM_GUID)
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     assert_raises(Fog::Errors::NotFound) { machine.state }
   end
@@ -243,7 +277,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   def test_keyword_arguments_reach_the_routed_model_as_keywords_not_a_positional_hash
     warm
 
-    machine = @cr.find_vm_by_uuid(VM_GUID)
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     assert_equal true, machine.teardown(delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true)
     assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true }], @vm.teardowns,
@@ -294,8 +328,9 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     assert_empty @servers.calls, 'the endpoint client was never asked for the foreign machine'
 
     role_reads_after_warm = @endpoint.role_reads
-    assert_kind_of ForemanHyperv::ClusterRoutedMachine, override_cr.find_vm_by_uuid(VM_GUID)
-    assert_equal :Running, override_cr.find_vm_by_uuid(VM_GUID).state
+    lazy = ForemanHyperv::PowerWindow.open { override_cr.find_vm_by_uuid(VM_GUID) }
+    assert_kind_of ForemanHyperv::ClusterRoutedMachine, lazy
+    assert_equal :Running, ForemanHyperv::PowerWindow.open { override_cr.find_vm_by_uuid(VM_GUID) }.state
     assert_equal role_reads_after_warm, @endpoint.role_reads,
                  'the warm route re-resolves the name; it pays no second role read'
     assert_equal [[VM_GUID, OVERRIDE_HOST], [VM_GUID, OVERRIDE_HOST]], @node_servers.calls

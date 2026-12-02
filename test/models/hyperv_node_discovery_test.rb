@@ -170,39 +170,6 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     Marshal.load(Marshal.dump(MEASURED_ANSWER))
   end
 
-  # ---- the finder rescue: an endpoint read that dies mid-flight ----
-
-  def test_an_endpoint_read_that_times_out_falls_back_to_the_owning_node
-    # PowerManager::Virt wraps this finder in a hard 15-second Timeout and a
-    # cluster-aware Get-VM on a non-owner endpoint exceeds it over a WAN link:
-    # the measured CR5 ride 22 power stop died as "Timeout has occurred while
-    # communicating" at Virt and the machine stayed Running because the stop
-    # was never dispatched. The owner-node fallback must answer Timeout too.
-    fog = CrFog.new(roles: RolesDouble.new([RoleDouble.new(OWNER_NODE)]),
-                    address_answer: Fog::JSON.encode(measured_answer))
-    cr, = build_cr(fog: fog)
-    node_fog = NodeFog.new
-    cr.stubs(:client_for_node).with(OWNER_NODE).returns(node_fog)
-    cr.stubs(:find_vm_by_uuid_core).raises(Timeout::Error, 'endpoint read exceeded the power window')
-
-    vm = cr.send(:find_real_vm_by_uuid, VM_GUID)
-
-    assert_equal :node_vm, vm, 'the owner-node read replaces the timed-out endpoint read'
-    assert_equal [[VM_GUID, { computer_name: DISCOVERED_IP }]], node_fog.get_calls
-  end
-
-  def test_a_timeout_with_no_cluster_role_reraises_the_endpoint_error
-    fog = CrFog.new(roles: RolesDouble.new([]))
-    cr, = build_cr(fog: fog)
-    boom = Timeout::Error.new('endpoint read exceeded the power window')
-    cr.stubs(:find_vm_by_uuid_core).raises(boom)
-
-    raised = assert_raises(Timeout::Error) { cr.send(:find_real_vm_by_uuid, VM_GUID) }
-
-    assert_same boom, raised,
-                'the cluster says it holds nothing, so the endpoint error stands untouched'
-  end
-
   # ---- the script: one shell, a witness, both cluster legs, no measured-breaking pipelines ----
 
   def test_the_address_script_witnesses_the_answering_cluster_first

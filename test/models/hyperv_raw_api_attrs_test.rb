@@ -60,7 +60,7 @@ require 'fog/hyperv/compute/models/vhd'
 #      value with the blank of a field never sent. save_vm now validates the
 #      machine's own attribute map merged with the submission, and writes
 #      only the keys the submission named; the merge source is the model
-#      find_vm_by_uuid already fetched, so a save adds no endpoint read.
+#      the writers finder already fetched, so a save adds no endpoint read.
 class HypervRawApiAttrsTest < ActiveSupport::TestCase
   HOST = 'node1'
   VOL1 = 'C:\ClusterStorage\Volume1'
@@ -271,7 +271,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   def call_save_vm(cr, vm_attrs)
-    cr.stubs(:find_vm_by_uuid).returns(vm_attrs[:vm])
+    cr.stubs(:find_vm_for_change).returns(vm_attrs[:vm])
     cr.save_vm(UUID, vm_attrs.except(:vm))
   end
 

@@ -120,10 +120,12 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
     cr.stubs(:storage_roots).returns(['C:\VMs'])
     machine = MachineStub.new
-    cr.stubs(:find_vm_by_uuid).returns(machine)
-    # The ride steps read the machine through the real-read seam (the
-    # claim-backed stand-in lives on find_vm_by_uuid only).
+    # The writers and the ride's own steps read the machine through the
+    # real-read seam and the writers' finder; the claim-backed stand-in and
+    # the lazy route live on find_vm_by_uuid only, and this suite drives
+    # neither.
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    cr.stubs(:find_vm_for_change).returns(machine)
     cr.stubs(:endpoint_cluster).returns(nil)
     cr.stubs(:endpoint_serves_node?).returns(true)
     [cr, fog]

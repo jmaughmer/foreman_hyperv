@@ -224,7 +224,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     vm.stubs(:processor_count=)
     vm.stubs(:notes=)
     vm.stubs(:dynamic_memory_enabled=)
-    cr.stubs(:find_vm_by_uuid).returns(vm)
+    cr.stubs(:find_vm_for_change).returns(vm)
     cr.stubs(:validate_placement!)
     cr.stubs(:update_interfaces)
     cr.stubs(:update_volumes)

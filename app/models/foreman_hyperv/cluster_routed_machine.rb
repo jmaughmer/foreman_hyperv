@@ -10,14 +10,21 @@ module ForemanHyperv
   # window only wraps the constructor, so the constructor answers with this
   # lazy machine and every real read happens afterwards, uncapped, on the
   # node the cache names. The route is a shortcut, never a claim: a machine
-  # that refuses the cached identity is re-read through the cluster role, and
+  # that refuses the cached node is re-read through the cluster role, and
   # only the role's fresh answer may replace the route.
   class ClusterRoutedMachine
-    def initialize(compute_resource, uuid, identity)
+    def initialize(compute_resource, uuid, node)
       @compute_resource = compute_resource
       @uuid = uuid
-      @identity = identity
+      @node = node
     end
+
+    # The machine's own identity answers from the route without a dial:
+    # callers comparing vm.id or vm.identity must never pay a WinRM read.
+    def id
+      @uuid
+    end
+    alias identity id
 
     # A proxy is a machine, never the NotFound the eager read answered.
     def nil?
@@ -42,26 +49,16 @@ module ForemanHyperv
 
     private
 
-    attr_reader :compute_resource, :uuid, :identity
+    attr_reader :compute_resource, :uuid, :node
 
     def real_vm
       @real_vm ||= routed_read
     end
 
+    # The route names the cluster NODE; the resource re-resolves at dial time
+    # how to reach it and re-reads through the role once if the route is stale.
     def routed_read
-      # The identity on the route is the cluster NODE NAME; read_vm_on_node
-      # re-resolves how to dial it — override, endpoint, or discovered address.
-      compute_resource.read_vm_on_node(uuid, identity)
-    rescue Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError, ForemanHyperv::OperationRefused => e
-      # The route went stale — the role moved, the node refuses the name it
-      # answered before, or the cached node's override or address no longer
-      # resolves. One fresh read through the role itself finds a moved owner;
-      # with none named, the machine-level error stays the verdict.
-      compute_resource.drop_cluster_route(uuid)
-      rerouted = compute_resource.read_clustered_vm(uuid)
-      raise e unless rerouted
-
-      rerouted
+      compute_resource.read_routed_vm(uuid, node)
     end
   end
 end

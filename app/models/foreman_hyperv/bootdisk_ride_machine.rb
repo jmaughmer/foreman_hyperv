@@ -20,19 +20,11 @@ module ForemanHyperv
       @uuid = uuid
     end
 
-    # The fog hypervenum value a stopped machine carries; PowerManager maps
-    # its to_s to 'off'.
-    def state
-      :Off
+    # The machine's own identity answers from the claim without a dial.
+    def id
+      @uuid
     end
-
-    def reload
-      self
-    end
-
-    def ready?
-      false
-    end
+    alias identity id
 
     # A start landing mid-ride is exactly what the deferral exists for: ask
     # the compute resource, which marks the ride while the claim is live and
@@ -60,10 +52,42 @@ module ForemanHyperv
       end
     end
 
+    # While the ride lives its own steps keep the machine off until the media
+    # is mounted, so power answers from the claim. Once the claim is gone the
+    # proxy must stop claiming :Off — the ride is over and the real read,
+    # fresh every time, is the only answer.
+    def state
+      return :Off if live_ride?
+
+      fresh_real_vm.state
+    end
+
+    def ready?
+      return false if live_ride?
+
+      fresh_real_vm.ready?
+    end
+
+    def reload
+      return self if live_ride?
+
+      @real_vm = nil
+      real_vm.reload
+    end
+
     private
 
+    def live_ride?
+      @compute_resource.live_bootdisk_ticket(@uuid).present?
+    end
+
     def real_vm
-      @real_vm ||= @compute_resource.find_real_vm_by_uuid(@uuid)
+      @real_vm ||= @compute_resource.find_vm_for_change(@uuid)
+    end
+
+    def fresh_real_vm
+      @real_vm = nil
+      real_vm
     end
   end
 end

@@ -83,6 +83,19 @@ module ForemanHyperv
       vm_from_cluster_owner(uuid)
     end
 
+    # A cached route, read now: the named node first, the cluster role once if
+    # the route went stale; with no owner named, the node's own error is the
+    # verdict. Both the eager finder and the lazy proxy come through here.
+    def read_routed_vm(uuid, node_name)
+      read_vm_on_node(uuid, node_name)
+    rescue Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError, ForemanHyperv::OperationRefused => e
+      drop_cluster_route(uuid)
+      rerouted = read_clustered_vm(uuid)
+      raise e unless rerouted
+
+      rerouted
+    end
+
     # Read one machine from a specific cluster node through that node's own
     # client (or the endpoint client when the endpoint itself serves that
     # node). The warm route stores the node NAME: a discovered address or an

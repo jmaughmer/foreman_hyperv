@@ -366,7 +366,7 @@ module ForemanHyperv
       attr.delete :start
 
       # Completeness is decided on the merged whole; writes only for named keys.
-      vm = find_vm_by_uuid(uuid)
+      vm = find_vm_for_change(uuid)
       merged = vm.attributes.merge(attr)
       merged.delete(:start)
 
@@ -419,43 +419,48 @@ module ForemanHyperv
     # resolves by name, and no ancestor answers that name).
     alias_method :find_vm_by_uuid_core, :find_vm_by_uuid
 
+    # A live ride answers every caller (its start defers, and task liveness bounds
+    # it); a warm route answers lazily only inside PowerManager::Virt's 15 s constructor.
     def find_vm_by_uuid(uuid)
-      # GUID-only before the claim lookup: fog's name path is a builder-sink
-      # surface, and the stand-in must never answer a name-shaped id.
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if bootdisk_ticket(uuid).present?
+      return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
 
-      # A route the cluster drew recently answers lazily: no WinRM session to
-      # the holding node fits PowerManager's 15-second constructor window, and
-      # that window wraps only this finder — the lazy machine reads after it.
-      identity = cluster_route_identity(uuid)
-      return ForemanHyperv::ClusterRoutedMachine.new(self, uuid, identity) if identity
+      node = cluster_route_identity(uuid)
+      return ForemanHyperv::ClusterRoutedMachine.new(self, uuid, node) if node && ForemanHyperv::PowerWindow.open?
 
-      find_real_vm_by_uuid(uuid)
+      core_miss_contract { node ? read_routed_vm(uuid, node) : find_real_vm_by_uuid(uuid) }
     end
 
     # The node read itself: the ride's own steps and the ride's stand-in
-    # decide on this real read, never on the claim. Timeout::Error rides the
-    # rescue because PowerManager::Virt wraps this finder in a hard 15-second
-    # Timeout, and a cluster-aware Get-VM on a non-owner endpoint exceeds it
-    # over a WAN link (measured: a CR5 power stop died at Virt with the
-    # machine still Running — the stop was never dispatched). The fallback is
-    # proof-bound: with no cluster role naming an owner the endpoint error
-    # stands untouched.
+    # decide on this real read, never on the claim.
     def find_real_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       find_vm_by_uuid_core(uuid)
-    rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError,
-           ::Timeout::Error => e
+    rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError => e
       vm = vm_from_cluster_owner(uuid)
       raise e unless vm
 
       vm
     end
 
+    # The machine a change acts on: always the real read, never a stand-in.
+    def find_vm_for_change(uuid)
+      ForemanHyperv::InputValidation.validate_id!(uuid)
+      node = cluster_route_identity(uuid)
+      node ? read_routed_vm(uuid, node) : find_real_vm_by_uuid(uuid)
+    end
+
+    # Core's finder contract: a confirmed miss is ActiveRecord::RecordNotFound.
+    def core_miss_contract
+      yield
+    rescue Fog::Errors::NotFound => e
+      raise ActiveRecord::RecordNotFound, e.message
+    end
+    private :core_miss_contract
+
     def destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      vm = find_vm_by_uuid(uuid)
+      vm = find_vm_for_change(uuid)
       return true if vm.nil?
 
       # Clustered machines are destroyable: un-cluster, then delete. Every
@@ -521,12 +526,15 @@ module ForemanHyperv
         end
       end
       # The machine is gone; a route naming the node that held it would only
-      # send the next lookup on a doomed dial.
+      # send the next lookup on a doomed dial, and a ride claim for a machine
+      # that no longer exists would hold its staged bytes for the whole TTL.
       drop_cluster_route(uuid)
+      abandon_bootdisk_ride(uuid)
       true
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       # if the VM does not exists, we don't really care.
       drop_cluster_route(uuid)
+      abandon_bootdisk_ride(uuid)
       true
     end
 

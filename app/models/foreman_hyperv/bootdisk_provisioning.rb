@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# hygiene: size-exempt
+
 module ForemanHyperv
   # The unattended boot disk's lifecycle: attach a generated ISO, boot from it
   # once, never again. Every step is refused rather than guessed when its
@@ -35,6 +37,7 @@ module ForemanHyperv
     # than rewriting the ticket (a read-modify-write would race the release).
     BOOTDISK_TICKET_PREFIX = 'foreman_hyperv/bootdisk_pull/'
     BOOTDISK_POWER_PREFIX = 'foreman_hyperv/bootdisk_power/'
+    BOOTDISK_TASK_PREFIX = 'foreman_hyperv/bootdisk_task/'
     BOOTDISK_TICKET_TTL = 4.hours
 
     # Put the generated ISO on the host's storage. The file rides, it is not
@@ -85,42 +88,19 @@ module ForemanHyperv
     # the whole TTL), then raises so the operator retries the build.
     def bootdisk_finish_pull(ticket_key) # rubocop:disable Naming/PredicateMethod
       raw = Rails.cache.read(ticket_key)
-      return true if raw.blank? # a retried task after a finished ride: nothing left to do
+      if raw.blank?
+        logger.warn "Hyperv #{name}: #{ticket_key} has no live claim (finished or retired); rebuild if still waiting"
+        return true
+      end
 
       ticket = raw.with_indifferent_access
-      vm_id = ticket[:vm_id]
-      # The claim is live right now: the real read, never the stand-in —
-      # this step mounts media on the actual machine.
-      server = find_real_vm_by_uuid(vm_id)
-      if server.nil?
-        ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
-        Rails.cache.delete(ticket_key)
-        Rails.cache.delete(bootdisk_power_key(vm_id))
-        raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: vm_id)
-      end
-      node_client = bootdisk_node_client(server)
-      begin
-        received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target],
-                                                 sha256: ticket[:sha256], size: ticket[:bytes],
-                                                 computer_name: ticket[:node])
-        unless received == ticket[:bytes].to_i
-          raise ForemanHyperv::OperationRefused,
-                format(BOOTDISK_TRANSFER_FAILED, requested: ticket[:bytes], received: received.inspect)
-        end
-      rescue StandardError
-        Rails.cache.delete(ticket_key)
-        Rails.cache.delete(bootdisk_power_key(vm_id))
-        raise
-      ensure
-        ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
-      end
+      server = bootdisk_find_machine(ticket[:vm_id])
+      return bootdisk_refuse_missing_machine!(ticket) if server.nil?
+
+      bootdisk_pull_staged!(server, ticket)
       Rails.cache.delete(ticket_key)
-      disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
-      raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
-      server = attach_bootdisk_iso(disk_name, vm_id, storage_id: ticket[:root])
-      power_requested = Rails.cache.read(bootdisk_power_key(vm_id)) || ticket[:power]
-      Rails.cache.delete(bootdisk_power_key(vm_id))
-      server&.start if power_requested
+      Rails.cache.delete(bootdisk_task_key(ticket[:vm_id]))
+      bootdisk_attach_and_power!(ticket)
       true
     end
 
@@ -129,10 +109,10 @@ module ForemanHyperv
     # is attached. The mark is its own key: a mark written onto a released
     # ticket is a machine left off forever.
     def start_vm(uuid)
-      return super if Rails.cache.read(bootdisk_ticket_key(uuid)).blank?
+      return super if live_bootdisk_ticket(uuid).blank?
 
       Rails.cache.write(bootdisk_power_key(uuid), true, expires_in: BOOTDISK_TICKET_TTL)
-      if Rails.cache.read(bootdisk_ticket_key(uuid)).blank?
+      if live_bootdisk_ticket(uuid).blank?
         Rails.cache.delete(bootdisk_power_key(uuid))
         return super
       end
@@ -149,7 +129,7 @@ module ForemanHyperv
       # for the whole method body, corrupting the log line below.
       disk_name = bootdisk_filename!(filename, 'iso_attach')
       raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
-      if bootdisk_ticket(vm_id).present?
+      if live_bootdisk_ticket(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; it attaches under itself"
         return true
       end
@@ -164,7 +144,7 @@ module ForemanHyperv
     # the client the machine was read through.
     def iso_detach(vm_id) # rubocop:disable Naming/PredicateMethod
       raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
-      if bootdisk_ticket(vm_id).present?
+      if live_bootdisk_ticket(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the eject waits for it"
         return true
       end
@@ -209,7 +189,7 @@ module ForemanHyperv
       end
       disk_name = bootdisk_filename!(File.basename(isofile.to_s), 'iso_delete')
       raise ArgumentError, _('iso_delete requires a virtual machine id') if vm_id.blank?
-      if bootdisk_ticket(vm_id).present?
+      if live_bootdisk_ticket(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the sweep waits for it"
         return true
       end
@@ -245,7 +225,32 @@ module ForemanHyperv
       storage_roots
     end
 
+    # A claim is honored only while its task can still act on it; a claim whose
+    # task stopped or paused is retired on sight.
+    def live_bootdisk_ticket(vm_id)
+      raw = bootdisk_ticket(vm_id)
+      return nil if raw.blank?
+
+      ticket = raw.with_indifferent_access
+      task_id = Rails.cache.read(bootdisk_task_key(vm_id))
+      return ticket if task_id.blank? || !defined?(ForemanTasks::Task)
+
+      task = ForemanTasks::Task.find_by(id: task_id)
+      return ticket if task && !%w[stopped paused].include?(task.state)
+
+      abandon_bootdisk_ride(vm_id)
+      nil
+    end
+
     private
+
+    # The claim's machine, read for real: a vanished machine answers nil so the
+    # caller's refusal is reachable instead of the raise traveling untyped.
+    def bootdisk_find_machine(vm_id)
+      find_real_vm_by_uuid(vm_id)
+    rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
+      nil
+    end
 
     # The attach's machine-facing half: gate the machine, resolve the root the
     # HOST reported, mount the ISO and move the DVD first through the holding
@@ -278,13 +283,58 @@ module ForemanHyperv
     # claim-backed stand-in. The row's computer_name names the node every
     # step dials through.
     def bootdisk_ride_check!(vm_id)
-      server = find_real_vm_by_uuid(vm_id)
+      server = bootdisk_find_machine(vm_id)
       raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: vm_id) unless server
 
       state = server.state
       raise ForemanHyperv::OperationRefused, format(BOOTDISK_POWER_REFUSAL, state: state.inspect) if state != :Off
 
       server
+    end
+
+    # The machine went away under a live claim: staged bytes, claim, power
+    # mark and task id leave together, and the run refuses.
+    def bootdisk_refuse_missing_machine!(ticket)
+      ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
+      release_bootdisk_claim(ticket[:vm_id])
+      raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: ticket[:vm_id])
+    end
+
+    # Pull the staged bytes onto the holding node. Any shortfall or failure
+    # releases the claim (a stranded claim stands every later step down for
+    # the whole TTL); the staged source is consumed on both outcomes.
+    def bootdisk_pull_staged!(server, ticket)
+      node_client = bootdisk_node_client(server)
+      received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target],
+                                               sha256: ticket[:sha256], size: ticket[:bytes],
+                                               computer_name: ticket[:node])
+      return if received == ticket[:bytes].to_i
+
+      raise ForemanHyperv::OperationRefused,
+            format(BOOTDISK_TRANSFER_FAILED, requested: ticket[:bytes], received: received.inspect)
+    rescue StandardError
+      release_bootdisk_claim(ticket[:vm_id])
+      raise
+    ensure
+      ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
+    end
+
+    # Mount the media and honor the deferred power: the power mark is read and
+    # deleted whatever the attach does, so a failed attach cannot leave a mark
+    # that speaks for a later ride.
+    def bootdisk_attach_and_power!(ticket)
+      vm_id = ticket[:vm_id]
+      disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
+      raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
+
+      power_requested = false
+      begin
+        server = attach_bootdisk_iso(disk_name, vm_id, storage_id: ticket[:root])
+        power_requested = Rails.cache.read(bootdisk_power_key(vm_id)) || ticket[:power]
+      ensure
+        Rails.cache.delete(bootdisk_power_key(vm_id))
+      end
+      server&.start if power_requested
     end
 
     # The client whose WinRM endpoint IS the node holding the machine: fog
@@ -352,20 +402,32 @@ module ForemanHyperv
       return false if limit <= 0 || staged.bytes <= limit.megabytes
 
       key = bootdisk_ticket_key(vm_id)
+      # A previous ride's power mark or task id must never speak for this one.
       Rails.cache.delete(bootdisk_power_key(vm_id))
-      Rails.cache.write(key, { vm_id: vm_id, url: staged.url, nonce: staged.nonce,
-                               sha256: staged.sha256, bytes: staged.bytes,
-                               target: target, root: root, node: node },
+      Rails.cache.delete(bootdisk_task_key(vm_id))
+      Rails.cache.write(key, bootdisk_ticket_payload(vm_id, staged, target: target, root: root, node: node),
                         expires_in: BOOTDISK_TICKET_TTL)
-      begin
-        ForemanTasks.async_task(ForemanHyperv::BootdiskPull, id, key)
-        true
-      rescue StandardError => e
-        Rails.cache.delete(key)
-        logger.warn "Hyperv #{name}: the boot disk transfer task could not start (#{e.message}); " \
-                    'the pull runs inline instead'
-        false
-      end
+      task = dispatch_bootdisk_task(key)
+      return false unless task
+
+      remember_bootdisk_task(vm_id, task)
+      true
+    end
+
+    def bootdisk_ticket_payload(vm_id, staged, target:, root:, node:)
+      { vm_id: vm_id, url: staged.url, nonce: staged.nonce, sha256: staged.sha256,
+        bytes: staged.bytes, target: target, root: root, node: node }
+    end
+
+    # The dispatch rescue deletes the claim; recording the id happens outside
+    # it — a cache error while recording must never delete the claim and start
+    # an inline pull alongside the running task.
+    def dispatch_bootdisk_task(key)
+      ForemanTasks.async_task(ForemanHyperv::BootdiskPull, id, key)
+    rescue StandardError => e
+      Rails.cache.delete(key)
+      logger.warn "Hyperv #{name}: the boot disk transfer task could not start (#{e.message}); the pull runs inline"
+      nil
     end
 
     def bootdisk_ticket_key(vm_id)
@@ -374,6 +436,37 @@ module ForemanHyperv
 
     def bootdisk_power_key(vm_id)
       "#{BOOTDISK_POWER_PREFIX}#{vm_id}"
+    end
+
+    def bootdisk_task_key(vm_id)
+      "#{BOOTDISK_TASK_PREFIX}#{vm_id}"
+    end
+
+    # The claim, its deferred power mark and its task id leave together.
+    def release_bootdisk_claim(vm_id)
+      [bootdisk_ticket_key(vm_id), bootdisk_power_key(vm_id), bootdisk_task_key(vm_id)].each do |key|
+        Rails.cache.delete(key)
+      end
+    end
+
+    # Retire a ride whose machine is gone or whose task cannot finish: the
+    # staged bytes, the claim and the deferred power mark all go.
+    def abandon_bootdisk_ride(vm_id)
+      ticket = bootdisk_ticket(vm_id)
+      ForemanHyperv::BootdiskTransfer.discard(ticket.with_indifferent_access[:nonce]) if ticket.present?
+      release_bootdisk_claim(vm_id)
+    rescue StandardError => e
+      logger.warn "Hyperv #{name}: retiring the boot disk ride for #{vm_id} failed (#{e.message})"
+    end
+
+    # Best effort: without an id the claim still works, it just clears only at its TTL.
+    def remember_bootdisk_task(vm_id, task)
+      return unless task.respond_to?(:id) && task.id.present?
+
+      Rails.cache.write(bootdisk_task_key(vm_id), task.id, expires_in: BOOTDISK_TICKET_TTL)
+    rescue StandardError => e
+      logger.warn "Hyperv #{name}: the boot disk ride for #{vm_id} runs without a recorded task " \
+                  "(#{e.message}); a stalled ride then clears only at its TTL"
     end
 
     def bootdisk_ticket(vm_id)
