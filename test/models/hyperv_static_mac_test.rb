@@ -8,10 +8,12 @@ require 'active_support/test_case'
 # that restart fires PXE attempts on a Gen2 machine before the build is
 # recorded, and pays two shells every create. The path now assigns a static
 # MAC from the host's own administered range (Get-VMHost answers the bounds),
-# stepping through the range because the listener — not the plugin — owns the
-# set of MACs already in use and refuses a duplicate at write time. A NIC
-# whose walk is exhausted, or a host whose range cannot be read, falls back
-# to the measured populate-by-restart cycle, which stays exactly as it was.
+# stepping through the range because the listener does NOT refuse a duplicate
+# at write time — it accepts the write — so the walk dedupes against this
+# machine's own adapters plus the MACs Foreman has already answered for the
+# resource. A NIC whose walk is exhausted, or a host whose range cannot be
+# read, falls back to the measured populate-by-restart cycle, which stays
+# exactly as it was.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -189,6 +191,20 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     assert_equal [], first.save_attempts, 'a static adapter is left exactly as it is'
     assert_not_equal RANGE_MIN, second.mac_address
     assert_equal [], vm.calls
+  end
+
+  def test_the_macs_foreman_answered_for_other_machines_are_stepped_over
+    nic = NicDouble.new(dynamic: true)
+    cr, vm = build_cr(nics: [nic])
+    cr.stubs(:assigned_macs_on_this_resource).returns([RANGE_MIN])
+
+    cr.send(:create_interfaces, vm, ATTRS)
+
+    assert_equal 1, nic.save_attempts.size
+    assert_not_equal RANGE_MIN, nic.mac_address,
+                     'a MAC already answered for another machine of this resource is not offered again'
+    assert_includes (mac_value(RANGE_MIN)..mac_value(RANGE_MAX)), mac_value(nic.mac_address)
+    assert_equal [], vm.calls, 'an inventory collision stepped over is not a reason to restart'
   end
 
   def test_a_host_without_a_readable_range_falls_back_to_the_measured_cycle

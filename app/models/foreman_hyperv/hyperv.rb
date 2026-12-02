@@ -837,6 +837,10 @@ module ForemanHyperv
 
     # Assign static MACs from the host's administered range instead of the
     # old populate-by-restart cycle; fall back to the restart when a walk fails.
+    # The listener does not refuse a duplicated static MAC at write time — it
+    # accepts the write and the collision survives as two machines answering
+    # one address — so the walk dedupes against this machine's adapters AND
+    # the MACs Foreman has already answered for the resource.
     def assign_static_macs(vm)
       bounds = hypervisor_mac_range
       if bounds.nil?
@@ -850,6 +854,7 @@ module ForemanHyperv
       taken = vm.network_adapters
                 .all(_return_fields: %i[mac_address])
                 .filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
+      taken |= assigned_macs_on_this_resource
       walk = 0
 
       vm.network_adapters.reload.each do |nic|
@@ -885,6 +890,21 @@ module ForemanHyperv
         nic.dynamic_mac_address_enabled = false
         nic.save if nic.dirty?
       end
+    end
+
+    # The MACs Foreman has already answered for machines of this resource:
+    # the inventory it can see, normalized to the walk's colon-less hex.
+    # A machine created outside Foreman stays outside this set — the honest
+    # limit of the dedupe; the listener's own refusal would catch that one,
+    # if it refused.
+    def assigned_macs_on_this_resource
+      Nic::Managed.joins(:host)
+                  .where(hosts: { compute_resource_id: id })
+                  .pluck(:mac)
+                  .filter_map { |mac| mac.to_s.delete(':').upcase.presence }
+    rescue ActiveRecord::StatementInvalid => e
+      logger.warn "The MAC inventory read failed; the walk dedupes against this machine alone: #{e.class}"
+      []
     end
 
     # The host's administered MAC range as integers, or nil when it does not answer.
