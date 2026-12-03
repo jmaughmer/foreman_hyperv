@@ -34,10 +34,6 @@
 <%= text_f f, :hyperv_cache_ttl_seconds, label: _('Listing cache lifetime (seconds)'),
            help_block: _('How long the cached listings of this resource live (10-86400). Blank uses the built-in lifetimes.') %>
 
-<%# Currently not working due to marshaling errors %>
-<%#= checkbox_f f, :caching_enabled, :label => _("Enable Caching"),
-                  :help_inline => _("Cache slow calls to Hyper-V to speed up page rendering") %>
-
 <div class="col-md-offset-2">
   <%= test_connection_button_f(f, f.object.connection_valid?) %>
 </div>

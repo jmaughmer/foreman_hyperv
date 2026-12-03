@@ -264,13 +264,13 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
                     'the clustered row names the OWNING node: the Computer column already prints the ' \
                     'node that answered, and two columns agreeing on the reader is how a live move ' \
                     'goes unnoticed'
-    assert_not clustered.warning?, 'a clustered machine is a healthy machine'
+    assert_equal :clustered, clustered.state, 'a clustered machine is a healthy machine'
     assert_includes leftover.label, 'no cluster role'
-    assert leftover.warning?,
-           'the leftover is the row the operator came to clean up; it must not sit in the table ' \
-           'wearing the same face as a healthy one'
-    assert_not standalone.warning?, "a stand-alone machine on its own node is nobody's cleanup"
-    assert unknown.warning?, 'an unreadable cluster must not read as a healthy verdict'
+    assert_equal :clustered_storage_without_role, leftover.state,
+                 'the leftover is the row the operator came to clean up: it is the state the index ' \
+                 'column flags, and it must not sit in the table wearing the same face as a healthy one'
+    assert_equal :standalone, standalone.state, "a stand-alone machine on its own node is nobody's cleanup"
+    assert_equal :unknown, unknown.state, 'an unreadable cluster must not read as a healthy verdict'
   end
 
   # ---- the role index survives a WinRM flap ----

@@ -17,8 +17,6 @@ module ForemanHyperv
         clients = registry
         ActiveSupport::IsolatedExecutionState[KEY] = []
         clients.each do |client|
-          next unless client.respond_to?(:close)
-
           client.close
         rescue StandardError => e
           Rails.logger&.debug("foreman_hyperv: fog client close failed (#{e.class}: #{e.message})")

@@ -39,6 +39,9 @@ class RecordingClientContractTest < ActiveSupport::TestCase
     def stop(turn_off: false); end
 
     def destroy(underlying: false); end
+
+    # destroy's entry point on the pinned fog floor; keyword-only like destroy.
+    def teardown(delete_vhd_paths: [], underlying: false); end
   end
 
   class CanonicalHardDriveDouble
@@ -93,7 +96,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
 
   def test_the_server_model_seams_match_the_canonical_double_signatures
     verify_signature!(Fog::Hyperv::Compute::Server, CanonicalServerDouble,
-                      :start, :stop, :destroy)
+                      :start, :stop, :destroy, :teardown)
   end
 
   # The disk seam took the same keyword-only shape as Server#destroy; a

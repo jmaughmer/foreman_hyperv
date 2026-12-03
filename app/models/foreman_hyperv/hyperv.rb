@@ -10,8 +10,6 @@ module ForemanHyperv
   # addressing, cluster roles/inventory/placement, bootdisk provisioning and
   # transfer, transport, listing, endpoint identity); what remains is the
   # compute-resource verb surface that binds fog calls to Foreman's contract.
-  # The 400-line target stands — the directive records the remaining distance,
-  # it does not bless it.
   # rubocop:disable-next Metrics/ClassLength
   class Hyperv < ::ComputeResource
     include ComputeResourceCaching
@@ -43,7 +41,6 @@ module ForemanHyperv
     # Speculative endpoint-side reads started for this instance's first listing.
     attr_reader :listing_pipeline
 
-    # Failback asked for a machine that will carry no cluster role.
     FAILBACK_NO_ROLE_REFUSAL =
       N_('Automatic failback was asked for a machine that will not carry a ' \
          'cluster role: failback is a property of the role, so there is nothing ' \
@@ -51,47 +48,35 @@ module ForemanHyperv
          'uncheck failback. Nothing was asked of the host and nothing was ' \
          'created.')
 
-    # Destroy of a VM on a node other than this resource's own endpoint.
-    DESTROY_SELF_RUNG_REFUSAL =
-      N_('Destroying a virtual machine on a computer other than this compute ' \
-         'resource’s own endpoint is refused until per-node addressing lands: ' \
-         'the name the endpoint gives itself did not match the machine’s ' \
-         'computer name. Nothing was stopped and nothing was deleted.')
-
     # Static-MAC candidates tried per adapter, spread across the host's range.
     MAC_ASSIGN_ATTEMPTS = 16
 
     # Placeable datastores offered to the form/API; empty list for stand-alone.
     ApiStorageDomain = Struct.new(:name, :id, :capacity, :freespace, :uncommitted)
 
-    # Destroy refused: classification reads did not answer.
     DESTROY_INDETERMINATE_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the cluster classification reads did not answer on this ' \
          'attempt, and an unreadable endpoint is not a license to delete. ' \
          'Nothing was stopped and nothing was deleted; the reads are made ' \
          'again on the next attempt.')
-    # Destroy refused: the machine's own cluster role did not answer.
     DESTROY_ROLE_UNKNOWN_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the machine\'s cluster role did not answer, and a role that ' \
          'cannot be checked cannot be safely left behind. Nothing was stopped ' \
          'and nothing was deleted; the reads are made again on the next attempt.')
 
-    # Destroy refused: checkpoints leave differencing disks naming the parent.
     DESTROY_CHECKPOINTED_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the machine has checkpoints, and deleting its disks would ' \
          'orphan the differencing disks that name them. Merge or remove the ' \
          'checkpoints first. Nothing was stopped, detached or deleted.')
-    # Destroy refused: the checkpoint read did not answer.
     DESTROY_CHECKPOINT_UNKNOWN_REFUSAL =
       N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
          'refused: the checkpoint read did not answer, and a chain that ' \
          'cannot be seen cannot be proven absent. Nothing was stopped, ' \
          'detached or deleted; the read is made again on the next attempt.')
 
-    # Disk removal refused: file not attributable or sharing state unproven.
     DISK_UNATTRIBUTED_REFUSAL =
       N_('Removing that disk is refused: its file is not attributable to this ' \
          'machine’s folder or a storage root the hypervisor named, or its ' \
@@ -279,7 +264,8 @@ module ForemanHyperv
         notes: attr[:notes]
       )
       # A self-rung machine must carry the name the endpoint gives itself.
-      raise ForemanHyperv::OperationRefused, SELF_RUNG_REFUSAL unless routed_via_node || self_rung?(vm)
+      raise ForemanHyperv::OperationRefused, format(SELF_RUNG_REFUSAL, SELF_RUNG_CREATE) \
+        unless routed_via_node || self_rung?(vm)
 
       # The config root is named by the machine's own host.
       config_root = if storage
@@ -409,9 +395,8 @@ module ForemanHyperv
     end
 
     # The destroy ladder is one contract: NotFound branch, route invalidation
-    # and bootdisk cleanup run in exactly this order (the review's route-drop
-    # requirement sits between the read and the true), so the steps do not
-    # move into helpers that the caller would have to re-order.
+    # and bootdisk cleanup run in exactly this order, so the steps do not move
+    # into helpers that the caller would have to re-order.
     # rubocop:disable-next Metrics/MethodLength
     def destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
@@ -423,10 +408,8 @@ module ForemanHyperv
       state = standalone_destroy_state(vm)
       raise ForemanHyperv::OperationRefused, DESTROY_INDETERMINATE_REFUSAL if state == :indeterminate
       # A stand-alone endpoint wearing another machine's name is per-node addressing.
-      raise ForemanHyperv::OperationRefused, DESTROY_SELF_RUNG_REFUSAL if state == :not_self
+      raise ForemanHyperv::OperationRefused, format(SELF_RUNG_REFUSAL, SELF_RUNG_DESTROY) if state == :not_self
 
-      # The role decision uses the tri-state answer: unknown refuses, "no role"
-      # skips, "role" removes; a stand-alone machine needs no read.
       role_answer =
         if state == :clustered
           answer = vm.is_clustered
@@ -462,23 +445,13 @@ module ForemanHyperv
       vm.stop(turn_off: true) unless vm.state == :Off
       # The role is released only when the cluster answered one for this machine.
       remove_cluster_role(vm) if role_answer
+      delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
       begin
-        if vm.respond_to?(:teardown)
-          delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
-          vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: folder_delete)
-        else
-          drive_deletes.each { |hdd, delete_file| hdd.destroy(underlying: delete_file) }
-          vm.destroy(underlying: folder_delete)
-        end
+        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: folder_delete)
       rescue Fog::Hyperv::Errors::UnsafeDeletion => e
         # The fog-side attribution read kept the config folder: keep every file.
         logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
-        if vm.respond_to?(:teardown)
-          delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
-          vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false)
-        else
-          vm.destroy(underlying: false)
-        end
+        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false)
       end
       # The machine is gone; a route naming the node that held it would only
       # send the next lookup on a doomed dial, and a ride claim for a machine
@@ -487,7 +460,6 @@ module ForemanHyperv
       abandon_bootdisk_ride(uuid)
       true
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
-      # if the VM does not exists, we don't really care.
       drop_cluster_route(uuid)
       abandon_bootdisk_ride(uuid)
       true
@@ -538,15 +510,6 @@ module ForemanHyperv
 
       false
     end
-
-    # def console(uuid)
-    #   vm = find_vm_by_uuid(uuid)
-    #
-    #   {
-    #     type: 'rdp',
-    #     host: vm.computer.fully_qualified_domain_name,
-    #   }
-    # end
 
     def new_interface(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :nic)
@@ -785,7 +748,7 @@ module ForemanHyperv
     # Only an answer that actually carries an intent: a key absent or blank
     # means "the caller never spoke about the shape", not "synthetic".
     def explicit_legacy(iface)
-      return nil unless iface.respond_to?(:key?) && iface.key?(:is_legacy)
+      return nil unless iface.key?(:is_legacy)
 
       raw = iface[:is_legacy]
       return nil if raw.nil? || raw.to_s.strip.empty?
@@ -990,7 +953,6 @@ module ForemanHyperv
     # The current VHD sizes as one wire round trip (downcased path => bytes).
     def batch_vhd_sizes(vm, paths)
       return {} if paths.blank?
-      return {} unless vm.service.respond_to?(:run_cmd)
 
       quoted = paths.map { |path| Fog::Hyperv::Utils::PsQuote.quote(path.to_s) }.join(', ')
       script = "try { Get-VHD -Path #{quoted} -ErrorAction Stop | " \

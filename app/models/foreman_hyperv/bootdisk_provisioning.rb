@@ -44,7 +44,7 @@ module ForemanHyperv
     # pushed: stage under a one-shot nonce, the host pulls and verifies status,
     # size and sha256 before the final name. Answers the byte count.
     def iso_upload(isofile, vm_id, options = {})
-      storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
+      storage_id = options[:storage_id]
       raise ArgumentError, _('iso_upload requires the generated ISO file') if isofile.blank? || !File.file?(isofile)
       raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
 
@@ -124,7 +124,7 @@ module ForemanHyperv
     # Mount the transferred ISO and move the DVD first in one shell. Off
     # required (measured); the call rides the holding node.
     def iso_attach(filename, vm_id, options = {})
-      storage_id = options.is_a?(Hash) ? options[:storage_id] : nil
+      storage_id = options[:storage_id]
       # NOT named `name`: a local by that word shadows ComputeResource#name
       # for the whole method body, corrupting the log line below.
       disk_name = bootdisk_filename!(filename, 'iso_attach')
@@ -165,8 +165,6 @@ module ForemanHyperv
     # Sweep the basename from the host-reported roots and ALWAYS answer true
     # (a raise wedges the machine in build mode). Absence is the common answer.
     def iso_delete(isofile, vm_id)
-      # NOT named `name`: a local by that word shadowed ComputeResource#name
-      # for the whole method body (measured).
       if isofile.blank?
         logger.info "Hyperv #{name}: bootdisk iso_delete received no file for #{vm_id}; nothing to sweep"
         return true
@@ -205,7 +203,6 @@ module ForemanHyperv
       true
     end
 
-    # The bootdisk face of the destroy concerns host-reported storage roots.
     def bootdisk_storage_roots
       storage_roots
     end
@@ -325,7 +322,7 @@ module ForemanHyperv
     # The client whose WinRM endpoint IS the node holding the machine: fog
     # models carry the client they were read through.
     def bootdisk_node_client(server)
-      (server.respond_to?(:service) ? server.service : nil) || client
+      server.service || client
     end
 
     # A machine reporting Secure Boot gets the certificate-authority template

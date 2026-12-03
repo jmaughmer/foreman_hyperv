@@ -8,19 +8,13 @@ module ForemanHyperv
   # Cache keys carry the resource's own scope; a read that flaps retries once and
   # then says nothing — where nothing is never rendered as empty.
   module ClusterInventory
+    include ForemanHyperv::FlapRetry
+
     # Nodes join, drain and stop answering without touching the Foreman record.
     CLUSTER_CACHE_EXPIRY = 5.minutes
 
     # Two asks a pause apart; a read that raises through both is failed, not empty.
     CLUSTER_LISTING_READ_ATTEMPTS = 2
-
-    def max_cpu_count(host = nil)
-      (host || hypervisor).logical_processor_count
-    end
-
-    def max_memory(host = nil)
-      (host || hypervisor).memory_capacity
-    end
 
     def available_hypervisors
       client.hosts.load(
@@ -36,11 +30,6 @@ module ForemanHyperv
     end
     # NOT #hosts: core owns that name for the Foreman machines on this resource.
     alias hypervisors available_hypervisors
-
-    # Routed through cluster_named: a name that is not a member answers nil.
-    def cluster(name)
-      cluster_named(name)
-    end
 
     def form_computers(cluster_name = nil)
       cluster = cluster_named(cluster_name)
@@ -150,13 +139,7 @@ module ForemanHyperv
     end
 
     def read_cluster_listing
-      (1..CLUSTER_LISTING_READ_ATTEMPTS).each do |attempt|
-        return client.clusters.all
-      rescue StandardError
-        raise if attempt >= CLUSTER_LISTING_READ_ATTEMPTS
-
-        flap_pause
-      end
+      read_through_flap(CLUSTER_LISTING_READ_ATTEMPTS) { client.clusters.all }
     end
 
     def cluster_named(identifier)
@@ -215,7 +198,7 @@ module ForemanHyperv
       workers = [work.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
           Rails.application.executor.wrap do
-            until (item = pop_drain(queue)).nil?
+            until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
               index, node, node_client = item
               answers[index] = cold_node_host(node, node_client, cluster, fingerprint)
             end
@@ -236,7 +219,7 @@ module ForemanHyperv
 
     def cold_node_host(node, node_client, cluster, fingerprint)
       host = node_client.hosts.first
-      attributes = host.respond_to?(:attributes) ? host.attributes : nil
+      attributes = host&.attributes
       cache.write(node_hosts_cache_key(node.name, fingerprint), attributes) if attributes && cache.cache_enabled?
       host
     rescue StandardError => e
@@ -249,14 +232,9 @@ module ForemanHyperv
       :"node-hosts-#{node_name.to_s.parameterize.presence || node_name}-#{fingerprint}"
     end
 
-    # Delegator for callers reached through Hyperv; the drain lives in QueueDrain.
-    def pop_drain(queue)
-      ForemanHyperv::QueueDrain.pop(queue)
-    end
-
     # Two threads may not queue on the one shared client, so compose a fresh one.
     def own_client_host(host)
-      return host unless host.respond_to?(:service) && host.service.equal?(client)
+      return host unless host.service.equal?(client)
 
       fresh_endpoint_client.hosts.new(name: host.name)
     end
@@ -339,11 +317,9 @@ module ForemanHyperv
     end
 
     # The read runs once per TTL and later calls load cached attributes onto a
-    # fresh collection; a collection that cannot re-load passes through uncached.
+    # fresh collection.
     def cached_cluster_nodes(cluster)
       nodes = cluster.nodes
-      return nodes unless nodes.respond_to?(:load) && nodes.respond_to?(:all)
-
       nodes.load(
         scoped_cache(cluster_nodes_cache_key(cluster)) do
           nodes.all.map(&:attributes)
@@ -353,8 +329,6 @@ module ForemanHyperv
 
     def cached_shared_volumes(cluster)
       volumes = cluster.shared_volumes
-      return volumes unless volumes.respond_to?(:load) && volumes.respond_to?(:all)
-
       volumes.load(
         scoped_cache(shared_volumes_cache_key(cluster)) do
           volumes.all.map(&:attributes)

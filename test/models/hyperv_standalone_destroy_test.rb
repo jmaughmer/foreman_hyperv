@@ -261,10 +261,18 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @calls << [:stop, kwargs]
     end
 
-    def destroy(underlying: false)
+    # Fog::Hyperv::Compute::Server#teardown is destroy's entry point: it stops,
+    # deletes the named VHD paths and removes the config folder when licensed.
+    # The double answers in the vocabulary these assertions pin: the machine
+    # records the folder verdict, each drive records whether its file was named
+    # for deletion. The fog-side guard raises BEFORE any deletion, so an
+    # UnsafeDeletion attempt touches no drive.
+    def teardown(delete_vhd_paths: [], underlying: false)
       @calls << [:destroy, underlying]
       raise Fog::Hyperv::Errors::UnsafeDeletion, 'the folder holds a file this delete did not name' if
         underlying && @raise_unsafe_deletion
+
+      @hard_drives.each { |hdd| hdd.calls << [:destroy, delete_vhd_paths.include?(hdd.path)] }
     end
 
     def hard_drives

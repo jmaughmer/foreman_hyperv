@@ -10,6 +10,8 @@ module ForemanHyperv
   # proof is a post-write read of the role keyed on the machine's id. Included
   # into Hyperv.
   module ClusterRoles
+    include ForemanHyperv::FlapRetry
+
     # A node-identity name is passed to the cluster's removal guard only in
     # this shape; a name outside it is refused before anything is sent.
     NODE_NAME_SHAPE = /\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z/
@@ -80,20 +82,16 @@ module ForemanHyperv
       Rails.cache.delete(cluster_route_cache_key(uuid))
     end
 
-    # Public door to the role-routed read: the lazy machine re-reads through
-    # this when its cached identity refuses, and the read itself re-warms.
-    def read_clustered_vm(uuid)
-      vm_from_cluster_owner(uuid)
-    end
-
     # A cached route, read now: the named node first, the cluster role once if
-    # the route went stale; with no owner named, the node's own error is the
-    # verdict. Both the eager finder and the lazy proxy come through here.
+    # the route went stale — that role re-read is the door the lazy machine
+    # comes back through, and it re-warms a new route. With no owner named, the
+    # node's own error is the verdict. Both the eager finder and the lazy proxy
+    # come through here.
     def read_routed_vm(uuid, node_name)
       read_vm_on_node(uuid, node_name)
     rescue Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError, ForemanHyperv::OperationRefused => e
       drop_cluster_route(uuid)
-      rerouted = read_clustered_vm(uuid)
+      rerouted = vm_from_cluster_owner(uuid)
       raise e unless rerouted
 
       rerouted
@@ -107,8 +105,7 @@ module ForemanHyperv
     def read_vm_on_node(uuid, node_name)
       # The whole read ladder speaks the canonical (lower) node name: the
       # machine states its own name however its OS spells it, while
-      # discovery, per-node clients, overrides and the warm route all key
-      # lower (P-C1 pins client_for_node('node2')).
+      # discovery, per-node clients, overrides and the warm route all key lower.
       owner = node_name.to_s.strip.downcase
       drop_hypervisor_list_unless_named(owner)
       override = node_override(owner)
@@ -156,11 +153,9 @@ module ForemanHyperv
     def take_pipelined_role_read
       return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
 
-      @listing_pipeline.take_role_lane
-    rescue StandardError => e
-      logger.warn "The pipelined cluster role read for #{name} failed " \
-                  "(#{e.class}: #{e.message.to_s.lines.first.to_s.strip}); reading cluster roles synchronously"
-      nil
+      ForemanHyperv::LaneTake.take(name, 'cluster role read', 'reading cluster roles synchronously') do
+        @listing_pipeline.take_role_lane
+      end
     end
 
     # The lane's read body, on the pipeline's own fresh client (the
@@ -194,12 +189,8 @@ module ForemanHyperv
     # The roles listing retried once on a raise — the same flap, the same
     # pause. A read that raises through the retry re-raises the original error.
     def read_cluster_roles
-      (1..ROLE_INDEX_READ_ATTEMPTS).each do |attempt|
-        return Array(client.cluster_virtual_machine_roles.all).flatten.compact
-      rescue StandardError
-        raise if attempt >= ROLE_INDEX_READ_ATTEMPTS
-
-        flap_pause
+      read_through_flap(ROLE_INDEX_READ_ATTEMPTS) do
+        Array(client.cluster_virtual_machine_roles.all).flatten.compact
       end
     end
 

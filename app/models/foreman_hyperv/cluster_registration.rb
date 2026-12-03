@@ -7,10 +7,6 @@ module ForemanHyperv
   module ClusterRegistration
     # The registration verdict for one listed machine, joined against one cluster role read.
     Registration = Struct.new(:state, :owner_node, :cluster_name, :auto_failback, keyword_init: true) do
-      def warning?
-        %i[clustered_storage_without_role unknown].include?(state)
-      end
-
       def label
         case state
         when :clustered

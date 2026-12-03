@@ -3,7 +3,6 @@
 module ForemanHyperv
   class Engine < ::Rails::Engine
     engine_name 'foreman_hyperv'
-    # config.autoload_paths += Dir["#{config.root}/app/models/concerns"]
 
     initializer 'foreman_hyperv.register_plugin', :before => :finisher_hook do |app|
       app.reloader.to_prepare do
@@ -121,11 +120,5 @@ module ForemanHyperv
       Api::V2::ComputeResourcesController.prepend Api::V2::ComputeResourcesControllerHyperv
       Api::V2::ComputeResourcesController.include ForemanHyperv::SwitchHostsAction
     end
-    #
-    # initializer 'foreman_hyperv.register_gettext', after: :load_config_initializers do
-    #   locale_dir = File.join(File.expand_path('../..', __dir__), 'locale')
-    #   locale_domain = 'foreman_hyperv'
-    #   Foreman::Gettext::Support.add_text_domain locale_domain, locale_dir
-    # end
   end
 end

@@ -4,14 +4,9 @@ module FogExtensions
   module Hyperv
     module Server
       extend ActiveSupport::Concern
-      include ActionView::Helpers::NumberHelper
 
       def to_s
         name
-      end
-
-      def folder_name
-        name.gsub(/[^0-9A-Za-z.-]/, '_')
       end
 
       def mac
@@ -25,13 +20,6 @@ module FogExtensions
       def volumes
         hard_drives
       end
-
-      def interfaces_attributes=(_attributes); end
-
-      def volumes_attributes=(_attributes); end
-
-      # Fog declares placement_path and owns the disk-folder join; the compute
-      # resource names the placement in servers.new.
 
       def cluster
         @cluster
@@ -61,10 +49,6 @@ module FogExtensions
         @cluster = found
       end
 
-      def boot_device
-        :NetworkAdapter
-      end
-
       def foreman_firmware_type
         return 'bios' if generation_num == 1
 
@@ -73,31 +57,6 @@ module FogExtensions
 
       def foreman_firmware
         generation_num == 1 ? 'bios' : 'efi'
-      end
-
-      def vlan
-        nic = network_adapters.first
-        return if nic.nil?
-
-        nic.access_vlan_id || nic.native_vlan_id || nic.primary_vlan_id
-      end
-
-      def vlan=(vlan)
-        logger.warn "using vlan=#{vlan.inspect} on Hyper-V VM, this can lead to unexpected results"
-        nic = network_adapters.first
-        if vlan.present? && vlan.to_i.positive?
-          nic.vlan_operation_mode = :Access if nic.vlan_operation_mode == :Untagged
-          case nic.vlan_operation_mode
-          when :Access
-            nic.access_vlan_id = vlan
-          when :Trunk
-            nic.native_vlan_id = vlan
-          when :Private
-            nic.primary_vlan_id = vlan
-          end
-        else
-          nic.vlan_operation_mode = :Untagged
-        end
       end
 
       # Cast with Foreman::Cast.to_bool: '0' is truthy Ruby and must answer off, as the seam reads it.
@@ -116,26 +75,11 @@ module FogExtensions
         firmware.secure_boot == :On
       end
 
-      def vm_description
-        format _('%<cpus>s CPUs and %<ram>s memory'),
-               cpus: processor_count,
-               ram: number_to_human_size(memory_startup)
-      end
-
       # The endpoint's switch-GUID-to-name translation, supplied by the compute resource.
       attr_accessor :switch_name_resolver
 
-      # Create-form request state; the write rides the cluster-role request, never this model.
-      attr_accessor :auto_failback
-
-      # Lets the form key survive servers.new mass assignment; the write rides the cluster-role request.
-      attr_accessor :preferred_owners
-
       # ISO-upload storage id read back by the bootdisk orchestration; fog never persists it.
       attr_accessor :iso_upload_storage
-
-      # Boot-disk media mode for the generator: 'light' or 'full'.
-      attr_accessor :bootdisk_mode
 
       def select_nic(fog_nics, nic)
         nic_attrs = nic.compute_attributes
@@ -143,7 +87,6 @@ module FogExtensions
         # Match for exact data
         match   = fog_nics.detect { |fn| fn.id == nic_attrs['id'].presence }
         match ||= fog_nics.detect { |fn| fn.mac == nic.mac }
-        # match ||= fog_nics.detect { |fn| fn.name == nic_attrs['name'].presence }
 
         # No stated intent and no MAC: a single-adapter machine matches its one adapter; more, no guess.
         match ||= if nic_attrs.blank? && nic.mac.blank? && fog_nics.size == 1

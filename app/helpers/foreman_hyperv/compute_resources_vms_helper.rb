@@ -10,7 +10,6 @@ module ForemanHyperv
 
     def hyperv_boot_devices
       devices = Fog::Hyperv::BOOT_DEVICE_ENUM_VALUES.dup
-      # devices.delete :Floppy if generation == :UEFI
       devices.delete :IDE
       devices.delete :LegacyNetworkAdapter
       devices.map do |dev|

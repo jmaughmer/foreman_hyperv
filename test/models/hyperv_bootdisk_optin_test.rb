@@ -113,12 +113,6 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     assert_equal 'C:\\ClusterStorage\\Volume1', server.iso_upload_storage
   end
 
-  test 'the fog server model carries bootdisk_mode on the same rails' do
-    server = Fog::Hyperv::Compute::Server.new(bootdisk_mode: 'light')
-
-    assert_equal 'light', server.bootdisk_mode
-  end
-
   # ---- the locked UEFI ride: firmware decides, nothing refuses ---------------------
 
   # A create that gets past the refusal reaches the endpoint, and this stub

@@ -66,11 +66,7 @@ module ForemanHyperv
     end
 
     def pipelined_rows
-      @pipeline&.take_rows
-    rescue StandardError => e
-      Rails.logger.warn "The pipelined rows read for #{@cr.name} failed " \
-                        "(#{e.class}: #{e.message.to_s.lines.first.to_s.strip}); re-reading the endpoint live"
-      nil
+      ForemanHyperv::LaneTake.take(@cr.name, 'rows read', 're-reading the endpoint live') { @pipeline&.take_rows }
     end
 
     # Asked once per listing. A hop that raised is named and re-read live; a
@@ -84,11 +80,7 @@ module ForemanHyperv
     end
 
     def pipelined_nodes
-      @pipeline&.take_nodes
-    rescue StandardError => e
-      Rails.logger.warn "The pipelined node read for #{@cr.name} failed " \
-                        "(#{e.class}: #{e.message.to_s.lines.first.to_s.strip}); re-reading the cluster nodes live"
-      nil
+      ForemanHyperv::LaneTake.take(@cr.name, 'node read', 're-reading the cluster nodes live') { @pipeline&.take_nodes }
     end
 
     def live_cluster_nodes

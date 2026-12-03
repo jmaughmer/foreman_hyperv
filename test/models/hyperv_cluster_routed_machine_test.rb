@@ -236,7 +236,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     stale = ServersDouble.new(vm: @vm, errors: [Fog::Errors::NotFound.new('gone from the cached node')])
     @cr.stubs(:client_for_node).returns(FogDouble.new(stale))
     rerouted = VmDouble.new(state: :Off)
-    @cr.expects(:read_clustered_vm).with(VM_GUID).returns(rerouted)
+    @cr.expects(:vm_from_cluster_owner).with(VM_GUID).returns(rerouted)
 
     machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
@@ -252,7 +252,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     @cr.stubs(:discover_node_address).with(NODE2)
        .raises(ForemanHyperv::OperationRefused.new('the cluster answered no client-role address'))
     rerouted = VmDouble.new(state: :Off)
-    @cr.stubs(:read_clustered_vm).returns(rerouted)
+    @cr.stubs(:vm_from_cluster_owner).returns(rerouted)
 
     machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
@@ -263,7 +263,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     warm
     stale = ServersDouble.new(vm: @vm, errors: [Fog::Errors::NotFound.new('gone from the cached node')])
     @cr.stubs(:client_for_node).returns(FogDouble.new(stale))
-    @cr.stubs(:read_clustered_vm).returns(nil)
+    @cr.stubs(:vm_from_cluster_owner).returns(nil)
 
     machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
@@ -317,7 +317,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     override_cr.stubs(:client_for_node).returns(@node_client)
     override_cr.expects(:discover_node_address).never
 
-    assert_kind_of VmDouble, override_cr.read_clustered_vm(VM_GUID)
+    assert_kind_of VmDouble, override_cr.vm_from_cluster_owner(VM_GUID)
     assert_equal NODE2, override_cr.cluster_route_identity(VM_GUID)
     assert_equal [[VM_GUID, OVERRIDE_HOST]], @node_servers.calls,
                  'the override host dials through the node client, not the endpoint'
@@ -338,7 +338,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     @endpoint.role_owner = 'NODE2'
     @endpoint.supports_clusters = true
 
-    assert_kind_of VmDouble, @cr.read_clustered_vm(VM_GUID)
+    assert_kind_of VmDouble, @cr.vm_from_cluster_owner(VM_GUID)
 
     assert_equal NODE2, @cr.cluster_route_identity(VM_GUID)
     assert_equal [[VM_GUID, DISCOVERED_IP]], @node_servers.calls

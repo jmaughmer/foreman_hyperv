@@ -32,8 +32,7 @@ module ForemanHyperv
 
       # Blocks until the hop answers, with NO timeout of its own: every composed
       # client carries the WinRM waits from Hyperv#fog_client_options, so each
-      # hop's fog call ends on its own and the queue is always written. A test
-      # pins that factory.
+      # hop's fog call ends on its own and the queue is always written.
       def value
         kind, payload = @queue.pop
         raise payload if kind == :error
@@ -171,7 +170,7 @@ module ForemanHyperv
     end
 
     def close_hop_client(client)
-      client.close if client.respond_to?(:close)
+      client.close
     rescue StandardError
       nil
     end

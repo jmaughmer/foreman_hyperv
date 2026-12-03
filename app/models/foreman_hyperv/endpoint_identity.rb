@@ -47,18 +47,21 @@ module ForemanHyperv
     PRE_FLIGHT_LEGS = %w[service svc cdir params clusdb].freeze
     MARKER_LEGS = %w[params clusdb].freeze
 
-    CHECKPOINT_PROBE_SCRIPT = 'try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; ' \
-                              '$hvSnaps = @(Get-VMSnapshot -VM $hvVm -ErrorAction Stop); ' \
-                              "if ($hvSnaps.Count -gt 0) { \\\"PRESENT:$($hvSnaps.Count)\\\" } else { 'ABSENT' } } " \
-                              "catch { 'UNKNOWN' }"
+    # SafeDestroy's pre-flight checkpoint probe, escaped for its ride inside
+    # the compound script's double-quoted PowerShell strings.
+    CHECKPOINT_PROBE_SCRIPT = ForemanHyperv::SafeDestroy::CHECKPOINT_PREFLIGHT_SCRIPT.gsub('"') { '\"' }
     CHECKPOINT_GUID_PATTERN = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/i
 
+    # One fact, two verbs: a machine on another computer is unreachable until
+    # per-node addressing lands. Create and destroy share the fact; the verb and
+    # the aftermath differ.
     SELF_RUNG_REFUSAL =
-      N_('Creating a virtual machine on a computer other than this compute ' \
+      N_('%{doing} a virtual machine on a computer other than this compute ' \
          'resource’s own endpoint needs per-node addressing: the name the endpoint ' \
          'gives itself did not match, and no node→endpoint override and no cluster ' \
-         'address read routed the target. Nothing was asked of the host and nothing ' \
-         'was created.')
+         'address read routed the target. Nothing %{aftermath}.')
+    SELF_RUNG_CREATE = { doing: 'Creating', aftermath: 'was asked of the host and nothing was created' }.freeze
+    SELF_RUNG_DESTROY = { doing: 'Destroying', aftermath: 'was stopped and nothing was deleted' }.freeze
 
     CLUSTER_VERDICT_CACHE_KEY = :hyperv_cluster_verdict
 
@@ -340,13 +343,10 @@ module ForemanHyperv
     end
 
     def cached_cluster_verdict
-      return nil unless defined?(ComputeResourceCache)
-
       cluster_verdict_cache.cache_enabled? ? cluster_verdict_cache.read(CLUSTER_VERDICT_CACHE_KEY) : nil
     end
 
     def cache_cluster_verdict(verdict)
-      return unless defined?(ComputeResourceCache)
       return unless cluster_verdict_cache.cache_enabled?
 
       cluster_verdict_cache.write(CLUSTER_VERDICT_CACHE_KEY, verdict)
@@ -365,11 +365,9 @@ module ForemanHyperv
     def consumed_endpoint_probe
       return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
 
-      @listing_pipeline.take_probe
-    rescue StandardError => e
-      Rails.logger.warn "The pipelined cluster probe for #{name} failed " \
-                        "(#{e.class}: #{e.message.to_s.lines.first.to_s.strip}); asking the endpoint directly"
-      nil
+      ForemanHyperv::LaneTake.take(name, 'cluster probe', 'asking the endpoint directly') do
+        @listing_pipeline.take_probe
+      end
     end
 
     def cluster_probe?

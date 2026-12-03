@@ -220,10 +220,10 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     cluster = stub('cluster', name: 'HVCLUSTER', id: 'cid')
     @cr.stubs(:clusters).returns([cluster])
 
-    assert_equal cluster, @cr.cluster('HVCLUSTER')
-    assert_nil @cr.cluster("x';whoami;'")
-    assert_nil @cr.cluster('NotARealCluster')
-    assert_nil @cr.cluster(nil)
+    assert_equal cluster, @cr.cluster_named('HVCLUSTER')
+    assert_nil @cr.cluster_named("x';whoami;'")
+    assert_nil @cr.cluster_named('NotARealCluster')
+    assert_nil @cr.cluster_named(nil)
     assert_empty @fog.calls
   end
 

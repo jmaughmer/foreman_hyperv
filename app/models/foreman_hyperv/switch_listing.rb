@@ -67,13 +67,13 @@ module ForemanHyperv
       answers = Array.new(hosts.size)
       queue = Queue.new
       hosts.each_with_index do |host, index|
-        swapped = host.respond_to?(:service) && host.service.equal?(client)
+        swapped = host.service.equal?(client)
         queue << [index, swapped ? own_client_host(host) : host, swapped]
       end
       workers = [hosts.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
           Rails.application.executor.wrap do
-            until (item = pop_drain(queue)).nil?
+            until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
               index, worker_host, swapped = item
               answers[index] =
                 begin
@@ -83,7 +83,7 @@ module ForemanHyperv
                                     "#{e.message.lines.first}"
                   nil
                 ensure
-                  if swapped && worker_host.respond_to?(:service) && worker_host.service.respond_to?(:close)
+                  if swapped
                     begin
                       worker_host.service.close
                     rescue StandardError
