@@ -1,0 +1,58 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+
+# The VLAN-mode gate reads every interface the create carries — including the
+# ones the raw API builds from nothing but the hostgroup's subnet.
+#
+# The VM form always names a mode (the partial renders a select over
+# VLAN_OPERATION_MODE), so the gate's else branch never saw a real form. The
+# first bare POST /api/v2/hosts against the restored standalone (the
+# api_smoke mutating leg) proved the else branch wrong: an API NIC that
+# never spoke VLAN arrives with EMPTY compute attributes, and "did not say"
+# is not "said something unknown" — the create died with ERF42-1059
+# "Interface has unknown VLAN mode" before fog was ever asked. A NIC with no
+# VLAN voice carries no VLAN intent: blank answers the same as an explicit
+# Untagged. A NON-blank unknown value is still a contradiction someone typed,
+# and stays loud.
+class HypervVlanModeValidationTest < ActiveSupport::TestCase
+  def build_cr
+    ForemanHyperv::Hyperv.new(name: 'vlan-gate')
+  end
+
+  def attrs_for(compute)
+    { interfaces_attributes: { '0' => { compute_attributes: compute } } }
+  end
+
+  def test_blank_mode_passes_like_untagged
+    cr = build_cr
+    cr.send(:validate_interfaces, attrs_for({}))
+    cr.send(:validate_interfaces, attrs_for(vlan_operation_mode: ''))
+    cr.send(:validate_interfaces, attrs_for(vlan_operation_mode: nil))
+    cr.send(:validate_interfaces, attrs_for(vlan_operation_mode: 'Untagged'))
+  end
+
+  def test_the_api_shape_that_actually_rides_the_wire_passes
+    # The exact NIC hash core's nested attributes produce for a host built
+    # from hostgroup + subnet: switch/vlan keys absent entirely.
+    cr = build_cr
+    cr.send(:validate_interfaces,
+            interfaces_attributes: { '0' => { mac: '00:15:5D:0A:0B:0C', attributes: { ip: '192.0.2.10' } } })
+  end
+
+  def test_named_modes_keep_their_demands
+    cr = build_cr
+    assert_raises(Foreman::Exception) do
+      cr.send(:validate_interfaces, attrs_for(vlan_operation_mode: 'Access'))
+    end
+    cr.send(:validate_interfaces, attrs_for(vlan_operation_mode: 'Access', access_vlan_id: '10'))
+  end
+
+  def test_unknown_non_blank_modes_stay_loud
+    cr = build_cr
+    error = assert_raises(Foreman::Exception) do
+      cr.send(:validate_interfaces, attrs_for(vlan_operation_mode: 'Tagged'))
+    end
+    assert_includes error.message, 'unknown VLAN mode'
+  end
+end

@@ -2,23 +2,196 @@
 
 [![Gem Version](https://badge.fury.io/rb/foreman_hyperv.svg)](https://badge.fury.io/rb/foreman_hyperv)
 
-Microsoft Hyper-V compute resource for Foreman
+Microsoft Hyper-V compute resource for Foreman.
 
-Uses the in-development `fog-hyperv` gem found [here](https://github.com/ananace/fog-hyperv).
+Uses the [`fog-hyperv`](https://github.com/ananace/fog-hyperv) gem.
 
 ## Nota Bene
 
 Currently the plugin only supports Hyper-V hosts where the names are well defined in DNS and in connection strings, avoid using IP addresses for now.
 
-If you're using SELinux, you may need to enable the connect_all boolean. For Foreman 2.0 and earlier, run `setsebool -P passenger_can_connect_all 1`. For Foreman 2.1 and later the command would be `setsebool -P foreman_rails_can_connect_all 1`.
+If you're using SELinux, Foreman needs to open the WinRM port. 5985 falls
+inside the `vnc_port_t` range (5900-5999), so `foreman_rails_t` is not allowed
+to connect to it and compute resources fail with a `Permission denied` connect
+error while `ausearch -m avc` reports
+`denied { name_connect } ... tcontext=vnc_port_t`. The broad solution is the
+connect_all boolean: for Foreman 2.0 and earlier run
+`setsebool -P passenger_can_connect_all 1`, for Foreman 2.1 and later
+`setsebool -P foreman_rails_can_connect_all 1`. To stay narrow, allow just the
+WinRM ports through a local policy module instead:
+
+```console
+ausearch -m avc -ts recent | audit2allow -m foreman_winrm > foreman_winrm.te
+checkmodule -M -m -o foreman_winrm.mod foreman_winrm.te
+semodule_package -o foreman_winrm.pp -m foreman_winrm.mod
+semodule -i foreman_winrm.pp
+```
+
+## Hyper-V host prerequisites
+
+The compute resource authenticates over WinRM, so on every host that should be
+managed:
+
+* `winrm quickconfig`. Prefer HTTPS (TCP 5986) with a real certificate where a
+  CA exists. Over plain HTTP, `AllowUnencrypted` is **not** required:
+  `ruby-winrm`'s `:negotiate` / `:kerberos` transports seal the SOAP payload
+  themselves, and only Basic auth needs
+  `winrm set winrm/config/service '@{AllowUnencrypted="true"}'`. Enable it only
+  if HTTP + Negotiate fails without it.
+* an inbound firewall rule for TCP 5985 (5986 for HTTPS), ideally scoped to the
+  Foreman server's address
+* a service account in the local *Administrators* group. *Hyper-V
+  Administrators* plus *Remote Management Users* is not enough: a WinRM logon
+  is a network logon and Hyper-V rejects its un-elevated token with an
+  "authorization policy" error on every cmdlet. **LOCAL (non-domain) accounts
+  over NTLM additionally need `LocalAccountTokenFilterPolicy=1`** — a deliberate
+  UAC relaxation, not a default; domain accounts under Kerberos avoid it. Both
+  are covered in the
+  [`fog-hyperv` documentation](https://github.com/ananace/fog-hyperv#troubleshooting)
 
 ## Testing/Installing
 
 Follow the Foreman manual for [advanced installation from gems](https://theforeman.org/plugins/#2.3AdvancedInstallationfromGems) for `fog-hyperv` and `foreman_hyperv`.
 
-There are RPMs packaged for the `fog-hyperv` dependencies under [Release v0.0.1](https://github.com/ace13/foreman_hyperv/releases/tag/v0.0.1), or they too can be installed from gems.
-
 Do bear in mind that this is still very early in development, so plenty of issues may exist.
+
+## Operator Guide
+
+### Prerequisites
+
+* Foreman 5.0 or later with the `foreman_hyperv` plugin installed.
+* `fog-hyperv ~> 0.3`. Clustered creates, disk removals and VM destroys depend
+  on behaviours a matching build answers; an older fog answers fewer and
+  refuses those operations, naming what is missing. The remedy is the gem
+  version the gemspec declares plus a Foreman service restart.
+* WinRM on every managed node: HTTPS on TCP 5986 (preferred), or HTTP on TCP
+  5985 with Negotiate or Kerberos.
+* The service-account and firewall rules of *Hyper-V host prerequisites*.
+
+### Compute-resource form fields
+
+* **URL** — the endpoint, e.g. `https://node1.example.com:5986`. Routed
+  per-node clients reuse its scheme and port and swap in the node identity.
+  The URL must address a single physical node's own name or address;
+  floating cluster IP/VIP endpoints are not supported.
+* **User / password** — the WinRM credentials.
+* **`hyperv_ssl_verify`** — on by default: an https endpoint is dialed only
+  when its certificate verifies. Switching it off is a deliberate,
+  per-resource choice; verification then stays off for the resource's own
+  client (Test Connection included) and every routed node client, and https
+  composes for any identity, IPv4 included.
+* **`hyperv_ca_trust_path`** — absolute path on the Foreman host to a CA
+  bundle PEM that node certificates are verified against.
+* **`hyperv_node_overrides`** — one `NODE = host[:port]` line per node whose
+  address the endpoint does not serve:
+
+  ```
+  node1 = 192.0.2.11
+  node2 = node2.example.com:5985
+  node3 = 198.51.100.24:5986
+  ```
+
+  A bare host or `host:port` only — never a scheme, never a path; anything
+  else is refused on save, not repaired.
+* **Operation / receive timeout** — the WinRM waits, see *Slow links*.
+
+### Cluster versus stand-alone endpoints
+
+Cluster membership is detected, not configured, from the endpoint's own reads
+and recorded in the insert-only `foreman_hyperv_cluster_sightings` table. A
+stand-alone resource answers from its endpoint alone. A clustered resource
+learns the other nodes' unqualified names from cluster reads and routes
+per-node work through `hyperv_node_overrides` or the address the cluster gives
+that node; a node with neither is refused its per-node reads, fail-closed.
+
+Foreman 5.0 has no `compute_resources/:id/test` endpoint and hammer does not
+list the provider, so verify resources over the API:
+
+```console
+curl -k -u admin 'https://foreman.example.com/api/compute_resources/1/available_networks'
+curl -k -u admin 'https://foreman.example.com/api/v2/compute_resources/1/switch_hosts'
+```
+
+`available_networks` reads every node and answers the union of virtual-switch
+names — the quickest end-to-end check of credentials, host permissions and
+SELinux. `switch_hosts` answers the switch NAMES per node: the machine form
+dims options a node's completed read proves absent, and the create gate
+refuses a node/switch pair that node lacks. A `null` node means its read did
+not answer, never "no switches".
+
+### Boot-disk pull
+
+Opt-in through `hyperv_bootdisk_pull_root` and `hyperv_bootdisk_staging_root`
+(blank keeps transfers dormant), the optional
+`hyperv_bootdisk_pull_base_url` (blank derives it from the unattended URL),
+and `hyperv_bootdisk_async_pull_mb`. On multi-node Foreman both roots must be
+on storage every web process can read.
+
+Per machine: `bootdisk_mode` — `light` (a small config image, the machine
+fetches its kernel) or `full` (a complete ISO, the default; `light` is always
+an explicit choice, never inferred from firmware or generation) — and
+`iso_upload_storage`, a storage root the host reports (blank rides the root
+the machine is placed on). A rebuild must re-pass `iso_upload_storage` in the
+same request. The machine must be Off for the attach, which writes DVD-first
+into the boot order: the operator's move is one reboot after a create, one
+start after a rebuild. Power On, from the host page or the compute resource's
+Virtual Machines list, waits for the transfer and powers the machine on once
+the disc is attached. A transfer whose task stopped is retired, and the host
+must be rebuilt.
+
+The node pulls `/bootdisk-pull/<nonce>.iso` and verifies HTTP status, byte
+count and sha256 before moving it into place; confidentiality is whatever the
+wire provides, so serve the pull over TLS where clear text is unwelcome.
+Images larger than `hyperv_bootdisk_async_pull_mb` (64 by default) transfer in
+a background task so a slow pull never holds a build worker; `0` transfers
+everything inline, and a task that fails to start falls back to inline.
+
+Failure modes: a misconfigured or unreachable pull URL is refused before a
+byte is staged; an aborted pull leaves its `.part` file on the host, out of
+reach of the Foreman-side sweep until the next pull overwrites it; the hourly
+janitor `foreman_hyperv:bootdisk_janitor` removes served ISOs, staging
+sidecars and `staging-*.iso.part` files older than four hours and nothing
+else.
+
+### Network boot (build) on Generation 1
+
+Generation 1 machines PXE-boot only through a legacy network adapter, so a
+`build` host keeps the legacy adapter New-VM creates. Installers without a
+DEC 21140 (tulip) driver, which includes current enterprise Linux, then see
+no network once PXE hands over. For those, use Generation 2, whose synthetic
+adapter PXE-boots under UEFI, or provision with Boot disk, which converts the
+adapter to synthetic.
+
+### Refusals and what they mean
+
+* `ForemanHyperv::OperationRefused` — a gate said no: a placement string
+  (cluster, datastore, target computer) the hypervisor does not report; a
+  cluster volume that is offline or answers no mount path; a disk whose file
+  is not attributable to the machine's folder or a hypervisor-named root, or
+  whose sharing state is not proven absent; a machine not powered off for an
+  attach; a node whose address nothing carries; an unverifiable certificate.
+* `ForemanHyperv::StrandIndeterminate` — a cluster-role write's outcome could
+  not be proven by reading the role back. Nothing is rolled back and a
+  `strand` row names the machine. Resolve on any cluster node with
+  `Get-ClusterGroup -VMId "<instance uuid>"`: if the group is there the
+  machine is healthy and cluster-owned, so give the host record that UUID
+  with Build unchecked; if not, `Remove-ClusterGroup -VMId <uuid> -Force
+  -RemoveResources`, then `Remove-VM`, then the machine's folder.
+* `ForemanHyperv::UnsafeIdentifier` — input rejected before it reaches
+  PowerShell: a wrong-shaped identifier or an attribute off the allowlist.
+* Deletion guardrails — a destroy removes a disk file only when it is
+  attributable and provably unshared, and the folder only when fog's folder
+  proof verifies no unsafe entries remain, so a destroy can keep a folder
+  while unregistering the VM.
+
+### Slow links and WAN links
+
+* `hyperv_operation_timeout` (90 s default) bounds one WinRM command;
+  `hyperv_receive_timeout` (120 s) must strictly exceed it (both accept 1–3600 s).
+* Boot-disk pulls scale their operation window with image size (1 MiB/s,
+  clamped to 90–3600 s, never shorter than `hyperv_operation_timeout`).
+* Cluster listing reads run concurrently, and every fog client opened for a
+  request is closed when the request completes.
 
 ## Contributing
 
@@ -26,5 +199,4 @@ Bug reports and pull requests are welcome on GitHub at https://github.com/ananac
 
 ## License
 
-The gem is available as open source under the terms of the [MIT License](http://opensource.org/licenses/MIT).
-
+The gem is available as open source under the terms of the [GPL-3.0 License](https://www.gnu.org/licenses/gpl-3.0.html), the license this plugin's gemspec declares.

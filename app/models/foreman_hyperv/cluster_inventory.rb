@@ -1,0 +1,363 @@
+# frozen_string_literal: true
+
+require 'openssl'
+
+module ForemanHyperv
+  # What the endpoint says exists: clusters, nodes, shared volumes, the
+  # hypervisor's own limits, and the cache that keeps a WAN page from re-asking.
+  # Cache keys carry the resource's own scope; a read that flaps retries once and
+  # then says nothing — where nothing is never rendered as empty.
+  module ClusterInventory
+    include ForemanHyperv::FlapRetry
+
+    # Nodes join, drain and stop answering without touching the Foreman record.
+    CLUSTER_CACHE_EXPIRY = 5.minutes
+
+    # Two asks a pause apart; a read that raises through both is failed, not empty.
+    CLUSTER_LISTING_READ_ATTEMPTS = 2
+
+    def available_hypervisors
+      client.hosts.load(
+        scoped_cache(hypervisors_cache_key) do
+          cluster = endpoint_cluster
+          raise ClustersUnread if cluster.nil? && cluster_endpoint?
+
+          cluster_backed_hosts(cluster).map(&:attributes)
+        end
+      )
+    rescue ClustersUnread
+      client.hosts.load([])
+    end
+    # NOT #hosts: core owns that name for the Foreman machines on this resource.
+    alias hypervisors available_hypervisors
+
+    def form_computers(cluster_name = nil)
+      cluster = cluster_named(cluster_name)
+      return hypervisors if cluster.nil?
+
+      cluster_backed_hosts(cluster)
+    end
+
+    # Internal control flow: tells the cache "this answer came from a FAILED
+    # read — write nothing". Never crosses a public boundary.
+    class ClustersUnread < StandardError; end
+
+    # A failed read answers an empty listing but caches NOTHING; only an answer
+    # allowed to live out the duration reaches the cache.
+    def clusters
+      client.clusters.load(
+        cache.cache(:clusters) do
+          listed = _clusters
+          raise ClustersUnread if listed.nil?
+
+          listed.map(&:attributes)
+        end
+      )
+    rescue ClustersUnread
+      client.clusters.load([])
+    end
+
+    # Core renders the clusters endpoint from vSphere flavoured fields the
+    # Hyper-V cluster model does not have.
+    ApiCluster = Struct.new(:name, :id, :full_path, :datacenter, :num_host)
+
+    def available_clusters
+      clusters.map do |cluster|
+        ApiCluster.new(cluster.name, cluster.id, nil, nil, cluster_node_count(cluster))
+      end
+    end
+
+    def hypervisor
+      client.hosts.new(hypervisor_attributes || {})
+    end
+
+    # The hypervisor's own report, shared across renders for the cache life;
+    # nil (no report) is never cached.
+    def hypervisor_attributes
+      cache.cache(hypervisor_cache_key) { live_hypervisor_attributes }
+    end
+
+    # The dial itself: an explicit Test Connection takes this path, so a
+    # click is never answered from a warm cache.
+    def live_hypervisor_attributes
+      client.hosts.first&.attributes
+    end
+
+    def associated_host(vm)
+      associate_by('mac', vm.network_adapters.map(&:mac))
+    end
+
+    def available_storage_domains(cluster_id = nil)
+      return [] if cluster_id.blank?
+
+      cluster = clusters.detect { |c| c.id == cluster_id || c.name == cluster_id }
+      placement_storage_domains(cluster).first
+    end
+
+    # The deprecated route names no cluster, so it looks in all of them.
+    def storage_domain(name)
+      clusters.flat_map { |cluster| available_storage_domains(cluster.id) }
+              .detect { |domain| domain.id == name || domain.name == name }
+    end
+
+    # The cluster an endpoint belongs to, or nil for a stand-alone host. The
+    # vocabulary check is the gate: a fog without the cluster reads cannot
+    # answer, and the one supports_clusters? here is fog's own memoized probe,
+    # not a fresh dial.
+    def endpoint_cluster
+      return nil unless client.respond_to?(:supports_clusters?) && client.respond_to?(:cluster_nodes)
+      return nil unless cluster_endpoint?
+
+      clusters.first
+    rescue StandardError
+      nil
+    end
+
+    # A list that cannot be read answers nil: no guess, no dead page.
+    def cluster_node_names
+      nodes = Array(client.cluster_nodes).map { |node| node.name.to_s.strip }.reject(&:empty?).sort
+      nodes.presence
+    rescue StandardError => e
+      Rails.logger.warn "Hyper-V cluster node list for #{name} could not be read: " \
+                        "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
+      nil
+    end
+
+    private
+
+    # TRI-STATE: [] is a CONFIRMED VERDICT, nil is "the read failed"; a raise
+    # answers nil and stays out of the cache.
+    def _clusters
+      return nil if @cluster_probe_raised
+      return [] unless cluster_endpoint?
+
+      read_cluster_listing
+    rescue StandardError => e
+      Rails.logger.warn "The cluster listing for #{name} could not be read " \
+                        "(#{e.class}: #{e.message.to_s.lines.first.to_s.strip}); answering empty without caching"
+      nil
+    end
+
+    def read_cluster_listing
+      read_through_flap(CLUSTER_LISTING_READ_ATTEMPTS) { client.clusters.all }
+    end
+
+    def cluster_named(identifier)
+      return nil if identifier.blank?
+
+      clusters.detect { |cluster| cluster.id == identifier || cluster.name == identifier }
+    end
+
+    # Each node through its own node client; an unreachable node stays in the
+    # list with only its name.
+    def cluster_backed_hosts(cluster = nil)
+      return client.hosts.all unless cluster
+
+      nodes = cached_cluster_nodes(cluster)
+      answers = read_node_hosts(nodes, cluster)
+      nodes.each_with_index.map do |node, index|
+        host = answers[index]
+        next host if host
+
+        node_only = client.hosts.new(name: node.name)
+        # A switch list read through an outage is a placement guess.
+        invalidate_hyperv_cache(switches_cache_key(node_only))
+        node_only
+      end
+    end
+
+    # The per-node Get-VMHost reports ride the inventory cache and the switch
+    # listing's bounded fan out: the machine form re-renders constantly, and a
+    # serialized cold shell per node outran the 60 s proxy budget. Clients are
+    # dialed on the CALLER thread — the request's registry owns them and no
+    # worker may write the client memo or close a sibling's reference — while
+    # a warm cache row answers without a thread at all. A cold read hands over
+    # the node client's own host object (fog binds it to that client, which is
+    # what routes every later read through the node); the cached attributes
+    # rebuild rides the SAME per-node client through the host's attribute
+    # shape, one positional hash, exactly what fog's hosts.new accepts.
+    def read_node_hosts(nodes, cluster)
+      fingerprint = connection_fingerprint(hyperv_node_overrides)
+      answers = Array.new(nodes.size)
+      work = []
+      nodes.each_with_index do |node, index|
+        node_client = dial_node_client(node, cluster)
+        next if node_client.nil?
+
+        cached = cache.cache_enabled? ? cache.read(node_hosts_cache_key(node.name, fingerprint)) : nil
+        if cached
+          answers[index] = node_client.hosts.new(cached)
+        else
+          work << [index, node, node_client]
+        end
+      end
+      return answers if work.empty?
+
+      queue = Queue.new
+      work.each { |item| queue << item }
+      workers = [work.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
+        Thread.new do
+          Rails.application.executor.wrap do
+            until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
+              index, node, node_client = item
+              answers[index] = cold_node_host(node, node_client, cluster, fingerprint)
+            end
+          end
+        end
+      end
+      workers.each(&:join)
+      answers
+    end
+
+    def dial_node_client(node, cluster)
+      client_for_node(node.name)
+    rescue StandardError => e
+      Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} but could not be addressed: " \
+                        "#{e.class}: #{e.message.lines.first.to_s.strip}"
+      nil
+    end
+
+    def cold_node_host(node, node_client, cluster, fingerprint)
+      host = node_client.hosts.first
+      attributes = host&.attributes
+      cache.write(node_hosts_cache_key(node.name, fingerprint), attributes) if attributes && cache.cache_enabled?
+      host
+    rescue StandardError => e
+      Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
+                        "but not reachable over WinRM: #{e.message.lines.first}"
+      nil
+    end
+
+    def node_hosts_cache_key(node_name, fingerprint)
+      :"node-hosts-#{node_name.to_s.parameterize.presence || node_name}-#{fingerprint}"
+    end
+
+    # Two threads may not queue on the one shared client, so compose a fresh one.
+    def own_client_host(host)
+      return host unless host.service.equal?(client)
+
+      fresh_endpoint_client.hosts.new(name: host.name)
+    end
+
+    # Nil when unreadable: zero is a different claim from unreadable.
+    def cluster_node_count(cluster)
+      cached_cluster_nodes(cluster).count
+    rescue StandardError
+      nil
+    end
+
+    def cache
+      @cache ||= if (ttl = hyperv_cache_ttl_seconds)
+                   ForemanHyperv::ShortLivedCache.new(self, entry_duration: ttl.seconds)
+                 elsif cluster_endpoint?
+                   ForemanHyperv::ShortLivedCache.new(self, entry_duration: CLUSTER_CACHE_EXPIRY)
+                 else
+                   ComputeResourceCache.new(self)
+                 end
+    end
+
+    # The listings' shape rides in the keys, so a node-listing resource is never
+    # served its old stand-alone answer. nil = indeterminate: read live, cache
+    # nothing — a probe that raised or a cluster listing that failed to answer
+    # must not pin the listings under either shape.
+    def hyperv_cache_scope
+      verdict = cluster_endpoint?
+      return nil if @cluster_probe_raised
+      return 'standalone' unless verdict
+
+      cluster = clusters.first
+      cluster && (cluster.name.to_s.parameterize.presence || 'cluster')
+    end
+
+    def hypervisors_cache_key
+      scope = hyperv_cache_scope
+      scope && :"#{scope}-hypervisors"
+    end
+
+    # Secret-free and rotation-aware: an HMAC under the application's key
+    # generator, so a cache-key listing is not a password oracle, and any
+    # connection edit — credentials, transport posture, or the timeout window
+    # a read may succeed inside — reads live.
+    def connection_fingerprint(*extra)
+      material = [url, user, password, hyperv_ssl_verify, hyperv_ca_trust_path, hyperv_transport,
+                  hyperv_realm, hyperv_service, hyperv_client_cert, hyperv_client_key, hyperv_key_pass,
+                  hyperv_operation_timeout, hyperv_receive_timeout, *extra].join("\u0000")
+      key = Rails.application.key_generator.generate_key('foreman_hyperv/cache-fingerprint', 32)
+      OpenSSL::HMAC.hexdigest('SHA256', key, material)[0, 16]
+    end
+
+    def hypervisor_cache_key
+      :"hypervisor-#{connection_fingerprint}"
+    end
+
+    def switches_cache_key(host)
+      :"#{host.name.to_s.parameterize.presence || host.name}-switches"
+    end
+
+    def cluster_nodes_cache_key(cluster)
+      scope = hyperv_cache_scope
+      scope && :"#{scope}-cluster-nodes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
+    end
+
+    def shared_volumes_cache_key(cluster)
+      scope = hyperv_cache_scope
+      scope && :"#{scope}-shared-volumes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
+    end
+
+    def node_addresses_cache_key
+      scope = hyperv_cache_scope
+      scope && :"#{scope}-node-addresses"
+    end
+
+    # A nil key is an indeterminate scope: the read runs live and nothing is written.
+    def scoped_cache(key, &block)
+      return yield if key.nil?
+
+      cache.cache(key, &block)
+    end
+
+    # The read runs once per TTL and later calls load cached attributes onto a
+    # fresh collection.
+    def cached_cluster_nodes(cluster)
+      nodes = cluster.nodes
+      nodes.load(
+        scoped_cache(cluster_nodes_cache_key(cluster)) do
+          nodes.all.map(&:attributes)
+        end
+      )
+    end
+
+    def cached_shared_volumes(cluster)
+      volumes = cluster.shared_volumes
+      volumes.load(
+        scoped_cache(shared_volumes_cache_key(cluster)) do
+          volumes.all.map(&:attributes)
+        end
+      )
+    end
+
+    # Drops a cached answer that has been shown wrong.
+    def invalidate_hyperv_cache(*keys)
+      keys.compact.uniq.each do |key|
+        Rails.logger.info "Dropping the cached Hyper-V answer for #{key} on #{name}"
+        cache.delete(key)
+      end
+    end
+
+    # An owner the cached node list does not name means an unknown node.
+    def drop_hypervisor_list_unless_named(node_name)
+      return if node_name.blank?
+
+      key = hypervisors_cache_key
+      return if key.nil?
+
+      cached = cache.read(key)
+      return if cached.blank?
+
+      names = Array(cached).map { |attrs| attrs[:name] || attrs['name'] }.compact.map(&:downcase)
+      invalidate_hyperv_cache(key) unless names.include?(node_name.to_s.downcase)
+    rescue StandardError => e
+      Rails.logger.warn "The cached Hyper-V node list for #{name} could not be inspected: #{e.message.lines.first}"
+    end
+  end
+end

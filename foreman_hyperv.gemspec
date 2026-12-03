@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-lib = File.expand_path('../lib', __FILE__)
+lib = File.expand_path('lib', __dir__)
 $LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
 require 'foreman_hyperv/version'
 
@@ -15,17 +15,21 @@ Gem::Specification.new do |spec|
   spec.homepage      = 'https://github.com/ananace/foreman_hyperv'
   spec.license       = 'GPL-3.0'
 
-  spec.files         = Dir['{app,config,db,lib,locale}/**/*']+%w[LICENSE.txt Rakefile README.md]
-  spec.test_files    = spec.files.grep(%r{^test\/})
+  spec.files         = Dir['{app,config,docs,lib,locale}/**/*'] + %w[LICENSE.txt Rakefile README.md]
   spec.require_paths = ['lib']
 
   spec.required_ruby_version = '>= 3.0'
 
-  spec.add_runtime_dependency 'fog-hyperv', '~> 0.2'
+  # Pre-release floor for 0.3.x lab builds; switch to '~> 0.3' for the final release PR.
+  # The '.a' is load-bearing: rubygems' segment comparison lets '>= 0.3.0.pre' match
+  # digit-led SHA builds (0.3.0.pre.71750be) but NOT letter-led ones (0.3.0.pre.ba39445),
+  # so the bare floor silently rejects exactly the builds deploys must resolve. '>=
+  # 0.3.0.pre.a' accepts every 0.3.0.pre.<hex-sha> and the eventual 0.3.0 release.
+  spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre.a'
 
   spec.add_development_dependency 'bundler'
+  spec.add_development_dependency 'minitest'
   spec.add_development_dependency 'rake'
   spec.add_development_dependency 'rubocop'
   spec.add_development_dependency 'rubocop-rails'
-  spec.add_development_dependency 'minitest'
 end

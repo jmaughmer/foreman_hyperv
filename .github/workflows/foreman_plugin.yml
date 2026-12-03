@@ -1,0 +1,115 @@
+---
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - '*-stable'
+  schedule:
+    - cron: '0 4 * * *'
+
+jobs:
+  foreman-5-0:
+    name: Foreman 5.0
+    uses: theforeman/actions/.github/workflows/foreman_plugin.yml@v1
+    with:
+      plugin: foreman_hyperv
+      foreman_version: 5.0-stable
+      additional_packages: libkrb5-dev
+
+  foreman-develop:
+    name: Foreman develop
+    uses: theforeman/actions/.github/workflows/foreman_plugin.yml@v1
+    with:
+      plugin: foreman_hyperv
+      foreman_version: develop
+      additional_packages: libkrb5-dev
+
+  rubocop:
+    name: RuboCop
+    uses: theforeman/actions/.github/workflows/rubocop.yml@v1
+    with:
+      ruby: '3.3'
+      command: bundle exec rubocop --parallel
+
+  # Fix S5.3 / N1 / N2 (2026-11-28; reworked in the verification pass): theforeman's
+  # reusable workflow resolves the plugin's dependencies from rubygems, so
+  # `fog-hyperv ~> 0.2` silently tested the published 0.2.0 — never the fork under
+  # test — and the hyperv.rb `require 'fog/hyperv/utils/ps_quote'` LoadError (N1)
+  # could not be caught. This job checks the PLUGIN's own fog requires against two
+  # fog-hyperv builds:
+  #   paired-fork — the fork at FOG_HYPERV_REF (falls back to its default branch
+  #                 when no same-named ref exists), built and installed as a gem
+  #                 so its runtime dependencies come with it;
+  #   min-gemspec — the LOWEST published fog-hyperv the plugin gemspec allows.
+  # min-gemspec is expected RED until N1 lands (gemspec floor >= 0.3.0.pre —
+  # no published fog-hyperv reaches it while the fork is unpublished; the
+  # lowest published, 0.2.0, sits below the floor); that red is the point of the job.
+  fog-pairing:
+    name: fog-hyperv pairing (${{ matrix.fog }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fog: [paired-fork, min-gemspec]
+    env:
+      FOG_HYPERV_REPO: ${{ vars.FOG_HYPERV_REPO || format('{0}/fog-hyperv', github.repository_owner) }}
+      FOG_HYPERV_REF: ${{ vars.FOG_HYPERV_REF || github.head_ref || github.ref_name }}
+      MATRIX_FOG: ${{ matrix.fog }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: foreman_hyperv
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Build and install the paired fog-hyperv tree
+        if: matrix.fog == 'paired-fork'
+        run: |
+          git clone --depth 50 "https://github.com/${FOG_HYPERV_REPO}.git" fog-hyperv
+          if git -C fog-hyperv fetch --depth 50 origin "$FOG_HYPERV_REF"; then
+            git -C fog-hyperv checkout FETCH_HEAD
+          else
+            echo "::notice::no fog-hyperv ref '$FOG_HYPERV_REF' in $FOG_HYPERV_REPO; pairing with its default branch"
+          fi
+          (cd fog-hyperv && gem build fog-hyperv.gemspec -o ../fog-hyperv-paired.gem)
+          gem install --no-document ./fog-hyperv-paired.gem
+      - name: Install the lowest published fog-hyperv the gemspec allows
+        if: matrix.fog == 'min-gemspec'
+        run: |
+          ruby - <<'RUBY'
+            spec = Dir.chdir('foreman_hyperv') { Gem::Specification.load('foreman_hyperv.gemspec') }
+            req = spec.runtime_dependencies.find { |d| d.name == 'fog-hyperv' }.requirement
+            listed = `gem search --remote --all --exact fog-hyperv`[/\((.*)\)/, 1].to_s
+            versions = listed.split(', ').map { |v| Gem::Version.new(v.split.first) }
+            min = versions.select { |v| req.satisfied_by?(v) }.min or abort "no published fog-hyperv satisfies #{req}"
+            File.write(ENV.fetch('GITHUB_ENV'), "FOG_MIN=#{min}\n", mode: 'a')
+            puts "gemspec requires fog-hyperv #{req}; lowest published match is #{min}"
+            system('gem', 'install', '--no-document', 'fog-hyperv', '-v', "=#{min}") or abort 'install failed'
+          RUBY
+      - name: Plugin fog requires resolve and a mock client builds
+        run: |
+          ruby - <<'RUBY'
+            gem 'fog-hyperv', "= #{ENV.fetch('FOG_MIN')}" if ENV['MATRIX_FOG'] == 'min-gemspec'
+            require 'fog/core'
+            require 'fog/hyperv'
+            Fog.mock!
+            # Every fog-hyperv path the plugin requires at load time (N1 is hyperv.rb:7).
+            sources = Dir['foreman_hyperv/{app,lib}/**/*.rb']
+            paths = sources.flat_map { |f| File.read(f).scan(%r{^\s*require\s+['"](fog/hyperv[^'"]*)['"]}).flatten }.uniq
+            missing = paths.reject do |path|
+              require path
+              true
+            rescue LoadError
+              false
+            end
+            version = Gem.loaded_specs['fog-hyperv'].version
+            abort "fog-hyperv #{version} lacks plugin requires: #{missing.join(', ')}" unless missing.empty?
+            # Same option shape as ForemanHyperv::Hyperv#fog_client_options.
+            Fog::Compute.new(provider: :HyperV, hyperv_endpoint: 'https://hyperv.example.com:5986/wsman',
+                             hyperv_username: 'ci', hyperv_password: 'ci')
+            puts "fog-hyperv #{version}: #{paths.size} plugin require(s) resolve; Fog.mock! client builds"
+          RUBY

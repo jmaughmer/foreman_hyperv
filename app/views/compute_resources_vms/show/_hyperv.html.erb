@@ -3,7 +3,7 @@
   def memory_prop(method)
     content_tag :tr do
       result = content_tag(:td) do
-        method.to_s.humanize
+        _(method.to_s.humanize)
       end
       result += content_tag(:td) do
         value = @vm.send(method) rescue nil
@@ -15,21 +15,23 @@
 %>
 
 <div class='col-md-12'>
+  <%# One shell for every read below; a fog that cannot answer leaves exactly those reads lazy. %>
+  <% @vm.load_display_summary! if @vm.respond_to?(:load_display_summary!) %>
   <table class="<%= table_css_classes %>">
     <thead>
       <tr><th colspan="2"><%=_('Properties') %></th></tr>
     </thead>
     <tbody>
       <%= prop :name %>
-      <%#= prop :cluster %>
       <%= prop :id %>
       <tr>
-        <td>Generation</td>
-        <td>Generation <%= @vm.generation_num %> (<%= @vm.generation %>)</td>
+        <td><%= _('Generation') %></td>
+        <td><%= format(_('Generation %<number>s (%<firmware>s)'),
+                       number: @vm.generation_num, firmware: @vm.generation) %></td>
       </tr>
       <% if @vm.generation == :UEFI %>
         <tr>
-          <td>SecureBoot</td>
+          <td><%= _('SecureBoot') %></td>
           <td><%= @vm.firmware.secure_boot %></td>
         </tr>
       <% end %>
@@ -49,9 +51,11 @@
         <tr>
           <td><%= _('Disk') %></td>
           <% if hdd.vhd? %>
-          <td><%= hdd.name %> - VHD (<%= hdd.vhd.basename %> <%= number_to_human_size(hdd.size_bytes) %>)</td>
+          <td><%= format(_('%<name>s - VHD (%<file>s %<size>s)'), name: hdd.name, file: hdd.vhd.basename,
+                          size: number_to_human_size(hdd.size_bytes)) %></td>
           <% else %>
-          <td><%= hdd.name %> - Physical (<%= hdd.controller_type %>)</td>
+          <td><%= format(_('%<name>s - Physical (%<controller>s)'), name: hdd.name,
+                          controller: hdd.controller_type) %></td>
           <% end %>
         </tr>
       <% end %>
@@ -59,6 +63,31 @@
       <%= prop :state %>
       <%= prop :status %>
       <%= prop :notes %>
+      <%# HA settings come from the same role listing the Registration column joins against,
+          so these rows cost no extra round trip. Display only: the knobs change in Failover Cluster Manager. %>
+      <% ha = @compute_resource.cluster_ha_settings(@vm) -%>
+      <% if ha.found? -%>
+        <tr>
+          <td><%= _('Failover priority') %></td>
+          <td><%= ha.priority_label %></td>
+        </tr>
+        <% unless ha.auto_failback_label.nil? -%>
+          <tr>
+            <td><%= _('Cluster auto failback') %></td>
+            <td><%= ha.auto_failback_label %></td>
+          </tr>
+          <tr>
+            <td><%= _('Failback window') %></td>
+            <td><%= ha.failback_window_label %></td>
+          </tr>
+        <% end -%>
+        <% unless ha.preferred_owners_label.nil? -%>
+          <tr>
+            <td><%= _('Preferred owners') %></td>
+            <td><%= ha.preferred_owners_label %></td>
+          </tr>
+        <% end -%>
+      <% end -%>
       <tr>
         <td><%= _('Running on') %></td>
         <td><%= link_to @compute_resource, compute_resource_path(@compute_resource) %></td>

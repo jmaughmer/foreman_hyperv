@@ -1,0 +1,64 @@
+# frozen_string_literal: true
+
+module ForemanHyperv
+  # The machine a clustered compute resource answers with when its route
+  # cache names the node holding it. Core's PowerManager::Virt constructor
+  # dials find_vm_by_uuid inside a hard 15-second Timeout, and no WinRM
+  # session this side of the holding node fits that window: the endpoint's
+  # Get-VM answers NotFound for machines the cluster owns (measured, WS2025),
+  # the role read takes ~16 s and a routed read ~27 s on a fresh shell. The
+  # window only wraps the constructor, so the constructor answers with this
+  # lazy machine and every real read happens afterwards, uncapped, on the
+  # node the cache names. The route is a shortcut, never a claim: a machine
+  # that refuses the cached node is re-read through the cluster role, and
+  # only the role's fresh answer may replace the route.
+  class ClusterRoutedMachine
+    def initialize(compute_resource, uuid, node)
+      @compute_resource = compute_resource
+      @uuid = uuid
+      @node = node
+    end
+
+    # The machine's own identity answers from the route without a dial:
+    # callers comparing vm.id or vm.identity must never pay a WinRM read.
+    def id
+      @uuid
+    end
+    alias identity id
+
+    # A proxy is a machine, never the NotFound the eager read answered.
+    def nil?
+      false
+    end
+
+    def respond_to_missing?(method_name, include_private = false)
+      real_vm.respond_to?(method_name, include_private) || super
+    end
+
+    # Ruby 3 keeps keywords separate from positional hashes: a *args-only
+    # proxy folds vm.teardown(delete_vhd_paths:, underlying:) into one
+    # positional Hash, and fog's keywords-only teardown answers ArgumentError
+    # (measured: host delete died mid-destroy through a routed machine).
+    def method_missing(method_name, ...)
+      if real_vm.respond_to?(method_name)
+        real_vm.public_send(method_name, ...)
+      else
+        super
+      end
+    end
+
+    private
+
+    attr_reader :compute_resource, :uuid, :node
+
+    def real_vm
+      @real_vm ||= routed_read
+    end
+
+    # The route names the cluster NODE; the resource re-resolves at dial time
+    # how to reach it and re-reads through the role once if the route is stale.
+    def routed_read
+      compute_resource.read_routed_vm(uuid, node)
+    end
+  end
+end

@@ -1,11 +1,93 @@
 # frozen_string_literal: true
 
+# hygiene: size-exempt
+
+require 'fog/hyperv/utils/ps_quote'
+require 'ipaddr'
+
 module ForemanHyperv
+  # The release cycle extracted every separable concern (safe destroy, node
+  # addressing, cluster roles/inventory/placement, bootdisk provisioning and
+  # transfer, transport, listing, endpoint identity); what remains is the
+  # compute-resource verb surface that binds fog calls to Foreman's contract.
+  # rubocop:disable-next Metrics/ClassLength
   class Hyperv < ::ComputeResource
     include ComputeResourceCaching
+    include ForemanHyperv::SafeDestroy
+    include ForemanHyperv::NodeAddressing
+    include ForemanHyperv::ClusterRoles
+    include ForemanHyperv::ClusterRegistration
+    include ForemanHyperv::ClusterPlacement
+    include ForemanHyperv::TransportSettings
+    include ForemanHyperv::BootdiskProvisioning
+    include ForemanHyperv::ClusterInventory
+    include ForemanHyperv::SwitchListing
+    include ForemanHyperv::EndpointIdentity
+    include ForemanHyperv::VMFinder
 
     validates :url, :user, :password, presence: true
+    validate :hyperv_node_overrides_shape
+    validate :hyperv_ca_trust_path_shape
+    validate :hyperv_transport_choice
+    validate :hyperv_transport_identities
+    validate :hyperv_wire_waits
+    validate :hyperv_cache_ttl
     after_validation :validate_connectivity unless Rails.env.test?
+
+    delegate :servers, to: :client
+
+    # Request-scoped, not persisted: computers whose registration read failed.
+    attr_accessor :unreachable_cluster_computers
+    # Speculative endpoint-side reads started for this instance's first listing.
+    attr_reader :listing_pipeline
+
+    FAILBACK_NO_ROLE_REFUSAL =
+      N_('Automatic failback was asked for a machine that will not carry a ' \
+         'cluster role: failback is a property of the role, so there is nothing ' \
+         'to set it on. Choose a cluster (and keep the machine clustered), or ' \
+         'uncheck failback. Nothing was asked of the host and nothing was ' \
+         'created.')
+
+    # Static-MAC candidates tried per adapter, spread across the host's range.
+    MAC_ASSIGN_ATTEMPTS = 16
+
+    # Placeable datastores offered to the form/API; empty list for stand-alone.
+    ApiStorageDomain = Struct.new(:name, :id, :capacity, :freespace, :uncommitted)
+
+    DESTROY_INDETERMINATE_REFUSAL =
+      N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
+         'refused: the cluster classification reads did not answer on this ' \
+         'attempt, and an unreadable endpoint is not a license to delete. ' \
+         'Nothing was stopped and nothing was deleted; the reads are made ' \
+         'again on the next attempt.')
+    DESTROY_ROLE_UNKNOWN_REFUSAL =
+      N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
+         'refused: the machine\'s cluster role did not answer, and a role that ' \
+         'cannot be checked cannot be safely left behind. Nothing was stopped ' \
+         'and nothing was deleted; the reads are made again on the next attempt.')
+
+    DESTROY_CHECKPOINTED_REFUSAL =
+      N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
+         'refused: the machine has checkpoints, and deleting its disks would ' \
+         'orphan the differencing disks that name them. Merge or remove the ' \
+         'checkpoints first. Nothing was stopped, detached or deleted.')
+    DESTROY_CHECKPOINT_UNKNOWN_REFUSAL =
+      N_('Destroying a virtual machine on this Hyper-V compute resource is ' \
+         'refused: the checkpoint read did not answer, and a chain that ' \
+         'cannot be seen cannot be proven absent. Nothing was stopped, ' \
+         'detached or deleted; the read is made again on the next attempt.')
+
+    DISK_UNATTRIBUTED_REFUSAL =
+      N_('Removing that disk is refused: its file is not attributable to this ' \
+         'machine’s folder or a storage root the hypervisor named, or its ' \
+         'sharing state is not proven absent, and deleting a disk another ' \
+         'machine may be reading destroys the wrong thing. Nothing was ' \
+         'detached and no file was deleted; the disk stays exactly as it is.')
+
+    # One pause shared by the role index, cluster gate and cluster listing.
+    FLAP_RETRY_DELAY_SECONDS = 2
+    # Value carried on both ends of a failback window when none is set.
+    FAILBACK_WINDOW_DISABLED = 4_294_967_295
 
     def self.provider_friendly_name
       'Hyper-V'
@@ -32,28 +114,38 @@ module ForemanHyperv
     end
 
     def capabilities
-      [:build]
+      %i[build bootdisk]
     end
 
     def test_connection(options = {})
       validate_connectivity(options)
     end
 
-    def validate_connectivity(_options = {})
+    def validate_connectivity(options = {})
       return unless connection_properties_valid?
       return false if errors.any?
 
-      client.valid?
-    rescue Fog::Hyperv::Errors::ServiceError, ArgumentError, WinRM::WinRMAuthorizationError => e
-      errors.add(:base, e.message)
+      error = connection_error(fresh: options[:force] || new_record? || changed?)
+      errors.add(:base, error) if error
+    end
+
+    # Get-VMHost proves the account can manage Hyper-V, unlike fog's valid?.
+    # An explicit or edited test reads live; form renders ride the
+    # fingerprinted cache.
+    #
+    # @return [String, nil] the reason the connection can not be used
+    def connection_error(fresh: false)
+      attributes = fresh ? live_hypervisor_attributes : hypervisor_attributes
+      cache.write(hypervisor_cache_key, attributes) if fresh && attributes && cache.cache_enabled?
+      attributes ? nil : format(_('%<url>s did not return a Hyper-V host'), url: url)
+    rescue StandardError => e
+      e.message
     end
 
     def connection_valid?
       return false if url.blank? || user.blank? || password.blank?
 
-      client&.valid?
-    rescue StandardError
-      false
+      connection_error.nil?
     end
 
     def connection_properties_valid?
@@ -68,68 +160,24 @@ module ForemanHyperv
       super.merge(mac: :mac)
     end
 
-    # TODO
-    def max_cpu_count(host = nil)
-      (host || hypervisor).logical_processor_count
-    end
-
-    def max_memory(host = nil)
-      (host || hypervisor).memory_capacity
-    end
-
-    def available_hypervisors
-      client.hosts.load(
-        cache.cache(:available_hypervisor) do
-          client.hosts.all.map(&:attributes)
-        end
-      )
-    end
-    alias hosts available_hypervisors
-
-    def cluster(name)
-      return nil unless name
-
-      client.clusters.get name
-    end
-
-    def clusters
-      client.clusters.load(
-        cache.cache(:clusters) do
-          _clusters.map(&:attributes)
-        end
-      )
-    end
-
-    def hypervisor
-      client.hosts.new(
-        cache.cache(:hypervisor) do
-          client.hosts.first.attributes
-        end
-      )
-    end
-
-    def associated_host(vm)
-      associate_by("mac", vm.network_adapters.map(&:mac))
-    end
-
-    delegate :servers, to: :client
-
-    def switches(host)
-      host ||= hosts.first
-      client.switches.load(
-        cache.cache(:"#{host.name}-switches") do
-          host.switches.all.map(&:attributes)
-        end
-      )
+    # Hyper-V has no zones; the honest answer is an empty list, not a 500.
+    def available_zones
+      []
     end
 
     def new_vm(attr = {})
-      firmware_type = attr.delete(:firmware_type).to_s
-      attr.merge!(process_firmware_attributes(attr[:foreman_firmware], firmware_type)) #, attr[:provision_method]))
+      # Validate and gate the input before it reaches fog's mass-assign.
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      validate_placement!(attr)
+      apply_firmware_attributes(attr)
       attr.delete :id
 
-      # logger.debug "New VM with arguments;\n#{attr}"
       vm = super
+      # Core's new_vm returns nil when the connection test failed (and callers
+      # like pretty_vm_attrs tolerate that). Assigning onto nil here turned a
+      # dead WinRM endpoint into a NoMethodError 500 instead of a clean error.
+      return nil if vm.nil?
+
       iface_nested_attrs = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       vm.network_adapters = iface_nested_attrs.map do |attr|
         attr.delete :id
@@ -152,22 +200,61 @@ module ForemanHyperv
       vm
     end
 
+    # The build request is assembled here and nowhere else: every key of the
+    # hash fog is handed arrives through this one contract, and the Foreman
+    # reference provider (vmware.rb) keeps the same single-method assembly.
+    # rubocop:disable-next Metrics/MethodLength
     def create_vm(attr = {})
-      attr = vm_instance_defaults.merge(attr.to_hash.deep_symbolize_keys)
-      attr.delete :computer_name if attr[:computer_name].blank?
-      attr.delete :start
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
-      firmware_type = attr.delete(:firmware_type).to_s
-      attr.merge!(process_firmware_attributes(attr[:foreman_firmware], firmware_type)) #, attr[:provision_method]))
+      attr = vm_instance_defaults.merge(attr)
+      attr.delete :computer_name if attr[:computer_name].blank?
+      start = Foreman::Cast.to_bool(attr.delete(:start))
+      # A bootdisk machine must not boot during its own build.
+      start = false if attr[:provision_method].to_s == 'bootdisk'
+
+      apply_firmware_attributes(attr)
 
       validate_vm(attr, new: true)
       validate_interfaces(attr)
       validate_volumes(attr)
 
-      # logger.debug "Creating VM with arguments; #{attr}"
-      vm = client.servers.new(
+      auto_failback = Foreman::Cast.to_bool(attr[:auto_failback])
+      if auto_failback && (attr[:cluster_name].blank? || !clusterize?(attr))
+        raise ForemanHyperv::OperationRefused, FAILBACK_NO_ROLE_REFUSAL
+      end
+
+      validate_placement!(attr)
+
+      cluster = cluster_named(attr[:cluster_name])
+      storage = placement_storage(cluster, attr)
+
+      # A chosen storage with no mount path refuses the create outright.
+      if storage && storage.id.to_s.strip.empty?
+        raise ForemanHyperv::OperationRefused, format(STORAGE_BLANK_PATH_REFUSAL, volume: storage.name)
+      end
+
+      # Identity ladder: self rung serves through this client; a named node
+      # reaches its per-node client via operator override or cluster discovery.
+      build_client = client
+      computer = attr[:computer_name].presence
+      routed_via_node = false
+      if computer && !self_rung_name?(computer)
+        override = node_override(computer)
+        computer = override.split(':', 2).first if override
+        computer = discover_node_address(computer) if override.nil?
+        build_client = client_for_node(attr[:computer_name])
+        routed_via_node = true
+      end
+
+      # The placement folder is the placed volume's mount plus a machine folder.
+      placement_path = [storage.id, attr[:name]].join('\\') if storage
+
+      vm = build_client.servers.new(
         name: attr[:name],
-        computer_name: attr[:computer_name].presence || hypervisor.name,
+        computer_name: computer || hypervisor.name,
+        placement_path: placement_path,
         generation: attr[:generation],
         dynamic_memory_enabled: Foreman::Cast.to_bool(attr[:dynamic_memory_enabled]),
         memory_startup: attr[:memory_startup].to_i,
@@ -176,11 +263,26 @@ module ForemanHyperv
         processor_count: attr[:processor_count].to_i,
         notes: attr[:notes]
       )
+      # A self-rung machine must carry the name the endpoint gives itself.
+      raise ForemanHyperv::OperationRefused, format(SELF_RUNG_REFUSAL, SELF_RUNG_CREATE) \
+        unless routed_via_node || self_rung?(vm)
+
+      # The config root is named by the machine's own host.
+      config_root = if storage
+                      storage.id
+                    elsif routed_via_node
+                      routed_config_root(build_client, attr[:computer_name])
+                    else
+                      hypervisor.virtual_machine_path
+                    end
+
       vm.create(
         # TODO: should be :VHD if image build - when image build support exists
         boot_device: attr[:boot_device].present? ? attr[:boot_device].to_sym : :NetworkAdapter,
-        path: hypervisor.virtual_machine_path
+        path: config_root
       )
+      # The host's create answer erases placement; re-assert it before disks build.
+      vm.placement_path = placement_path if placement_path
 
       if vm.generation == :UEFI
         vm.secure_boot_enabled = attr[:secure_boot_enabled]
@@ -195,66 +297,171 @@ module ForemanHyperv
       create_interfaces(vm, attr)
       create_volumes(vm, attr)
 
-      vm.start if attr[:start] == '1'
+      # The role goes on last, once storage is where every node can reach it.
+      if cluster && clusterize?(attr)
+        # Success is proven by reading the role back, not by the Add's exception.
+        # The Add runs on the client the machine was built on, at its resolved identity.
+        role_target = routed_via_node ? computer : vm.computer_name
+        role_added = add_cluster_role_proven(vm, service: build_client, target: role_target)
+
+        # Failback rides the same client and identity; an unproven add skips here.
+        if auto_failback
+          build_client.set_cluster_virtual_machine_role_auto_failback(
+            id: vm.id, auto_failback: true, computer_name: role_target
+          )
+        end
+      end
+
+      # Hand the held machine the endpoint's switch-name translation, read lazily.
+      vm.switch_name_resolver = lambda do |guid|
+        next if guid.blank?
+
+        switches(nil).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }&.name
+      end
+
+      vm.start if start
       vm
+    rescue StrandIndeterminate
+      # Neither success nor failure is established: no teardown, leave all untouched.
+      logger.warn 'Cluster role add ended indeterminate: the virtual machine, its disks and any role ' \
+                  "at #{sanitize_text(vm&.path)} were left untouched"
+      raise
     rescue StandardError
       if vm&.persisted?
+        # Rollback detaches disks rather than deleting them; the folder delete
+        # is decided only when no disk file still lives inside it.
+        remove_cluster_role(vm) if role_added
         vm.stop
-        vm.hard_drives.each { |hdd| hdd.destroy(underlying: true) }
-        vm.destroy(vm.path.end_with?(vm.name))
+        vm.hard_drives.each { |hdd| hdd.destroy(underlying: false) }
+        begin
+          vm.destroy(underlying: rollback_folder_delete?(vm))
+        rescue Fog::Hyperv::Errors::UnsafeDeletion => e
+          logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
+          vm.destroy(underlying: false)
+        end
       end
 
       raise
     end
 
     def save_vm(uuid, web_attr)
+      ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      # Placement strings the submission names must be hypervisor members.
+      validate_placement!(attr)
       attr.delete :start
 
-      validate_vm(attr)
-      validate_interfaces(attr)
-      validate_volumes(attr)
+      # Completeness is decided on the merged whole; writes only for named keys.
+      vm = find_vm_for_change(uuid)
+      merged = vm.attributes.merge(attr)
+      merged.delete(:start)
 
-      vm = find_vm_by_uuid(uuid)
-      # logger.debug "Updating VM #{vm} with arguments; #{attr}"
+      validate_vm(merged)
+      validate_interfaces(merged)
+      validate_volumes(merged)
 
-      vm.processor_count = attr[:processor_count].to_i
-      vm.notes = attr[:notes].presence
-      vm.dynamic_memory_enabled = Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
-      if vm.dynamic_memory_enabled
-        vm.memory_minimum = attr[:memory_minimum].to_i
-        vm.memory_maximum = attr[:memory_maximum].to_i
-      end
-      if vm.generation == :UEFI && attr[:tpm_enabled].present?
-        security = vm.security
-        security.tpm_enabled = attr[:tpm_enabled] == '1'
-        if security.tpm_enabled && security.key_protector.nil?
-          security.change_key_protector :new
+      vm.processor_count = merged[:processor_count].to_i if attr.key?(:processor_count)
+      vm.notes = merged[:notes].presence if attr.key?(:notes)
+      if attr.key?(:dynamic_memory_enabled)
+        vm.dynamic_memory_enabled = Foreman::Cast.to_bool(merged[:dynamic_memory_enabled])
+        if vm.dynamic_memory_enabled
+          vm.memory_minimum = merged[:memory_minimum].to_i
+          vm.memory_maximum = merged[:memory_maximum].to_i
         end
+      end
+      if vm.generation == :UEFI && merged[:tpm_enabled].present? && attr.key?(:tpm_enabled)
+        security = vm.security
+        security.tpm_enabled = merged[:tpm_enabled] == '1'
+        security.change_key_protector :new if security.tpm_enabled && security.key_protector.nil?
         security.save
       end
-      if attr[:foreman_firmware].present?
-        firmware_type = attr.delete(:firmware_type).to_s
-        attr.merge!(process_firmware_attributes(attr[:foreman_firmware], firmware_type)) #, attr[:provision_method]))
-
-        vm.secure_boot_enabled = attr[:secure_boot_enabled]
+      if merged[:foreman_firmware].present? && attr.key?(:foreman_firmware)
+        # The generation of an existing VM can not be changed, only its secure boot setting
+        apply_firmware_attributes(merged, set_generation: false)
+        vm.secure_boot_enabled = merged[:secure_boot_enabled]
+      elsif attr.key?(:secure_boot_enabled)
+        # A raw-API edit naming Secure Boot without the firmware selector writes
+        # the flag directly; the machine's generation still has the last word.
+        vm.secure_boot_enabled = merged[:secure_boot_enabled]
       end
 
-      update_interfaces(vm, attr)
-      update_volumes(vm, attr)
-
+      update_interfaces(vm, merged) if attr.key?(:interfaces_attributes)
+      update_volumes(vm, merged) if attr.key?(:volumes_attributes)
       vm.save if vm.dirty?
+      # Preferred owners applied after the save, so a refusal never half-writes.
+      apply_preferred_owners(vm, attr[:preferred_owners]) if attr.key?(:preferred_owners)
       vm
     end
 
+    # The destroy ladder is one contract: NotFound branch, route invalidation
+    # and bootdisk cleanup run in exactly this order, so the steps do not move
+    # into helpers that the caller would have to re-order.
+    # rubocop:disable-next Metrics/MethodLength
     def destroy_vm(uuid)
-      vm = find_vm_by_uuid(uuid)
-      vm.stop turn_off: true
-      vm.hard_drives.each { |hdd| hdd.destroy(underlying: true) }
-      # TODO: Remove the empty VM folder
-      vm.destroy(vm.path.end_with?(vm.name))
+      ForemanHyperv::InputValidation.validate_id!(uuid)
+      vm = find_vm_for_change(uuid)
+      return true if vm.nil?
+
+      # Clustered machines are destroyable: un-cluster, then delete. Every
+      # decision is made before anything is mutated.
+      state = standalone_destroy_state(vm)
+      raise ForemanHyperv::OperationRefused, DESTROY_INDETERMINATE_REFUSAL if state == :indeterminate
+      # A stand-alone endpoint wearing another machine's name is per-node addressing.
+      raise ForemanHyperv::OperationRefused, format(SELF_RUNG_REFUSAL, SELF_RUNG_DESTROY) if state == :not_self
+
+      role_answer =
+        if state == :clustered
+          answer = vm.is_clustered
+          raise ForemanHyperv::OperationRefused, DESTROY_ROLE_UNKNOWN_REFUSAL if answer.nil?
+
+          answer
+        else
+          false
+        end
+
+      # Roots and folder attribution are read once and shared with every drive check.
+      roots = storage_roots
+      machine_folder = folder_deletion_path(vm, roots: roots)
+      # The chain question runs while everything is intact.
+      case checkpoint_verdict(vm)
+      when :absent then nil
+      when :present then raise ForemanHyperv::OperationRefused, DESTROY_CHECKPOINTED_REFUSAL
+      else raise ForemanHyperv::OperationRefused, DESTROY_CHECKPOINT_UNKNOWN_REFUSAL
+      end
+      folder_delete = !machine_folder.nil?
+      drive_deletes = []
+      vm.hard_drives.each do |hdd|
+        delete_file = drive_deletion_allowed?(vm, hdd, roots: roots, machine_folder: machine_folder)
+        if !delete_file && file_lives_in?(hdd, machine_folder)
+          # A kept file inside the folder keeps the folder: the delete recurses.
+          logger.warn "The disk file #{hdd.path} of #{vm.name} stays, and its folder with it: " \
+                      'a folder delete that recurses over a file this destroy refused is not a verdict'
+          folder_delete = false
+        end
+        drive_deletes << [hdd, delete_file]
+      end
+
+      vm.stop(turn_off: true) unless vm.state == :Off
+      # The role is released only when the cluster answered one for this machine.
+      remove_cluster_role(vm) if role_answer
+      delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
+      begin
+        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: folder_delete)
+      rescue Fog::Hyperv::Errors::UnsafeDeletion => e
+        # The fog-side attribution read kept the config folder: keep every file.
+        logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
+        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false)
+      end
+      # The machine is gone; a route naming the node that held it would only
+      # send the next lookup on a doomed dial, and a ride claim for a machine
+      # that no longer exists would hold its staged bytes for the whole TTL.
+      drop_cluster_route(uuid)
+      abandon_bootdisk_ride(uuid)
+      true
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
-      # if the VM does not exists, we don't really care.
+      drop_cluster_route(uuid)
+      abandon_bootdisk_ride(uuid)
       true
     end
 
@@ -282,17 +489,17 @@ module ForemanHyperv
         old.merge(new) do |k, old_v, new_v|
           k_path = path + [k]
           if %i[allowed_vlan_ids secondary_vlan_ids].include?(k)
-            tmp = Fog::Hyperv::Compute::NetworkAdapter.new
-
-            old_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(tmp.send(:parse_vlan_list, old_v.to_s))
-            new_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(tmp.send(:parse_vlan_list, new_v.to_s))
+            old_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(old_v.to_s))
+            new_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(new_v.to_s))
           end
 
           if old_v.is_a?(Hash) && new_v.is_a?(Hash)
             deep_update_required.call(k_path, old_v, new_v)
           elsif old_v.to_s != new_v.to_s
             Rails.logger.debug do
-              "Scheduling compute instance update because #{k_path.join('.')} changed it's value from '#{old_v}' (#{old_v.class}) to '#{new_v}' (#{new_v.class})"
+              "Scheduling compute instance update because #{k_path.join('.')} " \
+                "changed it's value from '#{old_v}' (#{old_v.class}) " \
+                "to '#{new_v}' (#{new_v.class})"
             end
             return true
           end
@@ -304,20 +511,13 @@ module ForemanHyperv
       false
     end
 
-    # def console(uuid)
-    #   vm = find_vm_by_uuid(uuid)
-    #
-    #   {
-    #     type: 'rdp',
-    #     host: vm.computer.fully_qualified_domain_name,
-    #   }
-    # end
-
     def new_interface(attr = {})
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :nic)
       Fog::Hyperv::Compute::NetworkAdapter.new attr
     end
 
     def new_volume(attr = {})
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :hdd)
       basename = attr.delete(:basename) { 'Disk' }
       size = attr.delete(:size)
 
@@ -325,7 +525,9 @@ module ForemanHyperv
       Fog::Hyperv::Compute::HardDrive.new vhd: vhd, **attr
     end
 
+    # Validated rather than deleted: fog's mass-assign is raw.
     def new_cdrom(attr = {})
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :dvd)
       Fog::Hyperv::Compute::DvdDrive.new attr
     end
 
@@ -347,6 +549,9 @@ module ForemanHyperv
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
+      # The current preferred-owners list, when it can be honestly offered.
+      owners = cluster_preferred_owners_for(vm)
+      attr[:preferred_owners] = owners if owners
 
       attr
     end
@@ -371,36 +576,64 @@ module ForemanHyperv
       vm_attrs
     end
 
-    protected
+    # On a cluster the instance list is the cluster's inventory: Get-VM answers
+    # only for the node it ran on, so the listing gets the same per-owner reach
+    # actions use, with speculative reads overlapped on their own clients.
+    def vms(attrs = {})
+      launch_listing_pipeline unless instance_variable_defined?(:@listing_pipeline) || cached_cluster_verdict == false
 
-    def client
-      @client ||= Fog::Compute.new(
-        provider: :HyperV,
-        hyperv_endpoint: url,
-        hyperv_username: user,
-        hyperv_password: password
-      )
+      return client.servers(attrs) unless cluster_endpoint?
+
+      ClusterNodeServers.new(self, pipeline: @listing_pipeline)
     end
 
-    private
+    protected
 
-    def _clusters
-      return [] if client.respond_to?(:supports_clusters?) && !client.supports_clusters?
+    # Start the speculative endpoint-side reads once per resource instance;
+    # the role listing rides the probe's CLUSTER answer on its own fresh client.
+    def launch_listing_pipeline
+      @listing_pipeline = ListingPipeline.start(self) do |roles_client|
+        pipelined_role_read(roles_client)
+      end
+    end
 
-      client.clusters.all
-    rescue StandardError
-      []
+    # The node that answered the read: the owner only for stand-alone machines.
+    def reading_node(vm)
+      vm.computer_name
     end
 
     def validate_vm(attr, new: false)
-      # logger.debug "Validate VM #{attr.inspect}"
-      raise Foreman::Exception, 'VM lacks generation' if new && attr[:generation].blank?
-      raise Foreman::Exception, 'VM lacks memory' unless attr[:memory_startup].to_i.positive?
-      raise Foreman::Exception, 'VM lacks CPUs' unless attr[:processor_count].to_i.positive?
+      raise Foreman::Exception, _('VM lacks generation') if new && attr[:generation].blank?
+      raise Foreman::Exception, _('VM lacks memory') unless attr[:memory_startup].to_i.positive?
+      raise Foreman::Exception, _('VM lacks CPUs') unless attr[:processor_count].to_i.positive?
 
       return unless Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
-      raise Foreman::Exception, 'VM lacks memory minimum' unless attr[:memory_minimum].to_i.positive?
-      raise Foreman::Exception, 'VM lacks memory maximum' unless attr[:memory_maximum].to_i.positive?
+      raise Foreman::Exception, _('VM lacks memory minimum') unless attr[:memory_minimum].to_i.positive?
+      raise Foreman::Exception, _('VM lacks memory maximum') unless attr[:memory_maximum].to_i.positive?
+    end
+
+    # Hyper-V has no firmware setting of its own: gen1 is BIOS, gen2 is UEFI.
+    # Turn the resolved firmware into the generation and secure-boot settings.
+    def apply_firmware_attributes(attr, set_generation: true)
+      firmware_type = attr.delete(:firmware_type).to_s
+      attr.merge!(process_firmware_attributes(attr[:foreman_firmware], firmware_type, attr[:provision_method]))
+
+      # A boot disk follows its firmware: an explicit UEFI (or Secure Boot)
+      # choice rides Gen 2 with the security settings the firmware merge just
+      # composed; Automatic, blank, or BIOS is a Gen 1 machine. The generation
+      # override rides the merge so it beats vm_instance_defaults' generation.
+      if set_generation && attr[:provision_method].to_s == 'bootdisk'
+        attr[:generation] = attr[:foreman_firmware].to_s.include?('efi') ? 2 : 1
+        return attr
+      end
+
+      # The generation is only set when a firmware was actually chosen, hosts that
+      # carry no firmware at all keep the default generation.
+      return attr if !set_generation || attr[:foreman_firmware].blank?
+
+      firmware = resolve_automatic_firmware(attr[:firmware], firmware_type)
+      attr[:generation] = firmware == 'bios' ? 1 : 2
+      attr
     end
 
     def generate_secure_boot_settings(firmware)
@@ -414,62 +647,205 @@ module ForemanHyperv
     def validate_interfaces(attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       interfaces.reject! { |iface| iface[:_destroy] == '1' }
-      # logger.debug "Validate NIC #{interfaces.inspect}"
       interfaces.each do |iface|
         compute = iface[:compute_attributes] || iface
-        case compute[:vlan_operation_mode].to_s
-        when 'Untagged'
-          # No VLAN settings to verify
-        when 'Access'
-          raise Foreman::Exception, 'Interface is missing access VLAN' unless compute[:access_vlan_id].to_i.positive?
-        when 'Trunk'
-          raise Foreman::Exception, 'Interface is missing native VLAN' unless compute[:native_vlan_id].to_i.positive?
-          raise Foreman::Exception, 'Interface is missing allowed VLANs' if compute[:allowed_vlan_ids].blank?
-        when 'Private'
-          raise Foreman::Exception, 'Interface is missing primary VLAN' unless compute[:primary_vlan_id].to_i.positive?
-
-          case compute[:vlan_private_mode].to_s
-          when 'Promiscuous'
-            if compute[:secondary_vlan_ids].blank?
-              raise Foreman::Exception,
-                    'Interface is missing secondary VLANs'
-            end
-          else
-            unless compute[:secondary_vlan_id].to_i.positive?
-              raise Foreman::Exception,
-                    'Interface is missing secondary VLAN'
-            end
-          end
-        else
-          raise Foreman::Exception, 'Interface has unknown VLAN mode'
-        end
+        validate_interface_legacy_shape(compute, attr[:generation])
+        validate_interface_vlan(compute)
       end
+    end
+
+    def validate_interface_legacy_shape(compute, generation)
+      return unless explicit_legacy(compute) && %w[2 UEFI].include?(generation.to_s)
+
+      raise Foreman::Exception, _('A generation 2 virtual machine cannot carry a legacy network adapter')
+    end
+
+    def validate_interface_vlan(compute)
+      # A NIC that never spoke VLAN carries no VLAN intent: nothing to verify.
+      case compute[:vlan_operation_mode].to_s
+      when '', 'Untagged' then nil
+      when 'Access'
+        raise Foreman::Exception, _('Interface is missing access VLAN') unless compute[:access_vlan_id].to_i.positive?
+      when 'Trunk'
+        raise Foreman::Exception, _('Interface is missing native VLAN') unless compute[:native_vlan_id].to_i.positive?
+        raise Foreman::Exception, _('Interface is missing allowed VLANs') if compute[:allowed_vlan_ids].blank?
+      when 'Private'
+        validate_private_vlan(compute)
+      else
+        raise Foreman::Exception, _('Interface has unknown VLAN mode')
+      end
+    end
+
+    def validate_private_vlan(compute)
+      raise Foreman::Exception, _('Interface is missing primary VLAN') unless compute[:primary_vlan_id].to_i.positive?
+
+      if compute[:vlan_private_mode].to_s == 'Promiscuous'
+        raise Foreman::Exception, _('Interface is missing secondary VLANs') if compute[:secondary_vlan_ids].blank?
+      elsif !compute[:secondary_vlan_id].to_i.positive?
+        raise Foreman::Exception, _('Interface is missing secondary VLAN')
+      end
+    end
+
+    # A switch GUID names one node's switch; translate back to the shared name
+    # so fog dials Get-VMSwitch -Name on the node the machine lives on.
+    def resolve_nic_switch(iface)
+      iface ||= {}
+      guid = iface[:switch_id].presence
+      return iface unless guid
+
+      shared = switches(nil).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }
+      return iface unless shared
+
+      iface.merge(switch_name: shared.name).except(:switch_id)
     end
 
     def create_interfaces(vm, attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       logger.debug "Creating interfaces with: #{interfaces}"
-
+      media_boot = attr[:provision_method].to_s == 'bootdisk'
       first_provisioned = false
       interfaces.each do |iface|
         # The VM is pre-created with one NIC regardless of given creation options, so configure that one first
-        nic = vm.network_adapters.first unless first_provisioned
+        nic = first_provisioned ? nil : vm.network_adapters.first
         first_provisioned = true
+        configure_created_nic(nic || vm.network_adapters.new, iface, media_boot)
+      end
+      dynamic_adapters = vm.network_adapters.all(_return_fields: %i[dynamic_mac_address_enabled])
+      assign_static_macs(vm) if dynamic_adapters.any?(&:dynamic_mac_address_enabled)
+    end
 
-        nic ||= vm.network_adapters.new
-        iface.except(:identity, :ip, :ip6).each do |k, v|
-          nic.send(:"#{k}=", v.presence)
+    def configure_created_nic(nic, iface, media_boot)
+      apply_nic_writes(nic, iface.except(:identity, :ip, :ip6, :is_legacy))
+      apply_create_legacy_shape(nic, iface, media_boot)
+      nic.save
+    end
+
+    def update_interfaces(vm, attr)
+      interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
+      logger.debug "Updating interfaces with: #{interfaces}"
+      machine_off = vm.state == :Off
+      interfaces.each { |interface| save_updated_interface(vm, interface, machine_off) }
+    end
+
+    def save_updated_interface(vm, interface, machine_off)
+      compute = resolve_nic_switch(interface[:compute_attributes] || {})
+      legacy_asked = explicit_legacy(compute)
+      attrs = compute.except(:is_legacy)
+      if attrs[:identity].present?
+        nic = vm.network_adapters.get(attrs[:identity])
+        return nic.destroy if interface[:_destroy] == '1'
+      else
+        return if interface[:_destroy] == '1'
+
+        nic = vm.network_adapters.new
+      end
+      apply_nic_writes(nic, attrs)
+      apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
+      nic.mac ||= interface[:mac].presence
+      nic.save
+    end
+
+    # Only an answer that actually carries an intent: a key absent or blank
+    # means "the caller never spoke about the shape", not "synthetic".
+    def explicit_legacy(iface)
+      return nil unless iface.key?(:is_legacy)
+
+      raw = iface[:is_legacy]
+      return nil if raw.nil? || raw.to_s.strip.empty?
+
+      Foreman::Cast.to_bool(raw)
+    end
+
+    def apply_nic_writes(nic, attrs)
+      resolve_nic_switch(attrs).each do |k, v|
+        nic.send(:"#{k}=", v.is_a?(FalseClass) ? false : v.presence)
+      end
+    end
+
+    # New-VM's automatic generation 1 NIC is a legacy adapter, and its driver
+    # (the tulip family) is gone from enterprise Linux installers: the machine
+    # boots its media blind to the network. An explicit intent always wins;
+    # otherwise only the boot disk converts the pre-created NIC, because it is
+    # the only build whose media must see the network. The fog update composes
+    # the compound for a legacy→synthetic change and the answer's identity
+    # merges through the model's own save path, so this write lands on live
+    # hardware.
+    def apply_create_legacy_shape(nic, iface, media_boot)
+      legacy_asked = explicit_legacy(iface)
+      if !legacy_asked.nil?
+        nic.is_legacy = legacy_asked
+      elsif nic.persisted? && nic.is_legacy && media_boot
+        nic.is_legacy = false
+      end
+    end
+
+    def apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
+      return if legacy_asked.nil?
+
+      if legacy_asked && nic.persisted? && nic.is_legacy != true
+        raise ForemanHyperv::OperationRefused,
+              _('Changing an existing synthetic network adapter to a legacy network adapter is not supported')
+      end
+      if legacy_asked && !nic.persisted? && vm.generation == :UEFI
+        raise ForemanHyperv::OperationRefused,
+              _('A generation 2 virtual machine cannot carry a legacy network adapter')
+      end
+      if !legacy_asked && nic.persisted? && nic.is_legacy && !machine_off
+        raise ForemanHyperv::OperationRefused,
+              _('Converting a legacy network adapter to a synthetic one needs the virtual machine to be off')
+      end
+
+      nic.is_legacy = legacy_asked
+    end
+
+    # Assign static MACs from the host's administered range instead of the
+    # old populate-by-restart cycle; fall back to the restart when a walk fails.
+    # The listener does not refuse a duplicated static MAC at write time — it
+    # accepts the write and the collision survives as two machines answering
+    # one address — so the walk dedupes against this machine's adapters AND
+    # the MACs Foreman has already answered for the resource.
+    def assign_static_macs(vm)
+      bounds = hypervisor_mac_range
+      if bounds.nil?
+        logger.warn 'The host MAC range did not answer; new adapters take the populate-by-restart path'
+        return populate_macs_by_restart(vm)
+      end
+
+      min, max = bounds
+      span = max - min + 1
+      step = [span / MAC_ASSIGN_ATTEMPTS, 1].max
+      taken = vm.network_adapters
+                .all(_return_fields: %i[mac_address])
+                .filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
+      taken |= assigned_macs_on_this_resource
+      walk = 0
+
+      vm.network_adapters.reload.each do |nic|
+        next unless nic.dynamic_mac_address_enabled
+
+        MAC_ASSIGN_ATTEMPTS.times do
+          candidate = format('%012X', min + (walk * step % span))
+          walk += 1
+          next if taken.include?(candidate)
+
+          nic.dynamic_mac_address_enabled = false
+          nic.mac_address = candidate
+          nic.save
+          taken << candidate
+          break
+        rescue StandardError => e
+          # The host refused this candidate; the walk moves on.
+          logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
         end
-        # nic.is_legacy = Foreman::Cast.to_bool(iface[:is_legacy]) if vm.generation == :BIOS && iface[:is_legacy].present?
-        # logger.debug "Creating interface with #{iface.inspect} - #{nic.inspect}\n#{nic.vlan_setting.inspect}"
-        nic.save
       end
 
-      unless vm.network_adapters.all(_return_fields: %i[dynamic_mac_address_enabled]).any?(&:dynamic_mac_address_enabled)
-        return
-      end
+      return unless vm.network_adapters.reload.any?(&:dynamic_mac_address_enabled)
 
-      # Populate all non-populated MAC addresses
+      populate_macs_by_restart(vm)
+    end
+
+    # Fallback: run the machine once so the hypervisor populates dynamic MACs, then pin them.
+    def populate_macs_by_restart(vm)
       vm.start
       vm.stop turn_off: true
 
@@ -479,52 +855,54 @@ module ForemanHyperv
       end
     end
 
-    def update_interfaces(vm, attr)
-      interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      logger.debug "Updating interfaces with: #{interfaces}"
+    # The MACs Foreman has already answered for machines of this resource:
+    # the inventory it can see, normalized to the walk's colon-less hex.
+    # A machine created outside Foreman stays outside this set — the honest
+    # limit of the dedupe; the listener's own refusal would catch that one,
+    # if it refused.
+    def assigned_macs_on_this_resource
+      Nic::Managed.joins(:host)
+                  .where(hosts: { compute_resource_id: id })
+                  .pluck(:mac)
+                  .filter_map { |mac| mac.to_s.delete(':').upcase.presence }
+    rescue ActiveRecord::StatementInvalid => e
+      logger.warn "The MAC inventory read failed; the walk dedupes against this machine alone: #{e.class}"
+      []
+    end
 
-      interfaces.each do |interface|
-        compute = interface[:compute_attributes]
-        if compute[:identity].present?
-          nic = vm.network_adapters.get compute[:identity]
-          if interface[:_destroy] == '1'
-            nic.destroy
-          else
-            compute.each do |k, v|
-              nic.send(:"#{k}=", v.presence)
-            end
-            nic.mac ||= interface[:mac].presence
-            nic.save
-          end
-        elsif interface[:_destroy] != '1'
-          nic = vm.network_adapters.new
-          compute.each do |k, v|
-            nic.send(:"#{k}=", v.presence)
-          end
-          nic.mac ||= interface[:mac].presence
-          nic.save
-        end
-      end
+    # The host's administered MAC range as integers, or nil when it does not answer.
+    def hypervisor_mac_range
+      host = hypervisor
+      min = host.mac_address_minimum.to_s.delete(':').upcase
+      max = host.mac_address_maximum.to_s.delete(':').upcase
+      return nil unless /\A\h{12}\z/.match?(min) && /\A\h{12}\z/.match?(max)
+
+      [min.to_i(16), max.to_i(16)]
+    rescue StandardError => e
+      logger.warn "The host MAC range read failed: #{e.class}"
+      nil
     end
 
     def validate_volumes(attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       volumes.reject! { |vol| vol[:_delete] == '1' }
-      # logger.debug "Validate Volume #{volumes.inspect}"
       volumes.each do |vol|
-        raise Foreman::Exception, 'Volume lacks name' if vol[:basename].blank?
-        raise Foreman::Exception, 'Volume name should not include a file extension' if vol[:basename] =~ /\.vhd[sx]?$/
-        raise Foreman::Exception, 'Volume lacks size' unless vol[:size_bytes].to_i.positive?
+        raise Foreman::Exception, _('Volume lacks name') if vol[:basename].blank?
+        if vol[:basename] =~ /\.vhd[sx]?$/
+          raise Foreman::Exception, _('Volume name should not include a file extension')
+        end
+        raise Foreman::Exception, _('Volume lacks size') unless vol[:size_bytes].to_i.positive?
       end
       return unless volumes.group_by { |vol| vol[:basename].downcase }.any? { |_k, v| v.many? }
 
-      raise Foreman::Exception, 'Volume names need to be unique'
+      raise Foreman::Exception, _('Volume names need to be unique')
     end
 
     def create_volumes(vm, attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       logger.debug "Creating volumes with: #{volumes}"
       volumes.each do |vol|
+        # vm.vhds is bound to THIS machine, so fog composes the disk folder from it.
         vhd = vm.vhds.create basename: vol[:basename], size: vol[:size_bytes].to_i
         vm.hard_drives.create vhd: vhd
       end
@@ -533,21 +911,63 @@ module ForemanHyperv
     def update_volumes(vm, attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       logger.debug "Updating volumes with: #{volumes}"
+      # One drive listing, one root read, one folder verdict shared below.
+      drives_by_id = vm.hard_drives.index_by(&:id)
+      roots = storage_roots
+      machine_folder = folder_deletion_path(vm, roots: roots)
+      # Every requested removal is decided before any is executed.
+      deletions = volumes.filter_map do |volume|
+        next unless volume[:id].present? && volume[:_delete] == '1'
+
+        hd = drives_by_id[volume[:id]]
+        unless drive_deletion_allowed?(vm, hd, roots: roots, machine_folder: machine_folder)
+          raise ForemanHyperv::OperationRefused, DISK_UNATTRIBUTED_REFUSAL
+        end
+
+        hd
+      end
+      deletions.each { |hd| hd.destroy(underlying: true) }
+
+      kept = volumes.select { |volume| volume[:id].present? && volume[:_delete] != '1' }
+      current_sizes = batch_vhd_sizes(vm, kept.filter_map { |volume| drives_by_id[volume[:id]]&.path })
       volumes.each do |volume|
         if volume[:id].present?
-          hd = vm.hard_drives.get volume[:id]
-          if volume[:_delete] == '1'
-            hd.destroy(underlying: true)
-          else
-            vhd = hd.vhd
-            vhd.size = volume[:size_bytes].to_i
-            vhd.save if vhd.dirty?
-          end
+          next if volume[:_delete] == '1'
+
+          hd = drives_by_id[volume[:id]]
+          new_size = volume[:size_bytes].to_i
+          current_size = current_sizes[hd.path.to_s.downcase] || hd.vhd&.size
+          # Hyper-V grows a disk but never shrinks it, so only a real grow asks the wire.
+          next unless new_size.positive? && current_size && new_size > current_size
+
+          vhd = hd.vhd
+          vhd.size = new_size
+          vhd.save
         elsif volume[:_delete] != '1'
           vhd = vm.vhds.create basename: volume[:basename], size: volume[:size_bytes].to_i
           vm.hard_drives.create path: vhd.path
         end
       end
     end
+
+    # The current VHD sizes as one wire round trip (downcased path => bytes).
+    def batch_vhd_sizes(vm, paths)
+      return {} if paths.blank?
+
+      quoted = paths.map { |path| Fog::Hyperv::Utils::PsQuote.quote(path.to_s) }.join(', ')
+      script = "try { Get-VHD -Path #{quoted} -ErrorAction Stop | " \
+               'ForEach-Object { $_.Path + "|" + $_.Size } } catch { }'
+      out = vm.service.run_cmd(script, _skip_json: true)&.stdout.to_s
+      out.each_line.filter_map do |line|
+        path, size = line.strip.split('|', 2)
+        next if path.blank? || size.blank?
+
+        [path.downcase, size.to_i]
+      end.to_h
+    rescue StandardError => e
+      logger.warn "The batch VHD size read failed for #{vm.name}: #{e.class}"
+      {}
+    end
+    private :batch_vhd_sizes
   end
 end

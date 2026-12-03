@@ -4,7 +4,7 @@
   begin
     clusters = compute_resource.clusters.map(&:name)
     f.object.cluster_name = clusters.first if clusters.count == 1
-    computers = (compute_resource.cluster(f.object.cluster_name) || compute_resource).hosts
+    computers = compute_resource.form_computers(f.object.cluster_name)
     f.object.computer_name ||= computers.first.name
   rescue Fog::Hyperv::Errors::PSError => ex
     # In case of errors
@@ -15,9 +15,30 @@
   end
 -%>
 <% if clusters.any? -%>
-  <%= select_f f, :cluster_name, clusters, :to_s, :to_s, { include_blank: true }, label: _('Cluster'), disabled: !new_host %>
+  <%# The cluster select also drives the disk placement select; core's nested route
+      answers cluster names, so the URL rides only the resource's own path. -%>
+  <%= select_f f, :cluster_name, clusters, :to_s, :to_s, { include_blank: true }, label: _('Cluster'), disabled: !new_host, onchange: 'hypervClusterChange(this);', data: { hyperv_storage_domains_base_url: "#{api_compute_resource_path(compute_resource)}/available_clusters" } %>
   <% if computers.count > 1 -%>
-    <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onload: 'hypervHostChange(this);', onchange: 'hypervHostChange(this);' %>
+    <%# The switch-hosts endpoint URL rides the host select; the JS reads it off the element. -%>
+    <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onchange: 'hypervHostChange(this);', data: { hyperv_switch_hosts_url: switch_hosts_api_compute_resource_path(compute_resource) } %>
+  <% end -%>
+  <%# Create-only: failback is applied once, after the role add is proven. The edit
+      form leaves it alone; the Registration column shows the cluster's answer. -%>
+  <%= checkbox_f f, :auto_failback, { help_inline: _('After the machine joins the cluster, turn on automatic failback for it. The instance list shows what the cluster reports.'),
+                                      label: _('Automatic failback'),
+                                      label_size: 'col-md-2' }, 'true', 'false' if new_host -%>
+  <%
+    # Preferred owners are edited on the EDIT form only (the create path has no role yet).
+    # A nil answer renders no control rather than a selection the page cannot claim to show;
+    # the current list pre-selects and the options are the cluster's own node names.
+    preferred_owners = new_host ? nil : compute_resource.cluster_preferred_owners_for(f.object)
+    owner_node_choices = preferred_owners.nil? ? nil : compute_resource.cluster_node_names
+  -%>
+  <% unless preferred_owners.nil? || owner_node_choices.nil? -%>
+    <%= select_f f, :preferred_owners, owner_node_choices, :to_s, :to_s,
+                 { :selected => preferred_owners },
+                 { :multiple => true, label: _('Preferred owners'), label_size: 'col-md-2',
+                   help_inline: _('Nodes the cluster may run this machine on. Leave the list empty to allow any node; the instance list shows what the cluster reports.') } -%>
   <% end -%>
 <% end -%>
 <% cluster_errors.each do |err| -%>
@@ -33,7 +54,7 @@
 <%= field(f, :foreman_firmware, :label => _('Firmware'), :label_help => _("Choose 'Automatic' to set the firmware based on the PXE loader of the host. If no PXE loader is selected, firmware defaults to BIOS."), :label_size => "col-md-2") do
   compute_resource.firmware_types.collect do |type, name|
     enabled = new_vm
-    enabled ||= firmware_type != :bios && type.to_s.start_with?('uefi')
+    enabled ||= firmware_type != 'bios' && type.to_s.start_with?('uefi')
 
     radio_button_f f, :foreman_firmware, { :checked => (firmware_type == type), :disabled => !enabled, :value => type, :text => _(name) }
   end.join(' ').html_safe
@@ -43,6 +64,17 @@ end %>
                                   label_help: _('Only compatible with UEFI firmware.'),
                                   label_size: 'col-md-2' } %>
 <%= select_f f, :boot_device, hyperv_boot_devices, :first, :last, {}, label: _('Boot device'), label_help: _('Has effect only for network based provisioning'), class: 'col-md-2' if new_vm %>
+<%# Boot-disk provisioning: the generated ISO lands on one host-reported root and the
+    media mode picks the config image or the complete ISO. Blank rides the machine's own root. -%>
+<%= select_f f, :iso_upload_storage, compute_resource.bootdisk_storage_roots, :to_s, :to_s,
+             { include_blank: _('The storage the machine is placed on') },
+             label: _('Boot disk storage'), label_size: 'col-md-2',
+             help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the host reports.') %>
+<%= select_f f, :bootdisk_mode, [['light', _('Small config image (the machine fetches its kernel)')],
+                                 ['full', _('Complete ISO image')]], :first, :last,
+             { include_blank: _('Automatic (the complete image on BIOS machines, the small config image otherwise)') },
+             label: _('Boot disk media'), label_size: 'col-md-2',
+             help_inline: _('Has effect only for boot disk provisioning.') %>
 
 <%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
 <%= byte_size_f f, :memory_startup, label: _('Memory (Startup)'), label_size: 'col-md-2' %>

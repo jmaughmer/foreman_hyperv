@@ -3,19 +3,77 @@
 module ForemanHyperv
   class Engine < ::Rails::Engine
     engine_name 'foreman_hyperv'
-    #config.autoload_paths += Dir["#{config.root}/app/models/concerns"]
 
     initializer 'foreman_hyperv.register_plugin', :before => :finisher_hook do |app|
       app.reloader.to_prepare do
         Foreman::Plugin.register :foreman_hyperv do
-          requires_foreman '>= 3.13'
+          requires_foreman '>= 3.14'
+          path File.expand_path('../..', __dir__) # engine.root; core otherwise takes it from the gemspec
           register_gettext
 
           compute_resource ForemanHyperv::Hyperv
 
-          parameter_filter ComputeResource, :url, :user, :password
+          # Per-resource settings stored in core's attrs hash (zero schema changes).
+          parameter_filter ComputeResource, :url, :user, :password, :hyperv_node_overrides,
+                           :hyperv_ca_trust_path, :hyperv_ssl_verify,
+                           :hyperv_transport, :hyperv_realm, :hyperv_service,
+                           :hyperv_client_cert, :hyperv_client_key, :hyperv_key_pass,
+                           :hyperv_operation_timeout, :hyperv_receive_timeout,
+                           :hyperv_cache_ttl_seconds
+
+          settings do
+            category(:hyperv, N_('Hyper-V')) do
+              # Boot-disk transfer settings. Blank defaults keep transfers dormant.
+              setting(:hyperv_bootdisk_pull_root,
+                      type: :string,
+                      default: '',
+                      full_name: N_('Hyper-V boot disk pull root'),
+                      description: N_('Directory Hyper-V hosts pull generated boot disk ISOs ' \
+                                      'from, served by the plugin at /bootdisk-pull/<nonce>.iso ' \
+                                      '(created 0711, owner foreman, when missing). On split-' \
+                                      'container or multi-node Foreman this directory must be on ' \
+                                      'storage every web process can read. Blank keeps boot disk ' \
+                                      'transfers dormant: iso_upload refuses before staging.'))
+              setting(:hyperv_bootdisk_staging_root,
+                      type: :string,
+                      default: '',
+                      full_name: N_('Hyper-V boot disk staging root'),
+                      description: N_('Private directory beside the pull root holding in-flight ' \
+                                      'copies and sidecars (created 0700, owner foreman, when ' \
+                                      'missing; never served). Blank keeps boot disk transfers ' \
+                                      'dormant: iso_upload refuses before staging.'))
+              setting(:hyperv_bootdisk_pull_base_url,
+                      type: :string,
+                      default: '',
+                      full_name: N_('Hyper-V boot disk pull base URL'),
+                      description: N_('Base URL Hyper-V hosts use to reach the boot disk pull ' \
+                                      'endpoint (for example https://foreman.example.com). Blank ' \
+                                      '(the default) derives the URL from the unattended URL; ' \
+                                      'set it when hosts reach Foreman on a different host or ' \
+                                      'port than provisioning uses. iso_upload probes the URL ' \
+                                      'for TCP reachability before staging; the node\'s own pull ' \
+                                      'is the end-to-end proof. Blank with a blank unattended ' \
+                                      'URL keeps transfers dormant.'))
+              setting(:hyperv_bootdisk_async_pull_mb,
+                      type: :integer,
+                      default: 64,
+                      full_name: N_('Hyper-V boot disk async pull threshold (MB)'),
+                      description: N_('Boot disk images larger than this many megabytes transfer ' \
+                                      'to the host in a background task, so a multi-minute wide-' \
+                                      'area-network pull never occupies a build worker; the task ' \
+                                      'mounts the image and applies the power step the queue ' \
+                                      'deferred once the transfer lands. 0 transfers every boot ' \
+                                      'disk image inline.'))
+            end
+          end
         end
       end
+    end
+
+    # Every fog client a request dials is tracked and closed at request end
+    # via the executor completion hook, preventing orphaned WinRM shells.
+    initializer 'foreman_hyperv.close_fog_clients' do |app|
+      app.executor.to_complete { ForemanHyperv::ClientRegistry.close_all }
     end
 
     assets_to_precompile =
@@ -27,10 +85,6 @@ module ForemanHyperv
 
     initializer 'foreman_hyperv.assets.precompile' do |app|
       app.config.assets.precompile += assets_to_precompile
-    end
-
-    initializer 'foreman_hyperv.filter_parameters' do |app|
-      app.config.filter_parameters += []
     end
 
     initializer 'foreman_hyperv.configure_assets', group: :assets do
@@ -56,12 +110,15 @@ module ForemanHyperv
       Fog::Hyperv::Compute::HardDrive.prepend ::FogExtensions::Hyperv::HardDrive
 
       Host::Managed.prepend ::ForemanHyperv::HostManagedExtensions
+      Host::Managed.include ::ForemanHyperv::BootdiskSeam
+
+      # The constructor is the power window: the only span in which the finder
+      # may answer a lazy stand-in instead of dialing past its 15-second Timeout.
+      PowerManager::Virt.prepend ::ForemanHyperv::PowerManagerVirtExtension if defined?(PowerManager::Virt)
+
+      # switch_hosts API: prepend for authorization, include for the action body.
+      Api::V2::ComputeResourcesController.prepend Api::V2::ComputeResourcesControllerHyperv
+      Api::V2::ComputeResourcesController.include ForemanHyperv::SwitchHostsAction
     end
-    #
-    # initializer 'foreman_hyperv.register_gettext', after: :load_config_initializers do
-    #   locale_dir = File.join(File.expand_path('../..', __dir__), 'locale')
-    #   locale_domain = 'foreman_hyperv'
-    #   Foreman::Gettext::Support.add_text_domain locale_domain, locale_dir
-    # end
   end
 end

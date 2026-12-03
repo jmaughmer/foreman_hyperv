@@ -1,3 +1,12 @@
+// Selects never fire onload, so their first-load pass runs the onchange handlers here.
+// Handlers are fail-open: a failed fetch or empty selection leaves the server-rendered choices standing.
+$(document).ready(function () {
+  $('#host_compute_attributes_cluster_name, #compute_attribute_vm_attrs_cluster_name')
+    .each(function () { hypervClusterChange(this); });
+  $('#host_compute_attributes_computer_name, #compute_attribute_vm_attrs_computer_name')
+    .each(function () { hypervHostChange(this); });
+});
+
 function hypervDynamicMemoryChange(item) {
   var toIter = [
     '#host_compute_attributes_memory_maximum',
@@ -20,10 +29,100 @@ function hypervDynamicMemoryChange(item) {
 function hypervHostChange(item) {
   console.log('Hyper-V host changed to ' + $(item).val());
 
-  $('table.hyperv-host-info').hide();
-  $('table.hyperv-host-info[data-host="'+$(item).val()+'"]').show();
+  // Ask the endpoint which switches this node answers; options the node is
+  // proven to lack are dimmed. The save-time model gate is the enforcement.
+  hypervFilterSwitchesForHost(item);
+}
 
-  // TODO: Reload available switches
+// The map is cached per resource+cluster; a generation number makes the newest request, not the last response, own the form.
+var hypervSwitchHostsGen = 0;
+function hypervSwitchHosts(hostSelect, done) {
+  var url = $(hostSelect).data('hyperv-switch-hosts-url');
+  if (!url) { done(null); return; }
+
+  var $cluster = $(hostSelect).closest('form').find('select[name$="cluster_name]"]').first();
+  var cluster = $cluster.length ? ($cluster.val() || '') : '';
+  var key = url + '|' + cluster;
+
+  if (window.hypervSwitchHostsCache && window.hypervSwitchHostsCache.key === key) {
+    done(window.hypervSwitchHostsCache.info);
+    return;
+  }
+
+  hypervSwitchHostsGen += 1;
+  var gen = hypervSwitchHostsGen;
+  $.ajax({
+    url: url + (cluster ? '?cluster_name=' + encodeURIComponent(cluster) : ''),
+    type: 'GET',
+    dataType: 'json',
+    success: function (data) {
+      if (gen !== hypervSwitchHostsGen) { return; }
+      var cr = (data && data.compute_resource) || {};
+      window.hypervSwitchHostsCache = { key: key, info: { switchHosts: cr.switch_hosts || {}, endpointSwitches: cr.endpoint_switches || null } };
+      done(window.hypervSwitchHostsCache.info);
+    },
+    error: function () {
+      // Failed reads are not cached; the caller fails open.
+      if (gen !== hypervSwitchHostsGen) { return; }
+      done(null);
+    },
+  });
+}
+
+function hypervFilterSwitchesForHost(hostSelect) {
+  var $form = $(hostSelect).closest('form');
+  var switchSelects = $form.find('select[name$="switch_id]"]');
+  if (switchSelects.length === 0) { return; }
+
+  var clear = function (note) {
+    switchSelects.each(function () {
+      var $select = $(this);
+      $select.find('option').prop('disabled', false);
+      $select.next('span.hyperv-switch-hosts-note').remove();
+      if (note) {
+        $select.after('<span class="hyperv-switch-hosts-note help-block">' + note + '</span>');
+      }
+    });
+  };
+
+  if (!$(hostSelect).data('hyperv-switch-hosts-url')) {
+    // No endpoint wired: nothing to say.
+    clear(null);
+    return;
+  }
+
+  var note = __('Hyper-V switches at this node could not be confirmed.');
+
+  hypervSwitchHosts(hostSelect, function (info) {
+    var host = $(hostSelect).val();
+    if (!info || !host) { clear(note); return; }
+
+    var present = null;
+    Object.keys(info.switchHosts).forEach(function (name) {
+      if (String(name).toLowerCase() === String(host).toLowerCase()) {
+        present = info.switchHosts[name];
+      }
+    });
+    if (!Array.isArray(present)) { clear(note); return; }
+
+    var presentLower = present.map(function (name) { return String(name).toLowerCase(); });
+    var guidToName = {};
+    if (Array.isArray(info.endpointSwitches)) {
+      info.endpointSwitches.forEach(function (sw) { guidToName[String(sw.id)] = sw.name; });
+    }
+
+    clear(null);
+    switchSelects.each(function () {
+      $(this).find('option').each(function () {
+        var guid = String($(this).attr('value') || '');
+        var name = guidToName[guid];
+        // Only a name the node is proven to lack gets dimmed; blanks and
+        // unknown GUIDs stay exactly where they were.
+        if (name === undefined) { return; }
+        $(this).prop('disabled', presentLower.indexOf(String(name).toLowerCase()) === -1);
+      });
+    });
+  });
 }
 
 function hypervVLANModeChange(item) {
@@ -58,4 +157,57 @@ function hypervVLANPrivateModeChange(item) {
   }
   $(parent.querySelectorAll(id)).show();
   $(parent.querySelectorAll(id + ' input')).removeAttr('disabled');
+}
+
+// A cluster change refills every datastore select in the form (the Add Volume template included).
+// A failed fetch keeps the server-rendered options; a selection survives only while the new list still offers it.
+var hypervClusterChangeGen = 0;
+function hypervClusterChange(item) {
+  var url = $(item).data('hyperv-storage-domains-base-url');
+  if (!url) { return; }
+
+  var $form = $(item).closest('form');
+  var selects = $form.find('select[name$="[datastore]"]');
+  if (selects.length === 0) { return; }
+
+  var cluster = $(item).val() || '';
+  if (cluster === '') {
+    // No cluster named: nothing to place on, and nothing to name.
+    hypervClusterChangeGen += 1; // any in-flight list no longer speaks for the form
+    hypervApplyStorageDomains(selects, []);
+    return;
+  }
+
+  // Newest request wins: an older cluster's list cannot land after a newer one's.
+  hypervClusterChangeGen += 1;
+  var gen = hypervClusterChangeGen;
+  $.ajax({
+    url: url + '/' + encodeURIComponent(cluster) + '/available_storage_domains',
+    type: 'GET',
+    dataType: 'json',
+    success: function (data) {
+      if (gen !== hypervClusterChangeGen) { return; }
+      hypervApplyStorageDomains(selects, (data && data.results) || []);
+    },
+    error: function () {
+      if (gen !== hypervClusterChangeGen) { return; }
+      // Silence keeps the server-rendered choices standing.
+    },
+  });
+}
+
+function hypervApplyStorageDomains(selects, domains) {
+  var names = domains.map(function (domain) { return domain.name; });
+  selects.each(function () {
+    var $select = $(this);
+    var current = $select.val() || '';
+    var html = '<option value=""></option>';
+    names.forEach(function (name) {
+      var esc = String(name).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      html += '<option value="' + esc + '">' + esc + '</option>';
+    });
+    $select.html(html);
+    $select.val(names.indexOf(current) !== -1 ? current : '');
+  });
 }

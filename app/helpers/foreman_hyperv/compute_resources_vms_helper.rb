@@ -10,7 +10,6 @@ module ForemanHyperv
 
     def hyperv_boot_devices
       devices = Fog::Hyperv::BOOT_DEVICE_ENUM_VALUES.dup
-      # devices.delete :Floppy if generation == :UEFI
       devices.delete :IDE
       devices.delete :LegacyNetworkAdapter
       devices.map do |dev|
@@ -20,10 +19,6 @@ module ForemanHyperv
         name = 'Floppy (Only for BIOS)' if dev == :Floppy
         [dev, name]
       end
-    end
-
-    def hyperv_generations
-      Fog::Hyperv::Compute::Server::VM_GENERATION_VALUES.map { |gen, num| [gen, "Generation #{num} (#{gen})"] }
     end
 
     def hyperv_vlan_modes

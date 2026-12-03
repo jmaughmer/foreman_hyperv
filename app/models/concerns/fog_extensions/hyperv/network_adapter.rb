@@ -9,7 +9,6 @@ module FogExtensions
         return unless mac_address
         return if mac_address.to_i(16).zero?
 
-        # Downcase and split every 2 chars, join with :
         mac_address.downcase.scan(/.{2}/).join(':')
       end
 
@@ -19,8 +18,6 @@ module FogExtensions
         mac_address.to_i(16)
         0
       end
-
-      # VLAN settings
 
       def vlan_operation_mode
         vlan_setting.operation_mode
@@ -117,9 +114,7 @@ module FogExtensions
           .compact
       end
 
-      private
-
-      def parse_vlan_list(list)
+      def self.parse_vlan_list(list)
         ret = []
         list.split(',').map do |num|
           if num.include? '-'
@@ -130,6 +125,12 @@ module FogExtensions
           end
         end
         ret.sort.uniq
+      end
+
+      private
+
+      def parse_vlan_list(list)
+        FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(list)
       end
     end
   end

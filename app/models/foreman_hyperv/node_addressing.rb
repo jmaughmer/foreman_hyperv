@@ -1,0 +1,302 @@
+# frozen_string_literal: true
+
+module ForemanHyperv
+  # Which address a node is dialed at, and with what client: operator
+  # NODE = host[:port] overrides first, then the cluster's client-role interface
+  # read — never a guess. The transport matrix is enforced on the COMPOSED endpoint.
+  module NodeAddressing
+    NODE_ENDPOINT_REFUSAL =
+      N_('Refusing to reach a cluster node through %<endpoint>s: the composed ' \
+         'per-node endpoint uses a transport the (w) matrix did not validate. Only ' \
+         'http, and https with a certificate-verifiable name and a ' \
+         'hyperv_ca_trust_path or the hyperv_ssl_verify opt-out, are composed. ' \
+         'No node operation was attempted.')
+
+    NODE_TLS_IP_REFUSAL =
+      N_('Refusing to reach %<endpoint>s over https: an IPv4 identity gives the ' \
+         'certificate no hostname to verify against (the (w) transport matrix found ' \
+         'no hostname-verified path to an IP endpoint). A hyperv_node_overrides ' \
+         'entry naming the node with a verifiable hostname composes, or the ' \
+         'hyperv_ssl_verify opt-out composes it as it stands — verification off is ' \
+         'the operator’s deliberate choice, never this plugin’s. No node operation ' \
+         'was attempted.')
+
+    NODE_TLS_TRUST_REFUSAL =
+      N_('Refusing to reach %<endpoint>s over https: hyperv_ca_trust_path is ' \
+         'not set on this compute resource, so the node certificate has nothing ' \
+         'to verify against — the (w) matrix validated https only with an ' \
+         'explicit CA trust. Either name the CA file, or take the ' \
+         'hyperv_ssl_verify opt-out — verification off is the operator’s ' \
+         'deliberate choice, never this plugin’s. No node operation was ' \
+         'attempted.')
+
+    NODE_ADDRESS_REFUSAL =
+      N_('Refusing to address cluster node %<node>s: %<reason>s ' \
+         'No node operation was attempted.')
+    NODE_ADDRESS_NO_ROWS =
+      N_('the cluster’s network-interface read names no interface for it, so it ' \
+         'has no client-reachable address to dial.')
+    NODE_ADDRESS_NO_CLIENT_ROLE =
+      N_('its cluster network interfaces sit on no client-role (Role 3) ' \
+         'cluster network, so it has no address reachable from outside the ' \
+         'cluster — a hyperv_node_overrides entry naming the node carries ' \
+         'placement traffic there.')
+    NODE_ADDRESS_AMBIGUOUS =
+      N_('more than one client-role address answered for it (%<candidates>s) — ' \
+         'refusing to pick between them; a hyperv_node_overrides entry states ' \
+         'the operator’s choice.')
+    NODE_ADDRESS_NOT_IPV4 = 'its client-role address %<address>s is not a plain IPv4 address, and ' \
+                            'this plugin dials discovered nodes by IPv4 only.'
+
+    ROUTED_CONFIG_ROOT_REFUSAL =
+      N_('Refusing to create the virtual machine on the routed node ' \
+         '%<node>s: the node answers no virtual machine config root, and the ' \
+         'compute resource’s endpoint answers a different machine’s root — a ' \
+         'guessed root lands the config files on one machine’s local disk, off ' \
+         'the node that owns the machine. Nothing was asked of the host and ' \
+         'nothing was created.')
+
+    # A SEPARATE Fog::Compute per node; one instance per node.
+    def client_for_node(node_name)
+      @node_clients ||= {}
+      @node_clients[node_name.to_s.strip.downcase] ||=
+        ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(node_endpoint(node_name))))
+    end
+
+    # Never cached: a second thread must not share a client's per-connection WinRM scratch.
+    def fresh_endpoint_client
+      Fog::Compute.new(fog_client_options(url))
+    end
+
+    # Whether the role's owner is the node this endpoint itself serves — the one
+    # rule behind the bootdisk ride, the owner-node read and the listing's skip.
+    # A miss, never a wrong machine. The free URL rule answers first, and a
+    # cluster endpoint answers there alone: measured on a live cluster, the VIP
+    # reports the names of whichever node hosts the listener, and those names
+    # drift with failover — they name a node, never this endpoint. A standalone
+    # endpoint's own report is identity; only a miss reads it, and only from
+    # the resource's own client.
+    def endpoint_serves_node?(node_name)
+      return false if node_name.blank?
+
+      asked = node_name.to_s.strip.downcase
+      endpoint = endpoint_host_name
+      return true if endpoint && (asked == endpoint || asked == endpoint.split('.').first)
+
+      return false if cluster_endpoint?
+
+      @endpoint_self_names ||= begin
+        reported = client.respond_to?(:local_host_names) ? client.local_host_names : nil
+        Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?).freeze
+      end
+      @endpoint_self_names.include?(asked)
+    end
+
+    private
+
+    # Downcased node names; a node named twice keeps the last line.
+    def node_override_map
+      @node_override_map ||= hyperv_node_overrides.to_s.each_line.filter_map do |line|
+        next if line.strip.empty?
+
+        node, value = line.split('=', 2)
+        next if node.nil? || value.nil? || node.strip.empty? || value.strip.empty?
+
+        [node.strip.downcase, value.strip]
+      end.to_h
+    end
+
+    def node_override(node_name)
+      node_override_map[node_name.to_s.strip.downcase]
+    end
+
+    # Scheme and port from the compute resource, identity from the override or the
+    # cluster's client-role address, path /wsman; the transport check runs here.
+    def node_endpoint(node_name)
+      override = node_override(node_name)
+      identity_host, identity_port =
+        if override
+          override.split(':', 2)
+        else
+          [discover_node_address(node_name), nil]
+        end
+      base = begin
+        URI.parse(url.to_s)
+      rescue URI::Error
+        nil
+      end
+      composed = format('%<scheme>s://%<host>s:%<port>s/wsman',
+                        scheme: base&.scheme,
+                        host: identity_host,
+                        port: identity_port || base&.port)
+      case base&.scheme
+      when 'http'
+        composed
+      when 'https'
+        # The opt-out composes https for ANY identity; it is about trust, not garbage URLs.
+        unless hyperv_ssl_verify == false
+          if plain_ipv4?(identity_host)
+            raise ForemanHyperv::OperationRefused, format(NODE_TLS_IP_REFUSAL, endpoint: composed)
+          end
+
+          if hyperv_ca_trust_path.blank?
+            raise ForemanHyperv::OperationRefused, format(NODE_TLS_TRUST_REFUSAL, endpoint: composed)
+          end
+        end
+
+        composed
+      else
+        raise ForemanHyperv::OperationRefused, format(NODE_ENDPOINT_REFUSAL, endpoint: composed)
+      end
+    end
+
+    # A node answering no root is refused, not guessed.
+    def routed_config_root(node_client, node_name)
+      root = node_client.hosts.first.virtual_machine_path
+      return root if root.to_s.strip.present?
+
+      raise ForemanHyperv::OperationRefused, format(ROUTED_CONFIG_ROOT_REFUSAL, node: node_name)
+    end
+
+    # One shell, one JSON answer: the answering cluster is witnessed FIRST, both legs
+    # wrapped in @ (PowerShell collapses empty pipelines and one-element answers), the
+    # Role joined server-side as strings, no early-terminating Select-Object, and the
+    # preference change kept inside a scriptblock invocation.
+    def cluster_node_address_script
+      <<~SCRIPT
+        & {
+          $WarningPreference = 'SilentlyContinue'
+          $cluster = Get-Cluster
+          $networkRoles = @{}
+          @(Get-ClusterNetwork) | ForEach-Object { $networkRoles[[string]$_.Name] = $_.Role }
+          $interfaces = @(@(Get-ClusterNetworkInterface) | ForEach-Object {
+            [PSCustomObject]@{
+              node = [string]$_.Node
+              adapter = [string]$_.Name
+              network = [string]$_.Network
+              address = [string]$_.Address
+              netRole = $networkRoles[[string]$_.Network]
+            }
+          })
+          @{ clusterName = [string]$cluster.Name; interfaces = $interfaces } | ConvertTo-Json -Compress -Depth 4
+        }
+      SCRIPT
+    end
+
+    # Label → candidate addresses, one read per instance; a refusal is cached too.
+    def cluster_node_addresses
+      unless defined?(@cluster_node_addresses)
+        @cluster_node_address_refusal = nil
+        begin
+          @cluster_node_addresses = read_cluster_node_addresses
+        rescue ForemanHyperv::OperationRefused => e
+          @cluster_node_addresses = {}
+          @cluster_node_address_refusal = e.message
+        end
+      end
+      @cluster_node_addresses
+    end
+
+    # An interface counts for placement traffic only when its network carries Role = 3.
+    def discover_node_address(node_name)
+      node = node_name.to_s.strip.downcase
+      if cluster_node_addresses && @cluster_node_address_refusal
+        raise ForemanHyperv::OperationRefused,
+              format(NODE_ADDRESS_REFUSAL, node: node, reason: @cluster_node_address_refusal)
+      end
+
+      seen = @cluster_node_addresses[node.split('.').first]
+      if seen.nil?
+        raise ForemanHyperv::OperationRefused,
+              format(NODE_ADDRESS_REFUSAL, node: node, reason: NODE_ADDRESS_NO_ROWS)
+      end
+
+      candidates, client_role = seen
+      unless client_role
+        raise ForemanHyperv::OperationRefused,
+              format(NODE_ADDRESS_REFUSAL, node: node, reason: NODE_ADDRESS_NO_CLIENT_ROLE)
+      end
+
+      if candidates.size > 1
+        ambiguous = format(NODE_ADDRESS_AMBIGUOUS, candidates: candidates.join(', '))
+        raise ForemanHyperv::OperationRefused, format(NODE_ADDRESS_REFUSAL, node: node, reason: ambiguous)
+      end
+
+      address = candidates.first
+      unless plain_ipv4?(address)
+        not_ipv4 = format(NODE_ADDRESS_NOT_IPV4, address: address)
+        raise ForemanHyperv::OperationRefused, format(NODE_ADDRESS_REFUSAL, node: node, reason: not_ipv4)
+      end
+
+      address
+    end
+
+    # A plain dotted-quad IPv4 address, and nothing the wire can also mean.
+    def plain_ipv4?(address)
+      address = address.to_s
+      return false unless address.count('.') == 3
+
+      IPAddr.new(address).ipv4?
+    rescue IPAddr::Error
+      false
+    end
+
+    # Refuse-don't-guess: silence, undecodable JSON, a missing cluster witness and an
+    # interface-less answer each refuse. Returns label → [addresses, saw-role?].
+    # The refuse ladder is the method: every branch answers its own refusal
+    # shape and the order of the tests is the contract, so the branches do not
+    # divide into helpers that would each re-pass the reply.
+    # rubocop:disable-next Metrics/MethodLength
+    def read_cluster_node_addresses
+      # A cached answer is re-tested on every call, never trusted.
+      reply = begin
+        scoped_cache(node_addresses_cache_key) do
+          client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
+        end
+      rescue StandardError => e
+        raise ForemanHyperv::OperationRefused,
+              format(_('the cluster address read did not answer (%<error>s).'), error: e.class)
+      end
+      parsed = begin
+        Fog::JSON.decode(reply)
+      rescue StandardError
+        raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
+      end
+      unless parsed.is_a?(Hash)
+        raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
+      end
+
+      if parsed['clusterName'].to_s.strip.empty?
+        raise ForemanHyperv::OperationRefused,
+              _('the answer names no answering cluster, so its interface list proves nothing.')
+      end
+
+      rows = case parsed['interfaces']
+             when Array then parsed['interfaces']
+             when Hash then [parsed['interfaces']]
+             else []
+             end
+      if rows.empty?
+        raise ForemanHyperv::OperationRefused,
+              format(_('%{cluster} answered with no cluster network interfaces at all — a cluster ' \
+                       'that answers and names no interface is a contradiction, not an empty directory.'),
+                     cluster: parsed['clusterName'])
+      end
+
+      rows.each_with_object({}) do |row, map|
+        next unless row.is_a?(Hash)
+
+        label = row['node'].to_s.strip.split('.').first.to_s.downcase
+        next if label.empty?
+
+        candidates, client_role = map.fetch(label, [[], false])
+        address = row['address'].to_s.strip
+        if row['netRole'].to_i == 3
+          candidates << address unless candidates.include?(address)
+          client_role = true
+        end
+        map[label] = [candidates, client_role]
+      end
+    end
+  end
+end
