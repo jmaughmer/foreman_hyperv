@@ -1,6 +1,4 @@
 ---
-inherit_from:
-  - .rubocop_todo.yml
 plugins:
   - rubocop-rails
 
@@ -8,11 +6,14 @@ AllCops:
   TargetRubyVersion: 3.0
   NewCops: enable
 
-Rails:
-  Enabled: true # always run the rails cops
-
 # Don't enforce documentation
 Style/Documentation:
+  Enabled: false
+
+Gemspec/DevelopmentDependencies:
+  Enabled: false
+
+Gemspec/RequireMFA:
   Enabled: false
 
 Style/HashSyntax:
@@ -21,14 +22,100 @@ Style/HashSyntax:
     - ruby19
     - hash_rockets
 
-# Force before_filter until upgrade to Rails 4
-Rails/ActionFilter:
-  EnforcedStyle: filter
-
 Metrics/MethodLength:
-  Max: 20
+  Max: 40
 
+# Metrics/Naming were once blanket-disabled, which let the resource class
+# grow to thousands of lines without a single warning. Departments are
+# re-enabled with explicit caps; lint runs FULL FILES, not diff-only
+# attribution.
 Metrics:
-  Enabled: false
+  Enabled: true
 Naming:
+  Enabled: true
+Metrics/ClassLength:
+  Max: 400
+  Exclude:
+    - 'test/**/*'
+# The three complexity cops measure the same dimension MethodLength and the
+# 400-line file caps already govern, and the fog-hyperv release config ships
+# them disabled with those two caps held; the plugin mirrors the shipped pair
+# so both repos answer the full-file gate under one documented rule set.
+Metrics/AbcSize:
+  Enabled: false
+Metrics/CyclomaticComplexity:
+  Enabled: false
+Metrics/PerceivedComplexity:
+  Enabled: false
+
+# Concern modules are files too, and the repo's file cap is 400 lines
+# (AGENTS.md); the ClassLength value carries over so the departments state
+# one ceiling.
+Metrics/ModuleLength:
+  Max: 400
+  Exclude:
+    - 'test/**/*'
+
+# The cop's concern is production call sites; the scenario doubles here mirror
+# the FULL arity of the builders they stand in for, and shortening a double's
+# signature hides the very call shape the test exists to pin.
+Metrics/ParameterLists:
+  Exclude:
+    - 'test/**/*'
+
+# Rails engine initializers are one DSL block by construction (Foreman core
+# excludes the same file), and minitest scenarios are single long blocks.
+Metrics/BlockLength:
+  Exclude:
+    - 'test/**/*'
+    - 'lib/**/engine.rb'
+
+# The suite writes minitest's refute family throughout; assert_not rewrites
+# 34 green lines to say the same thing days before release.
+Rails/RefuteMethods:
+  Enabled: false
+
+# The catalog task is environment-independent BY DESIGN: it reads the version
+# from the file the gemspec reads and runs xgettext/msgcat over the sources, so
+# a maintainer regenerates the catalog from a bare checkout with no Foreman
+# booted. :environment exists only under Foreman's own Rakefile and depending
+# on it would make that impossible.
+Rails/RakeEnvironment:
+  Exclude:
+    - 'Rakefile'
+
+# Same decision fog-hyperv shipped: the boolean contracts of these verbs are
+# stated in place, and the cop's rename would collide with them (the two
+# in-place Naming/PredicateMethod directives become redundant and drop).
+Naming/PredicateMethod:
+  Enabled: false
+
+# The machine handle across fog-hyperv and this plugin is `vm` (fog's Server
+# model); naming it virtual_machine everywhere lengthens lines and names
+# nothing new. The same holds for the standing handles: cr (the compute
+# resource), id and ip at every read/override seam, m at fog's mac= mirror,
+# and the bootdisk suites' sb/mb flags for secure boot and minimum memory.
+# Underscore-prefixed arguments are discard-by-name already.
+Naming/MethodParameterName:
+  AllowedNames: [i, k, v, vm, cr, id, ip, m, sb, mb]
+
+# The cop's concern is production reflection cost; the test doubles here are
+# attribute bags that answer whatever a partial or builder reaches for.
+Style/OpenStructUse:
+  Exclude:
+    - 'test/**/*'
+
+# The codebase consistently uses guard clauses with next; this cop asks to
+# invert several of them into if-wrapped bodies.
+Style/Next:
+  Enabled: false
+
+# Both token spellings are load-bearing, chosen by what consumes the string:
+# gettext-carrying refusals use Foreman's template tokens (%{name}), which is
+# what xgettext and the translators' .po files speak, while the PowerShell and
+# JSON script templates interpolate with annotated tokens (%<name>s) so the
+# braces and percent signs of remote script text can never join the
+# interpolation. The cop insists on one spelling repo-wide, and either choice
+# would fight a sink the other spelling exists for.
+Style/FormatStringToken:
   Enabled: false
