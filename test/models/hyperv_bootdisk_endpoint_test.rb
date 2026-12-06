@@ -308,6 +308,74 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     end
   end
 
+  # ---- the stage walk's failure legs: a refusal leaves nothing behind ---------------
+  # stage() copies under a one-shot nonce, fsyncs, writes the sidecar, then
+  # renames into the served shelf — and ANY failure on the way removes the
+  # temp, the sidecar and any partial final file before re-raising. rm_f
+  # swallows ENOENT, so the sweep runs whether or not each piece was written.
+
+  test 'a copy failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    FileUtils.stubs(:cp).raises(Errno::ENOENT)
+
+    assert_raises(Errno::ENOENT) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
+  test 'a chmod failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    File.stubs(:chmod).raises(Errno::EPERM)
+
+    assert_raises(Errno::EPERM) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
+  test 'an fsync failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    # Only the temp's durability open is made to fail; everything else rides
+    # the real filesystem (the source file's own reads are untouched).
+    File.stubs(:open).with { |path, *| path.to_s.end_with?('.iso.part') }.raises(IOError)
+
+    assert_raises(IOError) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
+  test 'a sidecar failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    File.stubs(:write).raises(Errno::ENOSPC)
+
+    assert_raises(Errno::ENOSPC) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
+  test 'a rename failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    FileUtils.stubs(:mv).raises(Errno::EXDEV)
+
+    assert_raises(Errno::EXDEV) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
   # ---- the controller's one read -----------------------------------------------------
 
   test 'staged_file returns exactly the final staged file for its served-root name' do

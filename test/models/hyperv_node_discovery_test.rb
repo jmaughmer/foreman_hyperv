@@ -434,6 +434,24 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     assert_includes error.message, 'NODE2', 'the refusal names the node it could not root'
   end
 
+  # The read's failure rides the gate as a carrier, never as a formatted
+  # message: Foreman::Exception#message prefixes its error code and class, and
+  # that prefix must not land mid-sentence inside the outer refusal. The gate
+  # builds exactly one OperationRefused: the node named once, the reason once,
+  # and no second error-code prefix.
+  def test_a_read_failure_rides_the_gate_as_one_refusal_with_one_prefix
+    fog = CrFog.new(address_answer: nil)
+    fog.stubs(:run_cmd).raises(RuntimeError, 'the winrm leg failed')
+    cr, = build_cr(fog: fog)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    assert_includes error.message, 'the cluster address read did not answer (RuntimeError).',
+                    'the reason rides the outer refusal, translated and sanitized'
+    assert_includes error.message, 'node2'
+    assert_equal 1, error.message.scan('[ForemanHyperv::OperationRefused]').size,
+                 'no second error-code prefix lands mid-sentence'
+  end
+
   # ---- the per-node instance: the trust the https row needed rides the fog option ----
 
   def test_the_per_node_client_carries_the_ca_trust_path_only_when_the_resource_names_one

@@ -164,15 +164,15 @@ msgstr ""
 msgid "%<src>s is not a regular file"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_transfer.rb:203
+#: app/models/foreman_hyperv/bootdisk_transfer.rb:202
 msgid "hyperv_bootdisk_pull_root is not configured"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_transfer.rb:210
+#: app/models/foreman_hyperv/bootdisk_transfer.rb:209
 msgid "hyperv_bootdisk_staging_root is not configured"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_transfer.rb:221
+#: app/models/foreman_hyperv/bootdisk_transfer.rb:220
 msgid ""
 "The bootdisk transfer is refused: neither the boot disk pull base URL nor "
 "the unattended URL is set, so the host could not be told where to fetch "
@@ -606,21 +606,21 @@ msgid ""
 "asked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:271
+#: app/models/foreman_hyperv/node_addressing.rb:290
 msgid "the cluster address read did not answer (%<error>s)."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:278
-#: app/models/foreman_hyperv/node_addressing.rb:281
+#: app/models/foreman_hyperv/node_addressing.rb:296
+#: app/models/foreman_hyperv/node_addressing.rb:299
 msgid "the cluster address read answered no decodable JSON."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:286
+#: app/models/foreman_hyperv/node_addressing.rb:304
 msgid ""
 "the answer names no answering cluster, so its interface list proves nothing."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:296
+#: app/models/foreman_hyperv/node_addressing.rb:315
 msgid ""
 "%{cluster} answered with no cluster network interfaces at all — a cluster "
 "that answers and names no interface is a contradiction, not an empty "

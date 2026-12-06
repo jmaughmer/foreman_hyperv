@@ -81,7 +81,10 @@ module ForemanHyperv
 
       asked = node_name.to_s.strip.downcase
       endpoint = endpoint_host_name
-      return true if endpoint && (asked == endpoint || asked == endpoint.split('.').first)
+      # The short-name step is a hostname rule: an IPv4 endpoint has no first
+      # label to skip to, and "192" must never answer for it.
+      return true if endpoint && (asked == endpoint ||
+                                  (!plain_ipv4?(endpoint) && asked == endpoint.split('.').first))
 
       return false if cluster_endpoint?
 
@@ -183,15 +186,30 @@ module ForemanHyperv
       SCRIPT
     end
 
+    # The address read's failure rides to the addressing gate as this carrier,
+    # never as a formatted message: Foreman::Exception#message prefixes its
+    # error code and class, and that prefix must not land mid-sentence inside
+    # the outer refusal (nor be translated twice). The carrier holds the
+    # translated, sanitized reason; the gate builds exactly one OperationRefused
+    # around it.
+    class NodeAddressesUnreadable < StandardError
+      attr_reader :reason
+
+      def initialize(reason)
+        @reason = reason
+        super
+      end
+    end
+
     # Label → candidate addresses, one read per instance; a refusal is cached too.
     def cluster_node_addresses
       unless defined?(@cluster_node_addresses)
         @cluster_node_address_refusal = nil
         begin
           @cluster_node_addresses = read_cluster_node_addresses
-        rescue ForemanHyperv::OperationRefused => e
+        rescue NodeAddressesUnreadable => e
           @cluster_node_addresses = {}
-          @cluster_node_address_refusal = e.message
+          @cluster_node_address_refusal = e.reason
         end
       end
       @cluster_node_addresses
@@ -268,22 +286,22 @@ module ForemanHyperv
         begin
           client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
         rescue StandardError => e
-          raise ForemanHyperv::OperationRefused.new(_('the cluster address read did not answer (%<error>s).'),
-                                                    error: sanitize_text(e.class))
+          raise NodeAddressesUnreadable,
+                sanitize_text(format(_('the cluster address read did not answer (%<error>s).'), error: e.class))
         end
       parsed =
         begin
           Fog::JSON.decode(reply)
         rescue StandardError
-          raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
+          raise NodeAddressesUnreadable, sanitize_text(_('the cluster address read answered no decodable JSON.'))
         end
       unless parsed.is_a?(Hash)
-        raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
+        raise NodeAddressesUnreadable, sanitize_text(_('the cluster address read answered no decodable JSON.'))
       end
 
       if parsed['clusterName'].to_s.strip.empty?
-        raise ForemanHyperv::OperationRefused,
-              _('the answer names no answering cluster, so its interface list proves nothing.')
+        raise NodeAddressesUnreadable,
+              sanitize_text(_('the answer names no answering cluster, so its interface list proves nothing.'))
       end
 
       rows = case parsed['interfaces']
@@ -292,11 +310,12 @@ module ForemanHyperv
              else []
              end
       if rows.empty?
-        raise ForemanHyperv::OperationRefused.new(
-          _('%{cluster} answered with no cluster network interfaces at all — a cluster ' \
-            'that answers and names no interface is a contradiction, not an empty directory.'),
-          cluster: sanitize_text(parsed['clusterName'])
-        )
+        raise NodeAddressesUnreadable,
+              sanitize_text(
+                format(_('%{cluster} answered with no cluster network interfaces at all — a cluster ' \
+                         'that answers and names no interface is a contradiction, not an empty directory.'),
+                       cluster: parsed['clusterName'])
+              )
       end
 
       rows.each_with_object({}) do |row, map|

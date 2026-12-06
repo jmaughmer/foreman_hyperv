@@ -57,18 +57,17 @@ module ForemanHyperv
         sidecar = File.join(staging, "staging-#{nonce}.json")
         final = File.join(served, "#{nonce}.iso")
 
-        staged_written = false
         begin
           FileUtils.cp(src, tmp)
           File.chmod(0o644, tmp)
           # Durability BEFORE visibility: fsync before the rename publishes.
           File.open(tmp, 'rb', &:fsync)
           write_sidecar(sidecar, nonce: nonce, machine: machine, source: base, bytes: bytes, sha256: sha256)
-          staged_written = true
           FileUtils.mv(tmp, final)
         rescue StandardError
           FileUtils.rm_f(tmp)
-          FileUtils.rm_f(sidecar) if staged_written || File.file?(sidecar)
+          # rm_f swallows ENOENT: the sidecar goes whether or not it was written.
+          FileUtils.rm_f(sidecar)
           # A cross-filesystem mv can leave a partial file under the final name.
           FileUtils.rm_f(final)
           raise
