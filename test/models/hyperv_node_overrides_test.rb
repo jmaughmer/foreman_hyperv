@@ -63,6 +63,19 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     end
   end
 
+  # The cluster listing of a client that cannot answer: .all raises the way
+  # fog's own collection read raises when the wire vocabulary is missing, and
+  # .load is fog's loader's answer for an empty listing.
+  class ClustersDouble
+    def all
+      raise NoMethodError, "undefined method `run_cmd' for a client without the wire"
+    end
+
+    def load(_attributes)
+      []
+    end
+  end
+
   # The CR's own fog client. Anything the suite has not given an explicit
   # method for is recorded, so "no fog call carried the node" is a real claim
   # over every entry point, not a guess about which method matters.
@@ -78,6 +91,13 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
 
     def supports_clusters?
       @supports_clusters
+    end
+
+    # The listing collection as fog's client answers it: recorded like every
+    # other entry point, and the collection above cannot answer.
+    def clusters
+      @fog_calls << [:clusters, []]
+      ClustersDouble.new
     end
 
     def cluster_virtual_machine_roles
@@ -322,7 +342,7 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
 
   def test_the_endpoint_serving_its_own_node_is_addressed_by_the_endpoint_host
     [['NODE1', 'the NETBIOS short name the role carries'],
-     ['NODE1.LAB.EXAMPLE.COM', 'the same node fully qualified']].each do |owner, why|
+     ['NODE1.EXAMPLE.COM', 'the same node fully qualified']].each do |owner, why|
       fog = CrFog.new(roles: role_owner(owner))
       cr, = build_cr(overrides: nil, fog: fog)
 

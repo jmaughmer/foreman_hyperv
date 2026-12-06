@@ -51,7 +51,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
   # Written from fog's live transport signatures; the equality below is the
   # pin — a fog-side rename or moved positional turns it red.
   class CanonicalTransportDouble
-    def run_cmd(cmd, _skip_json: false, _target_computer: nil, _operation_timeout: nil, **options); end
+    def run_cmd(cmd, _skip_json: false, _target_computer: nil, _operation_timeout: nil, _retryable: nil, **options); end
 
     def run_wql(query, _namespace: 'root/virtualization/v2', **where); end
   end

@@ -222,6 +222,12 @@ class HypervNicConvertTest < ActiveSupport::TestCase
       @nics = nics
     end
 
+    # fog's adapter collection answers .all; the edit path reads every
+    # identity the edit carries in one pass instead of one get per NIC.
+    def all
+      @nics
+    end
+
     def get(id)
       @nics.find { |nic| nic.id == id }
     end

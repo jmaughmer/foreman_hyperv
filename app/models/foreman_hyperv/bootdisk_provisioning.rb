@@ -297,6 +297,11 @@ module ForemanHyperv
     # The client whose WinRM endpoint IS the node holding the machine: fog
     # models carry the client they were read through.
     def bootdisk_node_client(server)
+      # fog models always carry the client they were read through; one that
+      # does not answer the vocabulary at all can only have been read through
+      # the endpoint, and the endpoint client is the honest carrier for it.
+      return client unless server.respond_to?(:service)
+
       server.service || client
     end
 

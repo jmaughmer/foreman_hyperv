@@ -137,6 +137,12 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
       @created = []
     end
 
+    # fog's adapter collection answers .all; the edit path's one-pass read
+    # of every identity the edit carries starts here.
+    def all
+      @nics
+    end
+
     def get(identity)
       @nics.detect { |nic| nic.identity == identity }
     end
@@ -314,7 +320,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   # and the CR's logger seam (records the warnings the skip and the fallback
   # emit).
   class GrowService
-    attr_reader :calls
+    attr_reader :calls, :nil_result
 
     def initialize(stdout: '', error: nil, nil_result: false)
       @stdout = stdout

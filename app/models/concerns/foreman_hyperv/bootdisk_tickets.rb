@@ -29,7 +29,9 @@ module ForemanHyperv
 
       ticket = raw.with_indifferent_access
       task_id = Rails.cache.read(bootdisk_task_key(vm_id))
-      return ticket if task_id.blank?
+      # A deployment without foreman-tasks has no vocabulary for task liveness:
+      # the claim is all it has, and it rides as-is rather than die on a NameError.
+      return ticket if task_id.blank? || !defined?(ForemanTasks::Task)
 
       task = ForemanTasks::Task.find_by(id: task_id)
       return ticket if task && %w[stopped paused].exclude?(task.state)

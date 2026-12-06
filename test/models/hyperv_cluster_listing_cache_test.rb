@@ -63,6 +63,15 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     def map(&blk)
       @items.map(&blk)
     end
+
+    # The loaded collection answers Array() the way a fog collection does.
+    def each(&blk)
+      @items.each(&blk)
+    end
+
+    def to_a
+      @items.dup
+    end
   end
 
   # The minimal ComputeResourceCache contract the plugin leans on: store on

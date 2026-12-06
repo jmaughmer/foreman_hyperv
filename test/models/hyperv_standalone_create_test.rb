@@ -819,7 +819,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     vm.stubs(:start).raises(RuntimeError.new('the start failed'))
 
     error = assert_raises(RuntimeError) do
-      cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
+      cr.create_vm(create_attrs(start: '1', volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
     end
 
     assert_equal 'the start failed', error.message, 'the create error is the one the caller sees'
@@ -840,7 +840,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     vm.stubs(:start).raises(RuntimeError.new('the start failed'))
 
     assert_raises(RuntimeError) do
-      cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
+      cr.create_vm(create_attrs(start: '1', volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
     end
 
     assert_includes vm.calls, [:destroy, true],
@@ -854,7 +854,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     vm.hard_drives.fail_create = true
 
     assert_raises(RuntimeError) do
-      cr.update_volumes(vm, volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } })
+      cr.send(:update_volumes, vm, volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } })
     end
 
     assert_equal 1, vm.vhds.built.size

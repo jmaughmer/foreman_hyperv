@@ -99,6 +99,13 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       @stopped = true
     end
 
+    # The refusal lands at the failback ride — before the start step — and
+    # this strand asked for no start: the machine is Off, and the rollback's
+    # stop guard reads this.
+    def state
+      :Off
+    end
+
     def hard_drives
       []
     end
@@ -277,7 +284,9 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     end
 
     assert_includes log.methods_of(:node), :add_role, 'the role really was added before the refusal'
-    assert node.servers.built.stopped, 'the machine the strand built is stopped by the rollback'
+    refute node.servers.built.stopped,
+           'the machine is Off at the refusal — before the start step, on a strand that asked for ' \
+           'no start: the rollback owes an Off machine no stop'
     assert node.servers.built.destroyed,
            'a machine delivered without the HA setting it was ordered with is not half-shipped: ' \
            'the role provably added by this strand comes off and the machine is destroyed'

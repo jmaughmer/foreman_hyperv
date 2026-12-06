@@ -108,6 +108,9 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   # sequence pins the plugin's tri-state handling: a nil earns one re-ask
   # (a flap's second probe says yes; two nils stay unknown), while a
   # confident answer is the verdict with no second probe.
+  # fog's Real#supports_clusters? memoises a confident answer and never the
+  # nil: the double counts the WIRE probes, so a second read of a memoised
+  # verdict costs nothing here either.
   class FlappingProbeFogDouble < FogDouble
     attr_reader :probe_calls
 
@@ -115,11 +118,14 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
       super(roles_collection)
       @probe_answers = probe_answers
       @probe_calls = 0
+      @memo = nil
     end
 
     def supports_clusters?
+      return @memo unless @memo.nil?
+
       @probe_calls += 1
-      @probe_answers[[@probe_calls - 1, @probe_answers.size - 1].min]
+      @memo = @probe_answers[[@probe_calls - 1, @probe_answers.size - 1].min]
     end
   end
 

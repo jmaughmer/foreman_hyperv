@@ -142,8 +142,15 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       @calls << :start
     end
 
-    def stop
+    def stop(**_kwargs)
       @calls << :stop
+    end
+
+    # New-VM answers the machine stopped, and this strand's failure lands
+    # before the start step: the machine is Off, and the rollback's stop
+    # guard reads this.
+    def state
+      :Off
     end
 
     def destroy(underlying: false)
@@ -412,7 +419,9 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     error = assert_raises(Foreman::Exception) { cr.create_vm(create_attrs) }
     assert_not error.is_a?(ForemanHyperv::StrandIndeterminate),
                'a deterministic failure is not a strand'
-    assert_includes vm.calls, :stop, 'deterministic failures keep rollback'
+    assert_not_includes vm.calls, :stop,
+                        'the strand failed before the start step: the machine is Off, and the ' \
+                        'rollback owes an Off machine no stop'
     assert(vm.calls.any? { |call| call.is_a?(Array) && call.first == :destroy },
            'deterministic failures keep rollback')
   end

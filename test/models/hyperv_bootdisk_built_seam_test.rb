@@ -256,8 +256,9 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     stopped = []
     host = rebuild_host
     compute = Object.new
+    running = stub('vm', state: :Running)
     compute.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
-    compute.define_singleton_method(:find_vm_for_change) { |_vm_id| stub('vm', state: :Running) }
+    compute.define_singleton_method(:find_vm_for_change) { |_vm_id| running }
     compute.define_singleton_method(:stop_vm) { |vm_id| stopped << vm_id }
     host.stubs(:compute_resource).returns(compute)
 
@@ -267,8 +268,9 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     stopped.clear
     off_host = rebuild_host
     off = Object.new
+    parked = stub('vm', state: :Off)
     off.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
-    off.define_singleton_method(:find_vm_for_change) { |_vm_id| stub('vm', state: :Off) }
+    off.define_singleton_method(:find_vm_for_change) { |_vm_id| parked }
     off.define_singleton_method(:stop_vm) { |vm_id| stopped << vm_id }
     off_host.stubs(:compute_resource).returns(off)
 
@@ -279,9 +281,10 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
   test 'a rollback failure lands on the core failure channel' do
     host = rebuild_host
     boom = Fog::Hyperv::Errors::ServiceError.new('Stop-VM: access denied')
+    running = stub('vm', state: :Running)
     compute = Object.new
     compute.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
-    compute.define_singleton_method(:find_vm_for_change) { |_vm_id| stub('vm', state: :Running) }
+    compute.define_singleton_method(:find_vm_for_change) { |_vm_id| running }
     compute.define_singleton_method(:stop_vm) { |_vm_id| raise boom }
     host.stubs(:compute_resource).returns(compute)
     host.expects(:failure).with do |message, error|

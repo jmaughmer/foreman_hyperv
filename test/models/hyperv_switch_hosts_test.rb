@@ -529,7 +529,10 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
 
   def test_the_gate_falls_back_to_the_endpoint_cluster_when_no_name_is_asked
     cr = build_cr
-    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: CLUSTER))
+    # The gate reads the endpoint's cluster NAME, and switches(nil) inside the
+    # check reads the same cluster's HOST LISTING (hypervisors is the
+    # available_hypervisors alias) — the stub answers both surfaces.
+    cr.stubs(:endpoint_cluster).returns(ClusterDouble.new(CLUSTER, [NodeDouble.new('NODE1')]))
     silence_warnings
 
     # The same refused switch, with no cluster_name in the payload: the

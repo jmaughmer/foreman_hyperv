@@ -146,6 +146,11 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
       @name = name
       @switches = switches
     end
+
+    # Every fog model answers attributes; the cold-node host read asks for it.
+    def attributes
+      { name: name }
+    end
   end
 
   # The node's fog client as client_for_node hands it over: hosts.first is

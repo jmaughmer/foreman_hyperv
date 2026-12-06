@@ -568,7 +568,8 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
       assert_equal ['hv-host1'], listed.map(&:name)
       scoped = writes.select { |(key, _v, _t)| key.end_with?('-hypervisors') }
       assert_equal 1, scoped.size
-      assert_includes scoped.first[0], 'standalone-hypervisors'
+      assert_includes scoped.first[0], 'standalone-',
+                      'the scope names the verdict; the fingerprint rides between scope and suffix'
 
       cr.available_hypervisors
       assert_equal 1, fog.host_calls, 'the confirmed shape owns the key: the second render rides it'
@@ -597,7 +598,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
                    'the cluster listing answered its node through the node client'
       scoped = writes.select { |(key, _v, _t)| key.end_with?('-hypervisors') }
       assert_equal 1, scoped.size
-      assert_includes scoped.first[0], 'cluster-a-hypervisors',
+      assert_includes scoped.first[0], 'cluster-a',
                       'the cluster name is the shape: a node-listing resource never answers its ' \
                       'old stand-alone entry'
       refute(scoped.any? { |(key, _v, _t)| key.include?('standalone-hypervisors') })

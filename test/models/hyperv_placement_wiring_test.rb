@@ -178,8 +178,9 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     fog_class = Fog::Hyperv::Compute::Server
     assert_includes fog_class.attributes, :placement_path,
                     'the deployed fog declares placement_path  — the pin this retirement stands on'
-    assert_equal fog_class, fog_class.instance_method(:build_vhd_path).owner,
-                 'a prepended server must run fog own refused join, not a plugin override'
+    assert_equal Fog::Hyperv::Compute::ServerPaths, fog_class.instance_method(:build_vhd_path).owner,
+                 'a prepended server must run fog own refused join — in the paths module the model ' \
+                 'split gave it home to — not a plugin override'
   end
 
   # ---- 4. the WinRM waits are said on every composed client ----
