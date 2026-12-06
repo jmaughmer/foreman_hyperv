@@ -7,8 +7,8 @@ require 'active_support/test_case'
 # placed on another node dials it on the wrong host. The form's switch value
 # is the id from the compute resource's own network list — a list read from
 # the endpoint — and a virtual switch is per-node: the same name on two nodes
-# is two switches with two GUIDs (measured twice, §28 and §33.3's E12b:
-# Get-VMSwitch -Id with a foreign node's GUID RAISES "No Ethernet switch
+# is two switches with two GUIDs (Get-VMSwitch -Id with a foreign node's
+# GUID RAISES "No Ethernet switch
 # could be found matching the specified criteria" rather than answering
 # empty). So a create onto a second cluster node died in fog's NIC switch
 # save (create_interfaces sets the endpoint's switch_id on the VM's NIC, the
@@ -17,7 +17,7 @@ require 'active_support/test_case'
 # the form hit, in that create's own production-log lines.
 #
 # The name is the identifier the nodes share: the network list offers only
-# switches whose names every node answers (§28's shared-name listing), so
+# switches whose names every node answers (the shared-name listing), so
 # the plugin translates the endpoint's GUID back to that name and hands fog
 # the name — Get-VMSwitch -Name on the target answers for the node's own
 # switch of that name. A GUID the endpoint's list does not carry is left
@@ -38,7 +38,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervSwitchTranslationTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_URL = 'http://node1.lab.example.com:5985/wsman'
+  CR_URL = 'http://node1.example.com:5985/wsman'
   ENDPOINT_SWITCH_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603'
   FOREIGN_SWITCH_GUID = '05a9ea44-0000-4000-8000-000000000000'
 
@@ -68,7 +68,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
 
   def build_cr
     cr = ForemanHyperv::Hyperv.new(
-      name: 'lab-hyperv',
+      name: 'test-cr',
       url: CR_URL,
       user: 'admin@lab.example.com',
       password: 'password'
@@ -138,5 +138,87 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     assert_equal 'External', nic.switch_name
     assert_nil nic.switch_id
     assert nic.saved
+  end
+
+  # The rows the form posts: an existing mapped NIC reads from one listing
+  # read instead of one Get-VMNetworkAdapter per NIC, and a row that only
+  # carries a Foreman id — never identity-mapped — is the sync's to map, not
+  # the adapter's to create.
+  test 'three existing NICs cost one adapter read, not three' do
+    cr = build_cr
+    adapters = (0..2).map do |i|
+      nic = FakeNic.new
+      nic.stubs(:id).returns("adapter-#{i}")
+      nic
+    end
+    nics = mock('network adapters')
+    nics.expects(:all).once.returns(adapters)
+    nics.expects(:get).never
+    vm = mock('vm')
+    vm.stubs(:network_adapters).returns(nics)
+    vm.stubs(:state).returns(:Off)
+    attrs = {
+      interfaces_attributes: {
+        '0' => { compute_attributes: { identity: 'adapter-0', switch_id: ENDPOINT_SWITCH_GUID } },
+        '1' => { compute_attributes: { identity: 'adapter-1' } },
+        '2' => { compute_attributes: { identity: 'adapter-2' } }
+      }
+    }
+
+    cr.send(:update_interfaces, vm, attrs)
+
+    assert adapters.all?(&:saved), 'every identity row was written from the one read'
+  end
+
+  test 'an edit with only new NICs pays no adapter read' do
+    cr = build_cr
+    nic = FakeNic.new
+    nics = mock('network adapters')
+    nics.expects(:all).never
+    nics.expects(:new).once.returns(nic)
+    vm = mock('vm')
+    vm.stubs(:network_adapters).returns(nics)
+    vm.stubs(:state).returns(:Off)
+    attrs = {
+      interfaces_attributes: {
+        '0' => { compute_attributes: { switch_id: ENDPOINT_SWITCH_GUID } }
+      }
+    }
+
+    cr.send(:update_interfaces, vm, attrs)
+
+    assert nic.saved, 'a brand-new row still grows its adapter'
+  end
+
+  test 'an identity the listing does not carry falls back to the per-NIC get' do
+    cr = build_cr
+    nics = mock('network adapters')
+    nics.stubs(:all).returns([])
+    nics.expects(:get).with('ghost-adapter').raises(Fog::Errors::NotFound, 'gone')
+    vm = mock('vm')
+    vm.stubs(:network_adapters).returns(nics)
+    vm.stubs(:state).returns(:Off)
+    attrs = {
+      interfaces_attributes: {
+        '0' => { compute_attributes: { identity: 'ghost-adapter' } }
+      }
+    }
+
+    assert_raises(Fog::Errors::NotFound) { cr.send(:update_interfaces, vm, attrs) }
+  end
+
+  test 'an existing row without an identity grows no adapter' do
+    cr = build_cr
+    nic = FakeNic.new
+    vm = build_vm(nic)
+    attrs = {
+      interfaces_attributes: {
+        '0' => { id: 'nic-record-1', compute_attributes: { switch_id: ENDPOINT_SWITCH_GUID } }
+      }
+    }
+
+    cr.send(:update_interfaces, vm, attrs)
+
+    assert_not nic.saved, 'the row is the sync\'s to map; the edit must not grow an adapter for it'
   end
 end

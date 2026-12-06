@@ -29,6 +29,26 @@ module ForemanHyperv
          'include it (that node answers: %<present>s). Nothing was asked of ' \
          'the host and nothing was created.')
 
+    # The disk form's shared-volume sweep, once per request: the form renders
+    # a row per volume (and the Add Volume template), and every row would
+    # otherwise rebuild the same offered list and re-log the same
+    # excluded-volume lines. A read that fails answers no domains and warns
+    # once per request — never a 500 mid-form. The VM form's disk partial
+    # reads this at render time, so it is the resource's public surface.
+    def form_storage_domains(cluster)
+      @form_storage_domains ||= {}
+      key = cluster.name.to_s
+      return @form_storage_domains[key] if @form_storage_domains.key?(key)
+
+      begin
+        @form_storage_domains[key] = available_storage_domains(cluster.name)
+      rescue StandardError => e
+        logger.warn "Hyper-V shared volumes for #{cluster.name} could not be read for the disk form: " \
+                    "#{e.message.lines.first}"
+        @form_storage_domains[key] = []
+      end
+    end
+
     private
 
     # Fail closed: a membership read that does not answer refuses the operation.
@@ -52,6 +72,7 @@ module ForemanHyperv
       validate_nic_switches_on_node!(attr)
 
       asked_volumes = nested_attributes_for(:volumes, attr[:volumes_attributes])
+                      .reject { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
                       .filter_map { |vol| vol[:datastore].presence }
       return if asked_volumes.empty?
 
@@ -61,7 +82,10 @@ module ForemanHyperv
         next if offered.any? { |domain| domain.name == asked || domain.id == asked }
 
         hit = excluded.detect { |volume, _reason| volume.name == asked || volume.volume_path == asked }
-        raise ForemanHyperv::OperationRefused, format(STORAGE_EXCLUDED_REFUSAL, volume: asked, reason: hit.last) if hit
+        if hit
+          raise ForemanHyperv::OperationRefused.new(STORAGE_EXCLUDED_REFUSAL,
+                                                    volume: sanitize_text(asked), reason: sanitize_text(hit.last))
+        end
 
         raise ForemanHyperv::OperationRefused,
               _('Refusing to place a disk on a shared volume this compute resource has not read from ' \
@@ -71,13 +95,18 @@ module ForemanHyperv
 
     def validate_nic_switches_on_node!(attr)
       computer = attr[:computer_name].presence
-      cluster_name = attr[:cluster_name].presence
+      # A create that names no cluster is the endpoint's own machine: the
+      # endpoint IS the node this check reads (validate_placement! resolves
+      # the cluster the same way).
+      cluster_name = attr[:cluster_name].presence || endpoint_cluster&.name
       return if computer.blank? || cluster_name.blank?
 
-      asked = nested_attributes_for(:interfaces, attr[:interfaces_attributes]).filter_map do |iface|
-        compute = iface[:compute_attributes] || iface
-        compute[:switch_id].presence
-      end
+      asked = nested_attributes_for(:interfaces, attr[:interfaces_attributes])
+              .reject { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
+              .filter_map do |iface|
+                compute = iface[:compute_attributes] || iface
+                { id: compute[:switch_id].presence, name: compute[:switch_name].presence }.presence
+              end
       return if asked.empty?
 
       _node, present = switch_hosts_map(cluster_name).find { |node, _names| node.to_s.casecmp?(computer.to_s) }
@@ -86,19 +115,22 @@ module ForemanHyperv
       endpoint = endpoint_switch_list
       return if endpoint.nil?
 
-      asked.each do |guid|
-        named = endpoint.detect { |sw| sw[:id].to_s.casecmp?(guid.to_s) }
+      asked.each do |switch|
+        # A GUID is translated through the endpoint's list first; a name is
+        # the node's own vocabulary already. A switch neither list holds
+        # escapes evaluation — the loud fog error stays its honest answer.
+        named = switch[:name] || endpoint.detect { |sw| sw[:id].to_s.casecmp?(switch[:id].to_s) }&.fetch(:name)
         next if named.nil?
-        next if present.any? { |name| name.to_s.casecmp?(named[:name].to_s) }
+        next if present.any? { |name| name.to_s.casecmp?(named.to_s) }
 
-        raise ForemanHyperv::OperationRefused,
-              format(NIC_SWITCH_NOT_ON_NODE_REFUSAL,
-                     switch: named[:name], node: computer,
-                     present: present.empty? ? 'no switches at all' : present.join(', '))
+        present_list = present.empty? ? 'no switches at all' : present.join(', ')
+        raise ForemanHyperv::OperationRefused.new(NIC_SWITCH_NOT_ON_NODE_REFUSAL,
+                                                  switch: sanitize_text(named), node: sanitize_text(computer),
+                                                  present: sanitize_text(present_list))
       end
     end
 
-    # Read fresh rather than cached; a failed read is a refusal, not an empty set.
+    # Fails closed: an unreadable membership source refuses rather than answering empty.
     def placement_target_names
       names = []
       begin
@@ -121,40 +153,75 @@ module ForemanHyperv
       offered, excluded = placement_storage_domains(cluster)
       if offered.empty?
         if excluded.empty?
-          raise Foreman::Exception,
-                format(_('Cluster %<cluster>s has no shared volumes to place a virtual machine on'),
-                       cluster: cluster.name)
+          raise Foreman::Exception.new(_('Cluster %<cluster>s has no shared volumes to place a virtual machine on'),
+                                       cluster: sanitize_text(cluster.name))
         end
 
-        listing = excluded.map { |volume, reason| "#{volume.name} — #{reason}" }.join('; ')
-        raise Foreman::Exception,
-              format(_('%{cluster} has no placeable shared volume to place a virtual machine on ' \
-                       '(excluded: %{excluded})'), cluster: cluster.name, excluded: listing)
+        listing = excluded.map { |vol, reason| "#{sanitize_text(vol.name)} — #{sanitize_text(reason)}" }.join('; ')
+        raise Foreman::Exception.new(
+          _('%{cluster} has no placeable shared volume to place a virtual machine on (excluded: %{excluded})'),
+          cluster: sanitize_text(cluster.name), excluded: listing
+        )
       end
 
       asked = nested_attributes_for(:volumes, attr[:volumes_attributes])
               .map { |vol| vol[:datastore].presence }.compact.first
       return offered.first unless asked
 
+      placement_domain(cluster, offered, excluded, asked)
+    end
+
+    # One asked name resolves to its offered domain, or refuses with the
+    # exclusion named.
+    def placement_domain(cluster, offered, excluded, asked)
       match = offered.detect { |domain| domain.name == asked || domain.id == asked }
       return match if match
 
       hit = excluded.detect { |volume, _reason| volume.name == asked || volume.volume_path == asked }
       if hit
-        raise Foreman::Exception,
-              format(_('%{cluster} has no placeable shared volume named %{volume}: %{reason}'),
-                     cluster: cluster.name, volume: asked, reason: hit.last)
+        raise Foreman::Exception.new(_('%{cluster} has no placeable shared volume named %{volume}: %{reason}'),
+                                     cluster: sanitize_text(cluster.name), volume: sanitize_text(asked),
+                                     reason: sanitize_text(hit.last))
       end
 
-      raise Foreman::Exception,
-            format(_('Cluster %<cluster>s has no shared volume named %<volume>s'),
-                   cluster: cluster.name, volume: asked)
+      raise Foreman::Exception.new(_('Cluster %<cluster>s has no shared volume named %<volume>s'),
+                                   cluster: sanitize_text(cluster.name), volume: sanitize_text(asked))
+    end
+
+    # The cluster a submission's disks place against — the resolution
+    # validate_placement! gates on, so the builders and the gate agree.
+    def placement_cluster(attr)
+      cluster_name = attr[:cluster_name].presence
+      cluster_name ? cluster_named(cluster_name) : endpoint_cluster
+    end
+
+    # One row's chosen shared volume, resolved to its domain; a row that
+    # names nothing places where the machine places. The gate has already
+    # refused what the cluster does not offer, so a name the cache no longer
+    # offers is a read that flapped between the two — the disk refuses rather
+    # than landing on the wrong CSV.
+    def volume_storage(attr, volume)
+      asked = volume[:datastore].presence
+      return nil if asked.nil?
+
+      cluster = placement_cluster(attr)
+      return nil if cluster.nil?
+
+      offered, excluded = placement_storage_domains(cluster)
+      domain = placement_domain(cluster, offered, excluded, asked)
+      # A chosen storage with no mount path refuses outright, exactly like
+      # the machine-level placement refuses it.
+      if domain.id.to_s.strip.empty?
+        raise ForemanHyperv::OperationRefused.new(STORAGE_BLANK_PATH_REFUSAL, volume: sanitize_text(domain.name))
+      end
+
+      domain
     end
 
     def placement_storage_domains(cluster)
       # An identifier that names no cluster answers "no domains", not a crash:
       # a nil cluster has no volumes to sweep.
-      return [[], []] unless cluster.respond_to?(:shared_volumes)
+      return [[], []] if cluster.nil?
 
       offered = []
       excluded = []
@@ -183,13 +250,18 @@ module ForemanHyperv
         'it answered no cluster resource state at all'
       else
         "it answers cluster resource state #{volume.state.inspect}, which is neither " \
-        'measured Online (2) nor Offline (3)'
+        'Online (2) nor Offline (3)'
       end
     end
 
-    # Until the form has an HA checkbox, only ha_enabled=0 (API and hammer) opts out.
+    # The create form never posts ha_enabled (no checkbox exists), so absent
+    # or blank means clustered. A named flag opts out on any false spelling —
+    # the JSON API sends real booleans and strings, hammer sends "false"/"0".
     def clusterize?(attr)
-      attr[:ha_enabled].to_s != '0'
+      raw = attr[:ha_enabled]
+      return true if raw.nil? || raw.to_s.strip.empty?
+
+      Foreman::Cast.to_bool(raw)
     end
   end
 end

@@ -6,8 +6,8 @@
   clustered or stand-alone (the call runs before any cluster gate and
   outside the partial's rescue), would have 500'd with `NoMethodError` at
   render, and no unit test could have caught it, because the suite reaches
-  private reads through `send` (found post-PLG-60-merge by a rails-runner
-  reproduction; this fork has no view harness). The read now sits in the
+  private reads through `send` and this fork has no view harness. The read
+  now sits in the
   public section with the other reads the forms make, and one test pins
   every read the views and helpers call on the resource with
   `respond_to?` — the only gate for the view's call shape
@@ -30,15 +30,15 @@
   answered three different questions depending on the path — the endpoint
   node's list with that node's GUIDs, the union of the cluster's node names
   with per-node membership computed and discarded, and fog's post-create
-  `Get-VMSwitch -Name` raise naming neither switch nor node (measured, fog
-  evidence E12b) — so a doomed node/switch combination cost the whole form.
+  `Get-VMSwitch -Name` raise naming neither switch nor node — so a doomed
+  node/switch combination cost the whole form.
   Now: the node fan-out tells silence from emptiness (a read that raised
   holds nil, never the `[]` that let one down node shrink the union's shared
   set and log every switch as missing there); `switch_hosts_map` keeps the
   per-node membership and the plugin's FIRST API route,
   `GET /api/v2/compute_resources/:id/switch_hosts`, serves it with the
   endpoint's `{id, name}` pairs alongside (GUIDs do not survive to fog,
-  names do — PLG-26); the host-change hook finally does its TODO, dimming —
+  names do); the host-change hook finally does its TODO, dimming —
   fail-open on every silence — what the chosen node is proven to lack; and
   the create gate refuses, before the machine exists, an attach to a switch
   the named owner node's completed read lacks, naming switch, node, and
@@ -49,9 +49,9 @@
   written onto a machine that asked out of Secure Boot — while the bootdisk
   create seam cast the same string and answered off, leaving the seam's
   answer and the endpoint's verb disagreeing on one value until the ride
-  gate later refused that machine (measured 2026-11-27 on build 20348). A
+  gate later refused that machine. A
   raw-API edit naming Secure Boot without the form's firmware selector now
-  writes too (it used to answer 200 and change nothing, measured twice),
+  writes too (it used to answer 200 and change nothing),
   and the per-volume `datastore` key core documents for
   `volumes_attributes` survives `new_vm`'s volume assignment instead of
   dying `undefined method 'datastore='` — placement already read meaning
@@ -62,7 +62,7 @@
   node after another: a cold node switch read costs ~4-5 RTT of its own, so
   the sequential per-node loop serialized a four-node cluster's cold host-form
   and /available_networks calls into ~15-20 s of pure wire time at the
-  satellite budget this fork documents (whole-fork review 2026-11-26). Each
+  satellite budget this fork documents. Each
   read rides its own fog client — reachable nodes compose one per node up
   front, and a node read through the endpoint after failing WinRM is handed
   a fresh endpoint client for the fan-out — so the reads now run on the same

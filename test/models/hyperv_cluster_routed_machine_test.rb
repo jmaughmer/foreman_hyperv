@@ -3,9 +3,9 @@
 require 'test_helper'
 
 # PowerManager::Virt wraps find_vm_by_uuid in a hard 15-second Timeout, and
-# no fresh WinRM session to a cluster node fits that window (measured on a
-# WS2025 lab over an 850 ms link: the endpoint answers NotFound for clustered
-# machines in 5.5 s, the role read takes ~16 s, and a routed read ~27 s).
+# no fresh WinRM session to a cluster node fits that window: the endpoint
+# answers NotFound for clustered machines, the role read and a routed read
+# each take far longer than the constructor's budget.
 # The window wraps only the constructor, so a machine the cluster routed
 # recently answers with ClusterRoutedMachine — nothing dialed until something
 # asks, every answer read from the named node, and a refused identity
@@ -14,7 +14,7 @@ require 'test_helper'
 # or discovered address at dial time, so a moved address re-routes instead of
 # dialing a dead IP.
 class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
-  CR_URL = 'http://node1.lab.example.com:5985/wsman'
+  CR_URL = 'http://node1.example.com:5985/wsman'
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
   NODE2 = 'node2'
   OVERRIDE_HOST = '192.0.2.67'
@@ -70,6 +70,11 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
       @supports_clusters
     end
 
+    # The endpoint's self-report: the names the URL rule alone would miss.
+    def local_host_names
+      @serve
+    end
+
     def cluster_virtual_machine_roles
       fog = self
       Object.new.tap do |roles|
@@ -106,8 +111,8 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
     # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments
     # (delete_vhd_paths:, underlying:); a proxy that folds them into a
-    # positional hash dies as ArgumentError "given 1, expected 0" — measured
-    # when a host delete destroyed through a cluster-routed machine.
+    # positional hash dies as ArgumentError "given 1, expected 0" — a host
+    # delete destroyed through a cluster-routed machine raised exactly that.
     def teardown(delete_vhd_paths: [], underlying: false)
       @teardowns << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
       true
@@ -116,11 +121,11 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
   setup do
     @vm = VmDouble.new
-    @servers = ServersDouble.new(vm: @vm, serve: ['node1.lab.example.com', 'node1'])
-    @endpoint = FogDouble.new(@servers, serve: ['node1.lab.example.com', 'node1'])
+    @servers = ServersDouble.new(vm: @vm, serve: ['node1.example.com', 'node1'])
+    @endpoint = FogDouble.new(@servers, serve: ['node1.example.com', 'node1'])
     @node_servers = ServersDouble.new(vm: @vm)
     @node_client = FogDouble.new(@node_servers)
-    @cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    @cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     @cr.stubs(:id).returns(7)
     @cr.stubs(:client).returns(@endpoint)
     @cr.stubs(:bootdisk_ticket).returns(nil)
@@ -187,6 +192,22 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     assert_empty @servers.calls
     assert_empty @node_servers.calls,
                  'a caller comparing identities must never pay a routed read'
+  end
+
+  def test_capability_checks_answer_from_the_model_class_without_a_dial
+    warm
+
+    machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
+
+    assert_equal true, machine.present?,
+                 'present? rides respond_to?(:empty?), which the class answers without the machine'
+    assert_equal true, machine.respond_to?(:start)
+    assert_equal true, machine.respond_to?(:load_display_summary!)
+    assert_equal false, machine.respond_to?(:no_such_method)
+    assert_empty @servers.calls
+    assert_empty @node_servers.calls
+    assert_equal 0, @endpoint.role_reads,
+                 'a capability check must never pay a routed read, a role read, or a dial'
   end
 
   def test_the_ride_claim_outranks_the_cached_route
@@ -309,7 +330,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   def test_the_role_warm_stores_the_node_name_and_the_override_arm_answers_the_next_read
     @endpoint.role_owner = 'NODE2'
     @endpoint.supports_clusters = true
-    override_cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p',
+    override_cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p',
                                             hyperv_node_overrides: "node2 = #{OVERRIDE_HOST}:5986")
     override_cr.stubs(:id).returns(7)
     override_cr.stubs(:client).returns(@endpoint)
@@ -317,7 +338,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     override_cr.stubs(:client_for_node).returns(@node_client)
     override_cr.expects(:discover_node_address).never
 
-    assert_kind_of VmDouble, override_cr.vm_from_cluster_owner(VM_GUID)
+    assert_kind_of VmDouble, override_cr.send(:vm_from_cluster_owner, VM_GUID)
     assert_equal NODE2, override_cr.cluster_route_identity(VM_GUID)
     assert_equal [[VM_GUID, OVERRIDE_HOST]], @node_servers.calls,
                  'the override host dials through the node client, not the endpoint'
@@ -338,7 +359,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     @endpoint.role_owner = 'NODE2'
     @endpoint.supports_clusters = true
 
-    assert_kind_of VmDouble, @cr.vm_from_cluster_owner(VM_GUID)
+    assert_kind_of VmDouble, @cr.send(:vm_from_cluster_owner, VM_GUID)
 
     assert_equal NODE2, @cr.cluster_route_identity(VM_GUID)
     assert_equal [[VM_GUID, DISCOVERED_IP]], @node_servers.calls

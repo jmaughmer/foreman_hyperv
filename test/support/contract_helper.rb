@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Contract-verified test doubles (fix S11). Ad-hoc Struct/stub doubles drifted
+# Contract-verified test doubles. Ad-hoc Struct/stub doubles drifted
 # from the real Fog::Hyperv::Compute::Real and Host::Managed classes — that
 # drift caused a long run of regressions the suites could not see, including
 # the private endpoint_cluster crash. The interface list lives in
@@ -46,7 +46,7 @@ module ContractHelper
   FOG_CLIENT_CONTRACT = %i[
     servers clusters cluster_nodes cluster_virtual_machine_roles
     hosts switches local_host_names supports_clusters?
-    run_cmd run_wql get_vm_dvd_drive eject_vm_dvd_drive attach_vm_boot_dvd vhds
+    run_cmd run_wql get_vm_network_adapter get_vm_dvd_drive eject_vm_dvd_drive attach_vm_boot_dvd vhds
     fetch_url_to_path remove_file remove_files set_cluster_virtual_machine_role_owner_nodes
     set_cluster_virtual_machine_role_auto_failback remove_cluster_virtual_machine_role
   ].freeze

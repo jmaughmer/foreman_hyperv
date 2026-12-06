@@ -86,10 +86,10 @@ class HypervRefusalsTest < ActiveSupport::TestCase
 
     @fog = FogSpy.new
     @cr = ForemanHyperv::Hyperv.new(
-      name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman', user: 'u', password: 'p'
+      name: 'test-cr', url: 'http://node1.example.com:5985/wsman', user: 'u', password: 'p'
     )
     @cr.stubs(:client).returns(@fog)
-    @cr.stubs(:hypervisor).returns(stub('hypervisor', name: 'node1.lab.example.com'))
+    @cr.stubs(:hypervisor).returns(stub('hypervisor', name: 'node1.example.com'))
     @cr.stubs(:endpoint_cluster).returns(nil)
     @cr.stubs(:clusters).returns([])
   end
@@ -172,12 +172,10 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     @fog.stubs(:vhds).returns(vhds)
     assert_equal "a'b", @cr.new_interface(name: "a'b").name
     @cr.new_volume(basename: 'x`whoami`', size: 1024)
-    assert_equal "x';whoami;'", @cr.new_cdrom(path: "x';whoami;'").path
 
     # Legitimate hashes are not collateral damage either.
     @cr.new_interface(name: 'Network Adapter', switch_name: 'Default Switch')
     @cr.new_volume(basename: 'Disk 1', size: 1024)
-    @cr.new_cdrom(path: 'C:\\images\\app.iso')
   end
 
   # --- placement membership ------------------------------------------------------
@@ -199,7 +197,7 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     # Not a PSError instance: fog's PSError takes a parsed command output, and
     # what matters to the placement gate is only that a membership read failed.
     @cr.stubs(:hypervisor).raises(Fog::Errors::Error, 'membership read did not answer')
-    assert_raises(ForemanHyperv::OperationRefused) { @cr.new_vm(computer_name: 'node1.lab.example.com') }
+    assert_raises(ForemanHyperv::OperationRefused) { @cr.new_vm(computer_name: 'node1.example.com') }
     assert_empty @fog.calls
   end
 
@@ -208,10 +206,64 @@ class HypervRefusalsTest < ActiveSupport::TestCase
 
     names = @cr.send(:placement_target_names)
     assert_includes names, 'node2'
-    assert_includes names, 'node1.lab.example.com' # endpoint host from the URL and Get-VMHost
+    assert_includes names, 'node1.example.com' # endpoint host from the URL and Get-VMHost
     # No fog call carried a user string, because none was involved: the reads
     # are the unfiltered Get-VMHost and Get-ClusterNode paths.
     @fog.strings.each { |s| assert_not_includes s, '$(' }
+  end
+
+  # --- the refusal message read: a % in a value must not crash it ----------------
+  # Foreman::Exception#message runs `_(message) % params`, so a refusal built
+  # from a pre-formatted string crashes when the interpolated value carries a
+  # literal % ("Uplink 100%", a URL with %20). The converted shape — template
+  # plus sanitized params — renders the value (sans %) instead.
+
+  def test_a_percent_in_an_owner_name_renders_the_refusal_instead_of_crashing
+    vm = stub('vm', id: VALID_GUID)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      @cr.set_cluster_vm_preferred_owners(vm, ['100%', '100%'])
+    end
+    message = error.message
+    assert_includes message, '100', 'the refused name rides the message in sanitized form'
+    assert_includes message, 'more than once'
+  end
+
+  def test_a_percent_in_an_unknown_owner_name_renders_the_refusal_instead_of_crashing
+    vm = stub('vm', id: VALID_GUID)
+    @cr.stubs(:cluster_node_names).returns(['node1'])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      @cr.set_cluster_vm_preferred_owners(vm, ['100%'])
+    end
+    message = error.message
+    assert_includes message, 'no node named 100', 'the unknown name rides the message in sanitized form'
+  end
+
+  def test_a_percent_in_a_discovered_address_renders_the_refusal_instead_of_crashing
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    rows = {
+      'node2' => [['100%a', '100%b'], true],
+      'node3' => [['fe80::100%'], true]
+    }
+    cr.stubs(:read_cluster_node_addresses).returns(rows)
+
+    ambiguous = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    assert_includes ambiguous.message, '100a, 100b', 'both candidates ride the refusal in sanitized form'
+
+    not_ipv4 = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node3') }
+    assert_includes not_ipv4.message, 'fe80::100', 'the undialable address rides the refusal in sanitized form'
+  end
+
+  def test_a_percent_in_a_composed_node_endpoint_renders_the_refusal_instead_of_crashing
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'https://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr.stubs(:hyperv_node_overrides).returns('node1 = 100%.example.com:6000')
+    cr.stubs(:hyperv_ca_trust_path).returns(nil)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, 'node1') }
+    message = error.message
+    assert_includes message, '100.example.com:6000', 'the composed endpoint rides the refusal in sanitized form'
+    assert_includes message, 'certificate'
   end
 
   # --- the public cluster accessor ------------------------------------------
@@ -220,36 +272,32 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     cluster = stub('cluster', name: 'HVCLUSTER', id: 'cid')
     @cr.stubs(:clusters).returns([cluster])
 
-    assert_equal cluster, @cr.cluster_named('HVCLUSTER')
-    assert_nil @cr.cluster_named("x';whoami;'")
-    assert_nil @cr.cluster_named('NotARealCluster')
-    assert_nil @cr.cluster_named(nil)
+    assert_equal cluster, @cr.send(:cluster_named, 'HVCLUSTER')
+    assert_nil @cr.send(:cluster_named, "x';whoami;'")
+    assert_nil @cr.send(:cluster_named, 'NotARealCluster')
+    assert_nil @cr.send(:cluster_named, nil)
     assert_empty @fog.calls
   end
 
   # --- fog_extensions cluster_name= (assignment-time sink) -------------------------
 
-  def test_cluster_name_assignment_reads_the_listing_and_not_the_name
+  def test_cluster_name_assignment_stores_the_name_and_asks_the_host_nothing
     service = FogSpy.new(@fog.calls)
-    listing = FogSpy.new(@fog.calls)
-    member = stub('cluster', name: 'HVCLUSTER', id: 'cid')
-
     fog_server = Fog::Hyperv::Compute::Server.new(service: service)
-    service.stubs(:clusters).returns(listing)
-    listing.stubs(:all).returns([member])
 
-    fog_server.cluster_name = 'hvcluster' # case-insensitive membership
-    assert_equal 'HVCLUSTER', fog_server.cluster.name
+    fog_server.cluster_name = 'hvcluster'
+    assert_equal 'hvcluster', fog_server.cluster_name
+    fog_server.cluster_name = ''
+    assert_nil fog_server.cluster_name
+    fog_server.cluster_name = 'HVCLUSTER'
+    assert_equal 'HVCLUSTER', fog_server.cluster_name
 
-    assert_raises(ForemanHyperv::OperationRefused) { fog_server.cluster_name = 'NOTACLUSTER' }
-    # Not a character question any more: the quoted string is simply not a
-    # member, and membership answers that in Ruby — the string still never
-    # reaches the wire.
-    assert_raises(ForemanHyperv::OperationRefused) { fog_server.cluster_name = "x';whoami;'" }
-    # And the name never went to fog as a filter: no call carried it.
+    # The writer reads nothing at all: membership is the compute resource's
+    # own gate — validate_placement! refuses a cluster the cached listing
+    # does not name, pinned through new_vm above — so a mass-assign never
+    # costs a live cluster listing, and no user string reaches the wire.
     @fog.strings.each { |s| assert_not_includes s, 'whoami' }
-    get_calls = @fog.calls.select { |(name, _args)| name == :get }
-    assert_empty get_calls
+    assert_empty @fog.calls
   end
 
   # --- the connection proof on the render path (WAN budget) --------------------
@@ -267,12 +315,12 @@ class HypervRefusalsTest < ActiveSupport::TestCase
 
     def first
       @first_calls += 1
-      Struct.new(:attributes).new({ name: 'HV-N1' })
+      Struct.new(:attributes).new({ name: 'NODE1' })
     end
   end
 
   def render_path_cr(password: 'p')
-    resource = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman',
+    resource = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://node1.example.com:5985/wsman',
                                          user: 'u', password: password)
     # Foreman's ComputeResourceCache only caches for a persisted resource with
     # caching enabled (cache_enabled? asks both) — the form always renders a

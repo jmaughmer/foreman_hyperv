@@ -10,13 +10,7 @@
   # The cluster shared volume a disk lands on; placement reads volumes_attributes[*][:datastore]
   # and refuses a volume the cluster does not report. hypervClusterChange refills the options per cluster.
   placement_cluster = compute_resource.endpoint_cluster
-  placement_volumes =
-    begin
-      placement_cluster ? compute_resource.available_storage_domains(placement_cluster.name) : []
-    rescue StandardError => ex
-      Rails.logger.warn "Hyper-V shared volumes for #{placement_cluster.name} could not be read for the disk form: #{ex.message.lines.first}"
-      []
-    end
+  placement_volumes = placement_cluster ? compute_resource.form_storage_domains(placement_cluster) : []
 -%>
 <% if placement_cluster -%>
 <%= select_f f, :datastore, placement_volumes, :name, :name,

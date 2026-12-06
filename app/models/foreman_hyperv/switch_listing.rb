@@ -6,6 +6,14 @@ module ForemanHyperv
   module SwitchListing
     def switches(host)
       host ||= hypervisors.first
+      # The cluster-listing flap answers an empty hypervisor list: there is no
+      # node to dial, and the honest answer is no switches — logged, never
+      # cached, and retried on the next call.
+      if host.nil?
+        Rails.logger.warn 'Hyper-V switches could not be read: the endpoint lists no nodes'
+        return []
+      end
+
       client.switches.load(
         cache.cache(switches_cache_key(host)) do
           host.switches.all.map(&:attributes)
@@ -48,8 +56,13 @@ module ForemanHyperv
     end
 
     # The endpoint's own switches as [{id, name}]; nil if unreadable.
+    # Memoised per instance (one request): the double call a standalone
+    # switch_hosts request makes resolves to one read. A failed read is not
+    # memoised — the next ask retries.
     def endpoint_switch_list
-      switches(nil).map { |sw| { id: sw.id, name: sw.name } }
+      return @endpoint_switch_list if defined?(@endpoint_switch_list)
+
+      @endpoint_switch_list = switches(nil).map { |sw| { id: sw.id, name: sw.name } }
     rescue StandardError => e
       Rails.logger.warn "Hyper-V switches for the endpoint could not be read: #{e.message.lines.first}"
       nil

@@ -18,6 +18,7 @@ module ForemanHyperv
                            :hyperv_ca_trust_path, :hyperv_ssl_verify,
                            :hyperv_transport, :hyperv_realm, :hyperv_service,
                            :hyperv_client_cert, :hyperv_client_key, :hyperv_key_pass,
+                           :hyperv_clear_key_pass,
                            :hyperv_operation_timeout, :hyperv_receive_timeout,
                            :hyperv_cache_ttl_seconds
 
@@ -78,17 +79,13 @@ module ForemanHyperv
 
     assets_to_precompile =
       Dir.chdir(root) do
-        Dir['app/assets/{javascripts,stylesheets}/**/*'].map do |f|
+        Dir['app/assets/{javascripts,stylesheets}/**/*'].select { |f| File.file?(f) }.map do |f|
           f.split(File::SEPARATOR, 4).last
         end
       end
 
     initializer 'foreman_hyperv.assets.precompile' do |app|
       app.config.assets.precompile += assets_to_precompile
-    end
-
-    initializer 'foreman_hyperv.configure_assets', group: :assets do
-      SETTINGS[:foreman_hyperv] = { assets: { precompile: assets_to_precompile } }
     end
 
     initializer 'foreman_hyperv.add_rabl_view_path' do
@@ -112,8 +109,7 @@ module ForemanHyperv
       Host::Managed.prepend ::ForemanHyperv::HostManagedExtensions
       Host::Managed.include ::ForemanHyperv::BootdiskSeam
 
-      # The constructor is the power window: the only span in which the finder
-      # may answer a lazy stand-in instead of dialing past its 15-second Timeout.
+      # The power window's contract — core's hard 15 s constructor Timeout — lives in PowerWindow.
       PowerManager::Virt.prepend ::ForemanHyperv::PowerManagerVirtExtension if defined?(PowerManager::Virt)
 
       # switch_hosts API: prepend for authorization, include for the action body.

@@ -20,8 +20,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
-# bootdisk PR-3 opened the transfer shelf; PR 4 moved the door on it from an
-# Apache Alias onto the plugin's own controller. This file owns the STORE side
+# The transfer shelf's door moved from an Apache Alias onto the plugin's own
+# controller. This file owns the STORE side
 # of that move — the served route answering it is a sibling integration file
 # (test/controllers/bootdisk_pull_endpoint_test.rb):
 #
@@ -31,14 +31,14 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #     NOTHING reads a Setting at boot: a fresh install boots and migrates
 #     before plugin settings exist.
 #   * iso_upload ensures the shelf exists (served 0711, staging 0700 — the
-#     modes measured to serve-and-hide) before staging into it; an existing
+#     modes that serve while hiding the listing) before staging into it; an existing
 #     root keeps whatever mode the operator set.
 #   * the pull URL derives from the pull base URL setting first and the
 #     unattended URL second (hosts may reach Foreman on a different authority
 #     than provisioning uses — split containers, NAT, a site front end); a
 #     blank pair refuses before a byte is written, so no orphan can sit in the
 #     served root behind a URL nobody gave the host.
-#   * stage() then PROBES the composed URL (the N8 pre-stage check): the
+#   * stage() then PROBES the composed URL (the pre-stage check): the
 #     misconfiguration class — typo'd host, dead port — answers in five
 #     seconds instead of after a 245 MB hash pass and a hung ride. The probe
 #     seam is pull_url_reachable?, and its honest scope is Foreman's own
@@ -116,7 +116,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
   end
 
   def build_cr(fog = FogBootdisk.new)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:storage_roots).returns(['C:\VMs'])
     machine = MachineStub.new
@@ -227,7 +227,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     assert_empty Dir.children(@staging)
   end
 
-  # ---- the pre-stage probe (N8) ----------------------------------------------------
+  # ---- the pre-stage probe ------------------------------------------------------
 
   test 'an unreachable pull URL refuses BEFORE staging, naming the URL and the setting' do
     FileUtils.mkdir_p([@served, @staging])
@@ -249,54 +249,149 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
                  'the probe rides the URL-first line, before the hash pass over a 245 MB file'
   end
 
-  # The seam itself, measured without a network: TCP-only on purpose — a TLS
+  # The seam itself, without a network: TCP-only on purpose — a TLS
   # handshake check would refuse a legitimate base URL whose certificate the
   # system store does not carry, while every real puller negotiates it fine.
-  # Deliberately UNSTUBS the setup predicate and answers TCPSocket, because
-  # the whole claim under test is what the predicate asks the socket.
+  # Deliberately UNSTUBS the setup predicate and answers the socket layer,
+  # because the whole claim under test is what the predicate asks the socket.
 
   test 'the probe opens exactly the URL authority — host and scheme-correct port' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).with('pull.example.com', 8443).returns(stub('sock', close: nil))
+    Socket.expects(:tcp).with do |host, port, opts|
+      host == 'pull.example.com' && port == 8443 && opts[:connect_timeout] == 5
+    end
 
     assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('https://pull.example.com:8443/bootdisk-pull')
   end
 
   test 'the probe defaults the port from the scheme' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).with('foreman.test', 80).returns(stub('sock', close: nil))
+    Socket.expects(:tcp).with do |host, port, opts|
+      host == 'foreman.test' && port == 80 && opts[:connect_timeout] == 5
+    end
 
     assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
   end
 
+  test 'an IPv6 literal reaches the socket layer without brackets' do
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    # uri.host keeps the brackets the socket layer refuses; uri.hostname
+    # strips them — the literal must arrive bracketless.
+    Socket.expects(:tcp).with do |host, port, opts|
+      host == '2001:db8::1' && port == 8000 && opts[:connect_timeout] == 5
+    end
+
+    assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://[2001:db8::1]:8000/bootdisk-pull')
+  end
+
   test 'a refused connection answers unreachable' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).raises(Errno::ECONNREFUSED)
+    Socket.expects(:tcp).raises(Errno::ECONNREFUSED)
 
     assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
   end
 
-  test 'a silent endpoint answers unreachable within the timeout, not forever' do
+  test 'a silent endpoint answers unreachable — the connect timeout is a refusal, not a hang' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).raises(Timeout::Error)
+    Socket.expects(:tcp).raises(Errno::ETIMEDOUT)
 
     assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
   end
 
   test 'a name that never resolves answers unreachable' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).raises(SocketError)
+    Socket.expects(:tcp).raises(SocketError)
 
     assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://nowhere.example/bootdisk-pull')
   end
 
   test 'shapes the probe cannot open never touch the network' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).never
+    Socket.expects(:tcp).never
 
     ['', 'not a url', 'ftp://foreman.test/bootdisk-pull', 'http://', 'http:///no-host'].each do |candidate|
       assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?(candidate), "#{candidate} must answer false"
     end
+  end
+
+  # ---- the stage walk's failure legs: a refusal leaves nothing behind ---------------
+  # stage() copies under a one-shot nonce, fsyncs, writes the sidecar, then
+  # renames into the served shelf — and ANY failure on the way removes the
+  # temp, the sidecar and any partial final file before re-raising. rm_f
+  # swallows ENOENT, so the sweep runs whether or not each piece was written.
+
+  test 'a copy failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    FileUtils.stubs(:cp).raises(Errno::ENOENT)
+
+    assert_raises(Errno::ENOENT) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
+  test 'a chmod failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    File.stubs(:chmod).raises(Errno::EPERM)
+
+    assert_raises(Errno::EPERM) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
+  test 'an fsync failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    # Only the temp's durability open — the .iso.part 'rb' open that carries
+    # a block — is made to fail; every other open rides the real filesystem,
+    # the source file's own reads included (a mocha parameter-restricted stub
+    # would refuse those instead of passing them through).
+    real_open = File.method(:open)
+    File.define_singleton_method(:open) do |*args, &blk|
+      path, mode = args
+      raise IOError, 'the durability open failed' if path.to_s.end_with?('.iso.part') && mode == 'rb' && blk
+
+      real_open.call(*args, &blk)
+    end
+
+    begin
+      assert_raises(IOError) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+      assert_empty Dir.children(@served)
+      assert_empty Dir.children(@staging)
+    ensure
+      File.define_singleton_method(:open, real_open)
+    end
+  end
+
+  test 'a sidecar failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    File.stubs(:write).raises(Errno::ENOSPC)
+
+    assert_raises(Errno::ENOSPC) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
+  end
+
+  test 'a rename failure leaves neither temp, sidecar nor final behind' do
+    FileUtils.mkdir_p([@served, @staging])
+    stub_urls
+    src = make_iso(@root)
+    FileUtils.stubs(:mv).raises(Errno::EXDEV)
+
+    assert_raises(Errno::EXDEV) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+    assert_empty Dir.children(@served)
+    assert_empty Dir.children(@staging)
   end
 
   # ---- the controller's one read -----------------------------------------------------
@@ -336,7 +431,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
 
   # ---- ensuring the shelf ---------------------------------------------------------
 
-  test 'ensure_roots! creates what is missing at the measured modes and never re-modes what it did not create' do
+  test 'ensure_roots! creates what is missing at the documented modes and never re-modes what it did not create' do
     FileUtils.mkdir_p(@served)
     File.chmod(0o750, @served)
 
@@ -349,7 +444,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
                  'the staging root lands 0700 — unserved and unlistable, whatever the worker umask was'
   end
 
-  test 'ensure_roots! creates the SERVED root at 0711 — the mode measured to serve while hiding the listing' do
+  test 'ensure_roots! creates the SERVED root at 0711 — the mode that serves while hiding the listing' do
     ForemanHyperv::BootdiskTransfer.ensure_roots!
 
     assert_equal 0o711, File.stat(@served).mode & 0o777

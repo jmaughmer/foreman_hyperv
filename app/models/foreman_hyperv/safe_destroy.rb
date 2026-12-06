@@ -41,8 +41,14 @@ module ForemanHyperv
       roots.map { |root| normalize_windows_path(root) }.reject(&:empty?).uniq
     end
 
+    # A leading UNC pair is the path's identity (\\server is not server), so
+    # it survives the collapse; the body still collapses repeated separators
+    # and drops a trailing one.
     def normalize_windows_path(path)
-      path.to_s.tr('/', '\\').gsub(/\\{2,}/, '\\').sub(/\\\z/, '')
+      s = path.to_s.tr('/', '\\')
+      prefix = s.start_with?('\\\\') ? '\\\\' : ''
+      body = s.delete_prefix(prefix).gsub(/\\{2,}/, '\\').sub(/\\\z/, '')
+      "#{prefix}#{body}"
     end
 
     # The machine's own config folder, or nil. `roots` lets a caller compute the
@@ -54,10 +60,11 @@ module ForemanHyperv
 
       # A name a filesystem read could tie back: no path/wildcard or control
       # characters, no traversal segment, no trailing `.` or space (Windows trims
-      # them, and the trimmed folder is not provably the named one).
-      return nil unless name.match?(%r{\A[^\\/:*?"<>|\x00-\x1f](?:[^\\/:*?"<>|\x00-\x1f]| )*[^\\/:*?"<>|\x00-\x1f]?\z})
-      return nil if name.include?('..') || name.match?(/[. ]\z/)
+      # them, and the trimmed folder is not provably the named one). The length
+      # bound runs first: an unbounded name never reaches the character class.
       return nil unless name.length <= 255
+      return nil unless name.match?(%r{\A[^\\/:*?"<>|\x00-\x1f]+\z})
+      return nil if name.include?('..') || name.match?(/[. ]\z/)
       return nil if path.split('\\').any? { |segment| segment == '..' }
       return nil if path.split('\\').any? { |segment| segment.match?(/~\d+\z/) }
 
@@ -94,11 +101,18 @@ module ForemanHyperv
       :unknown
     end
 
-    def rollback_folder_delete?(vm)
+    # exclude_paths: files this rollback just deleted — the cached drive rows
+    # still name them, and a deleted file must not keep the folder alive.
+    def rollback_folder_delete?(vm, exclude_paths: [])
       machine_folder = folder_deletion_path(vm)
       return false unless machine_folder
 
-      survivor = vm.hard_drives.any? { |hdd| file_lives_in?(hdd, machine_folder) }
+      deleted = exclude_paths.map { |path| normalize_windows_path(path).downcase }
+      survivor = vm.hard_drives.any? do |hdd|
+        next false if deleted.include?(normalize_windows_path(hdd.path).downcase)
+
+        file_lives_in?(hdd, machine_folder)
+      end
       if survivor
         logger.warn "The config folder of #{vm.name} keeps itself: a disk file still lives in it, " \
                     'and the rollback detached rather than decided it'
@@ -130,11 +144,15 @@ module ForemanHyperv
       return false if path.split('\\').any? { |segment| segment == '..' || segment.match?(/~\d+\z/) }
 
       parent = normalize_windows_path(path.split('\\')[0..-2]&.join('\\'))
+      # A bare filename has no parent: with no machine_folder either, an empty
+      # parent would casecmp-equal the empty folder and license an unrooted path.
+      return false if parent.empty?
+
       roots = storage_roots if roots.nil?
       machine_folder = folder_deletion_path(vm, roots: roots) if machine_folder == :unset
       return false if roots.empty?
 
-      attributable = parent.casecmp(machine_folder.to_s).zero? ||
+      attributable = (machine_folder.present? && parent.casecmp(machine_folder).zero?) ||
                      roots.any? { |root| parent.casecmp(root).zero? } ||
                      folder_holds?(machine_folder, parent) ||
                      machine_named_folder?(vm, parent, roots)

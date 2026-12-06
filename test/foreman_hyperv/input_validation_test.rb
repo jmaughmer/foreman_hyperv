@@ -77,7 +77,6 @@ class InputValidationTest < ActiveSupport::TestCase
       IV.validate_hash!({ iso_upload_storage: value }, context: :vm)
       IV.validate_hash!({ name: value, switch_name: value, mac: value }, context: :nic)
       IV.validate_hash!({ basename: value, path: value, datastore: value }, context: :hdd)
-      IV.validate_hash!({ path: value }, context: :dvd)
     end
     IV.validate_hash!({ ip: "1.2.3.4';whoami;'" }, context: :nic)
     IV.validate_hash!({ ip6: 'fe80::$(id)' }, context: :nic)
@@ -105,6 +104,29 @@ class InputValidationTest < ActiveSupport::TestCase
     end
     assert_raises(ForemanHyperv::UnsafeIdentifier) do
       IV.validate_hash!({ volumes_attributes: { '0' => { iso_upload_storage: 'C:\\CS\\V1' } } })
+    end
+  end
+
+  # The Web UI's nested-attributes JS keys new rows "new_<timestamp>" (or
+  # "new_<template>") — a child block wearing one is still the child block,
+  # and a volume row may carry _destroy like any other indexed row.
+  def test_ui_generated_row_keys_and_volume_destroy_pass
+    IV.validate_hash!(
+      volumes_attributes: {
+        '0' => { basename: 'Disk 1', size_bytes: 134_217_728 },
+        'new_1733420000123' => { basename: 'data', size_bytes: 1_073_741_824 }
+      },
+      interfaces_attributes: { 'new_1733420000456' => { switch_name: 'vSwitch' } }
+    )
+    IV.validate_hash!(volumes_attributes: { '0' => { id: GUID, _destroy: '1' } })
+
+    # The widening stops at the row key: unknown keys INSIDE a new_ row are
+    # still refused, and a garbage row key is still not a collection.
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      IV.validate_hash!(volumes_attributes: { 'new_1733420000123' => { computer_name: 'host01.example.com' } })
+    end
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      IV.validate_hash!(volumes_attributes: { '0 && rm' => { basename: 'd' } })
     end
   end
 
@@ -151,7 +173,6 @@ class InputValidationTest < ActiveSupport::TestCase
     IV.validate_hash!(interfaces_attributes: [{ name: 'Network Adapter', mac_address: '00155D0A0B0C' }])
     IV.validate_hash!(volumes_attributes: [{ basename: 'Disk', size: 1024 }])
     IV.validate_hash!({ mac: '00155D0A0B0C' }, context: :nic)
-    IV.validate_hash!({ path: 'C:\\ClusterStorage\\Volume3\\iso\\cd.iso' }, context: :dvd)
   end
 
   # Core's ComputeResource#host_interfaces_attrs merges ip: and ip6: onto

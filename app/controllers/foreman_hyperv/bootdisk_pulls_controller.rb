@@ -25,6 +25,11 @@ module ForemanHyperv
                 status: :ok)
     rescue ForemanHyperv::BootdiskTransfer::ConfiguredRootError
       head :service_unavailable
+    rescue Errno::ENOENT, ActionController::MissingFile
+      # A sweep or a discarded ride can unlink the file between the lookup
+      # and the serve: fog reads a 500 as a dead shelf and gives up on the
+      # pull, so a vanished file must answer as one.
+      head :not_found
     end
 
     private
@@ -54,7 +59,12 @@ module ForemanHyperv
         ActionDispatch::Http::ContentDisposition.format(disposition: 'attachment', filename: File.basename(path))
       response.headers['Content-Transfer-Encoding'] = 'binary'
       partial = File.new(path, 'rb')
-      partial.seek(offset, IO::SEEK_SET)
+      begin
+        partial.seek(offset, IO::SEEK_SET)
+      rescue StandardError
+        partial.close
+        raise
+      end
       self.response_body = ChunkedFile.new(partial)
       self.status = 206
     end

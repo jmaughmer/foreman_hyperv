@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# WinRM shell-count budgets (fix S13) — Rails assert_queries-style wire budget
+# WinRM shell-count budgets — Rails assert_queries-style wire budget
 # helper. Performance regressions shipped silently because tests asserted
 # correctness but never wire call counts (ListingPipeline's ~45 s standalone
 # vms, destroy_vm's 1 + 2D uncached Get-ClusterSharedVolume reads, Server#security
@@ -24,7 +24,7 @@ module WinRmBudgetHelper
     result
   end
 
-  # Frozen ceilings (fix S13) — widen only with a measured WAN budget note in the plan:
+  # Frozen ceilings — widen only with a WAN budget note in the plan:
   #   standalone vms                    <= 1 shell
   #   available_storage_domains (warm)   = 0 shells
   #   DvdDrive#update                    = 1 shell
@@ -36,6 +36,14 @@ module WinRmBudgetHelper
     available_storage_domains_warm: { max_shells: 0 },
     dvd_drive_update: { max_shells: 1 },
     vhd_destroy: { max_shells: 1 },
-    tpm_enabled_write: { max_shells: 2 }
+    tpm_enabled_write: { max_shells: 2 },
+    # The unbatched UEFI TPM read's accepted cost (one vm_compute_attributes
+    # call): the firmware and security seams pay one shell each on a cold
+    # instance; a BIOS machine pays neither (fog's security answers nil
+    # before any wire). Core calls vm_compute_attributes once per
+    # host-update request, and the plugin reads the TPM seam exactly once
+    # per call (pinned in the owners-write suite) — the per-call count is
+    # the contract a future multiplication shows up against.
+    vm_compute_attributes_uefi: { max_shells: 2, max_wql: 0 }
   }.freeze
 end

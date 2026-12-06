@@ -34,7 +34,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
   SilentFog = Class.new
 
   def build_cr(url: IP_URL)
-    ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
   end
 
   # mocha 2.x ignores blocks given to stubs, so Fog::Compute.new is replaced
@@ -109,7 +109,8 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     assert_nil cr.instance_variable_get(:@endpoint_self_names), 'a fog with no self-report vocabulary leaves no note'
     assert_not serves?(cr, 'NODE1'),
                'with old fog the IP miss is kept — the capability gate degrades, it does not guess'
-    assert serves?(cr, '192'), 'the first-label rule survives exactly as it was'
+    assert_not serves?(cr, '192'),
+               'an IPv4 endpoint has no first label to skip to — the refusal IS the URL rule'
     assert serves?(cr, '192.0.2.5'), 'the whole URL host matches, as it did'
   end
 
@@ -210,7 +211,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     end
 
     def cluster_nodes
-      @nodes
+      Struct.new(:nodes) { def all = nodes }.new(@nodes)
     end
 
     def supports_clusters?
@@ -244,7 +245,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     )
     fog = EndpointCounterFog.new(endpoint_servers, %w[NODE1 NODE2], names: endpoint_names)
     stage_compositions(fog)
-    cr = ListingCr.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    cr = ListingCr.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.node_fogs = { 'node1' => node1, 'node2' => node2 }
     [cr, endpoint_servers, node1, node2]
   end
@@ -297,5 +298,20 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
                  'silence on the name report dials every node, as the cluster verdict does'
     assert_equal 1, node2.servers_collection.calls
     assert_equal [ENDPOINT_VM, NODE2_VM], listing_ids(rows)
+  end
+
+  # The compound destroy pre-flight carries the checkpoint probe as a bare
+  # PowerShell statement — the raw script's quotes are correct there. The
+  # gsub-escape this probe once carried produced a backslash-quoted string,
+  # which PowerShell reads as a stray command: a machine WITH checkpoints
+  # answered UNKNOWN instead of PRESENT:N, and the destroy refusal named the
+  # wrong remedy for exactly the case the refusal exists for.
+  def test_the_compound_script_carries_the_checkpoint_probe_without_escaped_quotes
+    cr = build_cr
+    script = cr.send(:cluster_service_read_script, vm_id: 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77')
+
+    assert_not_includes script, '\"'
+    assert_includes script, '"PRESENT:$($hvSnaps.Count)"'
+    assert_includes script, '$ForemanHypervServiceRead.checkpoints = try {'
   end
 end

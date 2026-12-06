@@ -1,14 +1,5 @@
 <%# A failed read is not a deleted machine: name the nodes whose registration could not be read. %>
 <% missing = @compute_resource.unreachable_cluster_computers -%>
-<% if missing.present? -%>
-  <div class="alert alert-warning">
-    <% if missing == :unreadable -%>
-      <%= _('The cluster did not answer the list of its computers, so this page shows only the machines the endpoint itself reports. Other machines may exist.') -%>
-    <% else -%>
-      <%= _('The machines owned by these cluster computers are missing from this list because their registration could not be read: %{nodes}. This is a read failure, not a set of deleted machines.') % { :nodes => Array(missing).join(', ') } -%>
-    <% end -%>
-  </div>
-<% end -%>
 <thead>
 <tr>
   <th><%= _('Name') -%></th>
@@ -21,6 +12,19 @@
 </tr>
 </thead>
 <tbody>
+<% if missing.present? -%>
+  <tr>
+    <td colspan="7">
+      <div class="alert alert-warning">
+        <% if missing == :unreadable -%>
+          <%= _('The cluster did not answer the list of its computers, so this page shows only the machines the endpoint itself reports. Other machines may exist.') -%>
+        <% else -%>
+          <%= _('The machines owned by these cluster computers are missing from this list because their registration could not be read: %{nodes}. This is a read failure, not a set of deleted machines.') % { :nodes => Array(missing).join(', ') } -%>
+        <% end -%>
+      </div>
+    </td>
+  </tr>
+<% end -%>
 <% @vms.each do |vm| -%>
     <tr>
       <td><%= link_to_if_authorized vm.name, hash_for_compute_resource_vm_path(compute_resource_id: @compute_resource, id: vm.identity).merge(auth_object: @compute_resource, auth_action: 'view', authorizer: authorizer) %></td>

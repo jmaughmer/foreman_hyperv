@@ -2,7 +2,7 @@
 
 require_relative 'contract_helper'
 
-# The recording fog-client double (fix S11's wiring). ContractHelper said the
+# The recording fog-client double. ContractHelper said the
 # ad-hoc Struct doubles were where the silent drift lived; this is the double
 # that cannot drift quietly: it DEFINES its methods from
 # ContractHelper::FOG_CLIENT_CONTRACT itself, so the double and the contract
@@ -90,7 +90,10 @@ module TestSupport
     end
 
     def supports_clusters?
-      @recorded_shells << [:supports_clusters?, [], {}]
+      # The probe is a WQL read on the wire — fog runs it as
+      # run_wql('SELECT Name FROM MSCluster_ResourceGroup', root/mscluster) —
+      # not a shell, so it rides the WQL ledger the budget helper counts.
+      @recorded_wql << [:supports_clusters?, {}]
       @answers.key?(:supports_clusters?) ? @answers[:supports_clusters?] : true
     end
 

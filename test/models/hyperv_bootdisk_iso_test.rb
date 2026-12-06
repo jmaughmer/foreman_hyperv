@@ -39,8 +39,8 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #
 # This suite folds three semantics back in, all of them
 # proven by core code, not taste: (1) the after_build steps run INSIDE the
-# /unattended/built save and core fails the whole save on a falsy step answer
-# (evidence/core-orchestration.rb:149), so detach and delete — cleanup steps
+# /unattended/built save and core fails the whole save on a falsy step answer,
+# so detach and delete — cleanup steps
 # that run on EVERY build and are legitimately "nothing to do" most times —
 # answer true always and log what they skipped; attach and upload keep
 # raising, because a bootdisk that did not mount is a build that must not
@@ -121,8 +121,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     end
 
     # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments; the
-    # ride stand-in's method_missing must forward them as keywords (measured:
-    # a folded positional hash kills host delete with ArgumentError).
+    # ride stand-in's method_missing must forward them as keywords: a folded
+    # positional hash kills host delete with ArgumentError.
     def teardown(delete_vhd_paths: [], underlying: false)
       @teardowns = (@teardowns || []) << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
       true
@@ -153,14 +153,16 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
     # The async handoff tests mint ride claims; one leaking into an unrelated
-    # attach/detach/delete test turns it into a silent no-op (measured).
+    # attach/detach/delete test turns it into a silent no-op. The
+    # attach record leaks into a later eject test as a stale needle.
     Rails.cache.delete(TICKET_KEY)
     Rails.cache.delete(POWER_KEY)
     Rails.cache.delete(TASK_KEY)
+    Rails.cache.delete(ATTACH_KEY)
     # Attaches warm the cluster route (the identity proof); one leaking into
     # an unrelated test turns its eager find_vm_by_uuid into a lazy routed
     # machine its doubles never agreed to answer.
-    route_cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    route_cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     route_cr.stubs(:id).returns(7) # the id every build_cr answers with
     route_cr.drop_cluster_route(UUID)
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
@@ -192,11 +194,15 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       @raise_fetch = false
       @host_name = host_name
       @refuses_foreign_hosts = false
+      # Post-fix fog answers the eject with the re-read drive row; the default
+      # models the successful eject that read proves — an emptied drive. A nil
+      # answer is the defensive case the plugin's proof must not celebrate.
+      @eject_answer = { id: 'dvd-1', vm_id: HypervBootdiskIsoTest::UUID, path: '' }
     end
 
     # exact-host gate, the shape the contract rides: this client dials
     # ONLY its own host, and a request carrying another node's
-    # computer_name raises the measured "Refusing to connect" PSError
+    # computer_name raises the "Refusing to connect" PSError
     # before the call is even recorded. Deliberately STRICTER than fog:
     # fog's host_matches? also admits a dotless wanted name as the first
     # label of a registered host (winrm.rb:284-292); these fixtures use
@@ -255,9 +261,11 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     # One batched call sweeps every reported root: fog answers each target
     # with removed or error, so a root that refuses on the wire is reported
-    # per target and the rest of the sweep still ran.
-    def remove_files(targets:)
-      @calls << [:remove_files, targets]
+    # per target and the rest of the sweep still ran. The sweep names the
+    # node holding the machine, and the exact-host gate holds as everywhere.
+    def remove_files(targets:, **rest)
+      gate_host!(rest[:computer_name])
+      @calls << [:remove_files, targets, rest]
       targets.map do |target|
         path = target[:path]
         if @raise_remove_paths.include?(path)
@@ -288,7 +296,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
                generation: :UEFI, sb: false,
                machine: MachineStub.new(UUID, state: state, generation: generation, secure_boot: sb, service: fog),
                cluster: nil, serves: true)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:id).returns(7) # a persisted resource: the route cache is keyed by it
     cr.stubs(:client).returns(fog)
     cr.stubs(:storage_roots).returns(roots)
@@ -309,6 +317,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{UUID}".freeze
   POWER_KEY = "foreman_hyperv/bootdisk_power/#{UUID}".freeze
   TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}".freeze
+  ATTACH_KEY = "foreman_hyperv/bootdisk_attach/#{UUID}".freeze
 
   # A staged ride exactly as bootdisk_ticket_async? mints it: the staged
   # bytes on the shelf and a ticket in the cache that names them.
@@ -391,7 +400,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   test 'a cross-filesystem flip that fails mid-copy leaves NO partial file in the served root' do
     src = make_iso(Dir.mktmpdir('bd-src'))
     # A cross-device FileUtils.mv is copy-then-unlink: it writes into the REAL
-    # target name and can fail partway (review, finding N1). Mocha's stub
+    # target name and can fail partway. Mocha's stub
     # block is not an implementation hook, so the real method is replaced for
     # the duration of the test and restored after.
     original = FileUtils.method(:mv)
@@ -770,7 +779,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # ---- the claim-backed stand-in (PowerManager reads the machine, not the claim) ----
 
   # Core's PowerManager::Virt constructor dials find_vm_by_uuid inside a hard
-  # 15-second Timeout (power_manager/virt.rb, measured live): on a satellite
+  # 15-second Timeout (power_manager/virt.rb): on a satellite
   # link the round trip exceeds it and the power request dies before any
   # deferral can be marked. Under a live claim the answer must come from the
   # claim, with zero node traffic.
@@ -882,9 +891,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     machine = MachineStub.new(UUID)
     cr, fog = build_cr(FogBootdisk.new, machine: machine)
     Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
-                                    sha256: staged.sha256, bytes: staged.bytes, power: true,
+                                    sha256: staged.sha256, bytes: staged.bytes,
                                     target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs',
                                     node: 'NODE1' }, expires_in: 60)
+    # The deferred power step answers through its own mark (start_vm's write)
+    # — the ticket has never carried a power intent.
+    Rails.cache.write(POWER_KEY, true, expires_in: 60)
 
     assert cr.bootdisk_finish_pull(TICKET_KEY)
 
@@ -896,6 +908,19 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_equal 1, machine.starts, 'the deferred power step lands after the attach'
     assert_nil Rails.cache.read(TICKET_KEY), 'the claim is released under the finished ride'
     assert_empty Dir.children(@served), 'the pull consumed the staged bytes: a successful ride discards them too'
+  end
+
+  test 'the pull names the node the machine reports now, not the one the ticket recorded' do
+    stage_ticket # the ticket recorded NODE1 when the bytes were staged
+    machine = MachineStub.new(UUID, computer_name: 'NODE2')
+    fog = FogBootdisk.new
+    cr, = build_cr(fog, machine: machine)
+
+    assert cr.bootdisk_finish_pull(TICKET_KEY)
+
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert_equal 'NODE2', pull[5][:computer_name],
+                 'a machine that migrated between staging and the pull must pull through its owner'
   end
 
   test 'a task whose pull came up short discards the staged bytes and releases the claim' do
@@ -948,7 +973,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty Dir.children(@served)
     assert_nil Rails.cache.read(TICKET_KEY), 'a failed pull must not strand the claim: attach, power, ' \
                                              'detach and delete would answer no-op until the TTL expires'
-    assert_nil Rails.cache.read(POWER_KEY)
+    assert_nil Rails.cache.read(POWER_KEY),
+               'the deferred power intent leaves with the claim: a failed ride abandons it, ' \
+               'and the build power step re-runs on retry'
     assert_equal 0, machine.starts.to_i, 'the machine stays off for the operator to retry the build'
   end
 
@@ -998,12 +1025,13 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     Rails.cache.delete(TICKET_KEY)
   end
 
-  test 'a retried task under an already-released claim does nothing at all' do
+  test 'a retried task under an already-released claim refuses — it transferred and attached nothing' do
     cr, fog = build_cr(FogBootdisk.new)
     Rails.cache.delete(TICKET_KEY)
 
-    assert cr.bootdisk_finish_pull(TICKET_KEY)
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
 
+    assert_includes error.message, 'claim expired or was retired'
     assert_empty fog.calls
   end
 
@@ -1042,7 +1070,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
            'the execution plan carries no run step: the ride is vacuous'
     # dynflow 2.x: ExecutionPlan#state (Stateful) and #result answer with
     # plain symbols — the 1.x ep.result.state/ep.result.result objects are
-    # gone (measured: NoMethodError undefined method `state' for :success).
+    # gone (a `state' call on the symbol answer raises NoMethodError).
     assert_equal :stopped, ep.state
     assert_equal :success, ep.result
     assert_equal ['TK-9'], finished
@@ -1254,7 +1282,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.iso_detach(UUID)
 
-    assert(log.lines.any? { |line| line.include?('still reads') && line.start_with?('Hyperv lab-cr:') },
+    assert(log.lines.any? { |line| line.include?('still reads') && line.start_with?('Hyperv test-cr:') },
            "the surviving disc is an error naming the machine, got: #{log.lines.inspect}")
     assert(log.lines.none? { |line| line.match?(/ iso_detach ejected /) },
            'the eject did NOT happen: no line may claim it did (the error line itself ' \
@@ -1272,6 +1300,83 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert(log.lines.any? { |line| line.include?('ejected C:\VMs\host.example.com.iso') })
     assert(log.lines.none? { |line| line.include?('still reads') })
+  end
+
+  test 'an eject that answers no re-read at all is no proof, and the step warns instead of claiming success' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\VMs\host.example.com.iso' })
+    fog.eject_answer = nil
+    cr, = build_cr(fog)
+    log = LogCapture.new
+    cr.stubs(:logger).returns(log)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert(log.lines.any? { |line| line.include?('no re-read') && line.start_with?('Hyperv test-cr:') },
+           "the unproven eject is warned, got: #{log.lines.inspect}")
+    assert(log.lines.none? { |line| line.match?(/ iso_detach ejected /) },
+           'a nil answer proves nothing, so the success line must be absent')
+  end
+
+  test 'the attach records the exact host path the eject will look for' do
+    cr, = build_cr(FogBootdisk.new)
+
+    cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
+
+    assert_equal 'C:\VMs\host.example.com.iso', Rails.cache.read(ATTACH_KEY)
+  end
+
+  test 'iso_detach ejects only the drive holding the path the attach recorded' do
+    fog = FogBootdisk.new(dvd_rows: [{ id: 'dvd-1', vm_id: UUID, path: 'C:\VMs\host.example.com.iso' },
+                                     { id: 'dvd-2', vm_id: UUID, path: 'C:\ISO\drivers.iso' }])
+    cr, = build_cr(fog)
+    Rails.cache.write(ATTACH_KEY, 'C:\VMs\host.example.com.iso', expires_in: 60)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert_includes fog.calls, [:eject_vm_dvd_drive, 'dvd-1', UUID], 'the recorded disc is ejected'
+    refute(fog.calls.any? { |c| c.first == :eject_vm_dvd_drive && c[1] == 'dvd-2' },
+           'the operator media stays')
+  end
+
+  test 'iso_detach leaves operator media alone when only that is loaded, and still answers true' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\ISO\drivers.iso' })
+    cr, = build_cr(fog)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    refute(fog.calls.any? { |c| c.first == :eject_vm_dvd_drive }, 'the operator media stays')
+  end
+
+  test 'with no recorded path, a bootdisk-shaped name under a reported root is still ejected' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID,
+                                      path: 'C:\ClusterStorage\Volume1\host.example.com.iso' })
+    cr, = build_cr(fog)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert_includes fog.calls, [:eject_vm_dvd_drive, 'dvd-1', UUID],
+                    'the shape rule is the fallback a cache restart leaves'
+  end
+
+  test 'the recorded path matches case-insensitively' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'c:\vms\HOST.example.com.iso' })
+    cr, = build_cr(fog)
+    Rails.cache.write(ATTACH_KEY, 'C:\VMs\host.example.com.iso', expires_in: 60)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert_includes fog.calls, [:eject_vm_dvd_drive, 'dvd-1', UUID], 'Windows paths are case-equal'
+  end
+
+  test 'a record that matches no loaded drive is authoritative — nothing is ejected' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\ISO\drivers.iso' })
+    cr, = build_cr(fog)
+    Rails.cache.write(ATTACH_KEY, 'C:\VMs\host.example.com.iso', expires_in: 60)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    refute(fog.calls.any? { |c| c.first == :eject_vm_dvd_drive },
+           'the record says the boot disk is elsewhere; operator media is not a substitute')
   end
 
   test 'an eject that raises is an error line naming the machine, and the answer stays true' do
@@ -1317,6 +1422,40 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     swept = removes.flat_map { |_call, targets| targets.map { |t| [t[:path], t[:root]] } }
     assert_equal [['C:\VMs\host.example.com.iso', 'C:\VMs'],
                   ['C:\ClusterStorage\Volume1\host.example.com.iso', 'C:\ClusterStorage\Volume1']], swept
+  end
+
+  test 'iso_delete sweeps the node that holds the machine, not the endpoint it was staged from' do
+    # The ISO lands on the storage of whichever node staged it; the endpoint's
+    # remove_files cannot see a non-endpoint node's disk, so the sweep rides
+    # the client the machine was read through and names the node.
+    owner = FogBootdisk.new(host_name: 'NODE2')
+    owner.refuses_foreign_hosts!
+    endpoint = FogBootdisk.new
+    endpoint.refuses_foreign_hosts!
+    machine = MachineStub.new(UUID, computer_name: 'NODE2', service: owner)
+    cr, = build_cr(endpoint, machine: machine)
+
+    assert_equal true, cr.iso_delete('/tmp/foreman-d0x/host.example.com.iso', UUID)
+
+    removes = owner.calls.select { |c| c.first == :remove_files }
+    assert_equal 1, removes.size, 'one wire call carries the whole sweep of roots'
+    assert_equal 'NODE2', removes.first[2][:computer_name], 'the sweep names the node holding the machine'
+    assert_empty endpoint.calls, 'the endpoint client never dials another node for a machine it no longer sees'
+  end
+
+  test 'iso_delete falls back to the endpoint sweep when no machine answers, and says so' do
+    cr, fog = build_cr(FogBootdisk.new)
+    cr.stubs(:find_real_vm_by_uuid).raises(Fog::Errors::NotFound)
+    log = LogCapture.new
+    cr.stubs(:logger).returns(log)
+
+    assert_equal true, cr.iso_delete('/tmp/foreman-d0x/host.example.com.iso', UUID)
+
+    removes = fog.calls.select { |c| c.first == :remove_files }
+    assert_equal 1, removes.size
+    assert_nil removes.first[2][:computer_name], 'the endpoint sweep names no node'
+    assert(log.lines.any? { |line| line.include?('endpoint sweep') },
+           'the fallback is logged, not silent')
   end
 
   test 'iso_delete answers TRUE when every root was already clean — absence is the common answer, not a failure' do
@@ -1384,7 +1523,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.iso_delete('/tmp/foreman-d0x/host.example.com.iso', UUID)
 
-    assert(log.lines.any? { |line| line.include?('Hyperv lab-cr:') },
+    assert(log.lines.any? { |line| line.include?('Hyperv test-cr:') },
            "every iso_delete line must open with the compute resource name, got: #{log.lines.inspect}")
     assert(log.lines.none? { |line| line.include?('Hyperv host.example.com.iso:') },
            'the ISO basename in the Hyperv prefix is the shadow: the sweep target lives in the path, ' \
@@ -1401,7 +1540,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     failed = log.lines.grep(/iso_delete for/).first
     assert failed, "the outer rescue must log the failed sweep, got: #{log.lines.inspect}"
-    assert_includes failed, 'Hyperv lab-cr:',
+    assert_includes failed, 'Hyperv test-cr:',
                     'the prefix names the compute resource, not the swept file'
     assert_includes failed, "for #{UUID}",
                     'iso_detach already names the machine in its rescue line; delete does too'
@@ -1415,7 +1554,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
 
-    assert(log.lines.any? { |line| line.include?('Hyperv lab-cr:') },
+    assert(log.lines.any? { |line| line.include?('Hyperv test-cr:') },
            "the stand-down line must open with the compute resource name, got: #{log.lines.inspect}")
     assert(log.lines.none? { |line| line.include?('Hyperv host.example.com.iso:') },
            'the ISO filename in the Hyperv prefix is the local name shadow at work')
@@ -1515,6 +1654,22 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_same on, machine.reload
   end
 
+  test 'the ride stand-in answers capability checks from the model class without a dial' do
+    stage_ticket
+    fog = FogBootdisk.new
+    cr, = build_cr(fog)
+    cr.unstub(:find_vm_by_uuid)
+    machine = cr.find_vm_by_uuid(UUID)
+
+    assert_equal true, machine.present?,
+                 'present? rides respond_to?(:empty?), which the class answers without the machine'
+    assert_equal true, machine.respond_to?(:start)
+    assert_equal true, machine.respond_to?(:load_display_summary!)
+    assert_equal false, machine.respond_to?(:no_such_method)
+    assert_empty fog.calls,
+                 'a capability check must never pay the real read the stand-in defers'
+  end
+
   # The writers — save_vm, destroy_vm, the ride's own steps — must never act on
   # a stand-in: a claim decides what READERS see, never what WRITERS write.
 
@@ -1587,14 +1742,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     Rails.cache.define_singleton_method(:write, original)
   end
 
-  test 'a finish run with no claim left logs once and succeeds: the ride finished or was retired' do
+  test 'a finish run with no claim left refuses: the ride finished or was retired, and the task must not go green' do
     cr, fog = build_cr(FogBootdisk.new)
-    log = LogCapture.new
-    cr.stubs(:logger).returns(log)
 
-    assert_equal true, cr.bootdisk_finish_pull(TICKET_KEY)
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
 
-    assert_equal(1, log.lines.count { |line| line.include?('no live claim') })
+    assert_includes error.message, 'claim expired or was retired'
     assert_empty fog.calls, 'nothing to attach, nothing pulled, nothing discarded'
   end
 

@@ -5,7 +5,7 @@ require 'active_support/test_case'
 
 # the machine form's cluster/computer listing. cluster_backed_hosts is
 # the listing the form leans on, and its per-node detail read must go through
-# the SAME per-node client (client_for_node, N4) every other node operation
+# the SAME per-node client (client_for_node) every other node operation
 # uses: fog's exact_host_connection capability refuses to dial any name the
 # compute resource's own client has not already spoken to, so a node.host read
 # rides the resource client and refuses EVERY non-endpoint node — not because
@@ -38,7 +38,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_URL = 'http://node1.lab.example.com:5985/wsman'
+  CR_URL = 'http://node1.example.com:5985/wsman'
 
   # A cluster node exactly as fog hands it over. #host is the fog read that
   # dials the node THROUGH THE CLIENT THAT OWNS THE CLUSTER READ — the
@@ -137,7 +137,7 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
 
   def cr
     @cr ||= begin
-      resource = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+      resource = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
       resource.stubs(:client).returns(FakeCrFog.new)
       resource
     end

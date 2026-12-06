@@ -9,6 +9,8 @@ module ForemanHyperv
   # costs its own rows and nothing else; the ENDPOINT's own refusal is fatal,
   # because answering with the other nodes' rows would print a complete-looking page.
   class ClusterNodeServers
+    include Enumerable
+
     # WinRM caps shells per user; the bound is part of the contract.
     MAX_CONCURRENT_NODE_READS = 8
 
@@ -47,10 +49,17 @@ module ForemanHyperv
       rows
     end
 
-    # Same join, same order, so get agrees with all by construction.
-    def get(identifier, filters = {})
-      wanted = identifier.to_s.downcase
-      all(filters).find { |vm| vm.id.to_s.casecmp?(wanted) }
+    # Core walks the instance list with .each — the Associate VMs action
+    # iterates it directly — and the fog collection this replaces answers
+    # that. One read per each: the caller walks once per request, and a
+    # live re-read matches every other read here. The core loading hint
+    # (eager_loading) never reaches the filters: vms drops it before this
+    # class is built, and each passes none.
+    def each(&block)
+      return enum_for(:each) unless block
+
+      all.each(&block)
+      self
     end
 
     private
@@ -75,7 +84,7 @@ module ForemanHyperv
     def node_names
       @node_names ||= begin
         raw = pipelined_nodes || live_cluster_nodes
-        Array(raw).map { |node| node.name.to_s.strip }.reject(&:empty?).presence
+        Array(raw).map { |node| node.to_s.strip }.reject(&:empty?).presence
       end
     end
 
@@ -83,8 +92,11 @@ module ForemanHyperv
       ForemanHyperv::LaneTake.take(@cr.name, 'node read', 're-reading the cluster nodes live') { @pipeline&.take_nodes }
     end
 
+    # The live read materialises in the request: plain names cross the
+    # boundary, so no fog collection can load lazily through whichever client
+    # is current when it is walked.
     def live_cluster_nodes
-      @cr.client.cluster_nodes
+      Array(@cr.client.cluster_nodes.all).map { |node| node.name.to_s.strip }
     rescue StandardError => e
       Rails.logger.warn "Hyper-V cluster node list for #{@cr.name} could not be read: " \
                         "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"

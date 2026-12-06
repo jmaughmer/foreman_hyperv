@@ -85,6 +85,10 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
                  mac_based_subnet: false, mac_based_subnet6: false, nics: :eui64_blank)
     host = Host::Managed.new(name: 'bd5.example.com', provision_method: provision_method)
     host.build = build
+    # The seam rides EVERY provider (it is included onto Host::Managed); these
+    # cases are the Hyper-V context its contract answers for — the non-Hyper-V
+    # tests override this stub on purpose.
+    host.stubs(:provider).returns('Hyper-V')
     if uuid
       # A uuid means the machine was created: the instance reads persisted.
       # (A Host::Managed.new is a new record whatever the uuid column says.)
@@ -196,6 +200,17 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     assert_includes message, 'EUI-64'
   end
 
+  test 'the same EUI-64 blanks on ANOTHER provider pass untouched: the contract is Hyper-V alone' do
+    host = guard_host(mac_based_subnet6: true)
+    host.stubs(:provider).returns('Libvirt')
+
+    assert_not host.bootdisk_payload_would_go_stale?
+
+    host.validate_bootdisk_payload_would_go_stale
+    assert_empty host.errors[:base],
+                 'a VMware/Libvirt/oVirt/Proxmox create must not be refused with a Hyper-V MAC story'
+  end
+
   test 'the guard is REGISTERED on Host::Managed: prepend left it unregistered (probe)' do
     # The first implementation PREPENDED this ActiveSupport::Concern beside
     # HostManagedExtensions. The module then sat in the ancestor chain, the
@@ -219,6 +234,9 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     host = Host::Managed.new(name: 'bd5.example.com', provision_method: 'bootdisk')
     host.build = true
     host.stubs(:old).returns(nil)
+    # Hyper-V context: without it the provider guard answers before the real
+    # delegate below is ever reached, and the test would pass proving nothing.
+    host.stubs(:provider).returns('Hyper-V')
     host.stubs(:compute_provides?).with(:mac).returns(true)
     host.stubs(:interfaces).returns(
       [NicStub.new(primary: false, subnet6: stub(ipam: 'eui-64'), ip6: nil,
@@ -333,7 +351,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     storage_id = host.compute_attributes&.with_indifferent_access&.dig(:iso_upload_storage)
     assert_nil storage_id
 
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'https://host.example:5985', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'https://host.example:5985', user: 'u', password: 'p')
     # PR 4 replaced the named blank-storage refusal with the placement
     # default, so the nil proceeds PAST every input gate and dies at the
     # ride read. Dying there rather than on a storage-id message is the

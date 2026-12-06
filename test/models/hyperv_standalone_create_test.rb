@@ -41,9 +41,9 @@ require 'winrm' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervStandaloneCreateTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  VM_NAME = 'plg15b-vm'
+  VM_NAME = 'create-vm'
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
-  HOST = 'node1.lab.example.com'
+  HOST = 'node1.example.com'
 
   # What fog's run_cmd hands back (the same three fields fog's own shell
   # return struct carries): the combined pre-flight answers its JSON in stdout.
@@ -117,15 +117,96 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     attr_reader :calls
     # fog's drive carries the file path; the rollback folder keeper decides
     # on it, so a double of that drive answers it too.
-    attr_accessor :path
+    attr_accessor :path, :id
 
-    def initialize(index = nil)
+    def initialize(index = nil, ledger: [])
       @calls = []
+      @ledger = ledger
       @path = index ? "C:\\VMs\\#{VM_NAME}\\disk-#{index}.vhdx" : "C:\\VMs\\#{VM_NAME}\\disk.vhdx"
     end
 
     def destroy(underlying: false)
       @calls << [:destroy, underlying]
+      @ledger << [:detach, path]
+    end
+  end
+
+  # fog's hard-drive collection as the volume path finds it: the rows New-VM
+  # leaves (or the test pre-seeds) plus whatever the attach adds. The
+  # attach-failure injector leaves the VHD file on disk with no drive row —
+  # exactly the gap the rollback's VHD cleanup must cover.
+  class HardDrivesDouble
+    include Enumerable
+
+    attr_reader :calls, :drives
+    attr_accessor :fail_create
+
+    def initialize(drives, ledger: [])
+      @drives = drives
+      @calls = []
+      @ledger = ledger
+      @fail_create = false
+    end
+
+    def each(&block)
+      @drives.each(&block)
+    end
+
+    def create(**kwargs)
+      if @fail_create
+        @fail_create = false
+        raise 'the attach failed'
+      end
+
+      @calls << kwargs
+      hdd = HddDouble.new(nil, ledger: @ledger)
+      hdd.path = kwargs[:vhd]&.path || kwargs[:path]
+      @drives << hdd
+      hdd
+    end
+  end
+
+  # fog's VHD collection as the volume path finds it: create answers a row
+  # with the path fog's build_vhd_path composes (the machine-named disk
+  # folder), and destroy records the file deletion the rollback owes.
+  class VhdsDouble
+    attr_reader :built
+    attr_accessor :fail_destroys
+
+    def initialize(ledger: [])
+      @built = []
+      @ledger = ledger
+      @fail_destroys = false
+    end
+
+    # fog's collection shape: one attributes hash, positional.
+    def create(attributes = {})
+      vhd = VhdDouble.new(basename: attributes[:basename], size: attributes[:size], ledger: @ledger)
+      vhd.raise_on_destroy = @fail_destroys
+      @built << vhd
+      vhd
+    end
+  end
+
+  class VhdDouble
+    attr_reader :basename, :size, :path, :destroys
+    attr_accessor :raise_on_destroy
+
+    def initialize(basename:, size:, ledger: [])
+      @basename = basename
+      @size = size
+      @path = "C:\\VMs\\#{VM_NAME}\\#{basename}.vhdx"
+      @ledger = ledger
+      @destroys = 0
+      @raise_on_destroy = false
+    end
+
+    def destroy
+      raise 'the VHD delete failed' if @raise_on_destroy
+
+      @destroys += 1
+      @ledger << [:vhd_delete, basename]
+      true
     end
   end
 
@@ -184,22 +265,47 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   # The machine fog's servers.new builds: enough of the Server interface for
   # create_vm, with every lifecycle step recorded — including the underlying
   # argument the rollback must never set true.
+  # The security collection exactly as create_vm's TPM branch drives it.
+  class SecurityDouble
+    attr_accessor :tpm_enabled
+    attr_reader :key_protector, :saves
+
+    def initialize
+      @saves = 0
+    end
+
+    def change_key_protector(mode)
+      @key_protector = mode
+    end
+
+    def save
+      @saves += 1
+    end
+  end
+
   class VmDouble
-    attr_accessor :id, :name, :computer_name, :path, :generation, :network_adapters
+    attr_accessor :id, :name, :computer_name, :path, :generation, :network_adapters, :state, :secure_boot_enabled, :vhds
     # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
-    attr_reader :calls
+    attr_reader :calls, :security
 
-    def initialize
+    def initialize(ledger: [])
+      @ledger = ledger
       @id = VM_GUID
       @name = VM_NAME
       @computer_name = HOST
       @path = "C:\\VMs\\#{VM_NAME}"
       @generation = :BIOS
+      # New-VM answers the machine stopped; the create's start flag is the
+      # plugin's decision, and the rollback's stop guard reads this.
+      @state = :Off
+      @security = SecurityDouble.new
       @calls = []
       @persisted = false
-      @hard_drives = [HddDouble.new, HddDouble.new]
+      @hard_drives = HardDrivesDouble.new([HddDouble.new(ledger: ledger), HddDouble.new(ledger: ledger)],
+                                          ledger: ledger)
+      @vhds = VhdsDouble.new(ledger: ledger)
       # New-VM's machine arrives with its one auto-created legacy adapter;
       # the create tests replace this with a recording double when they watch
       # the NIC path.
@@ -223,12 +329,13 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       @calls << :start
     end
 
-    def stop(**_kwargs)
-      @calls << :stop
+    def stop(**kwargs)
+      @calls << [:stop, kwargs]
     end
 
     def destroy(underlying: false)
       @calls << [:destroy, underlying]
+      @ledger << [:vm_destroy, underlying]
     end
 
     def hard_drives
@@ -278,7 +385,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   # case-insensitive, and every green create in this file proves it.
   def build_cr(fog: GateFog.new, vm: VmDouble.new, host_name: HOST.upcase, url: "http://#{HOST}:5985/wsman")
     fog.servers_default = ServersDouble.new(vm)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name,
                                                      virtual_machine_path: 'C:\\VMs',
@@ -308,12 +415,12 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       memory_startup: '1024',
       processor_count: '1',
       dynamic_memory_enabled: '0',
-      notes: 'plg15b gate tests'
+      notes: 'gate tests'
     }.merge(extra)
   end
 
   # The fog answers of a clean stand-alone host: no membership rows (the 1359
-  # fault the measured not-joined machine raises) and the combined pre-flight
+  # fault a not-joined machine raises) and the combined pre-flight
   # answering a stopped service beside its service record, with both markers
   # answering the not-found exception.
   def allow_standalone(fog)
@@ -438,7 +545,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_nil cr.send(:markers_verdict, token_with), 'both markers absent clears the marker question'
   end
 
-  # One reply that is not the measured shape — empty, whitespace, not JSON,
+  # One reply that is not the documented shape — empty, whitespace, not JSON,
   # a JSON missing legs, or fog raising at all — is no answer, and no answer
   # is a refusal, never a silent pass.
   def test_short_of_a_well_formed_token_is_always_indeterminate
@@ -476,7 +583,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
                  'the same holds mirrored on the registry marker'
   end
 
-  # --- N6: the self rung -----------------------------------------------------------
+  # --- the self rung -------------------------------------------------------------
 
   def test_a_target_that_is_not_the_endpoint_itself_is_refused_before_anything_is_sent
     fog = allow_standalone(GateFog.new)
@@ -485,7 +592,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     cr, _fog, vm = build_cr(fog: fog, vm: vm)
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs) }
-    assert_includes error.message, 'needs per-node addressing'
+    assert_includes error.message, 'the name the endpoint gives itself did not match'
     assert_not_includes vm.calls.map { |call| call.is_a?(Array) ? call.first : call }, :create,
                         'the self rung lands before vm.create: servers.new sent nothing'
   end
@@ -548,7 +655,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_empty fog.fog_calls_named(:start_vm), 'no power step left the plugin'
   end
 
-  # N4/rollback: a deterministic failure after the machine exists still rolls
+  # rollback: a deterministic failure after the machine exists still rolls
   # back — but scoped to this transaction's own fog objects. Drives detach
   # (underlying: false); the machine is Remove-VM'd without its store
   # (destroy(false)); the folder and file deletes stay refused territory.
@@ -561,13 +668,197 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     error = assert_raises(RuntimeError) { cr.create_vm(create_attrs) }
     assert_same boom, error
 
-    assert_includes vm.calls, :stop
+    assert_not_includes vm.calls.map { |call| call.is_a?(Array) ? call.first : call }, :stop,
+                        'an OFF machine is not stopped: the guard saves one WinRM round trip ' \
+                        'per failed create, and a Stop-VM that raises would mask this very error'
     assert_includes vm.calls, [:destroy, false]
     assert_not_includes vm.calls, [:destroy, true], 'the underlying store is never deleted by a rollback'
     vm.hard_drives.each do |hdd|
       assert_includes hdd.calls, [:destroy, false], 'a rollback detaches; it does not delete the VHDX'
       assert_not_includes hdd.calls, [:destroy, true]
     end
+  end
+
+  # The guard's other half: a machine that IS running (after populate_macs_by_restart
+  # or a vm.start) still gets its stop — with turn_off, like the other two stop sites.
+  def test_a_rollback_stops_a_machine_that_is_not_off
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    vm.state = :Running
+    cr.stubs(:create_volumes).raises(RuntimeError.new('the volume create failed'))
+
+    assert_raises(RuntimeError) { cr.create_vm(create_attrs) }
+
+    assert_includes vm.calls, [:stop, { turn_off: true }]
+  end
+
+  # A stop that cannot run must never become the error the caller sees, and
+  # must never skip the teardown: the disks and the machine still come down.
+  def test_a_rollback_stop_that_raises_masks_nothing_and_skips_nothing
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    vm.state = :Running
+    vm.stubs(:stop).raises(Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'gone', 1), 'Stop-VM'))
+    boom = RuntimeError.new('the volume create failed')
+    cr.stubs(:create_volumes).raises(boom)
+
+    error = assert_raises(RuntimeError) { cr.create_vm(create_attrs) }
+
+    assert_same boom, error, 'the original create error is the one the caller sees'
+    assert_includes vm.calls, [:destroy, false], 'the teardown rides on past the failed stop'
+    vm.hard_drives.each { |hdd| assert_includes hdd.calls, [:destroy, false] }
+  end
+
+  # --- the TPM flag answers the caller's spelling (create half) -----------------
+
+  def test_a_tpm_flag_that_answers_true_builds_the_tpm_at_uefi_create
+    [true, '1'].each do |spelling|
+      fog = allow_standalone(GateFog.new)
+      cr, _fog, vm = build_cr(fog: fog)
+      vm.generation = :UEFI
+
+      cr.create_vm(create_attrs(tpm_enabled: spelling))
+
+      assert_equal true, vm.security.tpm_enabled, "#{spelling.inspect} must build the TPM"
+      assert_equal :new, vm.security.key_protector, 'a TPM with no protector gets a fresh key protector'
+      assert_equal 1, vm.security.saves
+    end
+  end
+
+  def test_tpm_is_left_alone_unless_the_flag_answers_true
+    [false, '0', nil].each do |spelling|
+      fog = allow_standalone(GateFog.new)
+      cr, _fog, vm = build_cr(fog: fog)
+      vm.generation = :UEFI
+      attrs = create_attrs
+      attrs[:tpm_enabled] = spelling unless spelling.nil?
+
+      cr.create_vm(attrs)
+
+      assert_nil vm.security.tpm_enabled, "#{spelling.inspect} must not build a TPM"
+      assert_equal 0, vm.security.saves
+    end
+  end
+
+  # --- the volume basename gate (create half) ------------------------------------
+
+  def test_a_traversing_volume_basename_is_refused_before_anything_is_built
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, _vm = build_cr(fog: fog)
+    cr.unstub(:validate_volumes)
+
+    error = assert_raises(Foreman::Exception) do
+      cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: '..\\..\\evil', size_bytes: 1024 } }))
+    end
+
+    assert_includes error.message, 'plain file name'
+    assert_empty fog.servers.new_calls, 'nothing reached the host: the refusal is the gate\'s own'
+  end
+
+  def test_an_fqdn_named_volume_still_creates
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, _vm = build_cr(fog: fog)
+    cr.unstub(:validate_volumes)
+
+    cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: 'web01.example.com-disk1',
+                                                             size_bytes: 1024 } }))
+
+    assert_equal 1, fog.servers.new_calls.size, 'the guard refuses traversal, not honest dots'
+  end
+
+  # --- the rollback's VHD cleanup: this call's files are this call's to delete --
+
+  TWO_DISKS = {
+    '0' => { basename: 'disk-a', size_bytes: 1024 },
+    '1' => { basename: 'disk-b', size_bytes: 2048 }
+  }.freeze
+
+  # New-VHD creates a new file or fails — it never adopts — so every VHD this
+  # call created is provably its own. A failed create used to leave them all
+  # on disk, and the retry with the same host name then failed on the leftover
+  # file. The ledger pins the ORDER the rescue runs the teardown in.
+  def test_a_create_failing_after_two_disks_deletes_both_vhds_in_order
+    ledger = []
+    vm = VmDouble.new(ledger: ledger)
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+    vm.stubs(:start).raises(RuntimeError.new('the start failed'))
+
+    assert_raises(RuntimeError) { cr.create_vm(create_attrs(start: '1', volumes_attributes: TWO_DISKS)) }
+
+    assert_equal %i[detach detach detach detach vhd_delete vhd_delete vm_destroy], ledger.map(&:first),
+                 'detach first (an attached file is in use), then the files, then Remove-VM'
+    assert_equal %w[disk-a disk-b], ledger.select { |step| step.first == :vhd_delete }.map(&:last)
+  end
+
+  def test_a_failure_between_vhd_create_and_attach_deletes_that_vhd
+    ledger = []
+    vm = VmDouble.new(ledger: ledger)
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+    vm.hard_drives.fail_create = true
+
+    assert_raises(RuntimeError) do
+      cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
+    end
+
+    assert_equal 1, vm.vhds.built.size, 'the file was created before the attach failed'
+    assert_equal %i[detach detach vhd_delete vm_destroy], ledger.map(&:first),
+                 'the unattached VHD is the only row-free file the cleanup owes'
+  end
+
+  def test_a_vhd_delete_that_raises_masks_nothing_and_still_removes_the_vm
+    ledger = []
+    vm = VmDouble.new(ledger: ledger)
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+    vm.vhds.fail_destroys = true
+    vm.stubs(:start).raises(RuntimeError.new('the start failed'))
+
+    error = assert_raises(RuntimeError) do
+      cr.create_vm(create_attrs(start: '1', volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
+    end
+
+    assert_equal 'the start failed', error.message, 'the create error is the one the caller sees'
+    assert_equal %i[detach detach detach vm_destroy], ledger.map(&:first),
+                 'the failed delete leaves no vhd_delete row, and the VM still comes down'
+    assert_includes vm.calls, [:destroy, false]
+  end
+
+  def test_the_deleted_vhds_do_not_keep_the_config_folder_alive
+    ledger = []
+    vm = VmDouble.new(ledger: ledger)
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+    # Only this call's VHDs live in the machine folder: with the pre-seeded
+    # rows gone, the folder verdict rides ENTIRELY on the exclusion list.
+    vm.hard_drives.drives.clear
+    vm.stubs(:start).raises(RuntimeError.new('the start failed'))
+
+    assert_raises(RuntimeError) do
+      cr.create_vm(create_attrs(start: '1', volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
+    end
+
+    assert_includes vm.calls, [:destroy, true],
+                    'the cached drive row still names the file, but the file is gone: the folder ' \
+                    'is empty, and a deleted file must not keep it alive'
+  end
+
+  def test_an_edit_attach_failure_deletes_the_new_vhd
+    vm = VmDouble.new
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    vm.hard_drives.fail_create = true
+
+    assert_raises(RuntimeError) do
+      cr.send(:update_volumes, vm, volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } })
+    end
+
+    assert_equal 1, vm.vhds.built.size
+    assert_equal 1, vm.vhds.built.first.destroys, 'the unattached file is this call\'s to delete'
   end
 
   # --- the create path's NIC shaping (the full create, not the seam) -------------
@@ -632,5 +923,43 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_includes strand_lines.first, VM_GUID.to_s
     assert_includes strand_lines.first, 'readback-empty',
                     'with no send error the record says the readback never answered'
+  end
+
+  # A volume the UI marked for removal before the machine existed never
+  # reaches New-VHD: the old code built every row it was handed, and a
+  # removed row with cleared fields asked for a blank-named disk mid-create
+  # and rolled the whole machine back.
+  def test_a_create_skips_volume_rows_marked_for_removal
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+
+    cr.create_vm(create_attrs(volumes_attributes: {
+                                '0' => { basename: 'disk-a', size_bytes: 1024 },
+                                '1' => { basename: '', size_bytes: 0, _delete: '1' },
+                                '2' => { basename: 'disk-c', size_bytes: 1024, _destroy: '1' }
+                              }))
+
+    assert_equal %w[disk-a], vm.vhds.built.map(&:basename),
+                 'the surviving row is the only disk the machine gets'
+  end
+
+  # The same rule on the NIC path: a removed row never joins the machine —
+  # the old code configured the pre-created adapter for it and minted a
+  # fresh one for the second row.
+  def test_a_create_skips_interface_rows_marked_for_removal
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    cr.unstub(:create_interfaces)
+    vm.network_adapters.expects(:new).never
+
+    cr.create_vm(create_attrs(interfaces_attributes: {
+                                '0' => { switch_name: 'vSwitch0' },
+                                '1' => { switch_name: 'vSwitch1', _destroy: '1' }
+                              }))
+
+    assert_equal 'vSwitch0', vm.network_adapters.first.switch_name,
+                 'the surviving row configures the pre-created adapter'
   end
 end

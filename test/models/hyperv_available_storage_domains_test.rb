@@ -3,8 +3,8 @@
 require 'test_helper'
 
 # placement storage from fog's capacity projection . The old
-# nested read arrived on the measured build with a type-name string where the
-# volume object should have been (evidence §30, §33.1) — nil path, nil size,
+# nested read answered a type-name string where the
+# volume object should have been — nil path, nil size,
 # nil free space on a healthy cluster — and the fields this surface reads
 # (shared_volume[:size]) do not exist on the projected model at all. So this
 # suite pins three things:
@@ -12,8 +12,8 @@ require 'test_helper'
 #   1. the FLAT mapping — capacity/free space off the projected attributes,
 #      never re-synthesised; the ApiStorageDomain field order is core's
 #      available_storage_domains.rabl contract and rides unchanged;
-#   2. the STATE FILTER — only cluster resource state 2 (Online, measured)
-#      is placement storage; offline (3), an unmeasured state, and a silence
+#   2. the STATE FILTER — only cluster resource state 2 (Online)
+#      is placement storage; offline (3), an unrecognised state, and a silence
 #      are each EXCLUDED WITH A REASON naming the volume , and a volume that answers no mount path on the node is
 #      excluded even when online (the path is never synthesised);
 #   3. the BLANK-ID GATE on the create — a chosen storage whose id (mount
@@ -32,25 +32,61 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   VOL3 = 'C:\ClusterStorage\Volume3'
 
   # The projected fog model, attribute-for-attribute as ClusterCapacity
-  # answers it (plain attributes, nils stay nils — the live-row shapes of
-  # evidence §48: online volume with path/sizes; offline volume with nil
+  # answers it (plain attributes, nils stay nils — the recognised row shapes:
+  # online volume with path/sizes; offline volume with nil
   # path and nil capacities and the '' fault state).
   # rubocop:disable Lint/StructNewOverride -- the projected fog model really does
   # carry a size attribute; this double overrides Struct#size on purpose.
   VolDouble = Struct.new(:name, :id, :state, :owner_node, :volume_path, :size, :free_space,
-                         :percent_free, :fault_state, keyword_init: true)
+                         :percent_free, :fault_state, keyword_init: true) do
+    # The cache seam serializes the wire answer through #attributes and
+    # rebuilds it through the collection's #load — the round trip the real
+    # fog model makes.
+    def attributes
+      { name: name, id: id, state: state, owner_node: owner_node, volume_path: volume_path,
+        size: size, free_space: free_space, percent_free: percent_free, fault_state: fault_state }
+    end
+  end
   # rubocop:enable Lint/StructNewOverride
+
+  # The fog collection shape the cache seam rides: #all answers the wire
+  # (the scripted volumes), #load rebuilds models from cached attribute
+  # hashes — the real ClusterSharedVolumes answers exactly this way, and a
+  # plain array cannot play either arm.
+  class SharedVolumesCollection
+    include Enumerable
+
+    attr_reader :all_calls
+
+    def initialize(volumes)
+      @volumes = volumes
+      @all_calls = 0
+    end
+
+    def all
+      @all_calls += 1
+      @volumes
+    end
+
+    def load(attrs)
+      SharedVolumesCollection.new(attrs.map { |a| VolDouble.new(**a) })
+    end
+
+    def each(&block)
+      @volumes.each(&block)
+    end
+  end
 
   ClusterDouble = Struct.new(:id, :name, :volumes, keyword_init: true) do
     def shared_volumes
-      volumes
+      @shared_volumes ||= SharedVolumesCollection.new(volumes || [])
     end
   end
 
   # A cluster answer with no volume projection at all.
   NO_VOLUMES_CLUSTER = Struct.new(:id, :name) do
     def shared_volumes
-      []
+      SharedVolumesCollection.new([])
     end
   end
 
@@ -83,9 +119,9 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
                   percent_free: nil, fault_state: '')
   end
 
-  def build_cr(volumes: [], cluster_name: 'lab-cluster', cluster_id: 'f5fc878c-0000-0000-0000-000000000000')
+  def build_cr(volumes: [], cluster_name: 'mock-cluster', cluster_id: 'f5fc878c-0000-0000-0000-000000000000')
     cluster = ClusterDouble.new(id: cluster_id, name: cluster_name, volumes: volumes)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:clusters).returns([cluster])
     log = LogDouble.new
     cr.stubs(:logger).returns(log)
@@ -146,13 +182,13 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     domains = cr.available_storage_domains(cluster.id)
 
     assert_equal ['Cluster Volume1'], domains.map(&:name),
-                 'state 2 is the only measured Online; 3, 7 and silence are not placement storage'
+                 'state 2 is the only Online; 3, 7 and silence are not placement storage'
     assert_equal 3, log.infos.size, 'every exclusion is logged'
     joined = log.infos.join("\n")
     assert_includes joined, 'Cluster Volume2'
     assert_includes joined.downcase, 'offline', 'the offline row is excluded FOR A REASON, not silently'
     assert_includes joined, 'Weird'
-    assert_includes joined, '7', 'the unmeasured state is named as answered, not guessed at'
+    assert_includes joined, '7', 'the unrecognised state is named as answered, not guessed at'
     assert_includes joined, 'Silent'
   end
 
@@ -171,14 +207,45 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   end
 
   def test_a_fog_refusal_of_the_capacity_read_travels_up_untouched
-    cluster = ClusterDouble.new(id: 'c', name: 'lab-cluster', volumes: nil)
+    cluster = ClusterDouble.new(id: 'c', name: 'mock-cluster', volumes: nil)
     cluster.define_singleton_method(:shared_volumes) do
       raise ForemanHyperv::OperationRefused, 'the read contradicted its own witness'
     end
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:clusters).returns([cluster])
 
     assert_raises(ForemanHyperv::OperationRefused) { cr.available_storage_domains('c') }
+  end
+
+  # ---- the disk form's sweep, once per request ------------------------------------
+
+  # The disk form renders a row per volume (and the Add Volume template), and
+  # every row would otherwise rebuild the same offered list and re-log the
+  # same excluded-volume lines. The form's sweep runs once per request.
+  def test_form_storage_domains_sweep_once_per_request
+    cr, cluster, = build_cr(volumes: [online_volume('Cluster Volume1', VOL1)])
+    collection = cluster.shared_volumes
+
+    first = cr.send(:form_storage_domains, cluster)
+    second = cr.send(:form_storage_domains, cluster)
+
+    assert_equal ['Cluster Volume1'], first.map(&:name)
+    assert_same first, second, 'the second row rode the request memo'
+    assert_equal 1, collection.all_calls, 'one sweep for the whole form'
+  end
+
+  # A read that fails answers no domains and warns once per request — never
+  # a 500 mid-form, and never the same warn per row.
+  def test_a_failing_form_sweep_warns_once_per_request_and_answers_no_domains
+    cr, cluster, log = build_cr
+    cluster.define_singleton_method(:shared_volumes) do
+      raise Timeout::Error, 'the read did not answer'
+    end
+
+    assert_empty cr.send(:form_storage_domains, cluster)
+    assert_empty cr.send(:form_storage_domains, cluster)
+
+    assert_equal 1, log.warnings.size, 'the failure warns once per request, not once per row'
   end
 
   # ---- the semantics the contract must not move --------------------------------------
@@ -192,13 +259,13 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     cr2.stubs(:clusters).returns([])
     assert_empty cr2.available_storage_domains('anything')
     cr3 = ForemanHyperv::Hyperv.new(name: 'old-fog', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
-    cr3.stubs(:clusters).returns([NO_VOLUMES_CLUSTER.new(id: 'c1', name: 'lab-cluster')])
+    cr3.stubs(:clusters).returns([NO_VOLUMES_CLUSTER.new(id: 'c1', name: 'mock-cluster')])
     assert_empty cr3.available_storage_domains('c1'), 'a cluster with no volumes simply has none to offer'
   end
 
   def test_storage_domain_lookup_answers_from_the_offered_set_only
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
-    cr.stubs(:clusters).returns([ClusterDouble.new(id: 'c1', name: 'lab-cluster', volumes: [])])
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr.stubs(:clusters).returns([ClusterDouble.new(id: 'c1', name: 'mock-cluster', volumes: [])])
     offered = [ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, nil)]
     cr.stubs(:available_storage_domains).returns(offered)
 
@@ -271,9 +338,9 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   # ---- validate_placement!: an excluded ask is not an unread one ----------------
 
   def test_validate_placement_names_the_exclusion_when_the_ask_exists_but_is_not_storage
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:placement_target_names).returns([HOST])
-    cluster = ClusterDouble.new(id: 'c1', name: 'lab-cluster', volumes: [offline_volume('Cluster Volume2')])
+    cluster = ClusterDouble.new(id: 'c1', name: 'mock-cluster', volumes: [offline_volume('Cluster Volume2')])
     cr.stubs(:endpoint_cluster).returns(cluster)
     cr.stubs(:logger).returns(LogDouble.new)
 
@@ -285,9 +352,9 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   end
 
   def test_validate_placement_still_refuses_a_volume_the_cluster_never_answered
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:placement_target_names).returns([HOST])
-    cluster = ClusterDouble.new(id: 'c1', name: 'lab-cluster', volumes: [online_volume('Cluster Volume1', VOL1)])
+    cluster = ClusterDouble.new(id: 'c1', name: 'mock-cluster', volumes: [online_volume('Cluster Volume1', VOL1)])
     cr.stubs(:endpoint_cluster).returns(cluster)
     cr.stubs(:logger).returns(LogDouble.new)
 
@@ -301,9 +368,9 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     # The the contract volume select's blank option submits ''; the membership
     # check must not treat it as a volume named '' and refuse a create the
     # form made with the field left alone.
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:placement_target_names).returns([HOST])
-    cluster = ClusterDouble.new(id: 'c1', name: 'lab-cluster', volumes: [online_volume('Cluster Volume1', VOL1)])
+    cluster = ClusterDouble.new(id: 'c1', name: 'mock-cluster', volumes: [online_volume('Cluster Volume1', VOL1)])
     cr.stubs(:endpoint_cluster).returns(cluster)
     cr.stubs(:logger).returns(LogDouble.new)
 
@@ -326,7 +393,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   end
 
   def test_a_chosen_storage_with_a_blank_id_refuses_the_create_by_name_rather_than_falling_back
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:client).returns(NoCallsFog.new)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: HOST, virtual_machine_path: 'C:\VMs',
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
@@ -334,15 +401,15 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     cr.stubs(:validate_volumes)
     cr.stubs(:create_interfaces)
     cr.stubs(:create_volumes)
-    cr.stubs(:cluster_named).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     blank_domain = ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume2', nil, nil, nil, nil)
     cr.stubs(:placement_storage).returns(blank_domain)
 
     cr.stubs(:validate_placement!)
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.create_vm(name: 'plg14-row', start: '0', generation: 2, memory_startup: '512',
-                   processor_count: '1', dynamic_memory_enabled: '0', notes: 'plg14')
+      cr.create_vm(name: 'domains-row', start: '0', generation: 2, memory_startup: '512',
+                   processor_count: '1', dynamic_memory_enabled: '0', notes: 'domains')
     end
     assert_includes error.message, 'Cluster Volume2'
     assert_includes error.message.downcase, 'mount path',
@@ -403,7 +470,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     # the node's own virtual_machine_path — the contract changes nothing here.
     vm = VmRecorder.new(HOST)
     fog = RecordingFog.new(RecordingServers.new(vm))
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: HOST, virtual_machine_path: 'C:\VMs',
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
@@ -412,8 +479,8 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     cr.stubs(:create_interfaces)
     cr.stubs(:create_volumes)
 
-    cr.create_vm(name: 'plg14-standalone', start: '0', generation: 2, memory_startup: '512',
-                 processor_count: '1', dynamic_memory_enabled: '0', notes: 'plg14')
+    cr.create_vm(name: 'domains-standalone', start: '0', generation: 2, memory_startup: '512',
+                 processor_count: '1', dynamic_memory_enabled: '0', notes: 'domains')
 
     assert_equal 'C:\VMs', vm.create_kwargs[:path],
                  'the stand-alone fallback rides unchanged'

@@ -1,10 +1,15 @@
-// Selects never fire onload, so their first-load pass runs the onchange handlers here.
+// Selects never fire onload, so the host select's first-load dimming runs here.
+// The cluster select needs no first-load pass: a disabled one (Edit Host) changes
+// nothing, a blank one (multi-cluster) keeps the server-rendered options, and a
+// preselected one (single cluster) already shows them — the view preselects only
+// when it also renders the options.
 // Handlers are fail-open: a failed fetch or empty selection leaves the server-rendered choices standing.
 $(document).ready(function () {
-  $('#host_compute_attributes_cluster_name, #compute_attribute_vm_attrs_cluster_name')
-    .each(function () { hypervClusterChange(this); });
   $('#host_compute_attributes_computer_name, #compute_attribute_vm_attrs_computer_name')
-    .each(function () { hypervHostChange(this); });
+    .each(function () {
+      if ($(this).prop('disabled')) { return; }
+      hypervHostChange(this);
+    });
 });
 
 function hypervDynamicMemoryChange(item) {
@@ -27,8 +32,6 @@ function hypervDynamicMemoryChange(item) {
 }
 
 function hypervHostChange(item) {
-  console.log('Hyper-V host changed to ' + $(item).val());
-
   // Ask the endpoint which switches this node answers; options the node is
   // proven to lack are dimmed. The save-time model gate is the enforcement.
   hypervFilterSwitchesForHost(item);
@@ -80,7 +83,7 @@ function hypervFilterSwitchesForHost(hostSelect) {
       $select.find('option').prop('disabled', false);
       $select.next('span.hyperv-switch-hosts-note').remove();
       if (note) {
-        $select.after('<span class="hyperv-switch-hosts-note help-block">' + note + '</span>');
+        $select.after($('<span class="hyperv-switch-hosts-note help-block"></span>').text(note));
       }
     });
   };
@@ -125,37 +128,57 @@ function hypervFilterSwitchesForHost(hostSelect) {
   });
 }
 
-function hypervVLANModeChange(item) {
-  var parent = [...document.querySelectorAll('fieldset.compute_attributes')].filter(el => el.contains(item))[0];
-  if (parent == undefined) {
-    parent = [...document.querySelectorAll('div.fields')].filter(el => el.contains(item))[0];
+// The row's own container: the provider fieldset, or the bare field group
+// when the partial renders outside one. ES5 on purpose — the lint gate runs
+// the repo's eslintrc, whose default ecmaVersion is 5.
+function hypervVLANParent(item) {
+  var selectors = ['fieldset.compute_attributes', 'div.fields'];
+  for (var i = 0; i < selectors.length; ++i) {
+    var found = Array.prototype.filter.call(document.querySelectorAll(selectors[i]), function (el) {
+      return el.contains(item);
+    })[0];
+    if (found) { return found; }
   }
+  return undefined;
+}
 
-  $(parent.querySelectorAll('[data-hyperv-vlan-mode]')).hide();
-  $(parent.querySelectorAll('[data-hyperv-vlan-mode] input')).attr('disabled', true);
-  $(parent.querySelectorAll('[data-hyperv-vlan-mode] select')).attr('disabled', true);
+// Bootstrap's .hide is display:none !important; toggling the inline style
+// alone loses to it, so the class is toggled with it — in both directions.
+function hypervVLANModeChange(item) {
+  var parent = hypervVLANParent(item);
+  if (!parent) { return; }
 
-  var id = '[data-hyperv-vlan-mode="' + $(item).val().toLowerCase() + '"]';
-  $(parent.querySelectorAll(id)).show();
+  var all = '[data-hyperv-vlan-mode]';
+  $(parent.querySelectorAll(all)).addClass('hide').hide();
+  $(parent.querySelectorAll(all + ' input')).attr('disabled', true);
+  $(parent.querySelectorAll(all + ' select')).attr('disabled', true);
+
+  var mode = String($(item).val() || '').toLowerCase();
+  var id = '[data-hyperv-vlan-mode="' + mode + '"]';
+  $(parent.querySelectorAll(id)).removeClass('hide').show();
   $(parent.querySelectorAll(id + ' input')).removeAttr('disabled');
   $(parent.querySelectorAll(id + ' select')).removeAttr('disabled');
+
+  if (mode === 'private') {
+    // Both secondary inputs carry required; only the active one may stay
+    // enabled, or the hidden required field blocks the submit as unfocusable.
+    var privateSelect = parent.querySelector('[data-hyperv-vlan-mode="private"] select');
+    if (privateSelect) { hypervVLANPrivateModeChange(privateSelect); }
+  }
 }
 
 function hypervVLANPrivateModeChange(item) {
-  var parent = [...document.querySelectorAll('fieldset.compute_attributes')].filter(el => el.contains(item))[0];
-  if (parent == undefined) {
-    parent = [...document.querySelectorAll('div.fields')].filter(el => el.contains(item))[0];
-  }
+  var parent = hypervVLANParent(item);
+  if (!parent) { return; }
 
-  $(parent.querySelectorAll('[data-hyperv-vlan-private-mode]')).hide();
-  $(parent.querySelectorAll('[data-hyperv-vlan-private-mode] input')).attr('disabled', true);
+  var all = '[data-hyperv-vlan-private-mode]';
+  $(parent.querySelectorAll(all)).addClass('hide').hide();
+  $(parent.querySelectorAll(all + ' input')).attr('disabled', true);
 
-  if ($(item).val() == 'Promiscuous') {
-    var id = '[data-hyperv-vlan-private-mode="plural"]';
-  } else {
-    var id = '[data-hyperv-vlan-private-mode="singular"]';
-  }
-  $(parent.querySelectorAll(id)).show();
+  var id = String($(item).val() || '') === 'Promiscuous'
+    ? '[data-hyperv-vlan-private-mode="plural"]'
+    : '[data-hyperv-vlan-private-mode="singular"]';
+  $(parent.querySelectorAll(id)).removeClass('hide').show();
   $(parent.querySelectorAll(id + ' input')).removeAttr('disabled');
 }
 
@@ -163,10 +186,17 @@ function hypervVLANPrivateModeChange(item) {
 // A failed fetch keeps the server-rendered options; a selection survives only while the new list still offers it.
 var hypervClusterChangeGen = 0;
 function hypervClusterChange(item) {
+  var $form = $(item).closest('form');
+
+  // A cluster change re-keys the switch-hosts map (its cache key carries the
+  // cluster): re-dim every switch select against the new cluster's answers.
+  $form.find('select[name$="computer_name]"]').each(function () {
+    hypervFilterSwitchesForHost(this);
+  });
+
   var url = $(item).data('hyperv-storage-domains-base-url');
   if (!url) { return; }
 
-  var $form = $(item).closest('form');
   var selects = $form.find('select[name$="[datastore]"]');
   if (selects.length === 0) { return; }
 

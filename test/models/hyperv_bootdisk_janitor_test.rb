@@ -15,11 +15,10 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
-# bootdisk PR-4: the janitor. Plan v10 Decision 4 decided it before the store
-# existed: an AGE-ONLY sweep of the two Foreman-local directories, names
+# The janitor: an AGE-ONLY sweep of the two Foreman-local directories, names
 # restricted to the two contracts the store itself writes, the age decision
-# from file mtime and NEVER from the sidecar (F10: an unparseable sidecar must
-# not keep an ISO forever), symlinks never followed or removed, no ownership
+# from file mtime and NEVER from the sidecar (an unparseable sidecar must not
+# keep an ISO forever), symlinks never followed or removed, no ownership
 # questions asked. The store names the janitor in four of its own comments —
 # this file makes the promise real.
 #
@@ -207,9 +206,9 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     # ABORTED inside its first rescue. Two arg-pinned expectations are the
     # proof: each candidate must be attempted EXACTLY once (a walk that
     # aborted after `racing` leaves the `survivor` expectation unsatisfied —
-    # measured here: mocha does NOT execute a block passed to stubs, so the
-    # first fold's attempts-list version silently returned nil and logged
-    # "removed 2" — caught by its own run), while both files stay on disk.
+    # mocha does NOT execute a block passed to stubs, so an attempts-list
+    # version silently returns nil and logs a false removal), while both
+    # files stay on disk.
     # And swallowed must not be INVISIBLE: every unlink failing (a root
     # chowned away) must reach Rails.logger.warn with the count and the first
     # error, while info (the removals line) stays silent.

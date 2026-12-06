@@ -5,9 +5,11 @@
     clusters = compute_resource.clusters.map(&:name)
     f.object.cluster_name = clusters.first if clusters.count == 1
     computers = compute_resource.form_computers(f.object.cluster_name)
-    f.object.computer_name ||= computers.first.name
-  rescue Fog::Hyperv::Errors::PSError => ex
-    # In case of errors
+    f.object.computer_name ||= computers.first&.name
+  rescue StandardError => ex
+    # Any read failure rides the warning banner below: a WinRM flap, a
+    # refused node address, or the empty-listing flap answers degraded,
+    # never a 500 mid-form.
     clusters = []
     computers = []
 
@@ -30,9 +32,13 @@
   <%
     # Preferred owners are edited on the EDIT form only (the create path has no role yet).
     # A nil answer renders no control rather than a selection the page cannot claim to show;
-    # the current list pre-selects and the options are the cluster's own node names.
+    # the current list pre-selects, and the options lead with the current owners in the
+    # cluster's priority order — a multi-select submits in DOM order, so the option order
+    # is the order an untouched save submits.
     preferred_owners = new_host ? nil : compute_resource.cluster_preferred_owners_for(f.object)
-    owner_node_choices = preferred_owners.nil? ? nil : compute_resource.cluster_node_names
+    node_names = preferred_owners.nil? ? nil : compute_resource.cluster_node_names
+    owner_node_choices =
+      preferred_owners.nil? ? nil : compute_resource.cluster_owner_choices(preferred_owners, node_names)
   -%>
   <% unless preferred_owners.nil? || owner_node_choices.nil? -%>
     <%= select_f f, :preferred_owners, owner_node_choices, :to_s, :to_s,
@@ -44,7 +50,9 @@
 <% cluster_errors.each do |err| -%>
 <div class="alert alert-warning alert-dismissable">
   <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
-  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= err.message %> (<%= err.info %>)</span>
+  <%# PSError carries the PowerShell detail in #info; Foreman errors already name
+      themselves in #message, so the suffix rides only what has it. -%>
+  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= err.message %><%= " (#{err.info})" if err.respond_to?(:info) %></span>
 </div>
 <% end -%>
 
@@ -72,7 +80,7 @@ end %>
              help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the host reports.') %>
 <%= select_f f, :bootdisk_mode, [['light', _('Small config image (the machine fetches its kernel)')],
                                  ['full', _('Complete ISO image')]], :first, :last,
-             { include_blank: _('Automatic (the complete image on BIOS machines, the small config image otherwise)') },
+             { include_blank: _('Complete ISO image (default)') },
              label: _('Boot disk media'), label_size: 'col-md-2',
              help_inline: _('Has effect only for boot disk provisioning.') %>
 

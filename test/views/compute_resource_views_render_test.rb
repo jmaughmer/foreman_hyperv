@@ -3,7 +3,7 @@
 require 'test_helper'
 require 'ostruct'
 
-# Real ERB rendering (fix S7.1) — the deploy scripts' `ERB.new(...).src | ruby -c`
+# Real ERB rendering — the deploy scripts' `ERB.new(...).src | ruby -c`
 # "test" only syntax-checked the compiled source and NEVER executed it against a
 # Hyperv instance, so the private endpoint_cluster call (a 500 at render time on
 # EVERY resource edit form) and the dead `<select onload=...>` shipped through
@@ -94,9 +94,40 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_no_match(/\bonload:/, base_src, 'dead onload: select option back in _base.html.erb')
   end
 
+  # The cluster-listing flap: the verdict is cached true and the listing
+  # fails, so every listing answers empty. The new-host form used to 500 on
+  # `computers.first.name` against the empty answer, and the banner caught
+  # only PSError — a refused read escaped as a 500 too. The form must render
+  # degraded, with the warning banner carrying whatever error propagates.
+  test 'the new-host form renders through the empty-list flap and a refused read' do
+    attrs = OpenStruct.new(cluster_name: nil, computer_name: nil,
+                           memory_startup: 2.gigabytes, processor_count: 2)
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
+    render_base = lambda do
+      render_partial('compute_resources_vms/form/hyperv/base',
+                     locals: { f: f, compute_resource: @cr, new_host: true, new_vm: true })
+    end
+
+    @cr.stubs(:clusters).returns([])
+    @cr.stubs(:form_computers).returns([])
+
+    html = render_base.call
+    assert_kind_of String, html
+    assert_nil attrs.computer_name, 'the empty listing answers no default instead of raising'
+    assert_includes html, 'Firmware', 'the rest of the form still renders'
+
+    @cr.unstub(:form_computers)
+    @cr.stubs(:form_computers).raises(ForemanHyperv::OperationRefused.new('node addressing refused'))
+
+    refused = render_base.call
+    assert_includes refused, 'alert-warning', 'a refused read rides the warning banner, not a 500'
+    assert_includes refused, 'node addressing refused'
+    assert_includes refused, 'ForemanHyperv::OperationRefused',
+                    'the error names itself in its own message'
+  end
+
   # The show partial claims the one-shell display batch (get_vm_display_summary)
-  # before walking any association, and claims it exactly once; a fog without
-  # the batch (Mock, or an older pair) renders through the lazy path untouched.
+  # before walking any association, and claims it exactly once.
   def vm_double
     stub(
       name: 'web1', id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
@@ -132,7 +163,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_match(/<option selected="selected" value="full">/, html,
                  'the stored media mode pre-selects, so an edit round-trip keeps it')
     assert_match(/<option selected="selected" value="C:\\VMs">/, html,
-                 'the stored storage root pre-selects (N9 rebuild round-trip)')
+                 'the stored storage root pre-selects (the rebuild round-trip)')
   end
 
   test 'the vm show partial claims the display batch exactly once' do
@@ -144,16 +175,6 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
 
     assert_includes html, 'web1'
     assert_includes html, 'SecureBoot'
-  end
-
-  test 'the vm show partial renders through the lazy path without the batch' do
-    stub_show_context
-    vm = vm_double
-    vm.stubs(:respond_to?).returns(false)
-
-    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
-
-    assert_includes html, 'web1'
   end
 
   # The compute-resource show partial shows the non-secret transport settings

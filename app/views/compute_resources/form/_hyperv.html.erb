@@ -27,10 +27,12 @@
            help_block: _('Absolute path, on the Foreman server, to the private key for the client certificate above.') %>
 <%= password_f f, :hyperv_key_pass, label: _('Client key passphrase'),
                help_block: _('Passphrase of the client key, if it has one.') %>
+<%= checkbox_f f, :hyperv_clear_key_pass, label: _('Clear the stored passphrase'),
+               help_block: _('Check to remove the stored passphrase on this save; entering a new passphrase in the same save is refused.') %>
 <%= text_f f, :hyperv_operation_timeout, label: _('Operation timeout (seconds)'),
-           help_block: _('How long one WinRM operation may run before it is cut off. Blank uses the measured default (90). Must stay below the receive timeout.') %>
+           help_block: _('How long one WinRM operation may run before it is cut off. Blank uses the default (90). Must stay below the receive timeout.') %>
 <%= text_f f, :hyperv_receive_timeout, label: _('Receive timeout (seconds)'),
-           help_block: _('How long a receive waits on its operation. Blank uses the measured default (120). Must strictly exceed the operation timeout, or commands are cut off mid-flight.') %>
+           help_block: _('How long a receive waits on its operation. Blank uses the default (120). Must strictly exceed the operation timeout, or commands are cut off mid-flight.') %>
 <%= text_f f, :hyperv_cache_ttl_seconds, label: _('Listing cache lifetime (seconds)'),
            help_block: _('How long the cached listings of this resource live (10-86400). Blank uses the built-in lifetimes.') %>
 

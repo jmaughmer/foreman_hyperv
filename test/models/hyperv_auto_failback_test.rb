@@ -2,10 +2,9 @@
 
 require 'test_helper'
 
-# automatic failback — the one High Availability setting the measured
-# cluster build accepts as a WRITE on a virtual machine role (fog evidence
-# section 60: AutoFailbackType sticks; priority, window and owners refuse or
-# silently no-op). The plugin surface is deliberately as wide as that contract
+# automatic failback — the one High Availability setting a cluster accepts as a
+# WRITE on a virtual machine role (AutoFailbackType sticks; priority, window and
+# owners refuse). The plugin surface is deliberately as wide as that contract
 # and no wider:
 #
 #   1. the create form can ASK for it (a checkbox); when asked, the plugin
@@ -32,7 +31,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VOL1 = 'C:\ClusterStorage\Volume1'
-  VM_NAME = 'plg30-row'
+  VM_NAME = 'failback-row'
   VM_ID = 'ab0cdba7-6c16-41a0-819c-352a9b08aeb0'
   NODE = 'NODE2'
   NODE_IP = '192.0.2.67'
@@ -100,6 +99,13 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       @stopped = true
     end
 
+    # The refusal lands at the failback ride — before the start step — and
+    # this strand asked for no start: the machine is Off, and the rollback's
+    # stop guard reads this.
+    def state
+      :Off
+    end
+
     def hard_drives
       []
     end
@@ -157,7 +163,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     endpoint = CapableFog.new(:endpoint, log, answer_name)
     node = CapableFog.new(:node, log, answer_name, failback_error: failback_error)
 
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.hyperv_node_overrides = "#{NODE.downcase} = #{NODE_IP}"
     cr.stubs(:client).returns(endpoint)
     cr.stubs(:client_for_node).with(NODE).returns(node)
@@ -167,7 +173,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     cr.stubs(:validate_volumes)
     cr.stubs(:create_interfaces)
     cr.stubs(:create_volumes)
-    cr.stubs(:cluster_named).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
@@ -180,9 +186,9 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   end
 
   def create_attrs(extra = {})
-    { name: VM_NAME, cluster_name: 'lab-cluster', start: '0', generation: 2,
+    { name: VM_NAME, cluster_name: 'mock-cluster', start: '0', generation: 2,
       memory_startup: '512', processor_count: '1',
-      dynamic_memory_enabled: '0', notes: 'plg30' }.merge(extra)
+      dynamic_memory_enabled: '0', notes: 'failback' }.merge(extra)
   end
 
   # ---- the create side: the write rides the role add's routing -----------------
@@ -278,7 +284,9 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     end
 
     assert_includes log.methods_of(:node), :add_role, 'the role really was added before the refusal'
-    assert node.servers.built.stopped, 'the machine the strand built is stopped by the rollback'
+    refute node.servers.built.stopped,
+           'the machine is Off at the refusal — before the start step, on a strand that asked for ' \
+           'no start: the rollback owes an Off machine no stop'
     assert node.servers.built.destroyed,
            'a machine delivered without the HA setting it was ordered with is not half-shipped: ' \
            'the role provably added by this strand comes off and the machine is destroyed'
@@ -320,7 +328,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   VmDouble = Struct.new(:id, :name, :path, :computer_name, keyword_init: true)
 
   def display_cr(fog)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr
   end

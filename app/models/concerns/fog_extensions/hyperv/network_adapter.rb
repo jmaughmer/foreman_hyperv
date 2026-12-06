@@ -5,18 +5,36 @@ module FogExtensions
     module NetworkAdapter
       extend ActiveSupport::Concern
 
-      def mac
-        return unless mac_address
-        return if mac_address.to_i(16).zero?
+      # 802.1Q's bounds: a token past them refuses instead of expanding into
+      # a billion-element range, and a malformed token refuses instead of
+      # converting to a silent VLAN 0.
+      VLAN_TOKEN = /\A\d+(?:-\d+)?\z/
+      VLAN_RANGE = 1..4094
+      VLAN_TOKEN_REFUSAL =
+        N_('Refusing the VLAN list: %<token>s is not a range of one or two numbers between 1 and 4094')
 
-        mac_address.downcase.scan(/.{2}/).join(':')
+      # One MAC reading for every path that needs one — the model's reader
+      # and the association's batch rows answer identically: nil for an
+      # unassigned (all-zero) MAC, else the lower-case colon form.
+      def self.normalize_mac(raw)
+        return unless raw
+        return if raw.to_i(16).zero?
+
+        raw.downcase.scan(/.{2}/).join(':')
       end
 
+      def mac
+        FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac_address)
+      end
+
+      # An operator-spoken MAC becomes a static write: fog puts a MAC on the
+      # wire only when the dynamic flag is off, so the flag rides the write —
+      # and an all-zero MAC means "unset": it never flips the flag.
       def mac=(m)
-        mac_address = m&.upcase&.delete(':')
-        mac_address = Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC if mac_address.nil? || mac_address.blank?
-        mac_address.to_i(16)
-        0
+        text = m.to_s.strip.delete(':').upcase
+        self.mac_address = text.presence || Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC
+        self.dynamic_mac_address_enabled = false if text.present? && !text.to_i(16).zero?
+        text.presence
       end
 
       def vlan_operation_mode
@@ -98,16 +116,17 @@ module FogExtensions
             :switch_id
           )
           .merge(
-            vlan_setting.attributes.slice(
-              :vlan_operation_mode,
-              :vlan_private_mode,
-              :access_vlan_id,
-              :native_vlan_id,
-              :primary_vlan_id,
-              :secondary_vlan_id
-            )
-          )
-          .merge(
+            # The form addresses the row by identity; the VLAN readers are the
+            # nil-normalised truth — fog's own keys are operation_mode and
+            # private_vlan_mode, so slicing them by the wire names always
+            # dropped them, and set_vm_interfaces_attributes lost the mode.
+            identity: id,
+            vlan_operation_mode: vlan_operation_mode,
+            vlan_private_mode: vlan_private_mode,
+            access_vlan_id: access_vlan_id,
+            native_vlan_id: native_vlan_id,
+            primary_vlan_id: primary_vlan_id,
+            secondary_vlan_id: secondary_vlan_id,
             secondary_vlan_ids: secondary_vlan_ids,
             allowed_vlan_ids: allowed_vlan_ids
           )
@@ -115,14 +134,27 @@ module FogExtensions
       end
 
       def self.parse_vlan_list(list)
+        tokens = list.is_a?(Array) ? list.map(&:to_s) : list.to_s.split(',')
         ret = []
-        list.split(',').map do |num|
-          if num.include? '-'
-            rstart, rend = num.split('-')
-            ret += (rstart.to_i..rend.to_i).to_a
-          else
-            ret << num.to_i
+        tokens.each do |token|
+          token = token.strip
+          # A trailing comma is whitespace, not intent: skip it, never zero.
+          next if token.empty?
+
+          unless token.match?(VLAN_TOKEN)
+            raise ForemanHyperv::OperationRefused.new(VLAN_TOKEN_REFUSAL,
+                                                      token: ForemanHyperv::Text.sanitize(token))
           end
+
+          rstart, rend = token.split('-')
+          rstart = rstart.to_i
+          rend = (rend || rstart).to_i
+          unless VLAN_RANGE.cover?(rstart) && VLAN_RANGE.cover?(rend) && rstart <= rend
+            raise ForemanHyperv::OperationRefused.new(VLAN_TOKEN_REFUSAL,
+                                                      token: ForemanHyperv::Text.sanitize(token))
+          end
+
+          ret += (rstart..rend).to_a
         end
         ret.sort.uniq
       end

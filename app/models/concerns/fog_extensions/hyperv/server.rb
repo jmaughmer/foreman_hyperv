@@ -21,32 +21,16 @@ module FogExtensions
         hard_drives
       end
 
-      def cluster
-        @cluster
-      end
-
       def cluster_name
-        cluster&.name
+        @cluster_name
       end
 
-      # Membership in the cached cluster listing, answered in Ruby: no user text reaches the wire.
+      # The writer stores the name and nothing else — no listing read on every
+      # mass-assign. Membership is the compute resource's own gate:
+      # validate_placement! refuses a cluster the cached listing does not name,
+      # on every new_vm/create_vm/save_vm entry.
       def cluster_name=(name)
-        if name.blank?
-          @cluster = nil
-          return
-        end
-
-        wanted = name.to_s
-        found = service.clusters.all.detect do |candidate|
-          candidate.name.to_s.casecmp?(wanted) || candidate.id.to_s.casecmp?(wanted)
-        end
-        unless found
-          raise ForemanHyperv::OperationRefused,
-                _('Refusing to bind a machine to a cluster this compute resource has not read from ' \
-                  'its endpoint; nothing was asked of the host with that name')
-        end
-
-        @cluster = found
+        @cluster_name = name.presence&.to_s
       end
 
       def foreman_firmware_type
@@ -78,15 +62,27 @@ module FogExtensions
       # The endpoint's switch-GUID-to-name translation, supplied by the compute resource.
       attr_accessor :switch_name_resolver
 
+      # Create-form request state; the write rides the cluster-role request, never this model.
+      attr_accessor :auto_failback
+
+      # Lets the form key survive servers.new mass assignment; the write rides the cluster-role request.
+      attr_accessor :preferred_owners
+
       # ISO-upload storage id read back by the bootdisk orchestration; fog never persists it.
       attr_accessor :iso_upload_storage
+
+      # Boot-disk media mode for the generator: 'light' or 'full'.
+      attr_accessor :bootdisk_mode
 
       def select_nic(fog_nics, nic)
         nic_attrs = nic.compute_attributes
 
-        # Match for exact data
-        match   = fog_nics.detect { |fn| fn.id == nic_attrs['id'].presence }
-        match ||= fog_nics.detect { |fn| fn.mac == nic.mac }
+        # Match for exact data — only on data actually stated: nil == nil
+        # would bind a multi-NIC machine's first adapter to a row that
+        # states neither id nor MAC.
+        match = nil
+        match = fog_nics.detect { |fn| fn.id == nic_attrs['id'].presence } if nic_attrs['id'].present?
+        match ||= fog_nics.detect { |fn| fn.mac == nic.mac } if nic.mac.present?
 
         # No stated intent and no MAC: a single-adapter machine matches its one adapter; more, no guess.
         match ||= if nic_attrs.blank? && nic.mac.blank? && fog_nics.size == 1
@@ -118,24 +114,25 @@ module FogExtensions
         end
         case nic_attrs['vlan_operation_mode']
         when 'Access'
-          potential.select! { |fn| fn.access_vlan_id.to_s == nic_attrs['access_vlan_id'] }
+          potential.select! { |fn| fn.access_vlan_id.to_s == nic_attrs['access_vlan_id'].to_s }
         when 'Trunk'
-          potential.select! { |fn| fn.native_vlan_id.to_s == nic_attrs['native_vlan_id'] }
+          potential.select! { |fn| fn.native_vlan_id.to_s == nic_attrs['native_vlan_id'].to_s }
           if nic_attrs['allowed_vlan_ids'].present?
             potential.select! do |fn|
-              fn.allowed_vlan_ids.split(',').map(&:strip) == nic_attrs['allowed_vlan_ids'].split(',').map(&:strip)
+              fn.allowed_vlan_ids.to_s.split(',').map(&:strip) ==
+                nic_attrs['allowed_vlan_ids'].to_s.split(',').map(&:strip)
             end
           end
         when 'Private'
-          potential.select! { |fn| fn.vlan_private_mode.to_s == nic_attrs['vlan_private_mode'] }
+          potential.select! { |fn| fn.vlan_private_mode.to_s == nic_attrs['vlan_private_mode'].to_s }
           potential.select! { |fn| fn.primary_vlan_id.to_s == nic_attrs['primary_vlan_id'].to_s } \
             if nic_attrs['primary_vlan_id'].present?
 
           if nic_attrs['vlan_private_mode'] == 'Promiscuous'
             if nic_attrs['secondary_vlan_ids'].present?
               potential.select! do |fn|
-                fn.secondary_vlan_ids.split(',').map(&:strip) ==
-                  nic_attrs['secondary_vlan_ids'].split(',').map(&:strip)
+                fn.secondary_vlan_ids.to_s.split(',').map(&:strip) ==
+                  nic_attrs['secondary_vlan_ids'].to_s.split(',').map(&:strip)
               end
             end
           elsif nic_attrs['secondary_vlan_id'].present?

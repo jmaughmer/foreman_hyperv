@@ -40,16 +40,16 @@ module ForemanHyperv
 
     # The disk keys: fog HardDrive attributes, plugin accessors, the form's structural keys, datastore.
     HDD_KEYS = %i[
-      _delete id identity name basename size size_bytes path datastore
+      _destroy _delete id identity name basename size size_bytes path datastore
       controller_number controller_type maximum_iops minimum_iops
     ].freeze
 
-    DVD_KEYS = %i[id identity name path controller_number controller_position].freeze
-
-    CONTEXT_KEYS = { nic: NIC_KEYS, hdd: HDD_KEYS, dvd: DVD_KEYS }.freeze
+    CONTEXT_KEYS = { nic: NIC_KEYS, hdd: HDD_KEYS }.freeze
 
     VM_CHILD_CONTEXTS = { interfaces_attributes: :nic, volumes_attributes: :hdd }.freeze
-    INDEXED_KEY = /\A\d+\z/
+    # Rails/Foreman nested-attributes JS keys new rows "new_<timestamp>" (or
+    # "new_<template>"); a child block wearing one is still the child block.
+    INDEXED_KEY = /\A(?:\d+|new_[A-Za-z0-9_]+)\z/
 
     class << self
       def guid?(value)
@@ -71,7 +71,7 @@ module ForemanHyperv
         attrs = attrs.to_hash if attrs.respond_to?(:to_hash)
         raise unsafe(:attributes) unless attrs.is_a?(Hash)
 
-        walk(deep_symbolize(attrs), context: context)
+        walk(attrs.deep_symbolize_keys, context: context)
       end
 
       private
@@ -129,7 +129,8 @@ module ForemanHyperv
           return
         end
 
-        walk(deep_symbolize(value), context: child)
+        # The entry's deep_symbolize_keys already descended into this subtree.
+        walk(value, context: child)
       end
 
       def indexed_collection?(hash)
@@ -143,12 +144,6 @@ module ForemanHyperv
         :generic
       end
 
-      def deep_symbolize(value)
-        value.to_hash.deep_symbolize_keys
-      rescue NoMethodError
-        value
-      end
-
       def unsafe(key)
         # Echo the field back only when it is a bare word: anything else could smuggle a log line.
         field = key.to_s
@@ -156,7 +151,7 @@ module ForemanHyperv
         message = _('Refusing to send this to the Hyper-V host: the value for ' \
                     '\'%<field>s\' is not text that field is allowed to carry')
 
-        ForemanHyperv::UnsafeIdentifier.new(format(message, field: field))
+        ForemanHyperv::UnsafeIdentifier.new(message, field: ForemanHyperv::Text.sanitize(field))
       end
     end
   end

@@ -2,10 +2,9 @@
 
 require 'test_helper'
 
-# preferred owners get their WRITE surface. Fog PR #13 shipped the
-# measured write (evidence §76: Set-ClusterOwnerNode -Owners sticks; the clear
-# is -Owners '' because @() and $null are refused); this suite pins the
-# plugin's half:
+# preferred owners get their WRITE surface. The write is real on the wire:
+# Set-ClusterOwnerNode -Owners sticks; the clear is -Owners '' because @()
+# and $null are refused. This suite pins the plugin's half:
 #
 #   1. the write gate is the capability constant AND the client method — a
 #      write IS a request this side can probe for, unlike the read field;
@@ -15,20 +14,24 @@ require 'test_helper'
 #      canonical-cased from that list, so the cluster's stored value and the
 #      form's option list stay the same strings);
 #   3. the edit form applies the list ONLY on a clustered machine and ONLY on
-#      change — a selection equal to the cluster's answer (case being the one
-#      thing the cluster is measured not to preserve) must not spend a write;
+#      change — a selection equal to the cluster's answer (same nodes, same
+#      order; case being the one thing the cluster is known not to
+#      preserve) must not spend a write, and a REORDERED list is a change,
+#      because the order is the priority;
 #   4. fog's refusals land as the plugin's refused error carrying the
 #      cluster's own words; "not clustered" and "cluster said no" both refuse
-#      an operator's save rather than half-succeed;
-#   5. vm_compute_attributes carries the current list (sorted, so the core
-#      change-detect compares equal across round trips) and the form surface
+#      an operator's save rather than half-succeed, and so does an owners edit
+#      naming owners against a role read that cannot confirm one;
+#   5. vm_compute_attributes carries the current list in the cluster's own
+#      priority order — the form's option list rides the same order, so an
+#      untouched save compares equal — and the form surface
 #     (cluster_preferred_owners_for) answers nil whenever it cannot honestly
 #      offer the control.
 class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VM_ID = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
-  VM_NAME = 'leah-navia.example.com'
+  VM_NAME = 'ha-row.example.com'
 
   NodeDouble = Struct.new(:name, keyword_init: true)
   VmDouble = Struct.new(:id, :name, keyword_init: true)
@@ -104,7 +107,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     end
   end
 
-  def leah
+  def ha_vm
     VmDouble.new(id: VM_ID, name: VM_NAME)
   end
 
@@ -116,7 +119,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   end
 
   def build_cr(fog)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
     cr
@@ -128,31 +131,31 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]))
     cr = build_cr(fog)
 
-    assert cr.set_cluster_vm_preferred_owners(leah, ['NODE2'])
+    assert cr.set_cluster_vm_preferred_owners(ha_vm, ['NODE2'])
 
     assert_equal 1, fog.writes.size
     write = fog.writes.first
     assert_equal VM_ID, write[:id]
     assert_equal ['node2'], write[:owner_nodes],
                  'names arrive canonical-cased from the cluster\'s own list, so the stored value ' \
-                 'and the read-back stay the strings the form offers — the cluster is not measured ' \
-                 'to preserve case'
+                 'and the read-back stay the strings the form offers — the cluster does not ' \
+                 'preserve case'
     assert_nil write[:computer_name],
-               'the owners are pure cluster state: any node\'s cluster service answers (measured, ' \
-               'the role read runs this same way every listing) — routing on a node name would hit ' \
-               'the the contract trap the endpoint client refuses names its set never dialled'
+               'the owners are pure cluster state: any node\'s cluster service answers — ' \
+               'the role read runs this same way every listing — routing on a node name would hit ' \
+               'the contract trap the endpoint client refuses names its set never dialled'
   end
 
   def test_the_clear_needs_no_membership
     fog = OwnersFog.new(RolesDouble.new([]))
     cr = build_cr(fog)
 
-    assert cr.set_cluster_vm_preferred_owners(leah, [])
+    assert cr.set_cluster_vm_preferred_owners(ha_vm, [])
 
     assert_equal 1, fog.writes.size
     assert_equal [], fog.writes.first[:owner_nodes],
-                 '[] is the explicit unrestricted state; the fog maps it to the one measured ' \
-                 'clear spelling (-Owners \'\')'
+                 '[] is the explicit unrestricted state; the fog maps it to the one clear ' \
+                 'spelling (-Owners \'\')'
     assert_equal 0, fog.nodes_calls, 'a list with no names cannot name a wrong node'
   end
 
@@ -160,7 +163,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]))
     cr = build_cr(fog)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['node9']) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(ha_vm, ['node9']) }
 
     assert_includes error.message, 'node9'
     assert_empty fog.writes, 'the plugin does not dial with a node the cluster may not have'
@@ -170,7 +173,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]), nodes_error: Timeout::Error)
     cr = build_cr(fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['node1']) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(ha_vm, ['node1']) }
 
     assert_empty fog.writes, 'unknown nodes are not permission to write'
   end
@@ -179,7 +182,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog = OwnersFog.new(RolesDouble.new([]))
     cr = build_cr(fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, %w[node1 NODE1]) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(ha_vm, %w[node1 NODE1]) }
 
     assert_empty fog.writes
   end
@@ -191,7 +194,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
                         ))
     cr = build_cr(fog)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['node1']) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(ha_vm, ['node1']) }
 
     assert_includes error.message, 'Server Update Failed',
                     'the operator sees what the cluster actually said, not a paraphrase'
@@ -204,14 +207,14 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
                         ))
     cr = build_cr(fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(leah, ['node1']) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.set_cluster_vm_preferred_owners(ha_vm, ['node1']) }
   end
 
   # ---- save_vm: only a clustered machine, only on change ---------------------------
 
   def edit_attr(preferred_owners)
     attrs = { name: VM_NAME, start: '1', memory_startup: '512', processor_count: '1',
-              dynamic_memory_enabled: '0', notes: 'plg36' }
+              dynamic_memory_enabled: '0', notes: 'owners' }
     attrs[:preferred_owners] = preferred_owners unless preferred_owners.nil?
     attrs
   end
@@ -223,6 +226,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
               dynamic_memory_enabled: false, dirty?: false, attributes: {})
     vm.stubs(:processor_count=)
     vm.stubs(:notes=)
+    vm.stubs(:memory_startup=)
     vm.stubs(:dynamic_memory_enabled=)
     cr.stubs(:find_vm_for_change).returns(vm)
     cr.stubs(:validate_placement!)
@@ -243,7 +247,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   end
 
   def test_a_selection_equal_to_the_cluster_answer_writes_nothing
-    # Case is the one thing the cluster is measured not to preserve; an
+    # Case is the one thing the cluster is known not to preserve; an
     # operator who touched nothing must not spend a write on it.
     fog = OwnersFog.new(RolesDouble.new([]))
     cr, = edit_cr(fog, roles: [owners_role(preferred: %w[node1 NODE2])])
@@ -282,34 +286,92 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(['node2'])) }
   end
 
+  def test_a_reordered_selection_writes_the_new_priority
+    # The list is an ORDERED priority: the same nodes in a different order is
+    # a different answer, and the cluster must receive the reorder.
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr, = edit_cr(fog, roles: [owners_role(preferred: %w[node1 node2])])
+
+    cr.save_vm(VM_ID, edit_attr(%w[node2 node1]))
+
+    assert_equal 1, fog.writes.size
+    assert_equal %w[node2 node1], fog.writes.first[:owner_nodes]
+  end
+
+  def test_an_owners_edit_on_an_unreadable_role_refuses_instead_of_vanishing
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr, = edit_cr(fog, roles: [])
+    cr.stubs(:cluster_role_index).returns(nil)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(%w[node2])) }
+
+    assert_includes error.message, 'Preferred owners'
+    assert_empty fog.writes
+  end
+
+  def test_an_owners_edit_on_a_confident_stand_alone_refuses
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr, = edit_cr(fog, roles: [])
+    cr.stubs(:cluster_role_index).returns(:not_a_cluster)
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(%w[node2])) }
+
+    assert_empty fog.writes, 'a confident stand-alone endpoint has no role to own'
+  end
+
+  def test_an_empty_stale_owners_key_never_bricks_a_save_on_an_unreadable_index
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr, = edit_cr(fog, roles: [])
+    cr.stubs(:cluster_role_index).returns(nil)
+
+    cr.save_vm(VM_ID, edit_attr(['']))
+
+    assert_empty fog.writes, 'a submission that names no owners has nothing to drop'
+  end
+
   # ---- the form surface -------------------------------------------------------------
 
-  def test_the_edit_form_offers_the_current_list_sorted
+  def test_the_edit_form_offers_the_current_list_in_the_cluster_priority_order
     fog = OwnersFog.new(RolesDouble.new([owners_role(preferred: %w[node2 node1])]))
     cr = build_cr(fog)
 
-    assert_equal %w[node1 node2], cr.cluster_preferred_owners_for(leah),
-                 'sorted, because the option DOM order is what the form submits and what the ' \
-                 'core change-detect compares against — both sides must agree without the cluster ' \
-                 'having preserved anything'
+    assert_equal %w[node2 node1], cr.cluster_preferred_owners_for(ha_vm),
+                 'the cluster\'s stored order IS the priority — the first entry fails over ' \
+                 'first — and the form and the change-detect both compare against it'
+  end
+
+  def test_the_owner_choices_lead_with_the_current_priority_then_the_rest
+    cr = build_cr(OwnersFog.new(RolesDouble.new([])))
+
+    assert_equal %w[node2 node1 node3], cr.cluster_owner_choices(%w[node2 node1], %w[node1 node2 node3]),
+                 'the owned nodes lead in their stored order; the remaining nodes follow as the ' \
+                 'node list gives them, so an untouched save submits the stored order'
+    assert_equal %w[node2 node1], cr.cluster_owner_choices(%w[NODE2 Node1], %w[node1 node2]),
+                 'the match is case-insensitive and the options carry the node list\'s own casing'
+    assert_equal %w[node1 node2], cr.cluster_owner_choices([], %w[node1 node2]),
+                 'the unrestricted state offers the plain node list'
+    assert_equal %w[node1 node2], cr.cluster_owner_choices(%w[ghost node1], %w[node1 node2]),
+                 'a preferred node the cluster no longer has is not an option'
+    assert_nil cr.cluster_owner_choices(%w[node1], nil),
+               'a failed node list offers nothing'
   end
 
   def test_the_unset_list_still_offers_the_control
-    # [] is the measured positive "any node" state — the control shows with
+    # [] is the positive "any node" state — the control shows with
     # nothing selected so the operator CAN restrict.
     fog = OwnersFog.new(RolesDouble.new([owners_role(preferred: [])]))
     cr = build_cr(fog)
 
-    assert_equal [], cr.cluster_preferred_owners_for(leah)
+    assert_equal [], cr.cluster_preferred_owners_for(ha_vm)
   end
 
   def test_the_control_hides_when_the_owner_read_failed
     nil_read = build_cr(OwnersFog.new(RolesDouble.new([owners_role(preferred: nil)])))
-    assert_nil nil_read.cluster_preferred_owners_for(leah),
+    assert_nil nil_read.cluster_preferred_owners_for(ha_vm),
                'unknown current owners offer no honest selection'
 
     no_role = build_cr(OwnersFog.new(RolesDouble.new([])))
-    assert_nil no_role.cluster_preferred_owners_for(leah), 'no role, nothing to offer'
+    assert_nil no_role.cluster_preferred_owners_for(ha_vm), 'no role, nothing to offer'
   end
 
   def test_the_node_choices_are_sorted_and_survive_a_failed_read
@@ -325,7 +387,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     fog.stubs(:supports_clusters?).returns(false)
     cr = build_cr(fog)
 
-    assert_nil cr.cluster_preferred_owners_for(leah)
+    assert_nil cr.cluster_preferred_owners_for(ha_vm)
     assert_nil cr.vm_compute_attributes(server_vm)[:preferred_owners],
                'a stand-alone endpoint answers the control question with no role read at all'
     assert_equal 0, fog.cluster_virtual_machine_roles.calls,
@@ -344,9 +406,24 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
                attributes: { id: VM_ID, name: VM_NAME, computer_name: 'node1',
                              generation: 2, dynamic_memory_enabled: false,
                              memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,
-                             memory_startup: 536_870_912, notes: 'plg36', processor_count: 1 },
+                             memory_startup: 536_870_912, notes: 'owners', processor_count: 1 },
                hard_drives: [], interfaces: [],
                foreman_firmware_type: 'uefi', tpm_enabled: false)
+  end
+
+  # The unbatched TPM read's accepted cost, pinned per call: the attribute
+  # builder reads the TPM seam exactly once — the read core's change-detect
+  # needs and no batch covers. The wire cost (one security shell per cold
+  # UEFI instance) is fog's own contract, recorded in the WAN budget table;
+  # what the plugin controls is reading it once, and a future in-plugin
+  # multiplication shows up here.
+  def test_compute_attributes_read_the_tpm_seam_exactly_once_per_call
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr = build_cr(fog)
+    vm = server_vm
+    vm.expects(:tpm_enabled).once.returns(false)
+
+    cr.vm_compute_attributes(vm)
   end
 
   def test_compute_attributes_carry_the_current_list_for_change_detect
@@ -355,9 +432,11 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
 
     attrs = cr.vm_compute_attributes(server_vm)
 
-    assert_equal %w[node1 node2], attrs[:preferred_owners],
+    assert_equal %w[node2 node1], attrs[:preferred_owners],
                  'core compares the fresh read against the submitted form to decide whether to ' \
-                 'call save_vm at all; without this key an owners-only change never triggers'
+                 'call save_vm at all; the list rides the cluster\'s priority order and the ' \
+                 'form\'s option list rides the same order, so an untouched save compares equal ' \
+                 'and a reorder compares different'
   end
 
   def test_compute_attributes_omit_the_key_when_the_control_could_not_be_offered

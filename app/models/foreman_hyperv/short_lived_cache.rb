@@ -6,9 +6,8 @@ module ForemanHyperv
   # calling instance's own expiry, and the scope value is a per-process uuid
   # published only through that key: a five-minute cache re-publishing the
   # scope every five minutes orphans every longer-lived entry the moment it
-  # expires — measured live, where a three-minute-old warm answer missed and
-  # a full redial followed. Entries expire young here; the scope keeps the
-  # lifetime core would have given it.
+  # expires, and the next read pays a full redial. Entries expire young here;
+  # the scope keeps the lifetime core would have given it.
   class ShortLivedCache < ComputeResourceCache
     attr_reader :entry_duration
 

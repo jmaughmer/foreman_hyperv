@@ -15,8 +15,11 @@ module ForemanHyperv
     end
 
     def bootdisk_payload_would_go_stale?
+      # The seam is included onto Host::Managed, so it rides every provider;
+      # the payload-staleness contract is Hyper-V's alone.
+      return false unless provider == 'Hyper-V'
       return false unless provision_method == 'bootdisk'
-      return false unless (old.nil? || !old&.build?) && build?
+      return false unless (old.nil? || !old.build?) && build?
       return false unless new_record? || uuid.blank?
       return false unless compute_provides?(:mac)
 
@@ -48,6 +51,8 @@ module ForemanHyperv
 
     # A rebuild queues no power-up, so the machine would sit attached and switched off.
     def queue_bootdisk_rebuild_power_up
+      # Same ride-every-provider seam: only Hyper-V's rebuild leaves the machine off.
+      return unless provider == 'Hyper-V'
       return unless compute? && errors.empty?
       return unless provision_method == 'bootdisk'
       return unless old.present? && !old.build? && build?
@@ -63,6 +68,32 @@ module ForemanHyperv
       compute_resource.start_vm(uuid)
     rescue StandardError => e
       failure format(_('Failed to power on a compute %<compute_resource>s instance %<name>s: %<e>s'),
+                     compute_resource: compute_resource, name: name, e: e), e
+    end
+
+    # Core's rollback rewrites the queued action's set… to del… and calls it
+    # (orchestration.rb's execute: "rollback are expected to replace set with
+    # del in the method name") — without this counterpart the rollback logs
+    # "invalid method delBootdiskPowerUp" and the machine this task powered on
+    # keeps booting a build Foreman has rolled back.
+    def delBootdiskPowerUp # rubocop:disable Naming/MethodName
+      logger.info "Rolling back the boot disk power-up for #{uuid} on #{name}"
+      if compute_resource.live_bootdisk_ticket(uuid).present?
+        # The ride is still running: its pull task would attach and power a
+        # machine whose host record no longer exists. The staged bytes, the
+        # claim, the deferred power mark and the task id leave together; the
+        # pull task then finds no claim and refuses.
+        logger.info "Abandoning the boot disk ride for #{uuid}: the host record rolled back"
+        compute_resource.abandon_bootdisk_ride!(uuid)
+        return
+      end
+
+      vm = compute_resource.find_vm_for_change(uuid)
+      return if vm.state == :Off
+
+      compute_resource.stop_vm(uuid)
+    rescue StandardError => e
+      failure format(_('Failed to roll back the boot disk power-on for %<compute_resource>s instance %<name>s: %<e>s'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
   end

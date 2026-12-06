@@ -5,10 +5,10 @@ require 'test_helper'
 # the switch listing of a clustered compute resource reads its nodes
 # CONCURRENTLY.
 #
-# The measured reason (whole-fork review): one cold node switch
-# read costs ~4-5 RTT of its own, and the sequential per-node loop serialized
-# a four-node cluster's cold host-form and /available_networks calls into
-# ~15-20 s of pure wire time at the satellite budget this fork documents.
+# The reason: one cold node switch read costs several RTT of its own, and
+# the sequential per-node loop serialized a four-node cluster's cold
+# host-form and /available_networks calls into a long stretch of pure wire
+# time at the satellite budget this fork documents.
 # Each read rides its OWN fog client — reachable nodes arrive from
 # cluster_backed_hosts already composed onto their node's client
 # (client_for_node), and the node_only fallbacks of down nodes, which
@@ -42,7 +42,7 @@ require 'test_helper'
 class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  CLUSTER = 'lab-cluster'
+  CLUSTER = 'mock-cluster'
   GUID_A = 'aaaa1111-2222-3333-4444-555566667777'
   GUID_B = 'bbbb1111-2222-3333-4444-555566667777'
   GUID_C = 'cccc1111-2222-3333-4444-555566667777'
@@ -141,10 +141,16 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   # test watches.
   class HostDouble
     attr_reader :name, :switches
+    attr_accessor :service
 
     def initialize(name, switches)
       @name = name
       @switches = switches
+    end
+
+    # Every fog model answers attributes; the cold-node host read asks for it.
+    def attributes
+      { name: name }
     end
   end
 
@@ -153,6 +159,9 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   class NodeFog
     def initialize(host_double)
       @host_double = host_double
+      # A fog host answers the client it was read through; the listing's
+      # swap check compares that answer against the resource's own client.
+      @host_double.service = self
     end
 
     def hosts
@@ -264,7 +273,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   end
 
   def base_cr
-    cr = CrWithNodeFogs.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = CrWithNodeFogs.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(MainFog.new)
     # The cache OBJECT is built from this answer, and an unpersisted CR caches
     # nothing either way; what this suite pins is the reads, not their
@@ -321,7 +330,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     answers = node_switch_answers
     shared = MainFog.new(endpoint_reads: answers, overlap: overlap)
     fresh = Array.new(2) { MainFog.new(endpoint_reads: answers, overlap: overlap) }
-    cr = CrWithNodeFogs.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = CrWithNodeFogs.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(shared)
     cr.stubs(:cluster_endpoint?).returns(false)
     cr.stubs(:fresh_endpoint_client).returns(fresh[0], fresh[1])
@@ -385,7 +394,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
 
     # A sequential loop cannot assemble the quorum: the first two reads wait
     # out the barrier alone and raise, are rescued fail-soft, and only the
-    # LAST read passes (its own arrival completes the count) — base's measured
+    # LAST read passes (its own arrival completes the count) — the sequential
     # answer is just ["LAN","SRV-3"].
     assert_equal %w[LAN SRV-1 SRV-2 SRV-3], names,
                  'reads ran one after another: only the last node beat the barrier'

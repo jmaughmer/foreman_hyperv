@@ -6,18 +6,18 @@ require 'test_helper'
 # the placement ladder resolved — never the endpoint client addressed by the
 # model's post-merge name.
 #
-# The first cross-node clustered create through the UI (evidence §57) built the
+# The cross-node clustered create built the
 # machine on NODE2 through its per-node client — VM, disks, and NIC all
 # landed where the ladder pointed — and then add_cluster_role_proven dialled
 # the ENDPOINT's fog client with computer_name: vm.computer_name. That name is
 # not the address the ladder dialled: fog's create merges the host's New-VM
 # answer back over the model with every return field, and ComputerName in that
-# answer is the node's own name (measured: "NODE2", the NetBIOS name). The
+# answer is the node's own name ("NODE2", the NetBIOS name). The
 # endpoint client's WinRM guard admits only its endpoint and names already
 # connected, so the bare node name was refused before the cmdlet ran — the Add
 # never executed, the readback never found a role, and the strand contract left
 # a machine on Volume1 for an operator. Every other node-routed operation in
-# this plugin (the N6 ladder, find_vm_by_uuid's fallback) dials the node's own
+# this plugin (the ladder, find_vm_by_uuid's fallback) dials the node's own
 # client with the resolved ADDRESS; the role add was the one writer that
 # re-derived an identity from the model instead of using the one already
 # resolved.
@@ -25,7 +25,7 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VOL1 = 'C:\ClusterStorage\Volume1'
-  VM_NAME = 'plg27-row'
+  VM_NAME = 'routing-row'
   VM_ID = 'ab0cdba7-6c16-41a0-819c-352a9b08aeb0'
   NODE = 'NODE2'
   NODE_IP = '192.0.2.67'
@@ -115,7 +115,7 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
     endpoint = RoutingFog.new(:endpoint, log, answer_name)
     node = RoutingFog.new(:node, log, answer_name)
 
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.hyperv_node_overrides = "#{NODE.downcase} = #{NODE_IP}"
     cr.stubs(:client).returns(endpoint)
     cr.stubs(:client_for_node).with(NODE).returns(node)
@@ -125,7 +125,7 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
     cr.stubs(:validate_volumes)
     cr.stubs(:create_interfaces)
     cr.stubs(:create_volumes)
-    cr.stubs(:cluster_named).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
@@ -139,9 +139,9 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
   end
 
   def create_attrs(extra = {})
-    { name: VM_NAME, cluster_name: 'lab-cluster', start: '0', generation: 2,
+    { name: VM_NAME, cluster_name: 'mock-cluster', start: '0', generation: 2,
       memory_startup: '512', processor_count: '1',
-      dynamic_memory_enabled: '0', notes: 'plg27' }.merge(extra)
+      dynamic_memory_enabled: '0', notes: 'routing' }.merge(extra)
   end
 
   # ---- the node-rung: the Add rides the node client at the resolved address ----
@@ -176,5 +176,49 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
                  'client: the endpoint is in its own set, and the ladder routed nothing away'
     assert_equal HOST, add[:computer_name],
                  'the self-rung identity stays the model name the endpoint itself answers'
+  end
+
+  # ---- the standalone self rung: the URL's own host is the endpoint's identity ----
+
+  # placement_target_names accepts URI(url).host beside the endpoint's own
+  # name; a standalone create answering it used to fail self_rung_name?
+  # (shortname only), enter discover_node_address — Get-Cluster on a host
+  # that is not a cluster — and have the create refused.
+  def test_a_standalone_create_on_the_url_host_name_stays_on_the_self_rung
+    cr, = build_cr(answer_name: HOST)
+    cr.stubs(:cluster_endpoint?).returns(false)
+    cr.stubs(:hypervisor).returns(stub('hypervisor', name: 'HV1', virtual_machine_path: 'C:\VMs',
+                                                     virtual_hard_disk_path: 'C:\VMs\Disks'))
+    cr.stubs(:clusterize?).returns(false)
+    cr.stubs(:cluster_named).returns(nil)
+    cr.stubs(:placement_storage).returns(nil)
+    cr.expects(:discover_node_address).never
+    cr.expects(:client_for_node).never
+
+    vm = cr.create_vm(create_attrs(cluster_name: nil, computer_name: HOST))
+
+    assert_equal HOST, vm.computer_name
+    assert_same cr.client.servers.built, vm, 'the machine is built through the endpoint itself'
+  end
+
+  # ---- ha_enabled: every spelling the API and hammer actually send ----------------
+
+  # The old test was `attr[:ha_enabled].to_s != '0'`: a JSON body's real
+  # `false` stringified to "false" and clustered the machine anyway — the
+  # role was added, failback/owners applied, and destroy walked the clustered
+  # path for an operator who had explicitly opted out.
+  def test_ha_enabled_answers_every_spelling_the_api_and_hammer_send
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
+
+    [false, 'false', '0', 0].each do |off|
+      refute cr.send(:clusterize?, ha_enabled: off), "#{off.inspect} must opt out"
+    end
+    [true, '1'].each do |on|
+      assert cr.send(:clusterize?, ha_enabled: on), "#{on.inspect} stays clustered"
+    end
+    [nil, '', '   '].each do |blank|
+      assert cr.send(:clusterize?, ha_enabled: blank), "#{blank.inspect} is no answer: blank means clustered"
+    end
+    assert cr.send(:clusterize?, {}), 'the create form never posts the flag: absent means clustered'
   end
 end

@@ -13,9 +13,8 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
-# bootdisk PR-3: the /unattended/built SEAM, proven rather than wired. The RPM
-# of foreman_bootdisk 24.1.0 (evidence/bootdisk-orchestration-compute.rb) shows
-# the built POST's transition — `old&.build? && !build?` — queueing exactly two
+# The /unattended/built SEAM, proven rather than wired. foreman_bootdisk
+# 24.1.0's built POST transition — `old&.build? && !build?` — queues exactly two
 # tasks, `setDetachIsoImage` at priority 52 and `setDeleteIsoImage` at 53, and
 # those actions call compute_resource.iso_detach(uuid) then
 # compute_resource.iso_delete(bootdisk_isofile, uuid). Nothing here re-queues
@@ -24,7 +23,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 # a rename on our side trips here instead of stranding a host in build mode
 # with a live token. These are PINS — they hold on the tree that already
 # shipped, deliberately: red-first belongs to the new endpoint wiring (see
-# hyperv_bootdisk_endpoint_test.rb), and the live end-to-end ride is spike 0.5.
+# hyperv_bootdisk_endpoint_test.rb); the live end-to-end ride is the lab
+# wave's.
 class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
   ISOFILE = '/tmp/dynflow-private/bd3.example.com.iso'
@@ -33,6 +33,8 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     host = Host::Managed.new(name: 'bd3.example.com', provision_method: 'bootdisk')
     host.uuid = UUID
     host.stubs(:compute?).returns(true)
+    # The seam rides every provider; these fixtures are the Hyper-V context.
+    host.stubs(:provider).returns('Hyper-V')
     # A SEPARATE instance, not host.dup: a dup taken after host is mocha'd
     # shares the mock state, and stubbing build? on the copy would then
     # re-stub it on the original. queue_bootdisk_compute reads only
@@ -59,11 +61,10 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     # hook). We tried it: it is RED on the shipped tree — in the test-suite
     # boot, 'queue_bootdisk_compute' does NOT appear in
     # Host::Managed._validate_callbacks.map(&:filter) even though the concern
-    # IS in Host::Managed.ancestors (both measured in the same test, same run:
-    # seed 24104). The bootdisk engine's to_prepare include survives class
+    # IS in Host::Managed.ancestors (both pinned in the same test, same run).
+    # The bootdisk engine's to_prepare include survives class
     # reloading one way and its callback registration another; a pin that is
-    # red where the suite runs is not a drift guard. Rejecting finding 13's
-    # specific assertion, with that run as evidence. The ancestors pin above
+    # red where the suite runs is not a drift guard. The ancestors pin above
     # plus the method-body pins below stay the guard: a rename or reorder of
     # the chain trips those loudly.
   end
@@ -76,7 +77,7 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     assert host.queue_bootdisk_compute, 'queue_bootdisk_compute answers true or the save itself fails'
 
     assert_equal [52, 53], queued.pluck(:priority),
-                 'delete must run AFTER detach: eject nulls the drive Path (measured), and the delete ' \
+                 'delete must run AFTER detach: eject nulls the drive Path, and the delete ' \
                  'contract reads nothing off the drive but must still run after the eject it depends on'
     assert_equal [host, :setDetachIsoImage], queued[0][:action]
     assert_equal [host, :setDeleteIsoImage], queued[1][:action]
@@ -150,6 +151,8 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     host.uuid = uuid
     host.stubs(:compute?).returns(true)
     host.stubs(:new_record?).returns(false)
+    # The seam rides every provider; these fixtures are the Hyper-V context.
+    host.stubs(:provider).returns('Hyper-V')
     old = Host::Managed.new(name: 'bd3.example.com', provision_method: provision_method)
     old.stubs(:build?).returns(false)
     host.stubs(:old).returns(old)
@@ -165,6 +168,18 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     assert host.queue_bootdisk_rebuild_power_up, 'answers true or the save itself fails'
     assert_equal [901], queued.pluck(:priority)
     assert_equal [host, :setBootdiskPowerUp], queued[0][:action]
+  end
+
+  test 'a rebuild on ANOTHER provider queues no power-up: the hijack the global seam used to commit' do
+    host = rebuild_host
+    host.stubs(:provider).returns('VMware')
+    queued = []
+    host.stubs(:queue).returns(recording_queue(queued))
+
+    assert_nil host.queue_bootdisk_rebuild_power_up
+    assert_empty queued,
+                 'setBootdiskPowerUp on a VMware/Libvirt/oVirt/Proxmox rebuild hijacks that provider\'s ' \
+                 'rebuild orchestration and starts a machine core never asked to start'
   end
 
   test 'a create, a built transition, a uuid-less host and a non-bootdisk host queue no power-up' do
@@ -203,5 +218,79 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
       message.include?('Start-VM: access denied') && error.equal?(boom)
     end.returns(false)
     failing.setBootdiskPowerUp
+  end
+
+  # ---- the rollback counterpart (core's set…→del… rewrite) -------------------------
+
+  # Core's orchestration rollback rewrites the queued action's set… to del…
+  # and calls it (orchestration.rb's execute: "rollback are expected to
+  # replace set with del in the method name") — without the counterpart the
+  # rollback logs "invalid method delBootdiskPowerUp". The pinned shapes: a
+  # live ride is abandoned (the pull task must not attach or power a machine
+  # whose host record rolled back), a machine this task actually powered on
+  # is stopped — but only when it is not already off.
+  test 'the rollback counterpart abandons a live ride instead of stopping an off machine' do
+    host = rebuild_host
+    assert host.respond_to?(:delBootdiskPowerUp, true),
+           'core\'s rollback rewrites the action\'s set… to del… — the counterpart must answer or the ' \
+           'rollback fails with "invalid method"'
+
+    calls = []
+    compute = Object.new
+    compute.define_singleton_method(:live_bootdisk_ticket) do |vm_id|
+      calls << [:live, vm_id]
+      { vm_id: vm_id }
+    end
+    compute.define_singleton_method(:abandon_bootdisk_ride!) { |vm_id| calls << [:abandon, vm_id] }
+    compute.define_singleton_method(:stop_vm) { |vm_id| calls << [:stop, vm_id] }
+    host.stubs(:compute_resource).returns(compute)
+
+    host.delBootdiskPowerUp
+
+    assert_equal [[:live, UUID], [:abandon, UUID]], calls,
+                 'the ride leaves staged bytes, claim, mark and task id together; the pull task then ' \
+                 'refuses a machine whose host record rolled back'
+  end
+
+  test 'the rollback counterpart stops the machine it powered on, and never an already-off one' do
+    stopped = []
+    host = rebuild_host
+    compute = Object.new
+    running = stub('vm', state: :Running)
+    compute.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    compute.define_singleton_method(:find_vm_for_change) { |_vm_id| running }
+    compute.define_singleton_method(:stop_vm) { |vm_id| stopped << vm_id }
+    host.stubs(:compute_resource).returns(compute)
+
+    host.delBootdiskPowerUp
+    assert_equal [UUID], stopped, 'the machine this task powered on is stopped on rollback'
+
+    stopped.clear
+    off_host = rebuild_host
+    off = Object.new
+    parked = stub('vm', state: :Off)
+    off.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    off.define_singleton_method(:find_vm_for_change) { |_vm_id| parked }
+    off.define_singleton_method(:stop_vm) { |vm_id| stopped << vm_id }
+    off_host.stubs(:compute_resource).returns(off)
+
+    off_host.delBootdiskPowerUp
+    assert_empty stopped, 'the already-off machine is not stopped again'
+  end
+
+  test 'a rollback failure lands on the core failure channel' do
+    host = rebuild_host
+    boom = Fog::Hyperv::Errors::ServiceError.new('Stop-VM: access denied')
+    running = stub('vm', state: :Running)
+    compute = Object.new
+    compute.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    compute.define_singleton_method(:find_vm_for_change) { |_vm_id| running }
+    compute.define_singleton_method(:stop_vm) { |_vm_id| raise boom }
+    host.stubs(:compute_resource).returns(compute)
+    host.expects(:failure).with do |message, error|
+      message.include?('Stop-VM: access denied') && error.equal?(boom)
+    end.returns(false)
+
+    host.delBootdiskPowerUp
   end
 end

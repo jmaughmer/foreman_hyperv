@@ -40,7 +40,7 @@ require 'winrm' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  VM_NAME = 'plg15c-vm'
+  VM_NAME = 'destroy-vm'
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
   HOST = 'node-a.example.com'
 
@@ -296,7 +296,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # purpose, so the hypervisor answers uppercase.
   def build_cr(fog: GateFog.new, vm: VmDouble.new, host_name: HOST.upcase, url: "http://#{HOST}:5985/wsman")
     fog.servers_default = ServersDouble.new(vm)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name,
                                                      virtual_machine_path: nil,
@@ -317,7 +317,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     { 'result' => result, 'status' => status, 'type' => type }
   end
 
-  # The answers of a clean stand-alone host, measured shape for shape: the
+  # The answers of a clean stand-alone host, shape for shape: the
   # 1359 fault and, in one combined pre-flight, both markers answered
   # not-found and the ClusSvc service stopped beside its service record —
   # the feature-installed shape the dual markers have already cleared.
@@ -452,7 +452,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # the membership query's very namespace. The wire code is the generic
   # WBEM failure — it is the sentence refusing the namespace that answers
   # "this machine has no cluster to belong to", and code and sentence
-  # together read not-clustered exactly like the measured 1359 shape.
+  # together read not-clustered exactly like the 1359 shape.
   def test_a_membership_namespace_refusal_with_its_sentence_reads_not_clustered
     fog = allow_standalone(GateFog.new)
     fog.wql_error = WinRM::WinRMWMIError.new(

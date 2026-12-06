@@ -191,7 +191,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   SilentFog = Class.new
 
   def build_cr(fog)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     # The listing-read retry still waits out the flap pause; the suite pins
     # the CALLS and never runs the clock. The membership gate no longer uses
@@ -214,17 +214,18 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   end
 
   def clusters_key(cr)
-    "#{cr.send(:cache).send(:cache_key)}clusters"
+    "#{cr.send(:cache).send(:cache_key)}#{cr.send(:clusters_cache_key)}"
   end
 
   def cleanup_cache(cr)
     cache_key = cr.send(:cache).send(:cache_key)
+    fp = cr.send(:connection_fingerprint, cr.hyperv_node_overrides)
     Rails.cache.delete(clusters_key(cr))
-    Rails.cache.delete("#{cache_key}standalone-hypervisors")
-    Rails.cache.delete("#{cache_key}cluster-a-hypervisors")
-    Rails.cache.delete("#{cache_key}standalone-node-addresses")
-    Rails.cache.delete("#{cache_key}cluster-a-node-addresses")
-    Rails.cache.delete("#{cr.send(:cluster_verdict_cache).send(:cache_key)}hyperv_cluster_verdict")
+    Rails.cache.delete("#{cache_key}standalone-#{fp}-hypervisors")
+    Rails.cache.delete("#{cache_key}cluster-a-#{fp}-hypervisors")
+    Rails.cache.delete("#{cache_key}standalone-#{fp}-node-addresses")
+    Rails.cache.delete("#{cache_key}cluster-a-#{fp}-node-addresses")
+    Rails.cache.delete("#{cr.send(:cluster_verdict_cache).send(:cache_key)}#{cr.send(:cluster_verdict_cache_key)}")
     Rails.cache.delete("compute_resource_#{cr.id}-cache_scope_key")
   end
 
@@ -269,7 +270,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   end
 
   def test_a_flapped_nil_caches_nothing_and_the_next_request_re_asks
-    fog = FlapFog.new(probe_answers: [nil, true], clusters: [ClusterDouble.new('lab-cluster')])
+    fog = FlapFog.new(probe_answers: [nil, true], clusters: [ClusterDouble.new('mock-cluster')])
     cr = build_persisted_cr(fog)
     cleanup_cache(cr)
 
@@ -319,7 +320,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   def test_a_nil_then_yes_endpoint_builds_the_cluster_lifetime_and_lists_on_the_re_ask
     # The flapped request reports false; the link clears and a fresh request
     # re-asks, learns yes, and gets the cluster lifetime and the listing.
-    fog = FlapFog.new(probe_answers: [nil, true], clusters: [ClusterDouble.new('lab-cluster')])
+    fog = FlapFog.new(probe_answers: [nil, true], clusters: [ClusterDouble.new('mock-cluster')])
 
     flapped = build_cr(fog)
     assert_equal false, flapped.send(:cluster_endpoint?), 'the nil reports false for its own request'
@@ -332,7 +333,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
                  'the cleared-link yes must not give its entries core 180.minutes'
     assert_equal 180.minutes, cache.cache_duration,
                  'and the shared cache scope keeps the lifetime core gives it, young entries notwithstanding'
-    assert_equal ['lab-cluster'], listed.pluck(:name),
+    assert_equal ['mock-cluster'], listed.pluck(:name),
                  'the cluster the re-ask confirmed keeps its listing'
   end
 
@@ -354,7 +355,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   def test_a_failed_listing_answers_empty_writes_nothing_and_the_next_request_recovers
     # raise_times 2: every read of the FIRST call (two attempts across the
     # pause) fails; the transport is back for the request after it.
-    fog = FlapFog.new(probe_answers: [true], clusters: [ClusterDouble.new('lab-cluster')],
+    fog = FlapFog.new(probe_answers: [true], clusters: [ClusterDouble.new('mock-cluster')],
                       raise_times: 2)
     cr = build_persisted_cr(fog)
     cleanup_cache(cr)
@@ -368,7 +369,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
                    'the failed read writes NOTHING (base wrote its fold [] under the key)'
 
       recovered = cr.clusters
-      assert_equal ['lab-cluster'], recovered.pluck(:name),
+      assert_equal ['mock-cluster'], recovered.pluck(:name),
                    'the failed read left nothing behind: the next request reads the truth, ' \
                    'where base served its cached [] for the whole TTL'
     ensure
@@ -377,7 +378,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   end
 
   def test_a_single_flap_of_the_listing_itself_is_absorbed_by_the_retry
-    fog = FlapFog.new(probe_answers: [true], clusters: [ClusterDouble.new('lab-cluster')],
+    fog = FlapFog.new(probe_answers: [true], clusters: [ClusterDouble.new('mock-cluster')],
                       raise_times: 1)
     cr = build_persisted_cr(fog)
     cr.expects(:flap_pause).once
@@ -388,7 +389,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
       writes = watch_writes { listed = cr.clusters }
 
       assert_equal 2, fog.listing_calls, 'the first raise is retried once across the pause'
-      assert_equal ['lab-cluster'], listed.pluck(:name), 'the retry answers the page the truth'
+      assert_equal ['mock-cluster'], listed.pluck(:name), 'the retry answers the page the truth'
       cached = cluster_writes(writes)
       assert_equal 1, cached.size, 'the READ that succeeded is the answer that caches'
       assert_equal 5.minutes, cached.first[2], 'at the cluster lifetime the confirmed gate picked'
@@ -440,7 +441,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   end
 
   def test_the_listing_gate_rides_the_confirmed_answer_and_probes_nothing_fresh
-    fog = FlapFog.new(probe_answers: [true], clusters: [ClusterDouble.new('lab-cluster')])
+    fog = FlapFog.new(probe_answers: [true], clusters: [ClusterDouble.new('mock-cluster')])
     cr = build_persisted_cr(fog)
     cleanup_cache(cr)
 
@@ -517,7 +518,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   # stale shape here is a placement dial to a retired address.
   def test_a_flapped_probe_sends_the_address_script_every_request_a_confirmed_verdict_once
     answer = Fog::JSON.encode(
-      'clusterName' => 'CLUSTER1',
+      'clusterName' => 'mock-cluster',
       'interfaces' => [{ 'node' => 'node1', 'adapter' => 'node1 - External',
                          'network' => 'Cluster Network 1', 'address' => '192.0.2.66', 'netRole' => 3 }]
     )
@@ -567,7 +568,8 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
       assert_equal ['hv-host1'], listed.map(&:name)
       scoped = writes.select { |(key, _v, _t)| key.end_with?('-hypervisors') }
       assert_equal 1, scoped.size
-      assert_includes scoped.first[0], 'standalone-hypervisors'
+      assert_includes scoped.first[0], 'standalone-',
+                      'the scope names the verdict; the fingerprint rides between scope and suffix'
 
       cr.available_hypervisors
       assert_equal 1, fog.host_calls, 'the confirmed shape owns the key: the second render rides it'
@@ -596,7 +598,7 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
                    'the cluster listing answered its node through the node client'
       scoped = writes.select { |(key, _v, _t)| key.end_with?('-hypervisors') }
       assert_equal 1, scoped.size
-      assert_includes scoped.first[0], 'cluster-a-hypervisors',
+      assert_includes scoped.first[0], 'cluster-a',
                       'the cluster name is the shape: a node-listing resource never answers its ' \
                       'old stand-alone entry'
       refute(scoped.any? { |(key, _v, _t)| key.include?('standalone-hypervisors') })

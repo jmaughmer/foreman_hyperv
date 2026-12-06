@@ -6,16 +6,15 @@ require 'test_helper'
 # per-process uuid readable only through the scope key — and re-writes that
 # key with whatever expiry the calling cache instance carries. A short-lived
 # cache therefore re-publishes the scope short-lived: when it expires, every
-# longer-lived entry written under the old scope (three-minute-old warm
-# answers measured live) turns into unreachable garbage and the resource
-# redials. ForemanHyperv::ShortLivedCache expires entries young while the
+# longer-lived entry written under the old scope turns into unreachable
+# garbage and the resource redials. ForemanHyperv::ShortLivedCache expires entries young while the
 # scope keeps the lifetime core itself would give it.
 class HypervShortLivedCacheTest < ActiveSupport::TestCase
   SCOPE_TTL = 180.minutes
   ENTRY_TTL = 5.minutes
 
   def build_cr
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://192.0.2.5:5985/wsman', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://192.0.2.5:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:persisted?).returns(true)
     cr
   end
@@ -40,8 +39,8 @@ class HypervShortLivedCacheTest < ActiveSupport::TestCase
     cache = build_cache
     scope_key = "compute_resource_#{cache.compute_resource.id}-cache_scope_key"
     Rails.cache.expects(:fetch)
-               .with(scope_key, has_entries(expires_in: SCOPE_TTL))
-               .returns('a-scope-uuid')
+         .with(scope_key, has_entries(expires_in: SCOPE_TTL))
+         .returns('a-scope-uuid')
     Rails.cache.stubs(:read).returns({})
 
     cache.read('hypervisor-attrs')

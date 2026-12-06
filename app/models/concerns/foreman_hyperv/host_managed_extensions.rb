@@ -5,25 +5,28 @@ module ForemanHyperv
     extend ActiveSupport::Concern
 
     def update(attributes = {})
-      hyperv_add_attributes(attributes) if provider == 'Hyper-V' && attributes.key?('compute_attributes')
+      # The form posts string keys; code calls symbolise. Both are the
+      # submission, and the compute side must see the NIC rows either way.
+      compute_asked = attributes.key?('compute_attributes') || attributes.key?(:compute_attributes)
+      hyperv_add_attributes(attributes) if provider == 'Hyper-V' && compute_asked
 
       super
     end
 
-    # The hook is named camelCase BY FOREMAN CORE; renaming here would orphan
-    # the override, so the cop yields to the upstream contract.
+    # Foreman core names this hook camelCase; renaming would orphan the override.
     # rubocop:disable-next Naming/MethodName
     def setComputeUpdate
       ret = super
-      return ret unless provider == 'Hyper-V'
+      return ret unless ret && provider == 'Hyper-V'
 
-      begin
-        hyperv_sync_interfaces
-      rescue StandardError => e
-        failure format(_('Failed to update a compute %<compute_resource>s instance %<name>s: %<e>s'),
-                       compute_resource: compute_resource, name: name, e: e), e
-      end
+      hyperv_sync_interfaces
       true
+    rescue StandardError => e
+      # failure(...) answers false, and false IS this method's answer on
+      # exception: orchestration rolls back instead of committing the next
+      # task on an update that never finished.
+      failure format(_('Failed to update a compute %<compute_resource>s instance %<name>s: %<e>s'),
+                     compute_resource: compute_resource, name: name, e: e), e
     end
 
     # Light mode renders bootdisk-scope templates so the ISO carries only boot
@@ -74,20 +77,55 @@ module ForemanHyperv
 
         logger.debug "Orchestration::Compute: nic #{nic.inspect} assigned to #{selected_nic.inspect}"
         nic.mac ||= selected_nic.mac
-        nic.save
+        # save! — a NIC that cannot save leaves its identity unmapped, and
+        # the silent no-op used to let the sync answer "done" on a row that
+        # never landed.
+        nic.save!
         fog_nics.delete selected_nic
       end
     end
 
     def hyperv_add_attributes(attributes)
-      return unless attributes['interfaces_attributes'].respond_to?(:each)
+      ifaces = attributes['interfaces_attributes'] || attributes[:interfaces_attributes]
+      return unless ifaces.respond_to?(:each)
 
-      compute = attributes['compute_attributes'] ||= {}
+      # The compute side may arrive under either spelling; mutate the
+      # submission's own hash so super sees the rows, never a duplicate key.
+      compute = attributes['compute_attributes'] || attributes[:compute_attributes]
+      compute ||= attributes['compute_attributes'] = {}
       compute['interfaces_attributes'] ||= {}
 
-      attributes['interfaces_attributes'].each do |idx, interface|
+      indexed_interface_rows(ifaces).each do |(idx, interface)|
+        next unless hyperv_adapter_row?(interface)
+
         compute['interfaces_attributes'][idx] = interface
       end
+    end
+
+    # The web form posts an indexed hash; the Foreman API posts an array.
+    def indexed_interface_rows(ifaces)
+      if ifaces.is_a?(Hash)
+        ifaces.map { |idx, interface| [idx, interface] }
+      else
+        ifaces.each_with_index.map { |interface, idx| [idx, interface] }
+      end
+    end
+
+    # An entry describes a Hyper-V adapter only when the interface is a
+    # physical one: BMC, bond, bridge and virtual (VLAN-alias) rows carry no
+    # adapter, and copying them used to grow one on every host edit.
+    def hyperv_adapter_row?(entry)
+      return false unless entry.is_a?(Hash)
+
+      foreman_id = entry['id'] || entry[:id]
+      if foreman_id.present?
+        record = interfaces.find { |nic| nic.id.to_s == foreman_id.to_s }
+        return record ? record.physical? : false
+      end
+
+      type = entry['type'] || entry[:type]
+      (type.blank? || type == 'Nic::Managed') &&
+        !Foreman::Cast.to_bool(entry['virtual'] || entry[:virtual])
     end
   end
 end

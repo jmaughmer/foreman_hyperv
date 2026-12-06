@@ -23,7 +23,7 @@ require 'fog/hyperv/compute/models/vhd'
 # key meaning: validate_placement! checks its membership against the
 # cluster's own shared-volume listing and placement_storage composes the
 # placement from it) and sends them as STRINGS — the shape every console
-# produces. Three measured defects sat on that path, all hit by the first
+# produces. Three defects sat on that path, all hit by the first
 # Server-2022 clustered machine driven through the raw API:
 #
 #   1. the create path hands the submitted flag straight to fog_extensions'
@@ -38,17 +38,16 @@ require 'fog/hyperv/compute/models/vhd'
 #      and pin the seam and the live write answering ONE string the same way.
 #
 #   2. save_vm gated the write on foreman_firmware being present, so a bare
-#      secure_boot_enabled PUT answered 200 and changed nothing (measured
-#      twice: the update came back 200, the endpoint kept reading
-#      uefi_secure_boot). The key's presence is now the request: a bare
+#      secure_boot_enabled PUT answered 200 and changed nothing (the update
+#      came back 200 while the endpoint kept reading uefi_secure_boot). The
+#      key's presence is now the request: a bare
 #      secure_boot_enabled write reaches the endpoint, and the
 #      foreman_firmware branch — whose merged boolean wins over a stale
-#      companion flag, review's F3 truth — is pinned unchanged.
+#      companion flag — is pinned unchanged.
 #
 #   3. volumes_attributes datastore died in new_vm's volume assignment with
 #      NoMethodError (undefined method `datastore=' for
-#      Fog::Hyperv::Compute::HardDrive — a measured traceback) before
-#      placement was ever asked. The accessor on the
+#      Fog::Hyperv::Compute::HardDrive) before placement was ever asked. The accessor on the
 #      plugin's HardDrive extension makes the assignment survive; the value
 #      is answered from the request hash, and fog never persists the key —
 #      it is not a declared fog attribute, so it stays out of every request
@@ -68,6 +67,14 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   UUID = '7e5cfebe-e6f1-4923-bb32-7e471ed58a69'
 
+  # Device identifiers take the shape the endpoint really reports: the
+  # validation layer refuses any other id before the wire, so the test rows
+  # carry GUIDs the way the form does.
+  GHOST_GUID = 'cccc1111-2222-3333-4444-555566667777'
+  DRIVE_A_GUID = 'aaaa1111-2222-3333-4444-555566667777'
+  DRIVE_B_GUID = 'bbbb1111-2222-3333-4444-555566667777'
+  NIC_GUID = 'dddd1111-2222-3333-4444-555566667777'
+
   # The firmware collection exactly as the Server writer drives it: records
   # the verb it is given and counts the saves, so a test can tell a write
   # that reached the endpoint (Set-VMFirmware) from one that never left.
@@ -85,18 +92,87 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
+  # The security collection exactly as save_vm's TPM branch drives it.
+  class SecurityRec
+    attr_accessor :tpm_enabled
+    attr_reader :key_protector, :saves
+
+    def initialize
+      @saves = 0
+    end
+
+    def change_key_protector(mode)
+      @key_protector = mode
+    end
+
+    def save
+      @saves += 1
+    end
+  end
+
+  # A fog NIC as the edit path writes it: the setters fog declares, and
+  # nothing else — the Foreman-only keys that ride the same payload answer
+  # no setter here exactly as they answer none on fog.
+  class NicRec
+    attr_accessor :mac, :identity, :switch_name
+    attr_reader :saves
+
+    def initialize(identity)
+      @identity = identity
+      @saves = 0
+    end
+
+    # fog's adapter declares `identity :id` — the two names are one value,
+    # and the edit path's one-pass index reads id.
+    def id
+      identity
+    end
+
+    def save
+      @saves += 1
+    end
+  end
+
+  # fog's per-machine adapter collection as the edit path finds it: get()
+  # answers the row by identity, new() mints — and the test can see it mint.
+  class NetworkAdaptersRec
+    attr_reader :created
+
+    def initialize(nics)
+      @nics = nics
+      @created = []
+    end
+
+    # fog's adapter collection answers .all; the edit path's one-pass read
+    # of every identity the edit carries starts here.
+    def all
+      @nics
+    end
+
+    def get(identity)
+      @nics.detect { |nic| nic.identity == identity }
+    end
+
+    def new(_attributes = nil)
+      nic = NicRec.new(nil)
+      @created << nic
+      nic
+    end
+  end
+
   # A machine built the way fog's servers.new builds one — with the plugin's
   # REAL fog extension prepended, so the tests exercise the shipped writer
   # rather than a stub of it. Gen-2 like every machine the firmware apply
   # resolves today; the host answers Secure Boot ON for a fresh Gen-2
-  # machine (measured), which is where the recorder starts; create()
+  # machine, which is where the recorder starts; create()
   # persists exactly as fog's does.
   class RawApiVm
     prepend FogExtensions::Hyperv::Server
 
-    attr_reader :new_attributes, :generation, :firmware, :create_kwargs
+    attr_reader :new_attributes, :generation, :firmware, :create_kwargs, :security
     attr_accessor :network_adapters, :hard_drives, :id, :notes, :processor_count,
-                  :dynamic_memory_enabled, :memory_minimum, :memory_maximum, :placement_path
+                  :dynamic_memory_enabled, :memory_minimum, :memory_maximum, :memory_startup,
+                  :placement_path, :path
 
     def initialize(attributes = {}, persisted: false, firmware: :On)
       @new_attributes = (attributes || {}).dup
@@ -104,6 +180,14 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
       # construction; the double answers the same way.
       @generation = @new_attributes[:generation].to_i == 1 ? :BIOS : :UEFI
       @firmware = FirmwareRec.new(firmware)
+      @security = SecurityRec.new
+      # The memory accessors answer the machine's current state, the way the
+      # fog model's declared attributes do — save_vm reads and writes them.
+      @dynamic_memory_enabled = @new_attributes[:dynamic_memory_enabled]
+      @memory_minimum = @new_attributes[:memory_minimum]
+      @memory_maximum = @new_attributes[:memory_maximum]
+      @memory_startup = @new_attributes[:memory_startup]
+      @hard_drives = RawApiHardDrives.new([])
       @persisted = persisted
     end
 
@@ -148,6 +232,65 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
 
     def start; end
+
+    # The edit path reads the machine's power state to decide which legacy
+    # writes are legal; the persisted double is stopped, as fog answers it.
+    def state
+      :Off
+    end
+
+    # vm.vhds is the service-backed collection the real model answers; the
+    # double records the VHD builds the walk asked for.
+    def vhds
+      @vhds ||= RawApiVhds.new
+    end
+  end
+
+  # The drive rows the walk attaches: the double answers the collection
+  # surface the walk reads (index_by, first) and records what it attaches.
+  class RawApiHardDrives
+    include Enumerable
+
+    attr_reader :attached
+
+    def initialize(drives = [])
+      @drives = drives
+      @attached = []
+    end
+
+    def each(&block)
+      @drives.each(&block)
+    end
+
+    def create(attrs)
+      @attached << attrs
+      attrs[:vhd] || attrs[:path]
+    end
+  end
+
+  class RawApiVhds
+    attr_reader :created
+
+    def initialize
+      @created = []
+    end
+
+    def create(attrs)
+      vhd = RawApiVhd.new(attrs[:basename], attrs[:path])
+      @created << { attrs: attrs, vhd: vhd }
+      vhd
+    end
+  end
+
+  class RawApiVhd
+    attr_reader :path, :basename
+
+    def initialize(basename, path)
+      @basename = basename
+      # The real model composes a path from the machine's folder; the double
+      # answers exactly what the walk gave it — nil where it gave none.
+      @path = path
+    end
   end
 
   class RawApiServers
@@ -177,8 +320,82 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
+  # The grow leg's doubles: the batch size read's WinRM surface (records
+  # every script, answers the canned output or raises wholesale), the VHD
+  # the grow writes (records the size and the save instead of sending them),
+  # and the CR's logger seam (records the warnings the skip and the fallback
+  # emit).
+  class GrowService
+    attr_reader :calls, :nil_result
+
+    def initialize(stdout: '', error: nil, nil_result: false)
+      @stdout = stdout
+      @error = error
+      @nil_result = nil_result
+      @calls = []
+    end
+
+    def run_cmd(script, **_options)
+      @calls << script
+      raise @error if @error
+
+      nil_result ? nil : GrowResult.new(@stdout)
+    end
+  end
+
+  class GrowResult
+    attr_reader :stdout
+
+    def initialize(stdout)
+      @stdout = stdout
+    end
+  end
+
+  class GrowVhd
+    attr_reader :size, :writes, :saves
+
+    def initialize(size)
+      @size = size
+      @writes = []
+      @saves = 0
+    end
+
+    def size=(value)
+      @writes << value
+      @size = value
+    end
+
+    def save
+      @saves += 1
+    end
+  end
+
+  class GrowLogger
+    attr_reader :warns
+
+    def initialize
+      @warns = []
+    end
+
+    def warn(message)
+      @warns << message.to_s
+    end
+
+    def debug(_message = nil)
+      nil
+    end
+
+    def info(_message = nil)
+      nil
+    end
+
+    def error(_message = nil)
+      nil
+    end
+  end
+
   def build_cr(fog: RawApiFog.new)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: HOST, virtual_machine_path: 'C:\VMs'))
     cr.stubs(:test_connection)
@@ -195,7 +412,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   # Stand-alone create args carrying the raw-API flags: strings exactly as a
   # console sends them, no foreman_firmware.
   def raw_create_attrs(extra = {})
-    { name: 'plg58-row', start: '0', generation: 2,
+    { name: 'raw-api-row', start: '0', generation: 2,
       memory_startup: '512', memory_minimum: '0', memory_maximum: '0',
       processor_count: '1', dynamic_memory_enabled: '0' }.merge(extra)
   end
@@ -282,7 +499,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
     assert_equal :Off, vm.firmware.secure_boot,
                  'the old gate required the form firmware selector, so a bare flag answered ' \
-                 '200 and wrote nothing (measured twice); the key is the request now'
+                 '200 and wrote nothing; the key is the request now'
     assert_equal 1, vm.firmware.saves
   end
 
@@ -296,6 +513,235 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'the key is present and its value casts off — the shared reading, pinned on ' \
                  'the save path beside the setter matrix'
     assert_equal 1, vm.firmware.saves
+  end
+
+  # ---- 6. the TPM flag answers the caller's spelling (edit half) ----------------
+
+  def test_a_real_boolean_tpm_edit_writes_on
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, tpm_enabled: true))
+
+    assert_equal true, vm.security.tpm_enabled,
+                 'the string comparison answered false for a real Boolean and drove fog into ' \
+                 'disable_vm_tpm — a security feature turning itself off on an honest edit'
+    assert_equal :new, vm.security.key_protector, 'a TPM on with no protector gets one'
+    assert_equal 1, vm.security.saves
+  end
+
+  def test_every_false_spelling_disables_tpm_through_the_same_door
+    [false, '0'].each do |spelling|
+      vm = RawApiVm.new({ generation: 2 }, persisted: true)
+      cr, = build_cr
+
+      call_save_vm(cr, save_attrs(vm, tpm_enabled: spelling))
+
+      assert_equal false, vm.security.tpm_enabled, "#{spelling.inspect} must disable"
+      assert_nil vm.security.key_protector, 'a disable does not mint a protector'
+      assert_equal 1, vm.security.saves
+    end
+  end
+
+  def test_an_absent_tpm_key_never_touches_security
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm))
+
+    assert_nil vm.security.tpm_enabled
+    assert_equal 0, vm.security.saves, 'an edit that never names the flag must not write it'
+  end
+
+  # ---- 7. the volume basename gate (edit half) -----------------------------------
+
+  def test_an_edit_refuses_a_traversing_volume_basename
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+    cr.unstub(:validate_volumes)
+
+    error = assert_raises(Foreman::Exception) do
+      call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: '..\\..\\evil',
+                                                                     size_bytes: 1024 } }))
+    end
+
+    assert_includes error.message, 'plain file name'
+  end
+
+  def test_an_edit_still_accepts_an_fqdn_named_volume
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+    cr.unstub(:validate_volumes)
+
+    result = call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: 'web01.example.com-disk1',
+                                                                            size_bytes: 1024 } }))
+
+    assert_same vm, result, 'the guard refuses traversal, not honest dots'
+  end
+
+  # ---- 7a. the volume walk: the row's own CSV, and the drive that is not there --
+
+  # build_cr stubs both volume builders; these tests unstub one and let the
+  # shipped walk meet the recording doubles. The cluster reads are stubbed at
+  # their seam: validate_placement! has already refused what the cluster does
+  # not offer, so the builders meet the offered list directly.
+  def volume_cr(_vm, offered: [])
+    cr, = build_cr
+    cr.unstub(:update_volumes)
+    cr.stubs(:storage_roots).returns([])
+    cr.stubs(:batch_vhd_sizes).returns({})
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'mock-cluster'))
+    cr.stubs(:placement_storage_domains).returns([offered, []])
+    cr
+  end
+
+  def test_a_removal_of_a_drive_the_machine_does_not_carry_is_already_satisfied
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+    cr = volume_cr(vm)
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: GHOST_GUID, _delete: '1',
+                                                                   basename: 'disk-a', size_bytes: 1 } }))
+
+    assert_empty vm.vhds.created, 'a removal builds nothing'
+  end
+
+  def test_a_resize_of_a_drive_the_machine_does_not_carry_refuses_clearly
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+    cr = volume_cr(vm)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: GHOST_GUID,
+                                                                     basename: 'disk-a', size_bytes: 2 } }))
+    end
+
+    assert_includes error.message, GHOST_GUID,
+                    'the refusal names the row the machine does not carry; nil.path used to crash first'
+  end
+
+  def test_an_edit_adding_a_disk_places_it_on_the_csv_the_row_names
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+    cr = volume_cr(vm, offered: [ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume2', VOL2, 0, 0, nil)])
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: 'disk-b',
+                                                                   size_bytes: 2_147_483_648,
+                                                                   datastore: VOL2 } }))
+
+    created = vm.vhds.created
+    assert_equal 1, created.size, 'the walk builds the disk the row names'
+    assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), created.first[:attrs][:path],
+                 'an existing machine carries no placement folder: without the row\'s own CSV ' \
+                 'the disk lands on node-local default storage'
+  end
+
+  def test_a_create_places_each_disk_on_the_csv_its_own_row_names
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+    cr.unstub(:create_volumes)
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'mock-cluster'))
+    cr.stubs(:placement_storage_domains).returns(
+      [[ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume1', VOL1, 0, 0, nil),
+        ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume2', VOL2, 0, 0, nil)], []]
+    )
+    standalone_create(cr)
+
+    vm = cr.create_vm(raw_create_attrs(volumes_attributes: {
+                                         '0' => { basename: 'disk-a', size_bytes: '1073741824', datastore: VOL1 },
+                                         '1' => { basename: 'disk-b', size_bytes: '1073741824', datastore: VOL2 }
+                                       }))
+
+    created = vm.vhds.created
+    assert_equal [VOL1, vm.name, 'disk-a.vhdx'].join('\\'), created[0][:attrs][:path]
+    assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), created[1][:attrs][:path],
+                 'volume 2 used to ride volume 1\'s folder, or the node-local default when no ' \
+                 'first volume named a CSV'
+  end
+
+  # ---- 7b. the batch size read: one unreadable header must not cost the rest --
+
+  # The batch read is one round trip for every kept disk: each path fails on
+  # its own inside the script, so an unreadable header costs that disk its
+  # size — and the grow walk skips that disk instead of retrying a lazy read
+  # that would fail the same way. A wholesale failure (the nil answer) is the
+  # one case that still falls back to the per-disk read.
+  def grow_cr(vm, service:, logger:, drives: [])
+    cr, = build_cr
+    cr.unstub(:update_volumes)
+    cr.stubs(:storage_roots).returns([])
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'mock-cluster'))
+    cr.stubs(:placement_storage_domains).returns([[], []])
+    cr.stubs(:logger).returns(logger)
+    vm.stubs(:service).returns(service)
+    vm.hard_drives = RawApiHardDrives.new(drives)
+    cr
+  end
+
+  def test_the_batch_read_answers_every_readable_disk_and_skips_only_the_unreadable_one
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+    path_a = [VOL1, vm.name, 'disk-a.vhdx'].join('\\')
+    path_b = [VOL1, vm.name, 'disk-b.vhdx'].join('\\')
+    current = 1_073_741_824
+    requested = 2_147_483_648
+    vhd_a = GrowVhd.new(current)
+    # The lazy read would block the grow (10 GiB current against 2 GiB
+    # asked); only the batch hash's smaller answer lets it through — and the
+    # batch answer is the one the walk reads, never the lazy one.
+    vhd_b = GrowVhd.new(10 * current)
+    drive_a = stub('drive-a', id: DRIVE_A_GUID, path: path_a, vhd: vhd_a)
+    drive_b = stub('drive-b', id: DRIVE_B_GUID, path: path_b, vhd: vhd_b)
+    service = GrowService.new(stdout: "#{path_b}|#{current}\n")
+    logger = GrowLogger.new
+    cr = grow_cr(vm, service: service, logger: logger, drives: [drive_a, drive_b])
+    volumes = { '0' => { id: DRIVE_A_GUID, basename: 'disk-a', size_bytes: requested },
+                '1' => { id: DRIVE_B_GUID, basename: 'disk-b', size_bytes: requested } }
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: volumes))
+
+    assert_equal 1, service.calls.size, 'the batch is one round trip, no lazy read per missing disk'
+    assert_equal [requested], vhd_b.writes, 'the readable disk grows from the batch answer'
+    assert_empty vhd_a.writes, 'the unreadable disk is skipped, not retried'
+    assert_equal 0, vhd_a.saves
+    assert_equal 1, logger.warns.count { |message| message.include?('Skipping the grow') },
+                 'the skip warns once'
+    assert(logger.warns.first.include?('disk-a.vhdx'), 'the warning names the disk')
+  end
+
+  def test_a_wholesale_batch_failure_falls_back_to_the_per_disk_size
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+    path_b = [VOL1, vm.name, 'disk-b.vhdx'].join('\\')
+    current = 1_073_741_824
+    requested = 2_147_483_648
+    vhd_b = GrowVhd.new(current)
+    drive_b = stub('drive-b', id: DRIVE_B_GUID, path: path_b, vhd: vhd_b)
+    service = GrowService.new(error: RuntimeError.new('the transport failed'))
+    logger = GrowLogger.new
+    cr = grow_cr(vm, service: service, logger: logger, drives: [drive_b])
+    volumes = { '0' => { id: DRIVE_B_GUID, basename: 'disk-b', size_bytes: requested } }
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: volumes))
+
+    assert_equal 1, service.calls.size
+    assert_equal [requested], vhd_b.writes,
+                 'a wholesale failure answers nil: the per-disk read carries the grow'
+    assert(logger.warns.any? { |message| message.include?('batch VHD size read failed') },
+           'the wholesale failure warns before the fallback')
+  end
+
+  # The VLAN list gate: a token past 802.1Q's bounds refuses instead of
+  # expanding into a billion-element range, and a malformed token refuses
+  # instead of converting to a silent VLAN 0. The bounds are checked before
+  # any expansion, so the refusal allocates nothing but the message.
+  def test_the_vlan_list_gate_refuses_the_range_that_would_oom_and_the_zero_it_hides
+    parse = FogExtensions::Hyperv::NetworkAdapter
+
+    %w[1-999999999 0 4095 abc 20-10 10-20-30].each do |list|
+      assert_raises(ForemanHyperv::OperationRefused) { parse.parse_vlan_list(list) }
+    end
+
+    assert_equal [10, 20, 21, 22], parse.parse_vlan_list('10, 20-22')
+    assert_equal [10, 20, 21, 22], parse.parse_vlan_list([10, '20-22'])
+    assert_equal [10, 20], parse.parse_vlan_list([10, 20])
+    assert_equal [10], parse.parse_vlan_list('10, ')
+    assert_equal [], parse.parse_vlan_list('')
   end
 
   def test_automatic_firmware_resolves_through_the_pxe_loader_before_the_flag_is_read
@@ -485,5 +931,182 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     vm = cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'bios'))
 
     assert_equal :BIOS, vm.generation
+  end
+
+  # ---- the flat API edit payload: the keys ride at the top level -------------
+
+  # The edit path read only the nested compute_attributes; a flat REST
+  # payload was treated as {} and built a blank NIC instead of updating the
+  # named one. The Foreman keys that ride the same payload (identifier,
+  # managed, subnet_id) answer no fog setter and pass by untouched.
+  def test_a_flat_interface_edit_updates_the_named_adapter
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    nic = NicRec.new(NIC_GUID)
+    adapters = NetworkAdaptersRec.new([nic])
+    vm.network_adapters = adapters
+    cr, = build_cr
+    cr.unstub(:update_interfaces)
+
+    call_save_vm(cr, save_attrs(vm, interfaces_attributes: {
+                                  '0' => { identity: NIC_GUID, switch_name: 'vSwitch0',
+                                           identifier: 'eth0', managed: 'true', subnet_id: '7' }
+                                }))
+
+    assert_equal 'vSwitch0', nic.switch_name, 'the flat payload IS the intent'
+    assert_empty adapters.created, 'the named adapter is updated, never duplicated'
+    assert_equal 1, nic.saves
+  end
+
+  # The core mass-assign path receives Foreman's own NIC keys riding the
+  # same payload; only the setters the fog models answer are written, and
+  # the form's nested compute_attributes shape is unwrapped exactly as the
+  # validators read it.
+  def test_new_vm_sets_only_the_keys_the_fog_models_answer
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+
+    vm = cr.new_vm(raw_create_attrs(
+                     interfaces_attributes: {
+                       '0' => { switch_name: 'vSwitch0', identifier: 'eth0', managed: 'true',
+                                primary: 'true', subnet_id: '7' },
+                       '1' => { compute_attributes: { switch_name: 'vSwitch1' }, identifier: 'ignored' }
+                     },
+                     volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }
+                   ))
+
+    assert_equal %w[vSwitch0 vSwitch1], vm.network_adapters.map(&:switch_name),
+                 'fog keys land from the flat row and from the nested block; the Foreman-only ' \
+                 'keys answer no setter and pass by'
+    assert_equal 'disk-a', vm.hard_drives.first.basename
+  end
+
+  # ---- 8. the memory keys an edit actually names -------------------------------
+
+  # The form renders Startup Memory on both create and edit, and
+  # update_required? schedules the edit when it changes — yet save_vm never
+  # assigned it: the edit answered 200 and the machine kept the old value.
+  # The bounds rode inside the dynamic-memory flag's gate, so a partial API
+  # edit naming them without repeating the flag did nothing at all.
+  def test_a_startup_memory_edit_reaches_the_machine
+    vm = RawApiVm.new({ generation: 2, memory_startup: 536_870_912 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, memory_startup: 1_073_741_824))
+
+    assert_equal 1_073_741_824, vm.memory_startup,
+                 'the key was scheduled, validated and answered 200 — and never written'
+  end
+
+  def test_a_dynamic_memory_toggle_still_writes_both_bounds
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, dynamic_memory_enabled: '1',
+                                    memory_minimum: 1_073_741_824, memory_maximum: 4_294_967_296))
+
+    assert_equal true, vm.dynamic_memory_enabled
+    assert_equal 1_073_741_824, vm.memory_minimum
+    assert_equal 4_294_967_296, vm.memory_maximum
+  end
+
+  def test_bounds_named_without_the_flag_still_write_on_a_dynamic_machine
+    vm = RawApiVm.new({ generation: 2, dynamic_memory_enabled: true, memory_minimum: 536_870_912 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, memory_maximum: 8_589_934_592)
+                           .except(:dynamic_memory_enabled, :memory_minimum))
+
+    assert_equal 8_589_934_592, vm.memory_maximum,
+                 'the partial API edit named the bound; the flag it did not repeat ' \
+                 'must not silence it'
+    assert_equal 536_870_912, vm.memory_minimum, 'the bound not named keeps its answer'
+  end
+
+  # ---- 9. the fog row the change-detect compares -------------------------------
+
+  # The extension's compute_attributes is what the endpoint side of
+  # update_required? carries. Fog's own VLAN keys are operation_mode and
+  # private_vlan_mode; slicing them by the wire names always dropped them, so
+  # the old side never carried a VLAN mode and a mode switch had nothing to
+  # compare against. The readers are the nil-normalised truth, and the row
+  # answers the identity the form's hidden field addresses it by.
+  def test_the_fog_row_carries_the_vlan_readers_and_the_identity
+    nic = Fog::Hyperv::Compute::NetworkAdapter.new(id: 'nic-guid-9', switch_id: 'guid-1')
+    # The endpoint-loaded row answers its own id as the identity; the VLAN
+    # block builds without a service call for a row that was never listed.
+    nic.stubs(:persisted?).returns(false)
+    nic.vlan_operation_mode = 'Access'
+    nic.access_vlan_id = 100
+
+    attrs = nic.compute_attributes
+
+    assert_equal 'nic-guid-9', attrs[:identity], 'the row addresses itself the way the form does'
+    assert_equal :Access, attrs[:vlan_operation_mode], 'the mode the wire never held, now carried'
+    assert_equal 100, attrs[:access_vlan_id]
+    assert_nil attrs[:vlan_private_mode], 'a nil reader stays out of the compacted row'
+    assert_equal 'guid-1', attrs[:switch_id]
+  end
+
+  # ---- 10. update_required?: the change-detect core queues on ------------------
+
+  # The intersection is deliberate: the form's own keys (identifier, managed,
+  # subnet_id, the disabled MAC field) exist on the submission only, and a
+  # union would schedule an update for every edit. What the walk must read is
+  # the fog vocabulary both sides hold — and the rows the old side now
+  # carries, nested the way the form nests them.
+  def test_update_required_reads_a_resize_the_top_arms_cannot_see
+    cr, = build_cr
+    old = { volumes_attributes: { '0' => { id: '1', basename: 'disk-a', size_bytes: 1_073_741_824 } } }
+    new = { volumes_attributes: { '0' => { id: '1', basename: 'disk-a', size_bytes: 2_147_483_648 } } }
+
+    assert cr.update_required?(old, new),
+           'a resize is a fog-vocabulary change on a key both sides hold'
+    assert_not cr.update_required?(old, old), 'unchanged answers no'
+  end
+
+  def test_update_required_reads_a_nested_vlan_mode_switch
+    cr, = build_cr
+    old_nested = { switch_id: 'guid-1', identity: 'nic-1', vlan_operation_mode: :Access }
+    new_nested = { switch_id: 'guid-1', identity: 'nic-1', vlan_operation_mode: 'Untagged' }
+    # The submitted rows carry the row id and destroy flag the form's hidden
+    # layout always renders, which keeps the top-level add/remove arms quiet
+    # and isolates the deep comparison the mode key now rides.
+    old = { interfaces_attributes: { '0' => { compute_attributes: old_nested } } }
+    new = { interfaces_attributes: { '0' => { id: 'nic-1', _destroy: '0',
+                                              compute_attributes: new_nested } } }
+    same = { interfaces_attributes: { '0' => { id: 'nic-1', _destroy: '0',
+                                               compute_attributes: old_nested.dup } } }
+
+    assert cr.update_required?(old, new),
+           'Access -> Untagged: the mode key rides the old row now, and the switch is scheduled'
+    assert_not cr.update_required?(old, same), 'unchanged answers no'
+  end
+
+  def test_update_required_ignores_the_keys_one_side_holds_alone
+    cr, = build_cr
+    # The form's own row keys (identifier, name, managed, the disabled MAC
+    # field) exist on the submission only, and the endpoint's row id exists
+    # on the old side only. The intersection compares what both hold — a
+    # union here would schedule an update for every edit.
+    old_nested = { switch_id: 'guid-1', vlan_operation_mode: 'Access' }
+    new_nested = { switch_id: 'guid-1', vlan_operation_mode: 'Access' }
+    old = { interfaces_attributes: { '0' => { compute_attributes: old_nested } } }
+    submitted = { id: 'nic-1', _destroy: '0', identifier: 'nic0', name: 'web01',
+                  managed: true, compute_attributes: new_nested }
+    new = { interfaces_attributes: { '0' => submitted } }
+
+    assert_not cr.update_required?(old, new),
+               'one-sided keys never fire the comparison'
+  end
+
+  def test_update_required_reads_a_key_populated_from_nil
+    cr, = build_cr
+
+    assert cr.update_required?({ notes: nil }, { notes: 'web tier' }),
+           'a key both sides hold compares nil against the answer'
+    assert cr.update_required?({ preferred_owners: nil }, { preferred_owners: ['node1'] }),
+           'the array answers too'
+    assert_not cr.update_required?({ notes: 'web tier' }, { notes: 'web tier' }),
+               'and equality still answers no'
   end
 end

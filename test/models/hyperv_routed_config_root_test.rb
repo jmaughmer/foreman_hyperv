@@ -113,7 +113,7 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
   end
 
   def build_cr(node_fog:, endpoint_fog: RootedFog.new)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.hyperv_node_overrides = "#{NODE.downcase} = #{NODE_IP}"
     cr.stubs(:client).returns(endpoint_fog)
     cr.stubs(:client_for_node).with(NODE).returns(node_fog)
@@ -130,10 +130,10 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
     cr
   end
 
-  def routed_create(cr, name: 'plg46-routed')
+  def routed_create(cr, name: 'routed-row')
     cr.create_vm(name: name, computer_name: NODE, start: '0', generation: 2,
                  memory_startup: '512', processor_count: '1',
-                 dynamic_memory_enabled: '0', notes: 'plg46')
+                 dynamic_memory_enabled: '0', notes: 'routed')
   end
 
   # ---- 1. the routed node answers its own root ----
@@ -186,15 +186,15 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
   def test_a_routed_placed_create_keeps_the_volume_and_dials_the_node_root_zero_times
     node = RootedFog.new(node_root: NODE_ROOT)
     cr = build_cr(node_fog: node)
-    cr.stubs(:cluster_named).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
     cr.stubs(:clusterize?).returns(false)
 
-    cr.create_vm(name: 'plg46-placed', computer_name: NODE, cluster_name: 'lab-cluster',
+    cr.create_vm(name: 'routed-placed', computer_name: NODE, cluster_name: 'mock-cluster',
                  start: '0', generation: 2, memory_startup: '512', processor_count: '1',
-                 dynamic_memory_enabled: '0', notes: 'plg46')
+                 dynamic_memory_enabled: '0', notes: 'routed')
 
     assert_equal VOL1, node.servers.built.create_kwargs[:path],
                  'a placed create’s config root is the placed volume — the contract changes only the ' \

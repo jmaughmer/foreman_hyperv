@@ -4,10 +4,8 @@ module ForemanHyperv
   # Finder routing, bootdisk ride stand-in, power-window lazy route proxy,
   # and Foreman core's ActiveRecord::RecordNotFound miss contract.
   #
-  # The core read is reached through ComputeResource's own method rather than
-  # an alias taken at include time: a concern's method must not depend on
-  # which module happened to install over ComputeResource#find_vm_by_uuid
-  # first.
+  # The core read rides ComputeResource's own method — an include-time alias
+  # would depend on which module installed over find_vm_by_uuid first.
   module VMFinder
     extend ActiveSupport::Concern
 

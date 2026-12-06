@@ -96,11 +96,36 @@ module ForemanHyperv
     end
 
     def hyperv_key_pass
-      attrs[:hyperv_key_pass]
+      stored = attrs[:hyperv_key_pass]
+      stored.present? ? decrypt_field(stored.to_s) : nil
     end
 
+    # A blank submission never wipes a stored passphrase: the edit form renders
+    # the field empty and submits it on every save. A legacy plaintext value is
+    # re-encrypted on this write when a key is present, so the upgrade migrates
+    # it on the next save without the operator touching the field.
     def hyperv_key_pass=(value)
-      attrs[:hyperv_key_pass] = value.to_s.presence
+      text = value.to_s
+      @hyperv_key_pass_submitted = text.strip.present?
+      if text.strip.empty?
+        stored = attrs[:hyperv_key_pass]
+        attrs[:hyperv_key_pass] = encrypt_field(stored) if stored.present? && !matches_prefix?(stored)
+        return
+      end
+
+      attrs[:hyperv_key_pass] = encrypt_field(text)
+    end
+
+    # The clear control is submission-only: it is never rendered checked (the
+    # stored passphrase is not echoed), and the before_validation hook consumes
+    # it — after every assignment, so the verdict never depends on the order
+    # the form's attributes arrived in.
+    def hyperv_clear_key_pass
+      @hyperv_clear_key_pass == true
+    end
+
+    def hyperv_clear_key_pass=(value)
+      @hyperv_clear_key_pass = ActiveModel::Type::Boolean.new.cast(value)
     end
 
     def hyperv_operation_timeout
@@ -108,8 +133,7 @@ module ForemanHyperv
     end
 
     def hyperv_operation_timeout=(value)
-      value = value.to_s.strip
-      attrs[:hyperv_operation_timeout] = value.empty? ? nil : value.to_i
+      attrs[:hyperv_operation_timeout] = whole_seconds(value)
     end
 
     def hyperv_receive_timeout
@@ -117,8 +141,7 @@ module ForemanHyperv
     end
 
     def hyperv_receive_timeout=(value)
-      value = value.to_s.strip
-      attrs[:hyperv_receive_timeout] = value.empty? ? nil : value.to_i
+      attrs[:hyperv_receive_timeout] = whole_seconds(value)
     end
 
     def hyperv_cache_ttl_seconds
@@ -126,8 +149,7 @@ module ForemanHyperv
     end
 
     def hyperv_cache_ttl_seconds=(value)
-      value = value.to_s.strip
-      attrs[:hyperv_cache_ttl_seconds] = value.empty? ? nil : value.to_i
+      attrs[:hyperv_cache_ttl_seconds] = whole_seconds(value)
     end
 
     # Composition only: building the client never dials for the endpoint's self-reported names.
@@ -157,6 +179,45 @@ module ForemanHyperv
 
     private
 
+    # A wait or a lifetime rides as a whole-seconds Integer; anything that is
+    # not one is stored VERBATIM, so the validators refuse what the operator
+    # actually typed — "90s" is not 90 and "abc" is not 0.
+    def whole_seconds(value)
+      text = value.to_s.strip
+      return nil if text.empty?
+
+      Integer(text, 10)
+    rescue ArgumentError
+      text
+    end
+
+    # One shape test and one wording for every absolute-path field, so the CA
+    # file and a certificate transport's pair cannot drift apart.
+    def refuse_unless_absolute_path(field, value)
+      return if CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
+
+      errors.add(field,
+                 format(_('%{value} is not a plain absolute path (no spaces, no backticks, no ' \
+                          'subshell characters, no .. segments) — refused, not repaired'), value: value.inspect))
+    end
+
+    # Clearing the stored passphrase and entering a new one in the same save
+    # contradict: the save refuses instead of guessing which the operator
+    # meant. The writers record what THIS save submitted; this hook runs after
+    # every assignment, so the verdict never depends on assignment order.
+    def reconcile_key_pass_clear
+      return unless hyperv_clear_key_pass
+
+      if @hyperv_key_pass_submitted
+        errors.add(:hyperv_key_pass,
+                   _('clearing the stored passphrase and entering a new one are refused in the same save: ' \
+                     'clear it in one save, set it in the next'))
+        return
+      end
+
+      attrs.delete(:hyperv_key_pass)
+    end
+
     # Every non-blank line must read NODE = host[:port]; the error names the node verbatim.
     def hyperv_node_overrides_shape
       hyperv_node_overrides.to_s.each_line do |line|
@@ -184,11 +245,7 @@ module ForemanHyperv
       value = hyperv_ca_trust_path
       return if value.blank?
 
-      return if CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
-
-      errors.add(:hyperv_ca_trust_path,
-                 format(_('%{value} is not a plain absolute path (no spaces, no backticks, no ' \
-                          'subshell characters, no .. segments) — refused, not repaired'), value: value.inspect))
+      refuse_unless_absolute_path(:hyperv_ca_trust_path, value)
     end
 
     def hyperv_transport_choice
@@ -210,11 +267,8 @@ module ForemanHyperv
 
       [[hyperv_client_cert, :hyperv_client_cert], [hyperv_client_key, :hyperv_client_key]].each do |value, field|
         next if value.nil?
-        next if CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
 
-        errors.add(field,
-                   format(_('%{value} is not a plain absolute path (no spaces, no backticks, no ' \
-                            'subshell characters, no .. segments) — refused, not repaired'), value: value.inspect))
+        refuse_unless_absolute_path(field, value)
       end
     end
 
@@ -222,7 +276,7 @@ module ForemanHyperv
     def hyperv_wire_waits
       [[hyperv_operation_timeout, :hyperv_operation_timeout],
        [hyperv_receive_timeout, :hyperv_receive_timeout]].each do |value, field|
-        next if value.nil? || WIRE_WAIT_RANGE.cover?(value)
+        next if value.nil? || (value.is_a?(Integer) && WIRE_WAIT_RANGE.cover?(value))
 
         errors.add(field, format(_('%{value} is not a wait in seconds between %{min} and %{max}'),
                                  value: value, min: WIRE_WAIT_RANGE.min, max: WIRE_WAIT_RANGE.max))
@@ -241,7 +295,7 @@ module ForemanHyperv
 
     def hyperv_cache_ttl
       value = hyperv_cache_ttl_seconds
-      return if value.nil? || CACHE_TTL_RANGE.cover?(value)
+      return if value.nil? || (value.is_a?(Integer) && CACHE_TTL_RANGE.cover?(value))
 
       errors.add(:hyperv_cache_ttl_seconds,
                  format(_('%{value} is not a lifetime in seconds between %{min} and %{max}'),

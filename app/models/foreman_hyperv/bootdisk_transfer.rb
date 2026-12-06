@@ -1,13 +1,10 @@
 # frozen_string_literal: true
 
-# hygiene: size-exempt
-
 require 'securerandom'
 require 'digest'
 require 'fileutils'
 require 'json'
 require 'socket'
-require 'timeout'
 require 'uri'
 
 module ForemanHyperv
@@ -23,10 +20,11 @@ module ForemanHyperv
 
     class ConfiguredRootError < StandardError; end
 
-    BOOTDISK_URL_UNREACHABLE_REFUSAL = 'The boot disk file cannot be staged for the host to pull: %<url>s ' \
-                                       'does not answer a TCP connection from Foreman (%<error>s). Check the ' \
-                                       'boot disk pull base URL setting (it overrides the unattended URL for ' \
-                                       'the pull) and that the port it names is listening. Nothing was staged.'
+    BOOTDISK_URL_UNREACHABLE_REFUSAL =
+      N_('The boot disk file cannot be staged for the host to pull: %<url>s ' \
+         'does not answer a TCP connection from Foreman (%<error>s). Check the ' \
+         'boot disk pull base URL setting (it overrides the unattended URL for ' \
+         'the pull) and that the port it names is listening. Nothing was staged.')
 
     # Patience a crashed ride gets: healthy files live minutes, so the bound only bounds residue.
     JANITOR_MAX_AGE = 4 * 3600
@@ -59,18 +57,17 @@ module ForemanHyperv
         sidecar = File.join(staging, "staging-#{nonce}.json")
         final = File.join(served, "#{nonce}.iso")
 
-        staged_written = false
         begin
           FileUtils.cp(src, tmp)
           File.chmod(0o644, tmp)
           # Durability BEFORE visibility: fsync before the rename publishes.
           File.open(tmp, 'rb', &:fsync)
           write_sidecar(sidecar, nonce: nonce, machine: machine, source: base, bytes: bytes, sha256: sha256)
-          staged_written = true
           FileUtils.mv(tmp, final)
         rescue StandardError
           FileUtils.rm_f(tmp)
-          FileUtils.rm_f(sidecar) if staged_written || File.file?(sidecar)
+          # rm_f swallows ENOENT: the sidecar goes whether or not it was written.
+          FileUtils.rm_f(sidecar)
           # A cross-filesystem mv can leave a partial file under the final name.
           FileUtils.rm_f(final)
           raise
@@ -137,9 +134,11 @@ module ForemanHyperv
         return false unless %w[http https].include?(uri.scheme)
         return false if uri.host.blank?
 
-        Timeout.timeout(5) { TCPSocket.open(uri.host, uri.port) }.close
+        # hostname strips the IPv6 brackets the socket layer refuses; the OS
+        # connect timeout closes the socket on every path, timeout included.
+        Socket.tcp(uri.hostname, uri.port, connect_timeout: 5, &:close)
         true
-      rescue Timeout::Error, SocketError, SystemCallError, URI::Error
+      rescue SocketError, SystemCallError, URI::Error
         false
       end
 
@@ -148,8 +147,9 @@ module ForemanHyperv
       def require_url_reachable!(url)
         return if pull_url_reachable?(url)
 
-        raise ForemanHyperv::OperationRefused,
-              format(BOOTDISK_URL_UNREACHABLE_REFUSAL, url: url, error: 'no TCP answer within five seconds')
+        raise ForemanHyperv::OperationRefused.new(BOOTDISK_URL_UNREACHABLE_REFUSAL,
+                                                  url: ForemanHyperv::Text.sanitize(url),
+                                                  error: 'no TCP answer within five seconds')
       end
 
       def ensure_root!(root, mode)
@@ -225,9 +225,7 @@ module ForemanHyperv
         "#{base.chomp('/')}/bootdisk-pull"
       end
 
-      # Every keyword is a field of the sidecar receipt itself — the JSON
-      # written next to the shelf file — so an options hash would hide the
-      # on-disk shape this method exists to guarantee.
+      # Every keyword is a field of the sidecar receipt; an options hash would hide the on-disk shape.
       # rubocop:disable-next Metrics/ParameterLists
       def write_sidecar(path, nonce:, machine:, source:, bytes:, sha256:)
         meta = {

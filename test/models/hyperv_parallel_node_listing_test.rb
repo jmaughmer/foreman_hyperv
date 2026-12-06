@@ -4,11 +4,10 @@ require 'test_helper'
 
 # the cross-node listing runs its WinRM reads CONCURRENTLY.
 #
-# The measured reason (evidence §65 window, operator report): the VM tab of a
-# clustered resource costs ~13.5 s at idle, ~10 s of it in
+# The reason: the VM tab of a clustered resource is dominated by
 # ClusterNodeServers#yield_sources — the endpoint's Get-VM and one fresh
 # WinRM connection + cold Get-VM for every OTHER node, run one after another.
-# The reads are live per call BY DESIGN (§58's ghost-machine decision: this
+# The reads are live per call BY DESIGN (the ghost-machine decision: this
 # page must not cache across calls), so the honest lever is parallelism, not
 # caching.
 #
@@ -129,7 +128,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     end
 
     def cluster_nodes
-      @nodes
+      Struct.new(:nodes) { def all = nodes }.new(@nodes)
     end
 
     def supports_clusters?
@@ -151,7 +150,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
   end
 
   def build_cr(fog, node_fogs)
-    cr = CrWithNodes.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = CrWithNodes.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.node_fogs = node_fogs
     cr.stubs(:client).returns(fog)
     # the pipeline composes its own endpoint clients; in these faked
@@ -179,12 +178,12 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     node_fogs = {
       'node2' => TrackingFog.new(
         TrackingServers.new(node2_machines, overlap: overlap, sleep_s: node_sleep,
-                                            raise_error: node2_raise), fog.cluster_nodes
+                                            raise_error: node2_raise), fog.cluster_nodes.all
       ),
       'node3' => TrackingFog.new(
         TrackingServers.new([VmDouble.new(id: NODE3_VM, name: 'on-node3.example.com')],
                             overlap: overlap, sleep_s: node_sleep),
-        fog.cluster_nodes
+        fog.cluster_nodes.all
       )
     }
     [build_cr(fog, node_fogs), endpoint, node_fogs]
@@ -274,8 +273,8 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, raise_error: SocketError)
     fog = TrackingFog.new(endpoint, %w[NODE1 NODE2 NODE3])
     node_fogs = {
-      'node2' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes),
-      'node3' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes)
+      'node2' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes.all),
+      'node3' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes.all)
     }
     cr = build_cr(fog, node_fogs)
 
@@ -300,7 +299,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
         TrackingServers.new([VmDouble.new(id: format('9999000%d-0000-0000-0000-000000000000', i),
                                           name: "#{n.downcase}.example.com")],
                             overlap: overlap, sleep_s: 0.15),
-        fog.cluster_nodes
+        fog.cluster_nodes.all
       )
     end
     cr = build_cr(fog, node_fogs)
@@ -333,7 +332,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, sleep_s: 0.15)
     fog = TrackingFog.new(endpoint, %w[NODE1 NODE2])
     node_fogs = { 'NODE2'.downcase => TrackingFog.new(TrackingServers.new([], overlap: overlap, sleep_s: 0.15),
-                                                      fog.cluster_nodes) }
+                                                      fog.cluster_nodes.all) }
     cr = build_cr(fog, node_fogs)
     node_fogs.delete('NODE2'.downcase)
 

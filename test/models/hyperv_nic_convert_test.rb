@@ -7,9 +7,9 @@ require 'active_support/test_case'
 # network adapter, and the driver that drives it (the tulip family) was removed
 # from the enterprise Linux installer set. A machine whose media boots fine
 # therefore reaches anaconda with NO usable NIC: zero DHCP frames on the wire,
-# no kickstart fetch, no built callback — measured directly on a DVD-booted
-# acceptance ride whose guest sat silent for 41 minutes while the DVD, boot
-# order, media bytes, and shaping all proved correct.
+# no kickstart fetch, no built callback — a DVD-booted acceptance ride
+# proved it: the guest sat silent while the DVD, boot order, media bytes,
+# and shaping all proved correct.
 #
 # The create path's contract is INTENT: unless the interface explicitly asks
 # for a legacy adapter, create_interfaces asks the pre-created NIC to become
@@ -38,7 +38,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervNicConvertTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_URL = 'http://node1.lab.example.com:5985/wsman'
+  CR_URL = 'http://node1.example.com:5985/wsman'
   ENDPOINT_SWITCH_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603'
   VM_ID = '1c51c4ee-df90-4cee-a9f7-218888711248'
   OLD_NIC_ID = '7f2b2a3d-0d5c-4b52-8f0a-3b41e1e1f9e2'
@@ -71,7 +71,7 @@ class HypervNicConvertTest < ActiveSupport::TestCase
 
   def build_cr
     cr = ForemanHyperv::Hyperv.new(
-      name: 'lab-hyperv',
+      name: 'test-cr',
       url: CR_URL,
       user: 'admin@lab.example.com',
       password: 'password'
@@ -222,6 +222,12 @@ class HypervNicConvertTest < ActiveSupport::TestCase
       @nics = nics
     end
 
+    # fog's adapter collection answers .all; the edit path reads every
+    # identity the edit carries in one pass instead of one get per NIC.
+    def all
+      @nics
+    end
+
     def get(id)
       @nics.find { |nic| nic.id == id }
     end
@@ -253,7 +259,12 @@ class HypervNicConvertTest < ActiveSupport::TestCase
 
     # save_vm writes machine-level intents through these and then asks
     # dirty? whether a vm.save is owed — the fake tracks exactly that.
-    attr_reader :saved
+    attr_reader :saved, :dynamic_memory_enabled
+
+    def memory_startup=(value)
+      @memory_startup = value
+      @dirty = true
+    end
 
     def processor_count=(value)
       @processor_count = value

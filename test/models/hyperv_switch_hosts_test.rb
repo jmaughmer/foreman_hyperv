@@ -6,15 +6,15 @@ require 'test_helper'
 # never by silence.
 #
 # The three paths that answer "what switches are there" answered three
-# different questions (measured baseline, sandbox pass 159): the NIC partial's
+# different questions: the NIC partial's
 # dropdown rides switches(nil) — the ENDPOINT node's list with that node's
 # GUIDs; available_networks answers the UNION of the cluster's node names and
 # threw its per-node membership away after computing it (only a
 # Rails.logger.warn saw it); and fog's Get-VMSwitch -Name on the owner node
 # raised "No Ethernet switch could be found matching the specified criteria"
-# — naming neither switch nor node — only AFTER the machine existed (fog
-# evidence E12b, measured on builds 28 and 33.3). The operator's chosen fix
-# (C+A-lite+B) keeps every answer where it belongs and adds what was missing:
+# — naming neither switch nor node — only AFTER the machine existed (the fog
+# behaviour pinned in fog's own suite). The fix keeps every answer where it
+# belongs and adds what was missing:
 #
 #   * the fan-out now tells silence from emptiness — a node whose read raised
 #     holds NIL in the answers, not the [] that used to pose as "this node
@@ -40,7 +40,7 @@ require 'test_helper'
 class HypervSwitchHostsTest < ActiveSupport::TestCase
   HOST = 'hv-ep01'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  CLUSTER = 'lab-cluster'
+  CLUSTER = 'mock-cluster'
   GUID_LAN = 'lan11111-1111-1111-1111-111111111111'
   GUID_1 = 'srv11111-1111-1111-1111-111111111111'
   GUID_2 = 'srv22222-2222-2222-2222-222222222222'
@@ -101,6 +101,26 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     end
   end
 
+  # The cluster listing as a fog collection: #all is the raw read (the flap
+  # raises through it), #load rebuilds the models from the attribute hashes
+  # the model method caches. A bare [] cannot play either arm — Array has no
+  # #load — so it crashed the verdict path before the flap could answer.
+  class ClusterCollection
+    def initialize(raise_error: nil)
+      @raise_error = raise_error
+    end
+
+    def all
+      raise @raise_error if @raise_error
+
+      []
+    end
+
+    def load(attribute_hashes)
+      attribute_hashes.map { |attrs| ClusterDouble.new(attrs['name'], nil) }
+    end
+  end
+
   # The resource's own client as far as the reads below see it. #switches
   # plays fog's collection: #load receives the attribute hashes the cache
   # block produced and hands back the models available_networks and the
@@ -111,19 +131,19 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
   class MainFog
     attr_reader :endpoint_switches
 
-    def initialize(endpoint_models:, endpoint_raise: nil)
+    def initialize(endpoint_models:, endpoint_raise: nil, cluster_raise: nil)
       @endpoint_switches = Switches.new(endpoint_models, raise_error: endpoint_raise)
+      @cluster_raise = cluster_raise
     end
 
     def switches
       Loader.new
     end
 
-    # endpoint_cluster asks a fog too old to have it via respond_to?, and
-    # nothing in this suite reaches #clusters; answering [] keeps a later
-    # narrowing of that rescue from red-ing this suite on a NoMethodError.
+    # endpoint_cluster asks a fog too old to have it via respond_to?, so the
+    # listing below is the only cluster read this suite can stage.
     def clusters
-      []
+      ClusterCollection.new(raise_error: @cluster_raise)
     end
 
     def hosts
@@ -196,7 +216,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
      switch_model('SRV-2', GUID_2), switch_model('SRV-3', GUID_3)]
   end
 
-  def build_cr(node_raise: nil, endpoint_raise: nil, cluster: true)
+  def build_cr(node_raise: nil, endpoint_raise: nil, cluster_raise: nil, cluster: true)
     answers = {
       'NODE1' => [switch_model('LAN', 'n1-lan'), switch_model('SRV-1', 'n1-srv')],
       'NODE2' => [switch_model('LAN', 'n2-lan'), switch_model('SRV-2', 'n2-srv')],
@@ -213,7 +233,8 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     end
 
     cr = CrWithNodeFogs.new(name: "sw-hosts-#{object_id}", url: CR_URL, user: 'u', password: 'p')
-    cr.stubs(:client).returns(MainFog.new(endpoint_models: endpoint_models, endpoint_raise: endpoint_raise))
+    cr.stubs(:client).returns(MainFog.new(endpoint_models: endpoint_models,
+                                          endpoint_raise: endpoint_raise, cluster_raise: cluster_raise))
     cr.stubs(:cluster_endpoint?).returns(false)
     cr.node_fogs = fogs
     cr.stubs(:cluster_named).returns(cluster ? ClusterDouble.new(CLUSTER, answers.keys.map do |n|
@@ -352,6 +373,33 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     assert_nil silent.endpoint_switch_list
   end
 
+  # --- the cluster-listing flap ------------------------------------------------
+
+  # The flap state every empty-listing crash shares: the endpoint answers the
+  # cluster verdict (cached true), the cluster listing fails through both
+  # tries, and the failed read caches nothing — so every listing built on it
+  # answers empty, and every switches(nil) caller used to dial nil.name.
+  def test_the_flap_answers_empty_listings_and_no_switches_without_dialing_nil
+    cr = build_cr(cluster_raise: SocketError, cluster: false)
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:flap_pause)
+    warnings = silence_warnings
+
+    assert_equal [], cr.hypervisors, 'the verdict says cluster, the listing flapped: the empty answer'
+    assert_equal [], cr.switches(nil), 'no node to dial: the empty list, not a nil dial'
+    assert_equal [], cr.available_networks, 'the API listing answers empty instead of raising'
+    assert_equal [], cr.endpoint_switch_list, 'the endpoint list answers empty'
+    assert_equal({ nil => [] }, cr.endpoint_switch_hosts)
+    assert warnings.any? { |w| w.include?('lists no nodes') },
+           'the degradation is logged where the old nil-dial rescue used to log it'
+
+    # The create gate and the NIC translation read through the same list: the
+    # create passes and the translation answers nothing, never a crash.
+    cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_1, computer: 'NODE1'))
+    assert_equal({ switch_id: GUID_1 }, cr.send(:resolve_nic_switch, switch_id: GUID_1),
+                 'an unknown GUID passes through untranslated, exactly as a completed read does')
+  end
+
   # --- the create gate --------------------------------------------------------
 
   def test_the_gate_refuses_a_switch_the_named_nodes_completed_read_lacks
@@ -438,6 +486,65 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     end
   end
 
+  # A row the UI marked for removal before the machine existed is not a row
+  # this operation carries: the gate refuses only what it will be asked to
+  # build. Deleting an invalid NIC before submit used to hand the removed
+  # row to the proof — and the create was refused for a switch it never
+  # would have attached.
+  def test_the_gate_ignores_rows_marked_for_removal
+    cr = build_cr
+    silence_warnings
+
+    # GUID_3 is proven absent from NODE1's completed read — but both rows
+    # are already deleted, so the operation carries neither.
+    cr.send(:validate_nic_switches_on_node!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              interfaces_attributes: { '0' => { switch_id: GUID_3, _destroy: '1' } } })
+    cr.send(:validate_nic_switches_on_node!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              interfaces_attributes: { '0' => { switch_id: GUID_3, _delete: '1' } } })
+  end
+
+  # The API and hammer name the switch directly instead of carrying the
+  # dropdown's GUID: the same completed-read proof runs on the name, which
+  # is the node's own vocabulary already.
+  def test_the_gate_reads_an_explicit_switch_name_too
+    cr = build_cr
+    silence_warnings
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.send(:validate_nic_switches_on_node!,
+              { computer_name: 'NODE1', cluster_name: CLUSTER,
+                interfaces_attributes: { '0' => { switch_name: 'SRV-3' } } })
+    end
+
+    assert_includes error.message, 'SRV-3'
+    assert_includes error.message, 'NODE1'
+
+    # The name NODE1 does answer passes.
+    cr.send(:validate_nic_switches_on_node!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              interfaces_attributes: { '0' => { switch_name: 'SRV-1' } } })
+  end
+
+  def test_the_gate_falls_back_to_the_endpoint_cluster_when_no_name_is_asked
+    cr = build_cr
+    # The gate reads the endpoint's cluster NAME, and switches(nil) inside the
+    # check reads the same cluster's HOST LISTING (hypervisors is the
+    # available_hypervisors alias) — the stub answers both surfaces.
+    cr.stubs(:endpoint_cluster).returns(ClusterDouble.new(CLUSTER, [NodeDouble.new('NODE1')]))
+    silence_warnings
+
+    # The same refused switch, with no cluster_name in the payload: the
+    # endpoint's own cluster names the node set the check reads.
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.send(:validate_nic_switches_on_node!,
+              { computer_name: 'NODE1', interfaces_attributes: { '0' => { switch_id: GUID_3 } } })
+    end
+
+    assert_includes error.message, 'SRV-3'
+  end
+
   def test_validate_placement_runs_the_gate_before_its_volumes_early_return
     # The wiring pin: with no volumes asked, validate_placement! used to
     # return after the membership checks — a create with zero disks still
@@ -454,5 +561,20 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     # And the same create with a deliverable switch passes placement untouched
     # (no volumes, so the early return is the end of the road).
     cr.send(:validate_placement!, nic_attr(switch_guid: GUID_1, computer: 'NODE1'))
+  end
+
+  # Placement validation reads only the volumes the operation carries: a row
+  # the UI marked for removal is refused by nothing it will never build.
+  def test_placement_validation_ignores_volumes_marked_for_removal
+    cr = build_cr
+    cr.stubs(:placement_target_names).returns(%w[hv-ep01 node1 node2 node3])
+    silence_warnings
+
+    cr.send(:validate_placement!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              volumes_attributes: { '0' => { id: '1', _delete: '1', datastore: 'not-a-volume' } } })
+    cr.send(:validate_placement!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              volumes_attributes: { '0' => { id: '1', _destroy: '1', datastore: 'not-a-volume' } } })
   end
 end

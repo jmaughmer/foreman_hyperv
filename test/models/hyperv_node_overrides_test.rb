@@ -5,23 +5,23 @@ require 'active_support/test_case'
 
 # the operator node→endpoint override. The override attribute is the
 # ONLY source of FQDN/IP identity for a node the compute resource's own client
-# does not serve (N5 — cluster reads return UNQUALIFIED names; node strings
+# does not serve (cluster reads return UNQUALIFIED names; node strings
 # must never reach fog's completion sink). Shape: one `NODE = host[:port]`
 # line per node; the value is a bare host or host:port — a scheme, a path,
 # whitespace or a backtick is REFUSED at save, never sanitized. The per-node
 # client is a SEPARATE Fog::Compute built from the COMPOSED endpoint: the CR
-# supplies scheme, TLS and port, the override supplies the identity spliced in
-# (N4); hyperv_host itself is never passed. R17: the check runs on the
+# supplies scheme, TLS and port, the override supplies the identity spliced
+# in; hyperv_host itself is never passed. The check runs on the
 # COMPOSED endpoint — a hardened (https) CR would compose an unvalidated
-# transport, and the contract refused every composition that was not the measured
+# transport, and the contract refused every composition that was not the
 # http+negotiate pattern until the contract validated the matrix; the contract has
 # landed, so https now composes only for a named identity with an explicit
 # CA trust path (see hyperv_node_discovery_test.rb), and unoverridden nodes
 # go to the cluster's own address read. The read path
 # this ships is vm_from_cluster_owner: with an override the owning node is
 # addressed by the OVERRIDE HOST (fog re-splicing the unqualified name fails
-# outright on the Foreman host, §45.3, or completes against the prefix cache
-# and fakes a pass, R22); the endpoint's OWN node is addressed by the
+# outright on the Foreman host, or completes against the prefix cache
+# and fakes a pass); the endpoint's OWN node is addressed by the
 # endpoint host — the identity that already resolves; any other node without
 # an override fails closed, no fog call carrying its name at all.
 ENV['RAILS_ENV'] = 'test'
@@ -39,7 +39,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervNodeOverridesTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_HOST = 'node1.lab.example.com'
+  CR_HOST = 'node1.example.com'
   CR_URL = "http://#{CR_HOST}:5985/wsman".freeze
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
   OWNER_NODE = 'NODE2'
@@ -63,6 +63,19 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     end
   end
 
+  # The cluster listing of a client that cannot answer: .all raises the way
+  # fog's own collection read raises when the wire vocabulary is missing, and
+  # .load is fog's loader's answer for an empty listing.
+  class ClustersDouble
+    def all
+      raise NoMethodError, "undefined method `run_cmd' for a client without the wire"
+    end
+
+    def load(_attributes)
+      []
+    end
+  end
+
   # The CR's own fog client. Anything the suite has not given an explicit
   # method for is recorded, so "no fog call carried the node" is a real claim
   # over every entry point, not a guess about which method matters.
@@ -78,6 +91,13 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
 
     def supports_clusters?
       @supports_clusters
+    end
+
+    # The listing collection as fog's client answers it: recorded like every
+    # other entry point, and the collection above cannot answer.
+    def clusters
+      @fog_calls << [:clusters, []]
+      ClustersDouble.new
     end
 
     def cluster_virtual_machine_roles
@@ -139,7 +159,7 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
   end
 
   def build_cr(overrides: nil, url: CR_URL, fog: CrFog.new(roles: nil))
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.hyperv_node_overrides = overrides
     cr.stubs(:client).returns(fog)
     [cr, fog]
@@ -215,18 +235,17 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
                  'the cluster address read is asked; nothing else reaches fog'
   end
 
-  # R17, post-the matrix row is measured, so the check names its
-  # measured reason instead of a pending PR. An IPv4 identity under https has
-  # no hostname for the certificate to verify against (row (w): no verified
+  # The check names its reason. An IPv4 identity under https has
+  # no hostname for the certificate to verify against (no verified
   # path to an IP endpoint), so the composition stays refused.
   def test_a_hardened_cr_refuses_an_ip_identity_for_hostname_verification
     cr, fog = build_cr(
       overrides: "node2 = #{OVERRIDE_HOST}",
-      url: 'https://node1.lab.example.com:5986/wsman'
+      url: 'https://node1.example.com:5986/wsman'
     )
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
     assert_includes error.message, OVERRIDE_HOST, 'the refusal must name the endpoint it refused to compose'
-    assert_includes error.message.downcase, 'hostname', 'the reason is certificate hostname verification (row (w))'
+    assert_includes error.message.downcase, 'hostname', 'the reason is certificate hostname verification'
     assert_empty fog.fog_calls, 'the refusal happens before anything reaches fog'
   end
 
@@ -314,7 +333,7 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     fog = CrFog.new(roles: role_owner(OWNER_NODE))
     cr, = build_cr(
       overrides: "node2 = #{OVERRIDE_HOST}",
-      url: 'https://node1.lab.example.com:5986/wsman',
+      url: 'https://node1.example.com:5986/wsman',
       fog: fog
     )
     assert_raises(ForemanHyperv::OperationRefused) { cr.send(:vm_from_cluster_owner, VM_GUID) }
@@ -323,14 +342,14 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
 
   def test_the_endpoint_serving_its_own_node_is_addressed_by_the_endpoint_host
     [['NODE1', 'the NETBIOS short name the role carries'],
-     ['NODE1.LAB.EXAMPLE.COM', 'the same node fully qualified']].each do |owner, why|
+     ['NODE1.EXAMPLE.COM', 'the same node fully qualified']].each do |owner, why|
       fog = CrFog.new(roles: role_owner(owner))
       cr, = build_cr(overrides: nil, fog: fog)
 
       assert_nil cr.send(:vm_from_cluster_owner, VM_GUID)
       assert_equal [[VM_GUID, { computer_name: CR_HOST }]], fog.servers_get_calls,
                    "the endpoint's own node (#{why}) keeps the CR client, addressed by the " \
-                   'ENDPOINT HOST — the unqualified name is what fails to resolve on the Foreman host (§45.3)'
+                   'ENDPOINT HOST — the unqualified name is what fails to resolve on the Foreman host'
     end
   end
 

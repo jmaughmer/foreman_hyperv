@@ -26,7 +26,7 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
   end
 
   def build_cr
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.hyperv_transport = 'kerberos'
     cr.hyperv_realm = 'EXAMPLE'
     cr.hyperv_service = 'WSMAN'

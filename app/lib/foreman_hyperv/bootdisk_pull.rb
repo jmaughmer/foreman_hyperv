@@ -6,9 +6,8 @@ module ForemanHyperv
   class BootdiskPull < ::Actions::Base
     def plan(cr_id, ticket_key)
       # plan_self is what puts a RUN step in the execution plan. An override
-      # that only stores the input — as this did — leaves the plan with meta
-      # steps alone: the task "succeeds" in milliseconds having transferred
-      # nothing (measured live across four rides).
+      # that only stores the input leaves the plan with meta steps alone: the
+      # task "succeeds" in milliseconds having transferred nothing.
       plan_self(cr_id: cr_id, ticket_key: ticket_key)
     end
 
@@ -20,7 +19,7 @@ module ForemanHyperv
     end
 
     def humanized_name
-      N_('Transfer boot disk image to the Hyper-V host')
+      _('Transfer boot disk image to the Hyper-V host')
     end
 
     def humanized_input

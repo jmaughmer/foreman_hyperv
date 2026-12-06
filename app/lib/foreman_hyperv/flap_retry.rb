@@ -5,6 +5,11 @@ module ForemanHyperv
   # index: two asks a pause apart, and a read that raises through every attempt
   # re-raises the original error — a failed read, never an empty answer.
   module FlapRetry
+    # The cap on asks that wait out ONE transport flap: two asks a pause
+    # apart. The cap keeps a true outage at one pause with the same honest
+    # answer.
+    FLAP_READ_ATTEMPTS = 2
+
     private
 
     # The including class supplies #flap_pause: one shared pause for every

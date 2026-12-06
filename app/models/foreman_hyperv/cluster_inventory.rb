@@ -13,9 +13,6 @@ module ForemanHyperv
     # Nodes join, drain and stop answering without touching the Foreman record.
     CLUSTER_CACHE_EXPIRY = 5.minutes
 
-    # Two asks a pause apart; a read that raises through both is failed, not empty.
-    CLUSTER_LISTING_READ_ATTEMPTS = 2
-
     def available_hypervisors
       client.hosts.load(
         scoped_cache(hypervisors_cache_key) do
@@ -43,10 +40,13 @@ module ForemanHyperv
     class ClustersUnread < StandardError; end
 
     # A failed read answers an empty listing but caches NOTHING; only an answer
-    # allowed to live out the duration reaches the cache.
+    # allowed to live out the duration reaches the cache. The key rides the
+    # connection fingerprint: any connection edit reads live, as the doctrine
+    # on connection_fingerprint states (the shape scope cannot serve this key —
+    # hyperv_cache_scope would recurse through clusters).
     def clusters
       client.clusters.load(
-        cache.cache(:clusters) do
+        cache.cache(clusters_cache_key) do
           listed = _clusters
           raise ClustersUnread if listed.nil?
 
@@ -83,10 +83,6 @@ module ForemanHyperv
       client.hosts.first&.attributes
     end
 
-    def associated_host(vm)
-      associate_by('mac', vm.network_adapters.map(&:mac))
-    end
-
     def available_storage_domains(cluster_id = nil)
       return [] if cluster_id.blank?
 
@@ -100,23 +96,31 @@ module ForemanHyperv
               .detect { |domain| domain.id == name || domain.name == name }
     end
 
-    # The cluster an endpoint belongs to, or nil for a stand-alone host. The
-    # vocabulary check is the gate: a fog without the cluster reads cannot
-    # answer, and the one supports_clusters? here is fog's own memoized probe,
-    # not a fresh dial.
+    # The cluster an endpoint belongs to, or nil for a stand-alone host.
+    # Memoised per resource instance: the index page asks once per clustered
+    # row, and a listing that cannot be read must not make every row re-dial
+    # the flap pair. fog's own memoized probe answers the gate, not a fresh
+    # dial.
     def endpoint_cluster
-      return nil unless client.respond_to?(:supports_clusters?) && client.respond_to?(:cluster_nodes)
-      return nil unless cluster_endpoint?
+      return @endpoint_cluster if instance_variable_defined?(:@endpoint_cluster)
 
-      clusters.first
-    rescue StandardError
-      nil
+      @endpoint_cluster =
+        begin
+          cluster_endpoint? ? clusters.first : nil
+        rescue StandardError
+          nil
+        end
     end
 
-    # A list that cannot be read answers nil: no guess, no dead page.
+    # A list that cannot be read answers nil: no guess, no dead page. The
+    # endpoint's own cluster's cached node list answers first — the Edit Host
+    # form renders right after the inventory read populated it, and a
+    # preferred-owners save must not re-dial what the request already holds.
     def cluster_node_names
-      nodes = Array(client.cluster_nodes).map { |node| node.name.to_s.strip }.reject(&:empty?).sort
-      nodes.presence
+      cluster = endpoint_cluster
+      nodes = cluster ? cached_cluster_nodes(cluster) : client.cluster_nodes
+      names = Array(nodes).map { |node| node.name.to_s.strip }.reject(&:empty?).sort
+      names.presence
     rescue StandardError => e
       Rails.logger.warn "Hyper-V cluster node list for #{name} could not be read: " \
                         "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
@@ -139,7 +143,7 @@ module ForemanHyperv
     end
 
     def read_cluster_listing
-      read_through_flap(CLUSTER_LISTING_READ_ATTEMPTS) { client.clusters.all }
+      read_through_flap(FLAP_READ_ATTEMPTS) { client.clusters.all }
     end
 
     def cluster_named(identifier)
@@ -166,16 +170,12 @@ module ForemanHyperv
       end
     end
 
-    # The per-node Get-VMHost reports ride the inventory cache and the switch
-    # listing's bounded fan out: the machine form re-renders constantly, and a
-    # serialized cold shell per node outran the 60 s proxy budget. Clients are
-    # dialed on the CALLER thread — the request's registry owns them and no
-    # worker may write the client memo or close a sibling's reference — while
-    # a warm cache row answers without a thread at all. A cold read hands over
-    # the node client's own host object (fog binds it to that client, which is
-    # what routes every later read through the node); the cached attributes
-    # rebuild rides the SAME per-node client through the host's attribute
-    # shape, one positional hash, exactly what fog's hosts.new accepts.
+    # Clients are dialed on the caller thread — the request's registry owns
+    # them; cold reads fan out, warm rows answer without a thread. A cold read
+    # hands over the node client's own host object (fog binds it to that
+    # client, routing later reads through the node); cached attributes rebuild
+    # through the same per-node client, one positional hash (what fog's
+    # hosts.new accepts).
     def read_node_hosts(nodes, cluster)
       fingerprint = connection_fingerprint(hyperv_node_overrides)
       answers = Array.new(nodes.size)
@@ -257,16 +257,23 @@ module ForemanHyperv
     end
 
     # The listings' shape rides in the keys, so a node-listing resource is never
-    # served its old stand-alone answer. nil = indeterminate: read live, cache
-    # nothing — a probe that raised or a cluster listing that failed to answer
-    # must not pin the listings under either shape.
+    # served its old stand-alone answer, and the connection fingerprint rides
+    # too: any connection edit — credentials, transport posture, node overrides —
+    # reads live. nil = indeterminate: read live, cache nothing — a probe that
+    # raised or a cluster listing that failed to answer must not pin the
+    # listings under either shape.
     def hyperv_cache_scope
       verdict = cluster_endpoint?
       return nil if @cluster_probe_raised
-      return 'standalone' unless verdict
 
-      cluster = clusters.first
-      cluster && (cluster.name.to_s.parameterize.presence || 'cluster')
+      shape =
+        if verdict
+          cluster = clusters.first
+          cluster && (cluster.name.to_s.parameterize.presence || 'cluster')
+        else
+          'standalone'
+        end
+      shape && "#{shape}-#{connection_fingerprint(hyperv_node_overrides)}"
     end
 
     def hypervisors_cache_key
@@ -291,7 +298,12 @@ module ForemanHyperv
     end
 
     def switches_cache_key(host)
-      :"#{host.name.to_s.parameterize.presence || host.name}-switches"
+      name = host.name.to_s.parameterize.presence || host.name
+      :"#{name}-switches-#{connection_fingerprint(hyperv_node_overrides)}"
+    end
+
+    def clusters_cache_key
+      :"clusters-#{connection_fingerprint}"
     end
 
     def cluster_nodes_cache_key(cluster)
@@ -317,9 +329,12 @@ module ForemanHyperv
     end
 
     # The read runs once per TTL and later calls load cached attributes onto a
-    # fresh collection.
+    # fresh collection. An answer that is not a collection (a double, a seam
+    # that changed shape) passes through untouched: no load, no caching.
     def cached_cluster_nodes(cluster)
       nodes = cluster.nodes
+      return nodes unless nodes.respond_to?(:load) && nodes.respond_to?(:all)
+
       nodes.load(
         scoped_cache(cluster_nodes_cache_key(cluster)) do
           nodes.all.map(&:attributes)
@@ -329,6 +344,8 @@ module ForemanHyperv
 
     def cached_shared_volumes(cluster)
       volumes = cluster.shared_volumes
+      return volumes unless volumes.respond_to?(:load) && volumes.respond_to?(:all)
+
       volumes.load(
         scoped_cache(shared_volumes_cache_key(cluster)) do
           volumes.all.map(&:attributes)
