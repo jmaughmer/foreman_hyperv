@@ -73,7 +73,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
         role_calls << args.first
         raise role_error if role_error
 
-        role_values
+        role_values.is_a?(Proc) ? role_values.call : role_values
       else
         fog_calls << [name, args]
         nil
@@ -224,9 +224,23 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     cr.stubs(:validate_volumes)
     cr.stubs(:create_interfaces)
     cr.stubs(:create_volumes)
-    cr.stubs(:sleep)
     cr.stubs(:logger).returns(log)
     [cr, fog, vm, log]
+  end
+
+  # The proof-wait's clock: monotonic in production, scripted here so the
+  # suite pins the budget's shape without running it. Every sleep advances
+  # the clock by exactly what it asked for, and the sleeps are recorded —
+  # the wait's total and its per-step shape are both arithmetic.
+  def script_clock(cr)
+    now = 1_000.0
+    slept = []
+    cr.define_singleton_method(:readback_clock) { now }
+    cr.define_singleton_method(:sleep) do |seconds|
+      slept << seconds
+      now += seconds
+    end
+    slept
   end
 
   def create_attrs
@@ -250,11 +264,13 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     fog = FogDouble.new
     fog.add_behavior = -> { raise Fog::JSON::DecodeError, "could not parse reply: %s and 'quoted' \e[31m" }
     cr, fog, vm, log = build_cr(fog: fog)
+    script_clock(cr)
 
     error = assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
 
     assert_equal 1, fog.add_calls.size, 'the Add must have been attempted once'
-    assert_equal 3, fog.role_calls.size, 'three readback attempts before the outcome counts as unknown'
+    assert_operator fog.role_calls.size, :>, 1,
+                    'the proof reads past the first miss before the outcome counts as unknown'
     fog.role_calls.each { |filters| assert_equal STRAND_GUID, filters[:vm_id] }
 
     assert_includes vm.calls, :create
@@ -298,6 +314,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       fog = FogDouble.new
       fog.add_behavior = -> { raise failure }
       cr, fog, vm, _log = build_cr(fog: fog)
+      script_clock(cr)
 
       strand = assert_raises(ForemanHyperv::StrandIndeterminate, "for #{failure.class}") do
         cr.create_vm(create_attrs)
@@ -306,7 +323,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       assert_not_includes vm.calls, :stop
       assert_not(vm.calls.any? { |call| call.is_a?(Array) && call.first == :destroy })
       assert_empty fog.teardown_calls
-      assert_equal 3, fog.role_calls.size
+      assert_operator fog.role_calls.size, :>, 1
     end
   end
 
@@ -316,10 +333,11 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     fog = FogDouble.new
     fog.role_error = Fog::Hyperv::Errors::ServiceError.new('Get-ClusterVirtualMachineRole: 0x80070005')
     cr, fog, vm, log = build_cr(fog: fog)
+    script_clock(cr)
 
     strand = assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
 
-    assert_equal 3, fog.role_calls.size
+    assert_operator fog.role_calls.size, :>, 1, 'a readback that raises still spends the proof-wait'
     assert_not vm.calls.include?(:stop)
     assert_empty fog.teardown_calls
     assert_includes strand.message, 'Fog::Hyperv::Errors::ServiceError'
@@ -362,10 +380,11 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     fog = FogDouble.new
     fog.role_values = []
     cr, fog, vm, log = build_cr(fog: fog)
+    script_clock(cr)
 
     strand = assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
 
-    assert_equal 3, fog.role_calls.size
+    assert_operator fog.role_calls.size, :>, 1, 'a clean absent read still spends the proof-wait'
     assert_not vm.calls.include?(:stop)
     assert_empty fog.teardown_calls
     assert_includes strand.message, 'readback-empty'
@@ -381,28 +400,51 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       RoleDouble.new(nil, 'Cluster Group', 'node1')
     ]
     cr, fog, vm, _log = build_cr(fog: fog)
+    script_clock(cr)
 
     assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
-    assert_equal 3, fog.role_calls.size
+    assert_operator fog.role_calls.size, :>, 1, 'an absent answer for us still spends the proof-wait'
     assert_empty fog.teardown_calls
     assert_not vm.calls.include?(:stop)
   end
 
-  # --- retry shape ------------------------------------------------------------
+  # --- the proof-wait shape: a budget, not a schedule ---------------------------
 
-  def test_three_attempts_wait_the_reviewed_delays_between_them
+  # The waits are bounded by elapsed time, not a fixed schedule: the first
+  # read is immediate, every later wait is one poll gap (or the budget's
+  # remainder), and the total never passes the deadline. A role unseen at
+  # the deadline is the indeterminate answer — the contract, not a new
+  # failure — and the budget is what keeps the create's request time inside
+  # the proxy's window however long the cluster takes.
+  def test_a_role_never_seen_ends_indeterminate_and_the_wait_never_spends_past_the_budget
     fog = FogDouble.new
     fog.role_values = []
-    cr, _fog, _vm, _log = build_cr(fog: fog)
-
-    # Exactly two waits for three attempts: none before the first read and
-    # none after the last one condemns the create. The delays escalate
-    # (short first, then longer) in that order.
-    waits = sequence('waits')
-    cr.expects(:sleep).with(5).in_sequence(waits)
-    cr.expects(:sleep).with(25).in_sequence(waits)
+    cr, fog, _vm, _log = build_cr(fog: fog)
+    slept = script_clock(cr)
 
     assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
+
+    budget = ForemanHyperv::ClusterRoles::ROLE_READBACK_BUDGET_SECONDS
+    poll = ForemanHyperv::ClusterRoles::ROLE_READBACK_POLL_SECONDS
+    assert_operator fog.role_calls.size, :>, 1, 'the proof keeps reading until the budget is spent'
+    assert_operator slept.sum, :<=, budget, 'the wait never spends past the budget'
+    assert slept.all? { |seconds| seconds <= poll },
+           'every wait is one poll gap or the remainder of the budget'
+  end
+
+  def test_a_role_seen_on_a_later_read_returns_true_having_waited_one_gap
+    role = RoleDouble.new(STRAND_GUID, "Virtual Machine #{VM_NAME}", 'node2')
+    fog = FogDouble.new
+    fog.role_values = -> { fog.role_calls.size == 1 ? [] : [role] }
+    cr, fog, vm, _log = build_cr(fog: fog)
+    slept = script_clock(cr)
+
+    assert_same vm, cr.create_vm(create_attrs)
+
+    assert_equal [ForemanHyperv::ClusterRoles::ROLE_READBACK_POLL_SECONDS], slept,
+                 'the first miss costs exactly one poll gap; the budget is never spent'
+    assert_equal 2, fog.role_calls.size
+    assert_includes vm.calls, :start, 'a proven role reaches its start'
   end
 
   # --- the deterministic post-create path keeps its rollback ---------------------

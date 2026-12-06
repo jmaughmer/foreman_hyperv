@@ -22,12 +22,14 @@ module ForemanHyperv
 
     # A fog write over WinRM is indeterminate once sent (a successful Add can
     # raise on decoding its own empty reply), so the only proof is a post-write
-    # readback keyed on the machine's id. Absent after the attempts is
-    # indeterminate; indeterminate means touch nothing. The delays are the gaps
-    # BETWEEN attempts (short first, then longer); an attempt past the list
-    # reuses the last delay.
-    ROLE_READBACK_ATTEMPTS = 3
-    ROLE_READBACK_DELAYS = [5, 25].freeze
+    # readback keyed on the machine's id. Unseen after the budget is spent is
+    # indeterminate; indeterminate means touch nothing. The budget bounds the
+    # whole proof-wait: the first read is immediate, later reads ride the poll
+    # gap, and the last wait never overshoots the deadline — so the create's
+    # request time stays inside the proxy's window however long the cluster
+    # takes to show the role.
+    ROLE_READBACK_BUDGET_SECONDS = 10
+    ROLE_READBACK_POLL_SECONDS = 1
 
     # Both templates take their values as Foreman::Exception params, sprintfed
     # once at render; every value passes through sanitize_text. The first line
@@ -216,17 +218,27 @@ module ForemanHyperv
         send_error = e
       end
 
-      ROLE_READBACK_ATTEMPTS.times do |attempt|
-        sleep(ROLE_READBACK_DELAYS[attempt - 1] || ROLE_READBACK_DELAYS.last) if attempt.positive?
-
+      deadline = readback_clock + ROLE_READBACK_BUDGET_SECONDS
+      loop do
         found, readback_error = readback_finds_role?(vm)
         return true if found
 
         send_error ||= readback_error
+
+        remaining = deadline - readback_clock
+        break if remaining <= 0
+
+        sleep([ROLE_READBACK_POLL_SECONDS, remaining].min)
       end
 
       record_role_strand(vm, send_error)
       raise StrandIndeterminate.new(strand_message_template(send_error), strand_message_params(vm, send_error))
+    end
+
+    # The proof-wait's clock: monotonic, and alone on its own seam so the
+    # suite pins the budget's shape without running it.
+    def readback_clock
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 
     # One pass of the proof: a role counts as found when it carries the
