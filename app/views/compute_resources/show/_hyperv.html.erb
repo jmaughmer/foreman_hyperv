@@ -1,1 +1,50 @@
-<%# Placeholder %>
+<%# The non-secret transport and listing settings, one row each, rendered as
+    tbody rows of core's compute-resource show table. Secrets stay off this
+    page: the password and the key passphrase are never rendered. An absent
+    setting displays the default its reader answers with; a setting with no
+    default displays a dash. -%>
+<% compute_resource = local_assigns.fetch(:compute_resource, @compute_resource) -%>
+<tr>
+  <td><%= _('WinRM Transport') %></td>
+  <td><%= compute_resource.hyperv_transport.present? ? compute_resource.hyperv_transport : _('Automatic (chosen from the other settings)') %></td>
+</tr>
+<tr>
+  <td><%= _('Kerberos Realm') %></td>
+  <td><%= compute_resource.hyperv_realm.presence || '-' %></td>
+</tr>
+<tr>
+  <td><%= _('Kerberos Service') %></td>
+  <td><%= compute_resource.hyperv_service.presence || '-' %></td>
+</tr>
+<tr>
+  <td><%= _('Verify TLS Certificate') %></td>
+  <td><%= compute_resource.hyperv_ssl_verify ? _('Yes') : _('No') %></td>
+</tr>
+<tr>
+  <td><%= _('CA Trust Path') %></td>
+  <td><%= compute_resource.hyperv_ca_trust_path.presence || '-' %></td>
+</tr>
+<tr>
+  <td><%= _('Client Certificate') %></td>
+  <td><%= compute_resource.hyperv_client_cert.presence || '-' %></td>
+</tr>
+<tr>
+  <td><%= _('Client Key') %></td>
+  <td><%= compute_resource.hyperv_client_key.presence || '-' %></td>
+</tr>
+<tr>
+  <td><%= _('Cluster Node Overrides') %></td>
+  <td><%= compute_resource.hyperv_node_overrides.present? ? simple_format(compute_resource.hyperv_node_overrides) : '-' %></td>
+</tr>
+<tr>
+  <td><%= _('WinRM Operation Timeout') %></td>
+  <td><%= compute_resource.hyperv_operation_timeout || ForemanHyperv::TransportSettings::WINRM_OPERATION_TIMEOUT %></td>
+</tr>
+<tr>
+  <td><%= _('WinRM Receive Timeout') %></td>
+  <td><%= compute_resource.hyperv_receive_timeout || ForemanHyperv::TransportSettings::WINRM_RECEIVE_TIMEOUT %></td>
+</tr>
+<tr>
+  <td><%= _('Cache TTL (seconds)') %></td>
+  <td><%= compute_resource.hyperv_cache_ttl_seconds || ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY.to_i %></td>
+</tr>
