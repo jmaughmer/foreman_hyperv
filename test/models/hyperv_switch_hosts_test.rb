@@ -101,6 +101,26 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     end
   end
 
+  # The cluster listing as a fog collection: #all is the raw read (the flap
+  # raises through it), #load rebuilds the models from the attribute hashes
+  # the model method caches. A bare [] cannot play either arm — Array has no
+  # #load — so it crashed the verdict path before the flap could answer.
+  class ClusterCollection
+    def initialize(raise_error: nil)
+      @raise_error = raise_error
+    end
+
+    def all
+      raise @raise_error if @raise_error
+
+      []
+    end
+
+    def load(attribute_hashes)
+      attribute_hashes.map { |attrs| ClusterDouble.new(attrs['name'], nil) }
+    end
+  end
+
   # The resource's own client as far as the reads below see it. #switches
   # plays fog's collection: #load receives the attribute hashes the cache
   # block produced and hands back the models available_networks and the
@@ -111,19 +131,19 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
   class MainFog
     attr_reader :endpoint_switches
 
-    def initialize(endpoint_models:, endpoint_raise: nil)
+    def initialize(endpoint_models:, endpoint_raise: nil, cluster_raise: nil)
       @endpoint_switches = Switches.new(endpoint_models, raise_error: endpoint_raise)
+      @cluster_raise = cluster_raise
     end
 
     def switches
       Loader.new
     end
 
-    # endpoint_cluster asks a fog too old to have it via respond_to?, and
-    # nothing in this suite reaches #clusters; answering [] keeps a later
-    # narrowing of that rescue from red-ing this suite on a NoMethodError.
+    # endpoint_cluster asks a fog too old to have it via respond_to?, so the
+    # listing below is the only cluster read this suite can stage.
     def clusters
-      []
+      ClusterCollection.new(raise_error: @cluster_raise)
     end
 
     def hosts
@@ -196,7 +216,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
      switch_model('SRV-2', GUID_2), switch_model('SRV-3', GUID_3)]
   end
 
-  def build_cr(node_raise: nil, endpoint_raise: nil, cluster: true)
+  def build_cr(node_raise: nil, endpoint_raise: nil, cluster_raise: nil, cluster: true)
     answers = {
       'NODE1' => [switch_model('LAN', 'n1-lan'), switch_model('SRV-1', 'n1-srv')],
       'NODE2' => [switch_model('LAN', 'n2-lan'), switch_model('SRV-2', 'n2-srv')],
@@ -213,7 +233,8 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     end
 
     cr = CrWithNodeFogs.new(name: "sw-hosts-#{object_id}", url: CR_URL, user: 'u', password: 'p')
-    cr.stubs(:client).returns(MainFog.new(endpoint_models: endpoint_models, endpoint_raise: endpoint_raise))
+    cr.stubs(:client).returns(MainFog.new(endpoint_models: endpoint_models,
+                                          endpoint_raise: endpoint_raise, cluster_raise: cluster_raise))
     cr.stubs(:cluster_endpoint?).returns(false)
     cr.node_fogs = fogs
     cr.stubs(:cluster_named).returns(cluster ? ClusterDouble.new(CLUSTER, answers.keys.map do |n|
@@ -350,6 +371,33 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     silent = build_cr(endpoint_raise: SocketError)
     silence_warnings
     assert_nil silent.endpoint_switch_list
+  end
+
+  # --- the cluster-listing flap ------------------------------------------------
+
+  # The flap state every empty-listing crash shares: the endpoint answers the
+  # cluster verdict (cached true), the cluster listing fails through both
+  # tries, and the failed read caches nothing — so every listing built on it
+  # answers empty, and every switches(nil) caller used to dial nil.name.
+  def test_the_flap_answers_empty_listings_and_no_switches_without_dialing_nil
+    cr = build_cr(cluster_raise: SocketError, cluster: false)
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:flap_pause)
+    warnings = silence_warnings
+
+    assert_equal [], cr.hypervisors, 'the verdict says cluster, the listing flapped: the empty answer'
+    assert_equal [], cr.switches(nil), 'no node to dial: the empty list, not a nil dial'
+    assert_equal [], cr.available_networks, 'the API listing answers empty instead of raising'
+    assert_equal [], cr.endpoint_switch_list, 'the endpoint list answers empty'
+    assert_equal({ nil => [] }, cr.endpoint_switch_hosts)
+    assert warnings.any? { |w| w.include?('lists no nodes') },
+           'the degradation is logged where the old nil-dial rescue used to log it'
+
+    # The create gate and the NIC translation read through the same list: the
+    # create passes and the translation answers nothing, never a crash.
+    cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_1, computer: 'NODE1'))
+    assert_equal({ switch_id: GUID_1 }, cr.resolve_nic_switch(switch_id: GUID_1),
+                 'an unknown GUID passes through untranslated, exactly as a completed read does')
   end
 
   # --- the create gate --------------------------------------------------------

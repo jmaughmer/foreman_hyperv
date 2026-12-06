@@ -6,6 +6,14 @@ module ForemanHyperv
   module SwitchListing
     def switches(host)
       host ||= hypervisors.first
+      # The cluster-listing flap answers an empty hypervisor list: there is no
+      # node to dial, and the honest answer is no switches — logged, never
+      # cached, and retried on the next call.
+      if host.nil?
+        Rails.logger.warn 'Hyper-V switches could not be read: the endpoint lists no nodes'
+        return []
+      end
+
       client.switches.load(
         cache.cache(switches_cache_key(host)) do
           host.switches.all.map(&:attributes)

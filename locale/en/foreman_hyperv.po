@@ -931,9 +931,7 @@ msgid "Complete ISO image"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:72
-msgid ""
-"Automatic (the complete image on BIOS machines, the small config image "
-"otherwise)"
+msgid "Complete ISO image (default)"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:73
