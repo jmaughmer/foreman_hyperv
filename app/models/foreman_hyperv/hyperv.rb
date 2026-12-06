@@ -1099,8 +1099,22 @@ module ForemanHyperv
       end
 
       new_size = volume[:size_bytes].to_i
-      current_size = current_sizes[drive.path.to_s.downcase] || drive.vhd&.size
-      return unless new_size.positive? && current_size && new_size > current_size
+      return unless new_size.positive?
+
+      if current_sizes.nil?
+        # The whole batch read failed: the per-disk lazy read is the fallback.
+        current_size = drive.vhd&.size
+      else
+        current_size = current_sizes[drive.path.to_s.downcase]
+        if current_size.nil?
+          # The batch ran but this disk's header was unreadable: growing a
+          # disk whose header cannot be read would fail anyway.
+          logger.warn "Skipping the grow of #{sanitize_text(drive.path)}: " \
+                      'the batch VHD size read could not read its header'
+          return
+        end
+      end
+      return unless current_size && new_size > current_size
 
       vhd = drive.vhd
       vhd.size = new_size
@@ -1127,12 +1141,16 @@ module ForemanHyperv
     private
 
     # The current VHD sizes as one wire round trip (downcased path => bytes).
+    # Each path is read inside its own try/catch: one unreadable header does
+    # not end the pipeline and cost the remaining disks their sizes. A read
+    # that raises wholesale answers nil — the caller tells that apart from a
+    # hash that simply omits the paths the wire could not read.
     def batch_vhd_sizes(vm, paths)
       return {} if paths.blank?
 
       quoted = paths.map { |path| Fog::Hyperv::Utils::PsQuote.quote(path.to_s) }.join(', ')
-      script = "try { Get-VHD -Path #{quoted} -ErrorAction Stop | " \
-               'ForEach-Object { $_.Path + "|" + $_.Size } } catch { }'
+      script = "foreach ($p in @(#{quoted})) { try { $v = Get-VHD -Path $p -ErrorAction Stop; " \
+               '$v.Path + "|" + $v.Size } catch { } }'
       out = vm.service.run_cmd(script, _skip_json: true)&.stdout.to_s
       out.each_line.filter_map do |line|
         path, size = line.strip.split('|', 2)
@@ -1142,7 +1160,7 @@ module ForemanHyperv
       end.to_h
     rescue StandardError => e
       logger.warn "The batch VHD size read failed for #{vm.name}: #{e.class}"
-      {}
+      nil
     end
   end
 end

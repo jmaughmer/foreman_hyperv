@@ -301,6 +301,80 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
+  # The grow leg's doubles: the batch size read's WinRM surface (records
+  # every script, answers the canned output or raises wholesale), the VHD
+  # the grow writes (records the size and the save instead of sending them),
+  # and the CR's logger seam (records the warnings the skip and the fallback
+  # emit).
+  class GrowService
+    attr_reader :calls
+
+    def initialize(stdout: '', error: nil, nil_result: false)
+      @stdout = stdout
+      @error = error
+      @nil_result = nil_result
+      @calls = []
+    end
+
+    def run_cmd(script, **_options)
+      @calls << script
+      raise @error if @error
+
+      nil_result ? nil : GrowResult.new(@stdout)
+    end
+  end
+
+  class GrowResult
+    attr_reader :stdout
+
+    def initialize(stdout)
+      @stdout = stdout
+    end
+  end
+
+  class GrowVhd
+    attr_reader :size, :writes, :saves
+
+    def initialize(size)
+      @size = size
+      @writes = []
+      @saves = 0
+    end
+
+    def size=(value)
+      @writes << value
+      @size = value
+    end
+
+    def save
+      @saves += 1
+    end
+  end
+
+  class GrowLogger
+    attr_reader :warns
+
+    def initialize
+      @warns = []
+    end
+
+    def warn(message)
+      @warns << message.to_s
+    end
+
+    def debug(_message = nil)
+      nil
+    end
+
+    def info(_message = nil)
+      nil
+    end
+
+    def error(_message = nil)
+      nil
+    end
+  end
+
   def build_cr(fog: RawApiFog.new)
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
@@ -561,6 +635,76 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), created[1][:attrs][:path],
                  'volume 2 used to ride volume 1\'s folder, or the node-local default when no ' \
                  'first volume named a CSV'
+  end
+
+  # ---- 7b. the batch size read: one unreadable header must not cost the rest --
+
+  # The batch read is one round trip for every kept disk: each path fails on
+  # its own inside the script, so an unreadable header costs that disk its
+  # size — and the grow walk skips that disk instead of retrying a lazy read
+  # that would fail the same way. A wholesale failure (the nil answer) is the
+  # one case that still falls back to the per-disk read.
+  def grow_cr(vm, service:, logger:, drives: [])
+    cr, = build_cr
+    cr.unstub(:update_volumes)
+    cr.stubs(:storage_roots).returns([])
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:placement_storage_domains).returns([[], []])
+    cr.stubs(:logger).returns(logger)
+    vm.stubs(:service).returns(service)
+    vm.hard_drives = RawApiHardDrives.new(drives)
+    cr
+  end
+
+  def test_the_batch_read_answers_every_readable_disk_and_skips_only_the_unreadable_one
+    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    path_a = [VOL1, vm.name, 'disk-a.vhdx'].join('\\')
+    path_b = [VOL1, vm.name, 'disk-b.vhdx'].join('\\')
+    current = 1_073_741_824
+    requested = 2_147_483_648
+    vhd_a = GrowVhd.new(current)
+    # The lazy read would block the grow (10 GiB current against 2 GiB
+    # asked); only the batch hash's smaller answer lets it through — and the
+    # batch answer is the one the walk reads, never the lazy one.
+    vhd_b = GrowVhd.new(10 * current)
+    drive_a = stub('drive-a', id: 'drive-a', path: path_a, vhd: vhd_a)
+    drive_b = stub('drive-b', id: 'drive-b', path: path_b, vhd: vhd_b)
+    service = GrowService.new(stdout: "#{path_b}|#{current}\n")
+    logger = GrowLogger.new
+    cr = grow_cr(vm, service: service, logger: logger, drives: [drive_a, drive_b])
+    volumes = { '0' => { id: 'drive-a', basename: 'disk-a', size_bytes: requested },
+                '1' => { id: 'drive-b', basename: 'disk-b', size_bytes: requested } }
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: volumes))
+
+    assert_equal 1, service.calls.size, 'the batch is one round trip, no lazy read per missing disk'
+    assert_equal [requested], vhd_b.writes, 'the readable disk grows from the batch answer'
+    assert_empty vhd_a.writes, 'the unreadable disk is skipped, not retried'
+    assert_equal 0, vhd_a.saves
+    assert_equal 1, logger.warns.count { |message| message.include?('Skipping the grow') },
+                 'the skip warns once'
+    assert(logger.warns.first.include?('disk-a.vhdx'), 'the warning names the disk')
+  end
+
+  def test_a_wholesale_batch_failure_falls_back_to_the_per_disk_size
+    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    path_b = [VOL1, vm.name, 'disk-b.vhdx'].join('\\')
+    current = 1_073_741_824
+    requested = 2_147_483_648
+    vhd_b = GrowVhd.new(current)
+    drive_b = stub('drive-b', id: 'drive-b', path: path_b, vhd: vhd_b)
+    service = GrowService.new(error: RuntimeError.new('the transport failed'))
+    logger = GrowLogger.new
+    cr = grow_cr(vm, service: service, logger: logger, drives: [drive_b])
+    volumes = { '0' => { id: 'drive-b', basename: 'disk-b', size_bytes: requested } }
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: volumes))
+
+    assert_equal 1, service.calls.size
+    assert_equal [requested], vhd_b.writes,
+                 'a wholesale failure answers nil: the per-disk read carries the grow'
+    assert(logger.warns.any? { |message| message.include?('batch VHD size read failed') },
+           'the wholesale failure warns before the fallback')
   end
 
   # The VLAN list gate: a token past 802.1Q's bounds refuses instead of
