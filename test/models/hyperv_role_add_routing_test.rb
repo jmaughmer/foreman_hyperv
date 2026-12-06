@@ -177,4 +177,25 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
     assert_equal HOST, add[:computer_name],
                  'the self-rung identity stays the model name the endpoint itself answers'
   end
+
+  # ---- ha_enabled: every spelling the API and hammer actually send ----------------
+
+  # The old test was `attr[:ha_enabled].to_s != '0'`: a JSON body's real
+  # `false` stringified to "false" and clustered the machine anyway — the
+  # role was added, failback/owners applied, and destroy walked the clustered
+  # path for an operator who had explicitly opted out.
+  def test_ha_enabled_answers_every_spelling_the_api_and_hammer_send
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+
+    [false, 'false', '0', 0].each do |off|
+      refute cr.clusterize?(ha_enabled: off), "#{off.inspect} must opt out"
+    end
+    [true, '1'].each do |on|
+      assert cr.clusterize?(ha_enabled: on), "#{on.inspect} stays clustered"
+    end
+    [nil, '', '   '].each do |blank|
+      assert cr.clusterize?(ha_enabled: blank), "#{blank.inspect} is no answer: blank means clustered"
+    end
+    assert cr.clusterize?({}), 'the create form never posts the flag: absent means clustered'
+  end
 end

@@ -187,9 +187,14 @@ module ForemanHyperv
       end
     end
 
-    # Until the form has an HA checkbox, only ha_enabled=0 (API and hammer) opts out.
+    # The create form never posts ha_enabled (no checkbox exists), so absent
+    # or blank means clustered. A named flag opts out on any false spelling —
+    # the JSON API sends real booleans and strings, hammer sends "false"/"0".
     def clusterize?(attr)
-      attr[:ha_enabled].to_s != '0'
+      raw = attr[:ha_enabled]
+      return true if raw.nil? || raw.to_s.strip.empty?
+
+      Foreman::Cast.to_bool(raw)
     end
   end
 end

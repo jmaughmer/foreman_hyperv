@@ -184,12 +184,31 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   # The machine fog's servers.new builds: enough of the Server interface for
   # create_vm, with every lifecycle step recorded — including the underlying
   # argument the rollback must never set true.
+  # The security collection exactly as create_vm's TPM branch drives it.
+  class SecurityDouble
+    attr_accessor :tpm_enabled
+    attr_reader :key_protector, :saves
+
+    def initialize
+      @saves = 0
+    end
+
+    def change_key_protector(mode)
+      @key_protector = mode
+    end
+
+    def save
+      @saves += 1
+    end
+  end
+
   class VmDouble
-    attr_accessor :id, :name, :computer_name, :path, :generation, :network_adapters
+    attr_accessor :id, :name, :computer_name, :path, :generation, :network_adapters, :state,
+                  :secure_boot_enabled
     # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
-    attr_reader :calls
+    attr_reader :calls, :security
 
     def initialize
       @id = VM_GUID
@@ -197,6 +216,10 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       @computer_name = HOST
       @path = "C:\\VMs\\#{VM_NAME}"
       @generation = :BIOS
+      # New-VM answers the machine stopped; the create's start flag is the
+      # plugin's decision, and the rollback's stop guard reads this.
+      @state = :Off
+      @security = SecurityDouble.new
       @calls = []
       @persisted = false
       @hard_drives = [HddDouble.new, HddDouble.new]
@@ -223,8 +246,8 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       @calls << :start
     end
 
-    def stop(**_kwargs)
-      @calls << :stop
+    def stop(**kwargs)
+      @calls << [:stop, kwargs]
     end
 
     def destroy(underlying: false)
@@ -561,13 +584,102 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     error = assert_raises(RuntimeError) { cr.create_vm(create_attrs) }
     assert_same boom, error
 
-    assert_includes vm.calls, :stop
+    assert_not_includes vm.calls.map { |call| call.is_a?(Array) ? call.first : call }, :stop,
+                        'an OFF machine is not stopped: the guard saves one WinRM round trip ' \
+                        'per failed create, and a Stop-VM that raises would mask this very error'
     assert_includes vm.calls, [:destroy, false]
     assert_not_includes vm.calls, [:destroy, true], 'the underlying store is never deleted by a rollback'
     vm.hard_drives.each do |hdd|
       assert_includes hdd.calls, [:destroy, false], 'a rollback detaches; it does not delete the VHDX'
       assert_not_includes hdd.calls, [:destroy, true]
     end
+  end
+
+  # The guard's other half: a machine that IS running (after populate_macs_by_restart
+  # or a vm.start) still gets its stop — with turn_off, like the other two stop sites.
+  def test_a_rollback_stops_a_machine_that_is_not_off
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    vm.state = :Running
+    cr.stubs(:create_volumes).raises(RuntimeError.new('the volume create failed'))
+
+    assert_raises(RuntimeError) { cr.create_vm(create_attrs) }
+
+    assert_includes vm.calls, [:stop, { turn_off: true }]
+  end
+
+  # A stop that cannot run must never become the error the caller sees, and
+  # must never skip the teardown: the disks and the machine still come down.
+  def test_a_rollback_stop_that_raises_masks_nothing_and_skips_nothing
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    vm.state = :Running
+    vm.stubs(:stop).raises(Fog::Hyperv::Errors::PSError.new(ShellOut.new('', 'gone', 1), 'Stop-VM'))
+    boom = RuntimeError.new('the volume create failed')
+    cr.stubs(:create_volumes).raises(boom)
+
+    error = assert_raises(RuntimeError) { cr.create_vm(create_attrs) }
+
+    assert_same boom, error, 'the original create error is the one the caller sees'
+    assert_includes vm.calls, [:destroy, false], 'the teardown rides on past the failed stop'
+    vm.hard_drives.each { |hdd| assert_includes hdd.calls, [:destroy, false] }
+  end
+
+  # --- the TPM flag answers the caller's spelling (create half) -----------------
+
+  def test_a_tpm_flag_that_answers_true_builds_the_tpm_at_uefi_create
+    [true, '1'].each do |spelling|
+      fog = allow_standalone(GateFog.new)
+      cr, _fog, vm = build_cr(fog: fog)
+      vm.generation = :UEFI
+
+      cr.create_vm(create_attrs(tpm_enabled: spelling))
+
+      assert_equal true, vm.security.tpm_enabled, "#{spelling.inspect} must build the TPM"
+      assert_equal :new, vm.security.key_protector, 'a TPM with no protector gets a fresh key protector'
+      assert_equal 1, vm.security.saves
+    end
+  end
+
+  def test_tpm_is_left_alone_unless_the_flag_answers_true
+    [false, '0', nil].each do |spelling|
+      fog = allow_standalone(GateFog.new)
+      cr, _fog, vm = build_cr(fog: fog)
+      vm.generation = :UEFI
+      attrs = create_attrs
+      attrs[:tpm_enabled] = spelling unless spelling.nil?
+
+      cr.create_vm(attrs)
+
+      assert_nil vm.security.tpm_enabled, "#{spelling.inspect} must not build a TPM"
+      assert_equal 0, vm.security.saves
+    end
+  end
+
+  # --- the volume basename gate (create half) ------------------------------------
+
+  def test_a_traversing_volume_basename_is_refused_before_anything_is_built
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, _vm = build_cr(fog: fog)
+    cr.unstub(:validate_volumes)
+
+    error = assert_raises(Foreman::Exception) do
+      cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: '..\\..\\evil', size_bytes: 1024 } }))
+    end
+
+    assert_includes error.message, 'plain file name'
+    assert_empty fog.servers.new_calls, 'nothing reached the host: the refusal is the gate\'s own'
+  end
+
+  def test_an_fqdn_named_volume_still_creates
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, _vm = build_cr(fog: fog)
+    cr.unstub(:validate_volumes)
+
+    cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: 'web01.example.com-disk1',
+                                                             size_bytes: 1024 } }))
+
+    assert_equal 1, fog.servers.new_calls.size, 'the guard refuses traversal, not honest dots'
   end
 
   # --- the create path's NIC shaping (the full create, not the seam) -------------

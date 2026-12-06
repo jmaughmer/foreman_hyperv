@@ -284,7 +284,7 @@ module ForemanHyperv
 
       if vm.generation == :UEFI
         vm.secure_boot_enabled = attr[:secure_boot_enabled]
-        if attr[:tpm_enabled] == '1'
+        if Foreman::Cast.to_bool(attr[:tpm_enabled])
           security = vm.security
           security.change_key_protector :new
           security.tpm_enabled = true
@@ -329,7 +329,14 @@ module ForemanHyperv
         # Rollback detaches disks rather than deleting them; the folder delete
         # is decided only when no disk file still lives inside it.
         remove_cluster_role(vm) if role_added
-        vm.stop
+        begin
+          vm.stop(turn_off: true) if vm.state != :Off
+        rescue StandardError => e
+          # A stop that cannot run (or raises) must never mask the original
+          # create error or skip the teardown below: the machine stays, the
+          # disks and folder ride on.
+          logger.warn "Rollback could not stop #{sanitize_text(vm.name)}: #{e.message}"
+        end
         vm.hard_drives.each { |hdd| hdd.destroy(underlying: false) }
         begin
           vm.destroy(underlying: rollback_folder_delete?(vm))
@@ -368,9 +375,11 @@ module ForemanHyperv
           vm.memory_maximum = merged[:memory_maximum].to_i
         end
       end
-      if vm.generation == :UEFI && merged[:tpm_enabled].present? && attr.key?(:tpm_enabled)
+      # false.present? is false in ActiveSupport — gating on presence would
+      # silently skip the disable the caller explicitly asked for.
+      if vm.generation == :UEFI && attr.key?(:tpm_enabled) && !attr[:tpm_enabled].nil? && attr[:tpm_enabled] != ''
         security = vm.security
-        security.tpm_enabled = merged[:tpm_enabled] == '1'
+        security.tpm_enabled = Foreman::Cast.to_bool(merged[:tpm_enabled])
         security.change_key_protector :new if security.tpm_enabled && security.key_protector.nil?
         security.save
       end
@@ -884,14 +893,25 @@ module ForemanHyperv
       volumes.reject! { |vol| vol[:_delete] == '1' }
       volumes.each do |vol|
         raise Foreman::Exception, _('Volume lacks name') if vol[:basename].blank?
-        if vol[:basename] =~ /\.vhd[sx]?$/
-          raise Foreman::Exception, _('Volume name should not include a file extension')
-        end
+
+        basename = vol[:basename].to_s
+        raise Foreman::Exception, _('Volume name should not include a file extension') if basename =~ /\.vhd[sx]?\z/i
+        raise Foreman::Exception, _('Volume name is not a plain file name') unless plain_filename?(basename)
         raise Foreman::Exception, _('Volume lacks size') unless vol[:size_bytes].to_i.positive?
       end
       return unless volumes.group_by { |vol| vol[:basename].downcase }.any? { |_k, v| v.many? }
 
       raise Foreman::Exception, _('Volume names need to be unique')
+    end
+
+    # The basename names ONE file inside the machine's own folder, and the
+    # delete path refuses what this gate would let compose: no path, wildcard
+    # or control characters, no traversal segment, no trailing dot or space
+    # Windows would trim off the name it thinks it was given. Dots INSIDE a
+    # name are legal — FQDN-named disks are real.
+    def plain_filename?(basename)
+      basename.match?(%r{\A[^\\/:*?"<>|\x00-\x1f]+\z}) && basename != '.' &&
+        basename.exclude?('..') && !basename.match?(/[. ]\z/)
     end
 
     def create_volumes(vm, attr)

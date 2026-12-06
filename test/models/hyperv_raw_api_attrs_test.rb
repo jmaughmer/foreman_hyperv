@@ -85,6 +85,24 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
+  # The security collection exactly as save_vm's TPM branch drives it.
+  class SecurityRec
+    attr_accessor :tpm_enabled
+    attr_reader :key_protector, :saves
+
+    def initialize
+      @saves = 0
+    end
+
+    def change_key_protector(mode)
+      @key_protector = mode
+    end
+
+    def save
+      @saves += 1
+    end
+  end
+
   # A machine built the way fog's servers.new builds one — with the plugin's
   # REAL fog extension prepended, so the tests exercise the shipped writer
   # rather than a stub of it. Gen-2 like every machine the firmware apply
@@ -94,7 +112,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   class RawApiVm
     prepend FogExtensions::Hyperv::Server
 
-    attr_reader :new_attributes, :generation, :firmware, :create_kwargs
+    attr_reader :new_attributes, :generation, :firmware, :create_kwargs, :security
     attr_accessor :network_adapters, :hard_drives, :id, :notes, :processor_count,
                   :dynamic_memory_enabled, :memory_minimum, :memory_maximum, :placement_path
 
@@ -104,6 +122,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
       # construction; the double answers the same way.
       @generation = @new_attributes[:generation].to_i == 1 ? :BIOS : :UEFI
       @firmware = FirmwareRec.new(firmware)
+      @security = SecurityRec.new
       @persisted = persisted
     end
 
@@ -296,6 +315,70 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'the key is present and its value casts off — the shared reading, pinned on ' \
                  'the save path beside the setter matrix'
     assert_equal 1, vm.firmware.saves
+  end
+
+  # ---- 6. the TPM flag answers the caller's spelling (edit half) ----------------
+
+  def test_a_real_boolean_tpm_edit_writes_on
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, tpm_enabled: true))
+
+    assert_equal true, vm.security.tpm_enabled,
+                 'the string comparison answered false for a real Boolean and drove fog into ' \
+                 'disable_vm_tpm — a security feature turning itself off on an honest edit'
+    assert_equal :new, vm.security.key_protector, 'a TPM on with no protector gets one'
+    assert_equal 1, vm.security.saves
+  end
+
+  def test_every_false_spelling_disables_tpm_through_the_same_door
+    [false, '0'].each do |spelling|
+      vm = RawApiVm.new({ generation: 2 }, persisted: true)
+      cr, = build_cr
+
+      call_save_vm(cr, save_attrs(vm, tpm_enabled: spelling))
+
+      assert_equal false, vm.security.tpm_enabled, "#{spelling.inspect} must disable"
+      assert_nil vm.security.key_protector, 'a disable does not mint a protector'
+      assert_equal 1, vm.security.saves
+    end
+  end
+
+  def test_an_absent_tpm_key_never_touches_security
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm))
+
+    assert_nil vm.security.tpm_enabled
+    assert_equal 0, vm.security.saves, 'an edit that never names the flag must not write it'
+  end
+
+  # ---- 7. the volume basename gate (edit half) -----------------------------------
+
+  def test_an_edit_refuses_a_traversing_volume_basename
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+    cr.unstub(:validate_volumes)
+
+    error = assert_raises(Foreman::Exception) do
+      call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: '..\\..\\evil',
+                                                                     size_bytes: 1024 } }))
+    end
+
+    assert_includes error.message, 'plain file name'
+  end
+
+  def test_an_edit_still_accepts_an_fqdn_named_volume
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+    cr.unstub(:validate_volumes)
+
+    result = call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: 'web01.example.com-disk1',
+                                                                            size_bytes: 1024 } }))
+
+    assert_same vm, result, 'the guard refuses traversal, not honest dots'
   end
 
   def test_automatic_firmware_resolves_through_the_pxe_loader_before_the_flag_is_read
