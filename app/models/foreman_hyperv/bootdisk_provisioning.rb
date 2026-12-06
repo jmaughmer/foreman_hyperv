@@ -78,8 +78,9 @@ module ForemanHyperv
                                                  sha256: staged.sha256, size: staged.bytes,
                                                  computer_name: node)
         unless received == staged.bytes
-          raise ForemanHyperv::OperationRefused,
-                format(BOOTDISK_TRANSFER_FAILED, requested: staged.bytes, received: received.inspect)
+          raise ForemanHyperv::OperationRefused.new(BOOTDISK_TRANSFER_FAILED,
+                                                    requested: sanitize_text(staged.bytes),
+                                                    received: sanitize_text(received.inspect))
         end
         staged.bytes
       ensure
@@ -319,10 +320,12 @@ module ForemanHyperv
     # step dials through.
     def bootdisk_ride_check!(vm_id)
       server = bootdisk_find_machine(vm_id)
-      raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: vm_id) unless server
+      raise ForemanHyperv::OperationRefused.new(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: sanitize_text(vm_id)) unless server
 
       state = server.state
-      raise ForemanHyperv::OperationRefused, format(BOOTDISK_POWER_REFUSAL, state: state.inspect) if state != :Off
+      if state != :Off
+        raise ForemanHyperv::OperationRefused.new(BOOTDISK_POWER_REFUSAL, state: sanitize_text(state.inspect))
+      end
 
       server
     end
@@ -332,7 +335,7 @@ module ForemanHyperv
     def bootdisk_refuse_missing_machine!(ticket)
       ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
       release_bootdisk_claim(ticket[:vm_id])
-      raise ForemanHyperv::OperationRefused, format(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: ticket[:vm_id])
+      raise ForemanHyperv::OperationRefused.new(BOOTDISK_NO_MACHINE_REFUSAL, vm_id: sanitize_text(ticket[:vm_id]))
     end
 
     # Pull the staged bytes onto the node holding the machine — the node it
@@ -348,8 +351,9 @@ module ForemanHyperv
                                                computer_name: reading_node(server).presence || ticket[:node])
       return if received == ticket[:bytes].to_i
 
-      raise ForemanHyperv::OperationRefused,
-            format(BOOTDISK_TRANSFER_FAILED, requested: ticket[:bytes], received: received.inspect)
+      raise ForemanHyperv::OperationRefused.new(BOOTDISK_TRANSFER_FAILED,
+                                                requested: sanitize_text(ticket[:bytes]),
+                                                received: sanitize_text(received.inspect))
     ensure
       ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
     end

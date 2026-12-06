@@ -284,9 +284,11 @@ module ForemanHyperv
       base
     end
 
-    # Identifiers and error text kept safe for a sprintf target and the log.
+    # The shared sanitizer rides ForemanHyperv::Text (the transfer store and
+    # the fog extensions reach it there); this private keeps the call short
+    # for the modules included into Hyperv, where refusals are raised from.
     def sanitize_text(text)
-      text.to_s.gsub(/[^[:print:]]/, '').delete('%').truncate(200)
+      ForemanHyperv::Text.sanitize(text)
     end
 
     # Takes the clustered role off a machine, leaving the machine alone. A role

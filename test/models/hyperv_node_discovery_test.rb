@@ -408,6 +408,32 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     assert_includes error.message.downcase, 'hostname'
   end
 
+  # ---- the strict IPv4 shape, and the empty-hosts refusal ----
+
+  def test_plain_ipv4_accepts_only_the_strict_dotted_quad
+    cr, = build_cr(fog: CrFog.new(address_answer: nil))
+
+    assert cr.send(:plain_ipv4?, '192.0.2.66')
+    assert cr.send(:plain_ipv4?, '203.0.113.7')
+    assert_not cr.send(:plain_ipv4?, '192.0.2.1/24'), 'a CIDR string is not an address the wire can dial'
+    assert_not cr.send(:plain_ipv4?, '999.999.999.999'), 'the octets are parsed, not counted'
+    assert_not cr.send(:plain_ipv4?, 'fe80::a1b2')
+    assert_not cr.send(:plain_ipv4?, '192.0.2')
+    assert_not cr.send(:plain_ipv4?, '')
+    assert_not cr.send(:plain_ipv4?, nil)
+  end
+
+  def test_a_node_answering_no_hosts_is_refused_not_crashed_on_nil
+    cr, = build_cr(fog: CrFog.new(address_answer: nil))
+    empty_client = Object.new
+    def empty_client.hosts
+      []
+    end
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:routed_config_root, empty_client, 'NODE2') }
+    assert_includes error.message, 'NODE2', 'the refusal names the node it could not root'
+  end
+
   # ---- the per-node instance: the trust the https row needed rides the fog option ----
 
   def test_the_per_node_client_carries_the_ca_trust_path_only_when_the_resource_names_one

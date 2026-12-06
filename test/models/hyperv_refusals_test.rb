@@ -214,6 +214,60 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     @fog.strings.each { |s| assert_not_includes s, '$(' }
   end
 
+  # --- the refusal message read: a % in a value must not crash it ----------------
+  # Foreman::Exception#message runs `_(message) % params`, so a refusal built
+  # from a pre-formatted string crashes when the interpolated value carries a
+  # literal % ("Uplink 100%", a URL with %20). The converted shape — template
+  # plus sanitized params — renders the value (sans %) instead.
+
+  def test_a_percent_in_an_owner_name_renders_the_refusal_instead_of_crashing
+    vm = stub('vm', id: VALID_GUID)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      @cr.set_cluster_vm_preferred_owners(vm, ['100%', '100%'])
+    end
+    message = error.message
+    assert_includes message, '100', 'the refused name rides the message in sanitized form'
+    assert_includes message, 'more than once'
+  end
+
+  def test_a_percent_in_an_unknown_owner_name_renders_the_refusal_instead_of_crashing
+    vm = stub('vm', id: VALID_GUID)
+    @cr.stubs(:cluster_node_names).returns(['node1'])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      @cr.set_cluster_vm_preferred_owners(vm, ['100%'])
+    end
+    message = error.message
+    assert_includes message, 'no node named 100', 'the unknown name rides the message in sanitized form'
+  end
+
+  def test_a_percent_in_a_discovered_address_renders_the_refusal_instead_of_crashing
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    rows = {
+      'node2' => [['100%a', '100%b'], true],
+      'node3' => [['fe80::100%'], true]
+    }
+    cr.stubs(:read_cluster_node_addresses).returns(rows)
+
+    ambiguous = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    assert_includes ambiguous.message, '100a, 100b', 'both candidates ride the refusal in sanitized form'
+
+    not_ipv4 = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node3') }
+    assert_includes not_ipv4.message, 'fe80::100', 'the undialable address rides the refusal in sanitized form'
+  end
+
+  def test_a_percent_in_a_composed_node_endpoint_renders_the_refusal_instead_of_crashing
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'https://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr.stubs(:hyperv_node_overrides).returns('node1 = 100%.example.com:6000')
+    cr.stubs(:hyperv_ca_trust_path).returns(nil)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, 'node1') }
+    message = error.message
+    assert_includes message, '100.example.com:6000', 'the composed endpoint rides the refusal in sanitized form'
+    assert_includes message, 'certificate'
+  end
+
   # --- the public cluster accessor ------------------------------------------
 
   def test_public_cluster_lookup_never_asks_the_host_about_the_name

@@ -153,7 +153,7 @@ module ForemanHyperv
         message = _('Refusing to send this to the Hyper-V host: the value for ' \
                     '\'%<field>s\' is not text that field is allowed to carry')
 
-        ForemanHyperv::UnsafeIdentifier.new(format(message, field: field))
+        ForemanHyperv::UnsafeIdentifier.new(message, field: ForemanHyperv::Text.sanitize(field))
       end
     end
   end

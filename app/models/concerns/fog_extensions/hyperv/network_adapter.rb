@@ -142,14 +142,16 @@ module FogExtensions
           next if token.empty?
 
           unless token.match?(VLAN_TOKEN)
-            raise ForemanHyperv::OperationRefused, format(VLAN_TOKEN_REFUSAL, token: token)
+            raise ForemanHyperv::OperationRefused.new(VLAN_TOKEN_REFUSAL,
+                                                      token: ForemanHyperv::Text.sanitize(token))
           end
 
           rstart, rend = token.split('-')
           rstart = rstart.to_i
           rend = (rend || rstart).to_i
           unless VLAN_RANGE.cover?(rstart) && VLAN_RANGE.cover?(rend) && rstart <= rend
-            raise ForemanHyperv::OperationRefused, format(VLAN_TOKEN_REFUSAL, token: token)
+            raise ForemanHyperv::OperationRefused.new(VLAN_TOKEN_REFUSAL,
+                                                      token: ForemanHyperv::Text.sanitize(token))
           end
 
           ret += (rstart..rend).to_a

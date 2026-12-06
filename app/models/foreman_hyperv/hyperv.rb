@@ -247,7 +247,7 @@ module ForemanHyperv
 
       # A chosen storage with no mount path refuses the create outright.
       if storage && storage.id.to_s.strip.empty?
-        raise ForemanHyperv::OperationRefused, format(STORAGE_BLANK_PATH_REFUSAL, volume: storage.name)
+        raise ForemanHyperv::OperationRefused.new(STORAGE_BLANK_PATH_REFUSAL, volume: sanitize_text(storage.name))
       end
 
       # Identity ladder: self rung serves through this client; a named node
@@ -279,7 +279,7 @@ module ForemanHyperv
         notes: attr[:notes]
       )
       # A self-rung machine must carry the name the endpoint gives itself.
-      raise ForemanHyperv::OperationRefused, format(SELF_RUNG_REFUSAL, SELF_RUNG_CREATE) \
+      raise ForemanHyperv::OperationRefused.new(SELF_RUNG_REFUSAL, SELF_RUNG_CREATE) \
         unless routed_via_node || self_rung?(vm)
 
       # The config root is named by the machine's own host.
@@ -440,7 +440,7 @@ module ForemanHyperv
       state = standalone_destroy_state(vm)
       raise ForemanHyperv::OperationRefused, DESTROY_INDETERMINATE_REFUSAL if state == :indeterminate
       # A stand-alone endpoint wearing another machine's name is per-node addressing.
-      raise ForemanHyperv::OperationRefused, format(SELF_RUNG_REFUSAL, SELF_RUNG_DESTROY) if state == :not_self
+      raise ForemanHyperv::OperationRefused.new(SELF_RUNG_REFUSAL, SELF_RUNG_DESTROY) if state == :not_self
 
       role_answer =
         if state == :clustered
@@ -1098,10 +1098,11 @@ module ForemanHyperv
     # resizing it is a lie the wire would answer with a crash, not a no-op.
     def grow_volume(drive, volume, current_sizes)
       if drive.nil?
-        raise ForemanHyperv::OperationRefused,
-              format(_('Volume %<volume>s is not on the machine: a drive the endpoint does not ' \
-                       'carry cannot be resized or updated'),
-                     volume: sanitize_text(volume[:id]))
+        raise ForemanHyperv::OperationRefused.new(
+          _('Volume %<volume>s is not on the machine: a drive the endpoint does not ' \
+            'carry cannot be resized or updated'),
+          volume: sanitize_text(volume[:id])
+        )
       end
 
       new_size = volume[:size_bytes].to_i

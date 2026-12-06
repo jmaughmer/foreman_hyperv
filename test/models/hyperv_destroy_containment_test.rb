@@ -111,4 +111,49 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
     assert_not cr.send(:folder_holds?, '', 'C:\\VMs\\leah'), 'no folder contains'
     assert cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah\\Virtual Hard Disks')
   end
+
+  # --- finding 41: the name gate, the bare-filename bypass, and UNC fidelity ----
+
+  def test_a_hostile_name_never_reaches_the_character_class_unbounded
+    cr, = build_cr
+    # The old alternation let every space match two ways: 10,000 spaces followed
+    # by an invalid character backtracked exponentially. The length bound runs
+    # first and the class is single, so the answer is linear-time — this must
+    # complete in single-digit milliseconds, not never. The second name stays
+    # under the length bound, so it proves the character class itself is linear.
+    long_hostile = Struct.new(:name, :path).new("#{' ' * 10_000}:", 'C:\\VMs\\leah')
+    short_hostile = Struct.new(:name, :path).new("#{' ' * 250}:", 'C:\\VMs\\leah')
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_nil cr.send(:folder_deletion_path, long_hostile), 'the invalid name is not a folder a read could tie back'
+    assert_nil cr.send(:folder_deletion_path, short_hostile), 'under the bound, the single class still refuses it'
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    assert elapsed < 0.01, "the hostile names must not backtrack (#{(elapsed * 1000).round(1)} ms)"
+  end
+
+  def test_a_bare_filename_with_no_machine_folder_licenses_nothing
+    cr, vm = build_cr
+
+    # The bypass: a bare hdd.path has an EMPTY parent, and an empty machine_folder
+    # casecmp-equalled empty, which used to license the delete. An empty parent
+    # is not attribution, full stop.
+    assert_not cr.send(:drive_deletion_allowed?, vm, Hdd.new('disk.vhdx', false), machine_folder: nil),
+               'a bare filename with no machine folder is unrooted, not attributed'
+    assert_not cr.send(:drive_deletion_allowed?, vm, Hdd.new('disk.vhdx', false)),
+               'and the default walk refuses it too'
+  end
+
+  def test_a_unc_path_keeps_its_leading_pair_and_matches_its_unc_root
+    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr.stubs(:storage_roots).returns(['\\\\fileserver\\share'])
+    vm = stub('vm', name: 'vm1', path: '\\\\fileserver\\share\\vm1')
+
+    assert_equal '\\\\fileserver\\share\\vm1\\disk.vhdx',
+                 cr.send(:normalize_windows_path, '\\\\fileserver\\share\\vm1\\disk.vhdx'),
+                 'the leading UNC pair is the path identity, not a repeated separator'
+    assert_equal('\\\\fileserver\\share\\vm1', cr.send(:folder_deletion_path, vm),
+                 'the UNC machine folder survives the walk: root matches, name matches, path kept')
+    assert allowed?(cr, vm, '\\\\fileserver\\share\\vm1\\disk.vhdx'),
+           'a disk in the UNC machine folder deletes as any other'
+  end
 end

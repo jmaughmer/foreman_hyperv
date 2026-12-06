@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# hygiene: size-exempt
-
 require 'securerandom'
 require 'digest'
 require 'fileutils'
@@ -22,10 +20,11 @@ module ForemanHyperv
 
     class ConfiguredRootError < StandardError; end
 
-    BOOTDISK_URL_UNREACHABLE_REFUSAL = 'The boot disk file cannot be staged for the host to pull: %<url>s ' \
-                                       'does not answer a TCP connection from Foreman (%<error>s). Check the ' \
-                                       'boot disk pull base URL setting (it overrides the unattended URL for ' \
-                                       'the pull) and that the port it names is listening. Nothing was staged.'
+    BOOTDISK_URL_UNREACHABLE_REFUSAL =
+      N_('The boot disk file cannot be staged for the host to pull: %<url>s ' \
+         'does not answer a TCP connection from Foreman (%<error>s). Check the ' \
+         'boot disk pull base URL setting (it overrides the unattended URL for ' \
+         'the pull) and that the port it names is listening. Nothing was staged.')
 
     # Patience a crashed ride gets: healthy files live minutes, so the bound only bounds residue.
     JANITOR_MAX_AGE = 4 * 3600
@@ -149,8 +148,9 @@ module ForemanHyperv
       def require_url_reachable!(url)
         return if pull_url_reachable?(url)
 
-        raise ForemanHyperv::OperationRefused,
-              format(BOOTDISK_URL_UNREACHABLE_REFUSAL, url: url, error: 'no TCP answer within five seconds')
+        raise ForemanHyperv::OperationRefused.new(BOOTDISK_URL_UNREACHABLE_REFUSAL,
+                                                  url: ForemanHyperv::Text.sanitize(url),
+                                                  error: 'no TCP answer within five seconds')
       end
 
       def ensure_root!(root, mode)

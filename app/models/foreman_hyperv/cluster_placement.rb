@@ -62,7 +62,10 @@ module ForemanHyperv
         next if offered.any? { |domain| domain.name == asked || domain.id == asked }
 
         hit = excluded.detect { |volume, _reason| volume.name == asked || volume.volume_path == asked }
-        raise ForemanHyperv::OperationRefused, format(STORAGE_EXCLUDED_REFUSAL, volume: asked, reason: hit.last) if hit
+        if hit
+          raise ForemanHyperv::OperationRefused.new(STORAGE_EXCLUDED_REFUSAL,
+                                                    volume: sanitize_text(asked), reason: sanitize_text(hit.last))
+        end
 
         raise ForemanHyperv::OperationRefused,
               _('Refusing to place a disk on a shared volume this compute resource has not read from ' \
@@ -100,10 +103,10 @@ module ForemanHyperv
         next if named.nil?
         next if present.any? { |name| name.to_s.casecmp?(named.to_s) }
 
-        raise ForemanHyperv::OperationRefused,
-              format(NIC_SWITCH_NOT_ON_NODE_REFUSAL,
-                     switch: named, node: computer,
-                     present: present.empty? ? 'no switches at all' : present.join(', '))
+        present_list = present.empty? ? 'no switches at all' : present.join(', ')
+        raise ForemanHyperv::OperationRefused.new(NIC_SWITCH_NOT_ON_NODE_REFUSAL,
+                                                  switch: sanitize_text(named), node: sanitize_text(computer),
+                                                  present: sanitize_text(present_list))
       end
     end
 
@@ -130,15 +133,15 @@ module ForemanHyperv
       offered, excluded = placement_storage_domains(cluster)
       if offered.empty?
         if excluded.empty?
-          raise Foreman::Exception,
-                format(_('Cluster %<cluster>s has no shared volumes to place a virtual machine on'),
-                       cluster: cluster.name)
+          raise Foreman::Exception.new(_('Cluster %<cluster>s has no shared volumes to place a virtual machine on'),
+                                       cluster: sanitize_text(cluster.name))
         end
 
-        listing = excluded.map { |volume, reason| "#{volume.name} — #{reason}" }.join('; ')
-        raise Foreman::Exception,
-              format(_('%{cluster} has no placeable shared volume to place a virtual machine on ' \
-                       '(excluded: %{excluded})'), cluster: cluster.name, excluded: listing)
+        listing = excluded.map { |vol, reason| "#{sanitize_text(vol.name)} — #{sanitize_text(reason)}" }.join('; ')
+        raise Foreman::Exception.new(
+          _('%{cluster} has no placeable shared volume to place a virtual machine on (excluded: %{excluded})'),
+          cluster: sanitize_text(cluster.name), excluded: listing
+        )
       end
 
       asked = nested_attributes_for(:volumes, attr[:volumes_attributes])
@@ -156,14 +159,13 @@ module ForemanHyperv
 
       hit = excluded.detect { |volume, _reason| volume.name == asked || volume.volume_path == asked }
       if hit
-        raise Foreman::Exception,
-              format(_('%{cluster} has no placeable shared volume named %{volume}: %{reason}'),
-                     cluster: cluster.name, volume: asked, reason: hit.last)
+        raise Foreman::Exception.new(_('%{cluster} has no placeable shared volume named %{volume}: %{reason}'),
+                                     cluster: sanitize_text(cluster.name), volume: sanitize_text(asked),
+                                     reason: sanitize_text(hit.last))
       end
 
-      raise Foreman::Exception,
-            format(_('Cluster %<cluster>s has no shared volume named %<volume>s'),
-                   cluster: cluster.name, volume: asked)
+      raise Foreman::Exception.new(_('Cluster %<cluster>s has no shared volume named %<volume>s'),
+                                   cluster: sanitize_text(cluster.name), volume: sanitize_text(asked))
     end
 
     # The cluster a submission's disks place against — the resolution
@@ -190,7 +192,7 @@ module ForemanHyperv
       # A chosen storage with no mount path refuses outright, exactly like
       # the machine-level placement refuses it.
       if domain.id.to_s.strip.empty?
-        raise ForemanHyperv::OperationRefused, format(STORAGE_BLANK_PATH_REFUSAL, volume: domain.name)
+        raise ForemanHyperv::OperationRefused.new(STORAGE_BLANK_PATH_REFUSAL, volume: sanitize_text(domain.name))
       end
 
       domain

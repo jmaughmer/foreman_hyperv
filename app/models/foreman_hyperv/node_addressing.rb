@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'resolv'
+
 module ForemanHyperv
   # Which address a node is dialed at, and with what client: operator
   # NODE = host[:port] overrides first, then the cluster's client-role interface
@@ -7,15 +9,15 @@ module ForemanHyperv
   module NodeAddressing
     NODE_ENDPOINT_REFUSAL =
       N_('Refusing to reach a cluster node through %<endpoint>s: the composed ' \
-         'per-node endpoint uses a transport the (w) matrix did not validate. Only ' \
+         'per-node endpoint uses a transport this plugin has not validated. Only ' \
          'http, and https with a certificate-verifiable name and a ' \
          'hyperv_ca_trust_path or the hyperv_ssl_verify opt-out, are composed. ' \
          'No node operation was attempted.')
 
     NODE_TLS_IP_REFUSAL =
       N_('Refusing to reach %<endpoint>s over https: an IPv4 identity gives the ' \
-         'certificate no hostname to verify against (the (w) transport matrix found ' \
-         'no hostname-verified path to an IP endpoint). A hyperv_node_overrides ' \
+         'certificate no hostname to verify against (no hostname-verified path ' \
+         'exists for an IP endpoint). A hyperv_node_overrides ' \
          'entry naming the node with a verifiable hostname composes, or the ' \
          'hyperv_ssl_verify opt-out composes it as it stands — verification off is ' \
          'the operator’s deliberate choice, never this plugin’s. No node operation ' \
@@ -24,8 +26,8 @@ module ForemanHyperv
     NODE_TLS_TRUST_REFUSAL =
       N_('Refusing to reach %<endpoint>s over https: hyperv_ca_trust_path is ' \
          'not set on this compute resource, so the node certificate has nothing ' \
-         'to verify against — the (w) matrix validated https only with an ' \
-         'explicit CA trust. Either name the CA file, or take the ' \
+         'to verify against — https is composed only with an explicit CA trust. ' \
+         'Either name the CA file, or take the ' \
          'hyperv_ssl_verify opt-out — verification off is the operator’s ' \
          'deliberate choice, never this plugin’s. No node operation was ' \
          'attempted.')
@@ -45,8 +47,9 @@ module ForemanHyperv
       N_('more than one client-role address answered for it (%<candidates>s) — ' \
          'refusing to pick between them; a hyperv_node_overrides entry states ' \
          'the operator’s choice.')
-    NODE_ADDRESS_NOT_IPV4 = 'its client-role address %<address>s is not a plain IPv4 address, and ' \
-                            'this plugin dials discovered nodes by IPv4 only.'
+    NODE_ADDRESS_NOT_IPV4 =
+      N_('its client-role address %<address>s is not a plain IPv4 address, and ' \
+         'this plugin dials discovered nodes by IPv4 only.')
 
     ROUTED_CONFIG_ROOT_REFUSAL =
       N_('Refusing to create the virtual machine on the routed node ' \
@@ -70,12 +73,9 @@ module ForemanHyperv
 
     # Whether the role's owner is the node this endpoint itself serves — the one
     # rule behind the bootdisk ride, the owner-node read and the listing's skip.
-    # A miss, never a wrong machine. The free URL rule answers first, and a
-    # cluster endpoint answers there alone: measured on a live cluster, the VIP
-    # reports the names of whichever node hosts the listener, and those names
-    # drift with failover — they name a node, never this endpoint. A standalone
-    # endpoint's own report is identity; only a miss reads it, and only from
-    # the resource's own client.
+    # A miss, never a wrong machine. A cluster endpoint identifies by URL only;
+    # a standalone endpoint's own report is identity, read only on a miss and
+    # only from the resource's own client.
     def endpoint_serves_node?(node_name)
       return false if node_name.blank?
 
@@ -86,7 +86,7 @@ module ForemanHyperv
       return false if cluster_endpoint?
 
       @endpoint_self_names ||= begin
-        reported = client.respond_to?(:local_host_names) ? client.local_host_names : nil
+        reported = client.local_host_names
         Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?).freeze
       end
       @endpoint_self_names.include?(asked)
@@ -136,26 +136,26 @@ module ForemanHyperv
         # The opt-out composes https for ANY identity; it is about trust, not garbage URLs.
         unless hyperv_ssl_verify == false
           if plain_ipv4?(identity_host)
-            raise ForemanHyperv::OperationRefused, format(NODE_TLS_IP_REFUSAL, endpoint: composed)
+            raise ForemanHyperv::OperationRefused.new(NODE_TLS_IP_REFUSAL, endpoint: sanitize_text(composed))
           end
 
           if hyperv_ca_trust_path.blank?
-            raise ForemanHyperv::OperationRefused, format(NODE_TLS_TRUST_REFUSAL, endpoint: composed)
+            raise ForemanHyperv::OperationRefused.new(NODE_TLS_TRUST_REFUSAL, endpoint: sanitize_text(composed))
           end
         end
 
         composed
       else
-        raise ForemanHyperv::OperationRefused, format(NODE_ENDPOINT_REFUSAL, endpoint: composed)
+        raise ForemanHyperv::OperationRefused.new(NODE_ENDPOINT_REFUSAL, endpoint: sanitize_text(composed))
       end
     end
 
     # A node answering no root is refused, not guessed.
     def routed_config_root(node_client, node_name)
-      root = node_client.hosts.first.virtual_machine_path
+      root = node_client.hosts.first&.virtual_machine_path
       return root if root.to_s.strip.present?
 
-      raise ForemanHyperv::OperationRefused, format(ROUTED_CONFIG_ROOT_REFUSAL, node: node_name)
+      raise ForemanHyperv::OperationRefused.new(ROUTED_CONFIG_ROOT_REFUSAL, node: sanitize_text(node_name))
     end
 
     # One shell, one JSON answer: the answering cluster is witnessed FIRST, both legs
@@ -200,45 +200,52 @@ module ForemanHyperv
     # An interface counts for placement traffic only when its network carries Role = 3.
     def discover_node_address(node_name)
       node = node_name.to_s.strip.downcase
-      if cluster_node_addresses && @cluster_node_address_refusal
-        raise ForemanHyperv::OperationRefused,
-              format(NODE_ADDRESS_REFUSAL, node: node, reason: @cluster_node_address_refusal)
+      # Forces the memoised read; the refusal, if any, rides its result.
+      cluster_node_addresses
+      if @cluster_node_address_refusal
+        raise ForemanHyperv::OperationRefused.new(NODE_ADDRESS_REFUSAL,
+                                                  node: sanitize_text(node), reason: @cluster_node_address_refusal)
       end
 
       seen = @cluster_node_addresses[node.split('.').first]
       if seen.nil?
-        raise ForemanHyperv::OperationRefused,
-              format(NODE_ADDRESS_REFUSAL, node: node, reason: NODE_ADDRESS_NO_ROWS)
+        raise ForemanHyperv::OperationRefused.new(NODE_ADDRESS_REFUSAL,
+                                                  node: sanitize_text(node),
+                                                  reason: sanitize_text(_(NODE_ADDRESS_NO_ROWS)))
       end
 
       candidates, client_role = seen
       unless client_role
-        raise ForemanHyperv::OperationRefused,
-              format(NODE_ADDRESS_REFUSAL, node: node, reason: NODE_ADDRESS_NO_CLIENT_ROLE)
+        raise ForemanHyperv::OperationRefused.new(NODE_ADDRESS_REFUSAL,
+                                                  node: sanitize_text(node),
+                                                  reason: sanitize_text(_(NODE_ADDRESS_NO_CLIENT_ROLE)))
       end
 
       if candidates.size > 1
-        ambiguous = format(NODE_ADDRESS_AMBIGUOUS, candidates: candidates.join(', '))
-        raise ForemanHyperv::OperationRefused, format(NODE_ADDRESS_REFUSAL, node: node, reason: ambiguous)
+        raise ForemanHyperv::OperationRefused.new(NODE_ADDRESS_REFUSAL,
+                                                  node: sanitize_text(node),
+                                                  reason: sanitize_text(
+                                                    format(_(NODE_ADDRESS_AMBIGUOUS), candidates: candidates.join(', '))
+                                                  ))
       end
 
       address = candidates.first
       unless plain_ipv4?(address)
-        not_ipv4 = format(NODE_ADDRESS_NOT_IPV4, address: address)
-        raise ForemanHyperv::OperationRefused, format(NODE_ADDRESS_REFUSAL, node: node, reason: not_ipv4)
+        raise ForemanHyperv::OperationRefused.new(NODE_ADDRESS_REFUSAL,
+                                                  node: sanitize_text(node),
+                                                  reason: sanitize_text(
+                                                    format(_(NODE_ADDRESS_NOT_IPV4), address: address)
+                                                  ))
       end
 
       address
     end
 
-    # A plain dotted-quad IPv4 address, and nothing the wire can also mean.
+    # A plain dotted-quad IPv4 address, and nothing the wire can also mean:
+    # Resolv's anchored regex matches the strict shape only, so a CIDR string
+    # ("192.0.2.1/24") or an out-of-range octet never composes.
     def plain_ipv4?(address)
-      address = address.to_s
-      return false unless address.count('.') == 3
-
-      IPAddr.new(address).ipv4?
-    rescue IPAddr::Error
-      false
+      Resolv::IPv4::Regex.match?(address.to_s)
     end
 
     # Refuse-don't-guess: silence, undecodable JSON, a missing cluster witness and an
@@ -261,8 +268,8 @@ module ForemanHyperv
         begin
           client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
         rescue StandardError => e
-          raise ForemanHyperv::OperationRefused,
-                format(_('the cluster address read did not answer (%<error>s).'), error: e.class)
+          raise ForemanHyperv::OperationRefused.new(_('the cluster address read did not answer (%<error>s).'),
+                                                    error: sanitize_text(e.class))
         end
       parsed =
         begin
@@ -285,10 +292,11 @@ module ForemanHyperv
              else []
              end
       if rows.empty?
-        raise ForemanHyperv::OperationRefused,
-              format(_('%{cluster} answered with no cluster network interfaces at all — a cluster ' \
-                       'that answers and names no interface is a contradiction, not an empty directory.'),
-                     cluster: parsed['clusterName'])
+        raise ForemanHyperv::OperationRefused.new(
+          _('%{cluster} answered with no cluster network interfaces at all — a cluster ' \
+            'that answers and names no interface is a contradiction, not an empty directory.'),
+          cluster: sanitize_text(parsed['clusterName'])
+        )
       end
 
       rows.each_with_object({}) do |row, map|

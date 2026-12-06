@@ -140,10 +140,11 @@ module ForemanHyperv
       names = Array(owner_nodes).map { |node| node.to_s.strip }.reject(&:empty?)
       doubled = names.map(&:downcase).tally.select { |_node, count| count > 1 }.keys
       if doubled.any?
-        raise ForemanHyperv::OperationRefused,
-              format(_('preferred owners name the same node more than once (%{nodes}) matched ' \
-                       'case-insensitively); the cluster keeps one entry per node, so list each node once'),
-                     nodes: doubled.join(', '))
+        raise ForemanHyperv::OperationRefused.new(
+          _('preferred owners name the same node more than once (%{nodes}) matched ' \
+            'case-insensitively); the cluster keeps one entry per node, so list each node once'),
+          nodes: sanitize_text(doubled.join(', '))
+        )
       end
 
       canonical =
@@ -158,16 +159,23 @@ module ForemanHyperv
           end
 
           names.map do |node|
-            nodes.find { |known| known.casecmp(node).zero? } ||
-              raise(ForemanHyperv::OperationRefused,
-                    "the cluster has no node named #{node}: preferred owners must be nodes this " \
-                    'compute resource reports')
+            known = nodes.find { |candidate| candidate.casecmp(node).zero? }
+            next known if known
+
+            raise ForemanHyperv::OperationRefused.new(
+              _('the cluster has no node named %<node>s: preferred owners must be nodes this ' \
+                'compute resource reports'),
+              node: sanitize_text(node)
+            )
           end
         end
 
       client.set_cluster_virtual_machine_role_owner_nodes(id: vm.id, owner_nodes: canonical, computer_name: nil)
     rescue Fog::Hyperv::Errors::RolePropertyWriteRefused, Fog::Hyperv::Errors::ClusterRoleNotFound => e
-      raise ForemanHyperv::OperationRefused, e.message.to_s
+      # fog's own refusal text rides as-is: it is not a template this plugin
+      # owns, so it is sanitized (no % left to crash the message read) rather
+      # than wrapped in a refusal template of our own.
+      raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
     end
 
     # nil is the refuse: stand-alone endpoint, closed gate, no role, or failed owner read.
