@@ -49,15 +49,12 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       @role_calls = []
       @role_values = []
       @fog_calls = []
-      @add_defined = false
     end
 
-    # The plugin asks client.respond_to?(:add_cluster_virtual_machine_role)
-    # before it sends; no respond_to? override is needed: define_add answers
-    # true through the real singleton method, and respond_to_missing? answers
-    # false for a fog that never got one.
+    # The Add rides a real singleton method, so the plugin's send finds it
+    # the way it finds any fog method; respond_to_missing? keeps the double
+    # honest for the fog calls it does not define.
     def define_add
-      @add_defined = true
       fog = self
       singleton_class.define_method(:add_cluster_virtual_machine_role) do |**kwargs|
         fog.add_calls << kwargs
@@ -203,9 +200,9 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
   # path's non-role steps stubbed out: this file is about the role write and
   # its readback, and the stubs keep these tests on that contract and out of
   # the NIC, volume and placement paths the sibling suites pin.
-  def build_cr(fog: FogDouble.new, vm: VmDouble.new, log: LogRecorder.new, add_defined: true)
+  def build_cr(fog: FogDouble.new, vm: VmDouble.new, log: LogRecorder.new)
     fog.servers_default = ServersDouble.new(vm)
-    fog.define_add if add_defined
+    fog.define_add
 
     cr = ForemanHyperv::Hyperv.new(
       name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman', user: 'u', password: 'p'
@@ -401,18 +398,20 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
   end
 
-  # --- the deterministic pre-send path keeps its rollback ---------------------
+  # --- the deterministic post-create path keeps its rollback ---------------------
 
-  # fog too old to add roles raises BEFORE anything is sent: that failure is
-  # deterministic, the machine certainly never joined, and the original
-  # full-teardown rollback must survive indeterminate rule.
-  def test_pre_send_refusal_still_rolls_back_completely
+  # A failure that is certainly NOT a role strand — here a volume the create
+  # refuses after the machine already exists — is deterministic: the machine
+  # certainly never joined, and the original full-teardown rollback must
+  # survive the indeterminate rule.
+  def test_a_deterministic_post_create_failure_still_rolls_back_completely
     vm = VmDouble.new
-    cr, _fog, _vm, _log = build_cr(vm: vm, add_defined: false)
+    cr, _fog, _vm, _log = build_cr(vm: vm)
+    cr.stubs(:create_volumes).raises(Foreman::Exception, 'the volume create refused')
 
     error = assert_raises(Foreman::Exception) { cr.create_vm(create_attrs) }
     assert_not error.is_a?(ForemanHyperv::StrandIndeterminate),
-               'the deterministic pre-send refusal is not a strand'
+               'a deterministic failure is not a strand'
     assert_includes vm.calls, :stop, 'deterministic failures keep rollback'
     assert(vm.calls.any? { |call| call.is_a?(Array) && call.first == :destroy },
            'deterministic failures keep rollback')

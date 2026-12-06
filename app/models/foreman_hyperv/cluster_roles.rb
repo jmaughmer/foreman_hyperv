@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# hygiene: size-exempt
-
 module ForemanHyperv
   # What the cluster's own roles say about a machine, and what may be changed.
   # A clustered machine is two objects: the VM on its node, and a cluster ROLE
@@ -54,12 +52,6 @@ module ForemanHyperv
     # Hyper-V names a role after the machine; the prefix is the readback
     # fallback when the role's VM-id property is not populated.
     ROLE_NAME_PREFIX = 'Virtual Machine '
-
-    # How many live reads the role index demands before it believes a
-    # flap-shaped answer: two asks a pause apart. The cap keeps a true outage
-    # at one pause with the same honest answer.
-    ROLE_INDEX_PROBE_ATTEMPTS = 2
-    ROLE_INDEX_READ_ATTEMPTS = 2
 
     # The cached cluster node that serves this machine, written by every read
     # the cluster routed and by every bootdisk attach on a clustered resource.
@@ -123,22 +115,29 @@ module ForemanHyperv
 
     # The cluster's roles keyed by BOTH identities that name a machine: the
     # reported machine id (case-insensitively) and the group name the cluster
-    # builds from the machine's name. :not_a_cluster, :unsupported and nil name
-    # different operator actions; only the empty index answers "no role".
+    # builds from the machine's name. :not_a_cluster and nil name different
+    # operator actions; only the empty index answers "no role".
     def cluster_role_index
       return @cluster_role_index if instance_variable_defined?(:@cluster_role_index)
 
       @cluster_role_index = build_cluster_role_index
     end
 
-    # The verdicts come from LIVE reads; fog's supports_clusters? rescues every
-    # transport error into false, so a flap must not memoize "Stand-alone" for
-    # a clustered machine.
+    # The verdicts come from LIVE reads: fog's supports_clusters? answers
+    # true/false when it could tell and nil when it could not (a transport
+    # error). A nil is unknown and stays unknown — a flap must not memoize
+    # "Stand-alone" for a clustered machine.
     def build_cluster_role_index
       lane = take_pipelined_role_read
       return index_cluster_roles(lane) if lane
 
-      return :not_a_cluster unless cluster_membership_confirmed?
+      membership = cluster_membership_confirmed?
+      return :not_a_cluster if membership == false
+
+      if membership.nil?
+        logger.warn "The instance list could not tell whether #{name} is a cluster; the role index stays unknown"
+        return nil
+      end
 
       index_cluster_roles(read_cluster_roles)
     rescue StandardError => e
@@ -175,21 +174,22 @@ module ForemanHyperv
       end
     end
 
-    # A false from the membership probe is confirmed by ONE more probe a pause
-    # later. Two consistent answers ARE the verdict — no third attempt.
+    # The probe answers true/false when fog could tell and nil when it could
+    # not. A confident answer IS the verdict — fog memoises a confident false,
+    # so a second probe would read the memo after a wasted pause; only a nil
+    # earns the pause and one more ask. Two nils are unknown, never a verdict.
     def cluster_membership_confirmed?
-      (1..ROLE_INDEX_PROBE_ATTEMPTS).each do |attempt|
-        return true if client.supports_clusters?
+      answer = client.supports_clusters?
+      return answer unless answer.nil?
 
-        flap_pause if attempt < ROLE_INDEX_PROBE_ATTEMPTS
-      end
-      false
+      flap_pause
+      client.supports_clusters?
     end
 
     # The roles listing retried once on a raise — the same flap, the same
     # pause. A read that raises through the retry re-raises the original error.
     def read_cluster_roles
-      read_through_flap(ROLE_INDEX_READ_ATTEMPTS) do
+      read_through_flap(FLAP_READ_ATTEMPTS) do
         Array(client.cluster_virtual_machine_roles.all).flatten.compact
       end
     end
@@ -207,15 +207,6 @@ module ForemanHyperv
     # the strand record goes to the log and StrandIndeterminate stops the
     # caller from tearing anything down.
     def add_cluster_role_proven(vm, service: client, target: vm.computer_name)
-      # The pre-send check is not a compatibility relic: fog answers unknown
-      # messages with nil, so a fog without the Add would "succeed" silently
-      # and strand forever. A fog that cannot add roles is a deterministic
-      # refusal before anything is sent, and rollback survives it.
-      unless service.respond_to?(:add_cluster_virtual_machine_role)
-        raise Foreman::Exception,
-              _('Placing a virtual machine in a cluster needs a fog-hyperv that can add cluster roles')
-      end
-
       send_error = nil
       begin
         # Everything from here on is post-send: every exception class — including
@@ -309,7 +300,10 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(vm.id)
 
       identity = node_override(node).to_s.split(':', 2).first.to_s
-      candidates = [node, identity.split('.').first].reject { |c| c.to_s.empty? }
+      # An IPv4 override is an address, not a name: splitting it on the dot
+      # would hand the removal guard a fragment ("192") as a node name.
+      host = plain_ipv4?(identity) ? nil : identity.split('.').first
+      candidates = [node, host].reject { |c| c.to_s.empty? }
       candidates.each do |candidate|
         unless candidate.match?(NODE_NAME_SHAPE)
           raise ForemanHyperv::OperationRefused,

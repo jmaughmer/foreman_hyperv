@@ -277,6 +277,12 @@ msgstr ""
 msgid "Stand-alone"
 msgstr ""
 
+#: app/models/foreman_hyperv/cluster_registration.rb:32
+msgid ""
+"Preferred owners were not changed: no readable cluster role was found for "
+"this virtual machine, and the edit is refused rather than silently dropped"
+msgstr ""
+
 #: app/models/foreman_hyperv/cluster_registration.rb:26
 #: app/models/foreman_hyperv/cluster_registration.rb:65
 #: app/models/foreman_hyperv/cluster_registration.rb:78
@@ -324,6 +330,10 @@ msgstr ""
 msgid "%{start}–%{end} (raw cluster values)"
 msgstr ""
 
+#: app/models/foreman_hyperv/cluster_registration.rb:110
+msgid "Any node (no restriction)"
+msgstr ""
+
 #: app/models/foreman_hyperv/cluster_registration.rb:136
 msgid ""
 "preferred owners name the same node more than once (%{nodes}) matched case-"
@@ -354,12 +364,6 @@ msgid ""
 "nothing was stopped, deleted or un-clustered, because tearing down a machine "
 "the cluster may already own destroys the wrong thing. The strand is in the "
 "log for an operator to resolve by hand."
-msgstr ""
-
-#: app/models/foreman_hyperv/cluster_roles.rb:225
-msgid ""
-"Placing a virtual machine in a cluster needs a fog-hyperv that can add "
-"cluster roles"
 msgstr ""
 
 #: app/models/foreman_hyperv/cluster_roles.rb:325

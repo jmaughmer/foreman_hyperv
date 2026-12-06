@@ -34,13 +34,15 @@ require 'test_helper'
 #      deleted keeps the path and loses the role;
 #   4. one page renders one cluster read, not one per row (a per-VM role probe
 #      costs 2–8 s here, and the page lists every machine the node answers);
-#   5. a FLAPPED read is retried before it becomes a verdict.
-#      fog's supports_clusters? swallows every transport error into false,
-#      so one WinRM hiccup used to print "Stand-alone" for a clustered
-#      machine (§66-era evidence: a fresh instance read correctly). Two
-#      consistent probes now ARE the verdict; one no followed by a yes is
-#      a flap. The roles read retries once on a raise for the same reason,
-#      and the tri-state (nil = "could not answer") survives the retry.
+#   5. a FLAPPED read is retried before it becomes a verdict. fog's
+#      supports_clusters? answers nil when it could not tell (a transport
+#      error), so one WinRM hiccup prints "Unknown" — never "Stand-alone"
+#      for a clustered machine (§66-era evidence: a fresh instance read
+#      correctly). A confident answer IS the verdict (fog memoises a
+#      confident false, so a second probe would read the memo); only a nil
+#      earns one re-ask a pause later — nil followed by a yes is a flap,
+#      two nils stay unknown. The roles read retries once on a raise for
+#      the same reason.
 class HypervRegistrationColumnTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
@@ -101,11 +103,11 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     end
   end
 
-  # a probe whose answers are scripted in order. A flap IS this
-  # shape from the plugin's seat: fog's Real#supports_clusters? rescues
-  # every transport error into false, so a WinRM hiccup and a genuinely
-  # stand-alone host are the SAME answer — only the sequence tells them
-  # apart (a flap's second probe says yes; a stand-alone host never does).
+  # a probe whose answers are scripted in order. fog's Real#supports_clusters?
+  # answers nil when it could not tell (a transport error), so the scripted
+  # sequence pins the plugin's tri-state handling: a nil earns one re-ask
+  # (a flap's second probe says yes; two nils stay unknown), while a
+  # confident answer is the verdict with no second probe.
   class FlappingProbeFogDouble < FogDouble
     attr_reader :probe_calls
 
@@ -279,32 +281,47 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     user1s_role = RoleDouble.new(name: 'Virtual Machine web-vm01.example.com',
                                  virtual_machine_id: VM_WEB01, owner_node: 'NODE2')
     roles = RolesDouble.new([user1s_role])
-    fog = FlappingProbeFogDouble.new(roles, [false, true])
+    fog = FlappingProbeFogDouble.new(roles, [nil, true])
     cr = build_cr(fog)
     cr.expects(:flap_pause).once
 
     registration = cr.vm_registration(clustered_vm)
 
     assert_equal :clustered, registration.state,
-                 'one flapped probe is a transport hiccup, not a cluster verdict: the plugin ' \
+                 'a probe fog could not answer is a transport hiccup, not a cluster verdict: the plugin ' \
                  'observed this live — a clustered machine printed Stand-alone for one page load ' \
                  'and read correctly on the next instance'
-    assert_equal 2, fog.probe_calls, 'the no gets exactly one confirmation probe'
+    assert_equal 2, fog.probe_calls, 'the unknown gets exactly one confirmation probe'
     assert_equal 1, roles.calls, 'once the re-probe says cluster, the roles are read normally'
   end
 
-  def test_two_consistent_no_probes_are_the_stand_alone_verdict_and_there_is_no_third
+  def test_a_confident_no_is_the_stand_alone_verdict_with_no_second_probe
     roles = RolesDouble.new([])
-    fog = FlappingProbeFogDouble.new(roles, [false, false])
+    fog = FlappingProbeFogDouble.new(roles, [false])
     cr = build_cr(fog)
 
     registration = cr.vm_registration(standalone_vm)
 
     assert_equal :standalone_no_cluster, registration.state,
-                 'a host that answers no twice, seconds apart, HAS disproven the cluster — ' \
-                 'the confirmation retry must end in the same honest verdict the single probe gave'
-    assert_equal 2, fog.probe_calls, 'two consistent probes are the verdict; the retry must not spin'
+                 'a host that answers no HAS disproven the cluster — and fog memoises the ' \
+                 'confident answer, so a second probe would read the memo after a wasted pause'
+    assert_equal 1, fog.probe_calls, 'a confident answer IS the verdict; the retry must not spin'
     assert_equal 0, roles.calls, 'a stand-alone endpoint is never asked for roles, before or after'
+  end
+
+  def test_two_probes_fog_could_not_answer_stay_unknown
+    roles = RolesDouble.new([])
+    fog = FlappingProbeFogDouble.new(roles, [nil, nil])
+    cr = build_cr(fog)
+    cr.expects(:flap_pause).once
+
+    registration = cr.vm_registration(clustered_vm)
+
+    assert_equal :unknown, registration.state,
+                 'two answers fog could not make are unknown, never a stand-alone verdict: ' \
+                 'the tri-state survives the confirmation probe'
+    assert_equal 2, fog.probe_calls, 'the unknown earns exactly one re-ask'
+    assert_equal 0, roles.calls, 'an unknown membership is never asked for roles'
   end
 
   def test_a_roles_read_that_raises_once_answers_with_the_retry_not_unknown

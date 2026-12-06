@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What the page says a clustered machine is, and who may own it. All of it is
-  # display-only: no destroy or disk path reads any of it, because "no role" is
+  # What the page says a clustered machine is, and who may own it. Besides the
+  # page's answers the module holds the preferred-owners write path
+  # (set_cluster_vm_preferred_owners / apply_preferred_owners, the save path's
+  # owners key). No destroy or disk path reads any of it, because "no role" is
   # the answer that licenses removing disks.
   module ClusterRegistration
     # The registration verdict for one listed machine, joined against one cluster role read.
@@ -23,6 +25,12 @@ module ForemanHyperv
         end
       end
     end
+
+    # Preferred owners name nodes on a role; with no readable role to own them,
+    # an edit that names owners refuses rather than vanishing.
+    OWNERS_ROLE_UNKNOWN_REFUSAL =
+      N_('Preferred owners were not changed: no readable cluster role was found for this virtual machine, ' \
+         'and the edit is refused rather than silently dropped')
 
     # No id, a raising cluster, or an unaskable fog answer :unknown — never a stand-alone verdict.
     def vm_registration(vm)
@@ -98,8 +106,8 @@ module ForemanHyperv
         return nil unless found?
 
         case preferred_node_names
-        when nil then 'Unknown'
-        when [] then 'Any node (no restriction)'
+        when nil then _('Unknown')
+        when [] then _('Any node (no restriction)')
         else Array(preferred_node_names).join(', ')
         end
       end
@@ -159,27 +167,52 @@ module ForemanHyperv
     end
 
     # nil is the refuse: stand-alone endpoint, closed gate, no role, or failed owner read.
+    # The list rides the cluster's stored order — the first entry is the highest
+    # failover priority — so the form and the change-detect both compare against
+    # the cluster's own answer.
     def cluster_preferred_owners_for(vm)
       return nil unless cluster_endpoint?
 
       ha = cluster_ha_settings(vm)
       return nil unless ha.found?
 
-      names = ha.preferred_node_names
-      return nil unless names.is_a?(Array)
-
-      names.sort
+      ha.preferred_node_names if ha.preferred_node_names.is_a?(Array)
     end
 
-    # A selection equal to the cluster's answer spends no write (case-insensitive).
-    def apply_preferred_owners(vm, submitted)
-      ha = cluster_ha_settings(vm)
-      return unless ha.found?
+    # The owners control's option list, ordered so the cluster's current
+    # priority reads top-down: the owned nodes first in their stored order,
+    # then the cluster's remaining nodes as the node list gives them. The
+    # control is a multi-select and a browser submits it in DOM order, so this
+    # order is also the order an untouched save submits — the write path
+    # compares against that order, and the two lists must not drift.
+    def cluster_owner_choices(preferred, node_names)
+      return nil if node_names.nil?
 
+      owned = Array(preferred).filter_map { |name| node_names.find { |node| node.casecmp(name.to_s).zero? } }
+      (owned + (node_names - owned)).uniq
+    end
+
+    # A selection equal to the cluster's answer spends no write (case-
+    # insensitive). The list is an ORDERED priority — the cluster fails owners
+    # over in the order it stores them — so a reordering is a change even when
+    # it names the same nodes; the form's option list rides the same order
+    # (cluster_owner_choices), so an untouched save submits equal.
+    def apply_preferred_owners(vm, submitted)
       names = Array(submitted).map { |node| node.to_s.strip }.reject(&:empty?)
+      ha = cluster_ha_settings(vm)
+      unless ha.found?
+        # A submission that names owners must not vanish: a failed role read
+        # refuses, and a confident stand-alone endpoint has no role to own.
+        roles = cluster_role_index
+        if names.any? && (roles.nil? || roles == :not_a_cluster)
+          raise ForemanHyperv::OperationRefused, OWNERS_ROLE_UNKNOWN_REFUSAL
+        end
+
+        return
+      end
+
       current = ha.preferred_node_names
-      return if current.is_a?(Array) &&
-                names.map(&:downcase).sort == current.map { |node| node.to_s.downcase }.sort
+      return if current.is_a?(Array) && names.map(&:downcase) == current.map { |node| node.to_s.downcase }
 
       set_cluster_vm_preferred_owners(vm, names)
     end
