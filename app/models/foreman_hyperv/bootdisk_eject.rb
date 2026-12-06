@@ -9,7 +9,7 @@ module ForemanHyperv
   module BootdiskEject
     private
 
-    # The drive reads answer nil, one bare Hash, or an Array (all measured);
+    # The drive reads answer nil, one bare Hash, or an Array;
     # normalizing once here is the honest fix.
     def dvd_drive_list(answer)
       case answer

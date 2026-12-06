@@ -19,7 +19,7 @@ module ForemanHyperv
       # the payload-staleness contract is Hyper-V's alone.
       return false unless provider == 'Hyper-V'
       return false unless provision_method == 'bootdisk'
-      return false unless (old.nil? || !old&.build?) && build?
+      return false unless (old.nil? || !old.build?) && build?
       return false unless new_record? || uuid.blank?
       return false unless compute_provides?(:mac)
 

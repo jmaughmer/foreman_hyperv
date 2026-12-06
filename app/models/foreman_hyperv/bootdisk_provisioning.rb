@@ -14,7 +14,7 @@ module ForemanHyperv
     BOOTDISK_POWER_REFUSAL =
       N_('The boot disk cannot be attached while the machine is %<state>s: ' \
          'setting a DVD image and moving the boot order both require the ' \
-         'machine powered off (measured). Nothing was changed.')
+         'machine powered off. Nothing was changed.')
 
     BOOTDISK_NO_MACHINE_REFUSAL =
       N_('The boot disk ride is refused: no virtual machine %<vm_id>s answers on this ' \
@@ -29,8 +29,7 @@ module ForemanHyperv
     BOOTDISK_TRANSFER_FAILED =
       N_('The boot disk ISO did not reach the host: the host reported receiving ' \
          '%<received>s bytes of the %<requested>s it was asked to fetch. Nothing ' \
-         'was attached; the build is aborted rather than left to hang on a missing ' \
-         'disc (measured failure mode).')
+         'was attached; the build is aborted rather than left to hang on a missing disc.')
 
     BOOTDISK_CLAIM_GONE_REFUSAL =
       N_('The boot disk transfer\'s claim expired or was retired before the task ran; rebuild the host')
@@ -120,7 +119,7 @@ module ForemanHyperv
         # and the mark itself is spent whatever the start does.
         Rails.cache.delete(ticket_key)
         Rails.cache.delete(bootdisk_task_key(vm_id))
-        power_requested = Rails.cache.read(bootdisk_power_key(vm_id)) || ticket[:power]
+        power_requested = Rails.cache.read(bootdisk_power_key(vm_id))
         Rails.cache.delete(bootdisk_power_key(vm_id))
         server&.start if power_requested
       ensure
@@ -151,7 +150,7 @@ module ForemanHyperv
     end
 
     # Mount the transferred ISO and move the DVD first in one shell. Off
-    # required (measured); the call rides the holding node.
+    # required; the call rides the holding node.
     def iso_attach(filename, vm_id, options = {})
       storage_id = options[:storage_id]
       # NOT named `name`: a local by that word shadows ComputeResource#name
@@ -172,8 +171,8 @@ module ForemanHyperv
     # /unattended/built save and core fails the whole save on a falsy one.
     # "Nothing to do" is normal; host refusals are logged, never raised. Rides
     # the client the machine was read through. The blank-id programming error
-    # stays OUTSIDE the rescue: a swallowed ArgumentError made the refusal
-    # answer true, which is exactly the silent failure this suite hunts.
+    # stays OUTSIDE the rescue: a swallowed refusal answering true is exactly
+    # the silent failure this suite hunts.
     def iso_detach(vm_id)
       raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
 
@@ -314,8 +313,8 @@ module ForemanHyperv
                   'the eject falls back to the bootdisk shape rule'
     end
 
-    # The ride's machine gate: fog's own state read decides power (measured:
-    # Set-VMDvdDrive refuses a running machine) — the real read, never the
+    # The ride's machine gate: fog's own state read decides power (Set-VMDvdDrive
+    # refuses a running machine) — the real read, never the
     # claim-backed stand-in. The row's computer_name names the node every
     # step dials through.
     def bootdisk_ride_check!(vm_id)

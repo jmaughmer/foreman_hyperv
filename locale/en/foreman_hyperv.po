@@ -94,8 +94,8 @@ msgstr ""
 #: app/models/foreman_hyperv/bootdisk_provisioning.rb:15
 msgid ""
 "The boot disk cannot be attached while the machine is %<state>s: setting a "
-"DVD image and moving the boot order both require the machine powered off "
-"(measured). Nothing was changed."
+"DVD image and moving the boot order both require the machine powered off. "
+"Nothing was changed."
 msgstr ""
 
 #: app/models/foreman_hyperv/bootdisk_provisioning.rb:20
@@ -116,8 +116,7 @@ msgstr ""
 msgid ""
 "The boot disk ISO did not reach the host: the host reported receiving "
 "%<received>s bytes of the %<requested>s it was asked to fetch. Nothing was "
-"attached; the build is aborted rather than left to hang on a missing disc "
-"(measured failure mode)."
+"attached; the build is aborted rather than left to hang on a missing disc."
 msgstr ""
 
 #: app/models/foreman_hyperv/bootdisk_provisioning.rb:36

@@ -891,9 +891,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     machine = MachineStub.new(UUID)
     cr, fog = build_cr(FogBootdisk.new, machine: machine)
     Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
-                                    sha256: staged.sha256, bytes: staged.bytes, power: true,
+                                    sha256: staged.sha256, bytes: staged.bytes,
                                     target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs',
                                     node: 'NODE1' }, expires_in: 60)
+    # The deferred power step answers through its own mark (start_vm's write)
+    # — the ticket has never carried a power intent.
+    Rails.cache.write(POWER_KEY, true, expires_in: 60)
 
     assert cr.bootdisk_finish_pull(TICKET_KEY)
 
