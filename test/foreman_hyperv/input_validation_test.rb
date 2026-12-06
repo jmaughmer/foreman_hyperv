@@ -108,6 +108,29 @@ class InputValidationTest < ActiveSupport::TestCase
     end
   end
 
+  # The Web UI's nested-attributes JS keys new rows "new_<timestamp>" (or
+  # "new_<template>") — a child block wearing one is still the child block,
+  # and a volume row may carry _destroy like any other indexed row.
+  def test_ui_generated_row_keys_and_volume_destroy_pass
+    IV.validate_hash!(
+      volumes_attributes: {
+        '0' => { basename: 'Disk 1', size_bytes: 134_217_728 },
+        'new_1733420000123' => { basename: 'data', size_bytes: 1_073_741_824 }
+      },
+      interfaces_attributes: { 'new_1733420000456' => { switch_name: 'vSwitch' } }
+    )
+    IV.validate_hash!(volumes_attributes: { '0' => { id: GUID, _destroy: '1' } })
+
+    # The widening stops at the row key: unknown keys INSIDE a new_ row are
+    # still refused, and a garbage row key is still not a collection.
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      IV.validate_hash!(volumes_attributes: { 'new_1733420000123' => { computer_name: 'host01.example.com' } })
+    end
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      IV.validate_hash!(volumes_attributes: { '0 && rm' => { basename: 'd' } })
+    end
+  end
+
   # A nested hash no model of ours describes is fog's constructor's business:
   # it refuses what it has no attribute for, one layer below this gate.
   def test_unknown_nested_blocks_pass_to_the_fog_constructor

@@ -40,7 +40,7 @@ module ForemanHyperv
 
     # The disk keys: fog HardDrive attributes, plugin accessors, the form's structural keys, datastore.
     HDD_KEYS = %i[
-      _delete id identity name basename size size_bytes path datastore
+      _destroy _delete id identity name basename size size_bytes path datastore
       controller_number controller_type maximum_iops minimum_iops
     ].freeze
 
@@ -49,7 +49,9 @@ module ForemanHyperv
     CONTEXT_KEYS = { nic: NIC_KEYS, hdd: HDD_KEYS, dvd: DVD_KEYS }.freeze
 
     VM_CHILD_CONTEXTS = { interfaces_attributes: :nic, volumes_attributes: :hdd }.freeze
-    INDEXED_KEY = /\A\d+\z/
+    # Rails/Foreman nested-attributes JS keys new rows "new_<timestamp>" (or
+    # "new_<template>"); a child block wearing one is still the child block.
+    INDEXED_KEY = /\A(?:\d+|new_[A-Za-z0-9_]+)\z/
 
     class << self
       def guid?(value)
