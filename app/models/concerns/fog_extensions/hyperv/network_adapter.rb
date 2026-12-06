@@ -27,11 +27,14 @@ module FogExtensions
         FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac_address)
       end
 
+      # An operator-spoken MAC becomes a static write: fog puts a MAC on the
+      # wire only when the dynamic flag is off, so the flag rides the write —
+      # and an all-zero MAC means "unset": it never flips the flag.
       def mac=(m)
-        mac_address = m&.upcase&.delete(':')
-        mac_address = Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC if mac_address.nil? || mac_address.blank?
-        mac_address.to_i(16)
-        0
+        text = m.to_s.strip.delete(':').upcase
+        self.mac_address = text.presence || Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC
+        self.dynamic_mac_address_enabled = false if text.present? && !text.to_i(16).zero?
+        text.presence
       end
 
       def vlan_operation_mode

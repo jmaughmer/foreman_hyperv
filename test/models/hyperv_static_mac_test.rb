@@ -242,4 +242,47 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     assert_equal [], nic.save_attempts
     assert_equal [], vm.calls
   end
+
+  # The writer an operator-spoken MAC rides: the create writes and the edit
+  # path's mac ||= both land here, and fog puts a MAC on the wire only when
+  # the dynamic flag is off — so the flag rides the write, and an all-zero
+  # MAC ("unset") never flips it. The walk above assigns mac_address=
+  # directly and is unaffected.
+  def test_a_named_mac_assigns_the_address_and_clears_the_dynamic_flag
+    nic = Fog::Hyperv::Compute::NetworkAdapter.new
+
+    nic.mac = 'aa:bb:cc:dd:ee:ff'
+
+    assert_equal 'AABBCCDDEEFF', nic.mac_address
+    assert_equal false, nic.dynamic_mac_address_enabled
+    assert_equal 'aa:bb:cc:dd:ee:ff', nic.mac
+  end
+
+  def test_a_blank_mac_falls_back_without_touching_the_flag
+    nic = Fog::Hyperv::Compute::NetworkAdapter.new
+
+    nic.mac = ''
+
+    assert_equal Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC, nic.mac_address
+    assert_equal true, nic.dynamic_mac_address_enabled
+    assert_nil nic.mac
+  end
+
+  def test_an_all_zero_mac_is_unset_and_keeps_the_dynamic_flag
+    nic = Fog::Hyperv::Compute::NetworkAdapter.new
+
+    nic.mac = '00:00:00:00:00:00'
+
+    assert_equal Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC, nic.mac_address
+    assert_equal true, nic.dynamic_mac_address_enabled
+  end
+
+  def test_a_call_site_or_assign_keeps_a_mac_the_adapter_already_carries
+    nic = Fog::Hyperv::Compute::NetworkAdapter.new
+    nic.mac = 'aa:bb:cc:dd:ee:ff'
+
+    nic.mac ||= '11:22:33:44:55:66'
+
+    assert_equal 'AABBCCDDEEFF', nic.mac_address
+  end
 end
