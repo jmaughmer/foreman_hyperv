@@ -129,7 +129,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     end
 
     def cluster_nodes
-      @nodes
+      Struct.new(:nodes) { def all = nodes }.new(@nodes)
     end
 
     def supports_clusters?
@@ -179,12 +179,12 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     node_fogs = {
       'node2' => TrackingFog.new(
         TrackingServers.new(node2_machines, overlap: overlap, sleep_s: node_sleep,
-                                            raise_error: node2_raise), fog.cluster_nodes
+                                            raise_error: node2_raise), fog.cluster_nodes.all
       ),
       'node3' => TrackingFog.new(
         TrackingServers.new([VmDouble.new(id: NODE3_VM, name: 'on-node3.example.com')],
                             overlap: overlap, sleep_s: node_sleep),
-        fog.cluster_nodes
+        fog.cluster_nodes.all
       )
     }
     [build_cr(fog, node_fogs), endpoint, node_fogs]
@@ -274,8 +274,8 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, raise_error: SocketError)
     fog = TrackingFog.new(endpoint, %w[NODE1 NODE2 NODE3])
     node_fogs = {
-      'node2' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes),
-      'node3' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes)
+      'node2' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes.all),
+      'node3' => TrackingFog.new(TrackingServers.new([], overlap: overlap), fog.cluster_nodes.all)
     }
     cr = build_cr(fog, node_fogs)
 
@@ -300,7 +300,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
         TrackingServers.new([VmDouble.new(id: format('9999000%d-0000-0000-0000-000000000000', i),
                                           name: "#{n.downcase}.example.com")],
                             overlap: overlap, sleep_s: 0.15),
-        fog.cluster_nodes
+        fog.cluster_nodes.all
       )
     end
     cr = build_cr(fog, node_fogs)
@@ -333,7 +333,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     endpoint = TrackingServers.new(endpoint_machines, overlap: overlap, sleep_s: 0.15)
     fog = TrackingFog.new(endpoint, %w[NODE1 NODE2])
     node_fogs = { 'NODE2'.downcase => TrackingFog.new(TrackingServers.new([], overlap: overlap, sleep_s: 0.15),
-                                                      fog.cluster_nodes) }
+                                                      fog.cluster_nodes.all) }
     cr = build_cr(fog, node_fogs)
     node_fogs.delete('NODE2'.downcase)
 

@@ -210,7 +210,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     end
 
     def cluster_nodes
-      @nodes
+      Struct.new(:nodes) { def all = nodes }.new(@nodes)
     end
 
     def supports_clusters?

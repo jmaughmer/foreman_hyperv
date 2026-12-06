@@ -131,7 +131,13 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
       @servers
     end
 
+    # The wire shape: the seam answers a collection and the READ happens
+    # inside #all — the same split the real fog collection has.
     def cluster_nodes
+      NodesCollection.new(self)
+    end
+
+    def nodes_read
       @nodes_calls += 1
       read(@sleep_s) { @node_names.map { |n| NodeDouble.new(n) } }
     end
@@ -175,6 +181,16 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
         yield
       ensure
         @overlap.exit
+      end
+    end
+
+    class NodesCollection
+      def initialize(fog)
+        @fog = fog
+      end
+
+      def all
+        @fog.nodes_read
       end
     end
 
@@ -398,22 +414,21 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
 
   def test_the_role_lane_starts_once_and_is_taken_once
     overlap = Overlap.new
-    cr = build_cr(overlap: overlap)
-    # The pipeline composes its own hop clients through the resource; the
-    # old constructor's array of pre-built fogs is gone.
-    pipeline = ForemanHyperv::ListingPipeline.new(cr)
-
-    assert_nil pipeline.take_role_lane, 'a listing that never gated cluster has no lane to take'
-
+    # The confident stand-alone keeps the lane unstarted: the cold probe's
+    # false answer chains nothing. The reader is injected at construction —
+    # a start with no reader allocates no slot at all — so the manual starts
+    # below drive the lane through the reader the pipeline holds.
+    cr = build_cr(overlap: overlap, supports: false)
     reads = 0
-    pipeline.start_role_lane do
+    pipeline = ForemanHyperv::ListingPipeline.new(cr) do |_client|
       reads += 1
       %w[first]
     end
-    pipeline.start_role_lane do
-      reads += 1
-      %w[second]
-    end
+
+    assert_nil pipeline.take_role_lane, 'a listing that never gated cluster has no lane to take'
+
+    pipeline.start_role_lane
+    pipeline.start_role_lane
 
     assert_equal %w[first], pipeline.take_role_lane, 'the first start wins; a re-evaluated gate cannot double-dial'
     assert_nil pipeline.take_role_lane, 'the answer is claimed once; a later consumer re-reads live'

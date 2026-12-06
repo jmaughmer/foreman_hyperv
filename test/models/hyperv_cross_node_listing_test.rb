@@ -119,7 +119,7 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     end
 
     def cluster_nodes
-      @nodes
+      Struct.new(:nodes) { def all = nodes }.new(@nodes)
     end
 
     def supports_clusters?
@@ -277,17 +277,13 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
                 'the stand-alone path is untouched: the fog collection itself, no union wrapper'
     ids = listed_ids(cr)
     assert_equal [VM_WEB01, PLAIN], ids
-    # the contract accounting: two reads of the endpoint now, and both are known.
-    # The first vms() started a speculative Get-VM the stand-alone gate
-    # discarded (never shown, never answered from); this second listing
-    # re-reads LIVE — the claim-once rule that keeps §58's ghost out. One
-    # listing per request (what the page actually does) reads exactly once.
-    # take_rows SETTLES the discarded speculative read before the count: its
-    # thread runs the read concurrently, and an unjoined thread next to a
-    # call-count assert is a race, not a contract.
-    pipeline = cr.instance_variable_get(:@listing_pipeline)
-    pipeline&.take_rows
-    assert_equal 2, endpoint.calls
+    # The contract accounting under the gated pipeline: a cold gate pays the
+    # probe ALONE — the speculative Get-VM a no-gate pipeline starts and the
+    # stand-alone answer discards is never started. The only endpoint read is
+    # the listing's own, and a second listing on the same instance re-reads
+    # LIVE (the claim-once rule that keeps §58's ghost out). One listing per
+    # request (what the page actually does) reads exactly once.
+    assert_equal 1, endpoint.calls
   end
 
   def test_the_node_the_endpoint_runs_on_is_never_read_twice

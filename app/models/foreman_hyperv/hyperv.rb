@@ -626,10 +626,13 @@ module ForemanHyperv
 
     protected
 
-    # Start the speculative endpoint-side reads once per resource instance;
-    # the role listing rides the probe's CLUSTER answer on its own fresh client.
+    # Start the speculative endpoint-side reads once per resource instance.
+    # The verdict the page already holds decides what starts: a known cluster
+    # starts the reads at t=0, a cold start chains them behind the probe's
+    # CLUSTER answer, and the role listing rides the same gate on its own
+    # fresh client.
     def launch_listing_pipeline
-      @listing_pipeline = ListingPipeline.start(self) do |roles_client|
+      @listing_pipeline = ListingPipeline.start(self, verdict: cached_cluster_verdict) do |roles_client|
         pipelined_role_read(roles_client)
       end
     end

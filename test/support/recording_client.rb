@@ -90,7 +90,10 @@ module TestSupport
     end
 
     def supports_clusters?
-      @recorded_shells << [:supports_clusters?, [], {}]
+      # The probe is a WQL read on the wire — fog runs it as
+      # run_wql('SELECT Name FROM MSCluster_ResourceGroup', root/mscluster) —
+      # not a shell, so it rides the WQL ledger the budget helper counts.
+      @recorded_wql << [:supports_clusters?, {}]
       @answers.key?(:supports_clusters?) ? @answers[:supports_clusters?] : true
     end
 
