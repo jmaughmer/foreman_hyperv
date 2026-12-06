@@ -73,7 +73,7 @@ module ForemanHyperv
         attrs = attrs.to_hash if attrs.respond_to?(:to_hash)
         raise unsafe(:attributes) unless attrs.is_a?(Hash)
 
-        walk(deep_symbolize(attrs), context: context)
+        walk(attrs.deep_symbolize_keys, context: context)
       end
 
       private
@@ -131,7 +131,8 @@ module ForemanHyperv
           return
         end
 
-        walk(deep_symbolize(value), context: child)
+        # The entry's deep_symbolize_keys already descended into this subtree.
+        walk(value, context: child)
       end
 
       def indexed_collection?(hash)
@@ -143,12 +144,6 @@ module ForemanHyperv
         return :nic if context == :nic && key == :compute_attributes
 
         :generic
-      end
-
-      def deep_symbolize(value)
-        value.to_hash.deep_symbolize_keys
-      rescue NoMethodError
-        value
       end
 
       def unsafe(key)
