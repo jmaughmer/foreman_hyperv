@@ -139,4 +139,86 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     assert_nil nic.switch_id
     assert nic.saved
   end
+
+  # The rows the form posts: an existing mapped NIC reads from one listing
+  # read instead of one Get-VMNetworkAdapter per NIC, and a row that only
+  # carries a Foreman id — never identity-mapped — is the sync's to map, not
+  # the adapter's to create.
+  test 'three existing NICs cost one adapter read, not three' do
+    cr = build_cr
+    adapters = (0..2).map do |i|
+      nic = FakeNic.new
+      nic.stubs(:id).returns("adapter-#{i}")
+      nic
+    end
+    nics = mock('network adapters')
+    nics.expects(:all).once.returns(adapters)
+    nics.expects(:get).never
+    vm = mock('vm')
+    vm.stubs(:network_adapters).returns(nics)
+    vm.stubs(:state).returns(:Off)
+    attrs = {
+      interfaces_attributes: {
+        '0' => { compute_attributes: { identity: 'adapter-0', switch_id: ENDPOINT_SWITCH_GUID } },
+        '1' => { compute_attributes: { identity: 'adapter-1' } },
+        '2' => { compute_attributes: { identity: 'adapter-2' } }
+      }
+    }
+
+    cr.send(:update_interfaces, vm, attrs)
+
+    assert adapters.all?(&:saved), 'every identity row was written from the one read'
+  end
+
+  test 'an edit with only new NICs pays no adapter read' do
+    cr = build_cr
+    nic = FakeNic.new
+    nics = mock('network adapters')
+    nics.expects(:all).never
+    nics.expects(:new).once.returns(nic)
+    vm = mock('vm')
+    vm.stubs(:network_adapters).returns(nics)
+    vm.stubs(:state).returns(:Off)
+    attrs = {
+      interfaces_attributes: {
+        '0' => { compute_attributes: { switch_id: ENDPOINT_SWITCH_GUID } }
+      }
+    }
+
+    cr.send(:update_interfaces, vm, attrs)
+
+    assert nic.saved, 'a brand-new row still grows its adapter'
+  end
+
+  test 'an identity the listing does not carry falls back to the per-NIC get' do
+    cr = build_cr
+    nics = mock('network adapters')
+    nics.stubs(:all).returns([])
+    nics.expects(:get).with('ghost-adapter').raises(Fog::Errors::NotFound, 'gone')
+    vm = mock('vm')
+    vm.stubs(:network_adapters).returns(nics)
+    vm.stubs(:state).returns(:Off)
+    attrs = {
+      interfaces_attributes: {
+        '0' => { compute_attributes: { identity: 'ghost-adapter' } }
+      }
+    }
+
+    assert_raises(Fog::Errors::NotFound) { cr.send(:update_interfaces, vm, attrs) }
+  end
+
+  test 'an existing row without an identity grows no adapter' do
+    cr = build_cr
+    nic = FakeNic.new
+    vm = build_vm(nic)
+    attrs = {
+      interfaces_attributes: {
+        '0' => { id: 'nic-record-1', compute_attributes: { switch_id: ENDPOINT_SWITCH_GUID } }
+      }
+    }
+
+    cr.send(:update_interfaces, vm, attrs)
+
+    assert_not nic.saved, 'the row is the sync\'s to map; the edit must not grow an adapter for it'
+  end
 end

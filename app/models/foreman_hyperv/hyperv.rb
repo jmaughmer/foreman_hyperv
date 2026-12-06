@@ -760,20 +760,34 @@ module ForemanHyperv
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       logger.debug "Updating interfaces with: #{interfaces}"
       machine_off = vm.state == :Off
-      interfaces.each { |interface| save_updated_interface(vm, interface, machine_off) }
+      # One read for every identity the edit carries, instead of one per NIC;
+      # an edit with only brand-new NICs pays no adapter read at all.
+      adapters_by_id =
+        if interfaces.any? { |interface| (interface[:compute_attributes] || interface)[:identity].present? }
+          vm.network_adapters.all.index_by { |nic| nic.id.to_s.downcase }
+        else
+          {}
+        end
+      interfaces.each { |interface| save_updated_interface(vm, interface, machine_off, adapters_by_id) }
     end
 
-    def save_updated_interface(vm, interface, machine_off)
+    def save_updated_interface(vm, interface, machine_off, adapters_by_id = {})
       # The flat API payload carries the NIC keys at the top level; the form
       # nests the provider's under compute_attributes. Both are the intent.
       compute = resolve_nic_switch(interface[:compute_attributes] || interface)
       legacy_asked = explicit_legacy(compute)
       attrs = compute.except(:is_legacy)
       if attrs[:identity].present?
-        nic = vm.network_adapters.get(attrs[:identity])
+        # The listing is the fast path; the per-NIC get stays the contract
+        # for an identity the listing does not carry.
+        nic = adapters_by_id[attrs[:identity].to_s.downcase] || vm.network_adapters.get(attrs[:identity])
         return nic.destroy if interface[:_destroy] == '1'
       else
         return if interface[:_destroy] == '1'
+        # An existing Foreman row without an identity is the sync's to map,
+        # not the adapter's to create: an unmapped row must not grow an
+        # adapter on every edit.
+        return if interface[:id].present?
 
         nic = vm.network_adapters.new
       end

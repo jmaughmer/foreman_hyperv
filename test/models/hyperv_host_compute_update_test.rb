@@ -20,12 +20,27 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     end
   end
 
+  # A Foreman NIC record as the row filter resolves it: the identity is the
+  # record's id, and the predicate is the one hyperv_sync_interfaces uses.
+  class FakeNicRecord
+    attr_reader :id
+
+    def initialize(id, physical: true)
+      @id = id
+      @physical = physical
+    end
+
+    def physical?
+      @physical
+    end
+  end
+
   class FakeHost
     prepend ForemanHyperv::HostManagedExtensions
 
     attr_accessor :provider, :compute_resource, :name, :sync_error
+    attr_writer :interfaces, :super_answer
     attr_reader :failures, :updated
-    attr_writer :super_answer
 
     def initialize
       @failures = []
@@ -51,12 +66,13 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
       true
     end
 
-    # The concern's sync reads the interfaces; an empty list answers before
-    # any further read, and a raised error is the failure the contract pins.
+    # The concern's sync and the row filter both read the host's interfaces;
+    # an empty list answers before any further read, and a raised error is
+    # the failure the sync contract pins.
     def interfaces
       raise @sync_error if @sync_error
 
-      []
+      @interfaces ||= []
     end
 
     def logger
@@ -150,5 +166,46 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
 
     assert_equal({ 'memory_startup' => 1 }, attributes['compute_attributes'],
                  "the copy is the plugin's; other providers' payloads stay theirs")
+  end
+
+  # ---- the copy is the adapter's copy: only physical interfaces ride -------
+
+  # BMC, bond, bridge and virtual (VLAN-alias) rows carry no Hyper-V adapter.
+  # Copying them used to hand them to the save path, which grew one adapter
+  # per row on every edit — five edits, five extra adapters on a running Gen 2
+  # machine. A row with a Foreman id is resolved to its record and asked the
+  # same physical? question the sync asks; a new row must name itself a
+  # managed interface and not declare itself virtual.
+  def test_only_physical_rows_reach_the_compute_side
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1'), FakeNicRecord.new('bmc-1', physical: false)]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => {
+                     '0' => { 'id' => 'nic-1', 'identifier' => 'net0' },
+                     '1' => { 'id' => 'bmc-1', 'type' => 'Nic::BMC' },
+                     '2' => { 'type' => 'Nic::Bond' },
+                     '3' => { 'type' => 'Nic::Managed', 'virtual' => 'true', 'attached_to' => 'net0' },
+                     '4' => { 'type' => 'Nic::Managed' },
+                     '5' => { 'identifier' => 'net1' },
+                     '6' => { 'id' => 'ghost-9' }
+                   } }
+
+    host.update(attributes)
+
+    copied = attributes['compute_attributes']['interfaces_attributes']
+    assert_equal %w[0 4 5], copied.keys,
+                 'the physical row, the new managed row, and the row that names no type; ' \
+                 'BMC, bond, virtual alias, and the unresolvable id stay out'
+  end
+
+  def test_an_array_submission_is_copied_with_its_indexes
+    host = build_host
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => [{ 'type' => 'Nic::Managed' }, { 'type' => 'Nic::BMC' }] }
+
+    host.update(attributes)
+
+    assert_equal({ 0 => { 'type' => 'Nic::Managed' } }, attributes['compute_attributes']['interfaces_attributes'],
+                 'the API posts an array; the compute side still sees indexed rows')
   end
 end

@@ -95,9 +95,37 @@ module ForemanHyperv
       compute ||= attributes['compute_attributes'] = {}
       compute['interfaces_attributes'] ||= {}
 
-      ifaces.each do |idx, interface|
+      indexed_interface_rows(ifaces).each do |(idx, interface)|
+        next unless hyperv_adapter_row?(interface)
+
         compute['interfaces_attributes'][idx] = interface
       end
+    end
+
+    # The web form posts an indexed hash; the Foreman API posts an array.
+    def indexed_interface_rows(ifaces)
+      if ifaces.is_a?(Hash)
+        ifaces.map { |idx, interface| [idx, interface] }
+      else
+        ifaces.each_with_index.map { |interface, idx| [idx, interface] }
+      end
+    end
+
+    # An entry describes a Hyper-V adapter only when the interface is a
+    # physical one: BMC, bond, bridge and virtual (VLAN-alias) rows carry no
+    # adapter, and copying them used to grow one on every host edit.
+    def hyperv_adapter_row?(entry)
+      return false unless entry.is_a?(Hash)
+
+      foreman_id = entry['id'] || entry[:id]
+      if foreman_id.present?
+        record = interfaces.find { |nic| nic.id.to_s == foreman_id.to_s }
+        return record ? record.physical? : false
+      end
+
+      type = entry['type'] || entry[:type]
+      (type.blank? || type == 'Nic::Managed') &&
+        !Foreman::Cast.to_bool(entry['virtual'] || entry[:virtual])
     end
   end
 end
