@@ -6,7 +6,7 @@ module ForemanHyperv
   # The NIC family: the create/update validation gates, the switch
   # resolution, the write application (create, update, legacy shape), and
   # the static-MAC walk with its populate-by-restart fallback.
-  module VmInterfaces
+  module VMInterfaces
     extend ActiveSupport::Concern
 
     protected

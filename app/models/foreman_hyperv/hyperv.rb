@@ -15,16 +15,17 @@ module ForemanHyperv
     include ForemanHyperv::BootdiskTickets
     include ForemanHyperv::BootdiskEject
     include ForemanHyperv::ClusterInventory
-    include ForemanHyperv::VmAssociation
+    include ForemanHyperv::VMAssociation
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
     include ForemanHyperv::VMFinder
     include ForemanHyperv::FirmwareAttributes
     include ForemanHyperv::Listing
-    include ForemanHyperv::VmAttributes
-    include ForemanHyperv::VmEdits
-    include ForemanHyperv::VmInterfaces
-    include ForemanHyperv::VmVolumes
+    include ForemanHyperv::VMAttributes
+    include ForemanHyperv::VMEdits
+    include ForemanHyperv::VMInterfaces
+    include ForemanHyperv::VMVolumes
+    include ForemanHyperv::VMCreation
 
     before_validation :reconcile_key_pass_clear
 

@@ -3,7 +3,7 @@
 module ForemanHyperv
   # The edit path: core's save_vm verb applied key by key to the machine,
   # and the change-detect core asks before it schedules an update at all.
-  module VmEdits
+  module VMEdits
     extend ActiveSupport::Concern
 
     def save_vm(uuid, web_attr)

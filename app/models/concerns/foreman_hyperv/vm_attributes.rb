@@ -4,7 +4,7 @@ module ForemanHyperv
   # The VM attribute builders core and the forms call: the new-machine and
   # new-volume constructors, the instance defaults, the compute-attribute
   # projection, and the two nested-attribute setters.
-  module VmAttributes
+  module VMAttributes
     extend ActiveSupport::Concern
 
     def new_interface(attr = {})

@@ -4,7 +4,7 @@ module ForemanHyperv
   # The create machine's steps that are not the orchestration itself: the
   # UEFI security write, the failback ride after the proven role add, and the
   # rollback that un-builds a failed create.
-  module VmCreation
+  module VMCreation
     extend ActiveSupport::Concern
 
     private

@@ -6,7 +6,7 @@ module ForemanHyperv
   # The volume family: the validation gate, the create/update/delete walks
   # over volumes_attributes, the deletion-attribution questions, and the
   # batched size read.
-  module VmVolumes
+  module VMVolumes
     extend ActiveSupport::Concern
 
     protected

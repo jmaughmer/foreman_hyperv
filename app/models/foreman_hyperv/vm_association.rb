@@ -7,7 +7,7 @@ module ForemanHyperv
   # the machine's node — and a nil MAC never reaches the query: an
   # unassigned (all-zero) adapter answers nil, and a nil element would bind
   # any host whose primary interface has no MAC.
-  module VmAssociation
+  module VMAssociation
     # Core calls this per listed machine. The memo is an instance variable:
     # core builds the resource per request, so it never outlives the walk.
     def associated_host(vm)
