@@ -203,6 +203,9 @@ module ForemanHyperv
     # Assembled here and nowhere else: every key fog is handed arrives through this one contract.
     # rubocop:disable-next Metrics/MethodLength
     def create_vm(attr = {})
+      # The VHDs this call creates, so the rollback can delete exactly its own
+      # files: New-VHD creates a new file or fails — it never adopts.
+      created_vhds = []
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
@@ -293,7 +296,7 @@ module ForemanHyperv
       end
 
       create_interfaces(vm, attr)
-      create_volumes(vm, attr)
+      create_volumes(vm, attr, created_vhds)
 
       # The role goes on last, once storage is where every node can reach it.
       if cluster && clusterize?(attr)
@@ -338,8 +341,13 @@ module ForemanHyperv
           logger.warn "Rollback could not stop #{sanitize_text(vm.name)}: #{e.message}"
         end
         vm.hard_drives.each { |hdd| hdd.destroy(underlying: false) }
+        # Only the VHDs this call created are deleted; any pre-existing disk
+        # stays detach-only. A failed delete warns with the path and leaves
+        # the teardown running — and its file stays OUT of the folder
+        # verdict's exclusion list, because it still lives.
+        deleted = created_vhds.filter_map { |vhd| vhd.path if destroy_created_vhd(vhd) }
         begin
-          vm.destroy(underlying: rollback_folder_delete?(vm))
+          vm.destroy(underlying: rollback_folder_delete?(vm, exclude_paths: deleted))
         rescue Fog::Hyperv::Errors::UnsafeDeletion => e
           logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
           vm.destroy(underlying: false)
@@ -914,14 +922,26 @@ module ForemanHyperv
         basename.exclude?('..') && !basename.match?(/[. ]\z/)
     end
 
-    def create_volumes(vm, attr)
+    def create_volumes(vm, attr, created_vhds)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       logger.debug "Creating volumes with: #{volumes}"
       volumes.each do |vol|
         # vm.vhds is bound to THIS machine, so fog composes the disk folder from it.
         vhd = vm.vhds.create basename: vol[:basename], size: vol[:size_bytes].to_i
+        created_vhds << vhd
         vm.hard_drives.create vhd: vhd
       end
+    end
+
+    # Delete one VHD this call created. A failure warns with the path and
+    # answers false, so the caller keeps the file OUT of the folder verdict's
+    # exclusion list — the file still lives, and the folder must keep itself.
+    def destroy_created_vhd(vhd)
+      vhd.destroy
+      true
+    rescue StandardError => e
+      logger.warn "Rollback could not delete the VHD #{sanitize_text(vhd.path)}: #{e.message}"
+      false
     end
 
     def update_volumes(vm, attr)
@@ -961,7 +981,14 @@ module ForemanHyperv
           vhd.save
         elsif volume[:_delete] != '1'
           vhd = vm.vhds.create basename: volume[:basename], size: volume[:size_bytes].to_i
-          vm.hard_drives.create path: vhd.path
+          begin
+            vm.hard_drives.create path: vhd.path
+          rescue StandardError
+            # The file exists and the drive row never did: leaving it here
+            # orphans it exactly like the create path's rollback cleanup.
+            destroy_created_vhd(vhd)
+            raise
+          end
         end
       end
     end

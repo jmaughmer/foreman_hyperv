@@ -117,15 +117,95 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     attr_reader :calls
     # fog's drive carries the file path; the rollback folder keeper decides
     # on it, so a double of that drive answers it too.
-    attr_accessor :path
+    attr_accessor :path, :id
 
-    def initialize(index = nil)
+    def initialize(index = nil, ledger: [])
       @calls = []
+      @ledger = ledger
       @path = index ? "C:\\VMs\\#{VM_NAME}\\disk-#{index}.vhdx" : "C:\\VMs\\#{VM_NAME}\\disk.vhdx"
     end
 
     def destroy(underlying: false)
       @calls << [:destroy, underlying]
+      @ledger << [:detach, path]
+    end
+  end
+
+  # fog's hard-drive collection as the volume path finds it: the rows New-VM
+  # leaves (or the test pre-seeds) plus whatever the attach adds. The
+  # attach-failure injector leaves the VHD file on disk with no drive row —
+  # exactly the gap the rollback's VHD cleanup must cover.
+  class HardDrivesDouble
+    include Enumerable
+
+    attr_reader :calls, :drives
+    attr_accessor :fail_create
+
+    def initialize(drives, ledger: [])
+      @drives = drives
+      @calls = []
+      @ledger = ledger
+      @fail_create = false
+    end
+
+    def each(&block)
+      @drives.each(&block)
+    end
+
+    def create(**kwargs)
+      if @fail_create
+        @fail_create = false
+        raise 'the attach failed'
+      end
+
+      @calls << kwargs
+      hdd = HddDouble.new(nil, ledger: @ledger)
+      hdd.path = kwargs[:vhd]&.path || kwargs[:path]
+      @drives << hdd
+      hdd
+    end
+  end
+
+  # fog's VHD collection as the volume path finds it: create answers a row
+  # with the path fog's build_vhd_path composes (the machine-named disk
+  # folder), and destroy records the file deletion the rollback owes.
+  class VhdsDouble
+    attr_reader :built
+    attr_accessor :fail_destroys
+
+    def initialize(ledger: [])
+      @built = []
+      @ledger = ledger
+      @fail_destroys = false
+    end
+
+    def create(basename:, size:)
+      vhd = VhdDouble.new(basename: basename, size: size, ledger: @ledger)
+      vhd.raise_on_destroy = @fail_destroys
+      @built << vhd
+      vhd
+    end
+  end
+
+  class VhdDouble
+    attr_reader :basename, :size, :path, :destroys
+    attr_accessor :raise_on_destroy
+
+    def initialize(basename:, size:, ledger: [])
+      @basename = basename
+      @size = size
+      @path = "C:\\VMs\\#{VM_NAME}\\#{basename}.vhdx"
+      @ledger = ledger
+      @destroys = 0
+      @raise_on_destroy = false
+    end
+
+    def destroy
+      raise 'the VHD delete failed' if @raise_on_destroy
+
+      @destroys += 1
+      @ledger << [:vhd_delete, basename]
+      true
     end
   end
 
@@ -203,14 +283,14 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   end
 
   class VmDouble
-    attr_accessor :id, :name, :computer_name, :path, :generation, :network_adapters, :state,
-                  :secure_boot_enabled
+    attr_accessor :id, :name, :computer_name, :path, :generation, :network_adapters, :state, :secure_boot_enabled, :vhds
     # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
     attr_reader :calls, :security
 
-    def initialize
+    def initialize(ledger: [])
+      @ledger = ledger
       @id = VM_GUID
       @name = VM_NAME
       @computer_name = HOST
@@ -222,7 +302,9 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       @security = SecurityDouble.new
       @calls = []
       @persisted = false
-      @hard_drives = [HddDouble.new, HddDouble.new]
+      @hard_drives = HardDrivesDouble.new([HddDouble.new(ledger: ledger), HddDouble.new(ledger: ledger)],
+                                          ledger: ledger)
+      @vhds = VhdsDouble.new(ledger: ledger)
       # New-VM's machine arrives with its one auto-created legacy adapter;
       # the create tests replace this with a recording double when they watch
       # the NIC path.
@@ -252,6 +334,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
     def destroy(underlying: false)
       @calls << [:destroy, underlying]
+      @ledger << [:vm_destroy, underlying]
     end
 
     def hard_drives
@@ -680,6 +763,101 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
                                                              size_bytes: 1024 } }))
 
     assert_equal 1, fog.servers.new_calls.size, 'the guard refuses traversal, not honest dots'
+  end
+
+  # --- the rollback's VHD cleanup: this call's files are this call's to delete --
+
+  TWO_DISKS = {
+    '0' => { basename: 'disk-a', size_bytes: 1024 },
+    '1' => { basename: 'disk-b', size_bytes: 2048 }
+  }.freeze
+
+  # New-VHD creates a new file or fails — it never adopts — so every VHD this
+  # call created is provably its own. A failed create used to leave them all
+  # on disk, and the retry with the same host name then failed on the leftover
+  # file. The ledger pins the ORDER the rescue runs the teardown in.
+  def test_a_create_failing_after_two_disks_deletes_both_vhds_in_order
+    ledger = []
+    vm = VmDouble.new(ledger: ledger)
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+    vm.stubs(:start).raises(RuntimeError.new('the start failed'))
+
+    assert_raises(RuntimeError) { cr.create_vm(create_attrs(start: '1', volumes_attributes: TWO_DISKS)) }
+
+    assert_equal %i[detach detach detach detach vhd_delete vhd_delete vm_destroy], ledger.map(&:first),
+                 'detach first (an attached file is in use), then the files, then Remove-VM'
+    assert_equal %w[disk-a disk-b], ledger.select { |step| step.first == :vhd_delete }.map(&:last)
+  end
+
+  def test_a_failure_between_vhd_create_and_attach_deletes_that_vhd
+    ledger = []
+    vm = VmDouble.new(ledger: ledger)
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+    vm.hard_drives.fail_create = true
+
+    assert_raises(RuntimeError) do
+      cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
+    end
+
+    assert_equal 1, vm.vhds.built.size, 'the file was created before the attach failed'
+    assert_equal %i[detach detach vhd_delete vm_destroy], ledger.map(&:first),
+                 'the unattached VHD is the only row-free file the cleanup owes'
+  end
+
+  def test_a_vhd_delete_that_raises_masks_nothing_and_still_removes_the_vm
+    ledger = []
+    vm = VmDouble.new(ledger: ledger)
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+    vm.vhds.fail_destroys = true
+    vm.stubs(:start).raises(RuntimeError.new('the start failed'))
+
+    error = assert_raises(RuntimeError) do
+      cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
+    end
+
+    assert_equal 'the start failed', error.message, 'the create error is the one the caller sees'
+    assert_equal %i[detach detach detach vm_destroy], ledger.map(&:first),
+                 'the failed delete leaves no vhd_delete row, and the VM still comes down'
+    assert_includes vm.calls, [:destroy, false]
+  end
+
+  def test_the_deleted_vhds_do_not_keep_the_config_folder_alive
+    ledger = []
+    vm = VmDouble.new(ledger: ledger)
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+    # Only this call's VHDs live in the machine folder: with the pre-seeded
+    # rows gone, the folder verdict rides ENTIRELY on the exclusion list.
+    vm.hard_drives.drives.clear
+    vm.stubs(:start).raises(RuntimeError.new('the start failed'))
+
+    assert_raises(RuntimeError) do
+      cr.create_vm(create_attrs(volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }))
+    end
+
+    assert_includes vm.calls, [:destroy, true],
+                    'the cached drive row still names the file, but the file is gone: the folder ' \
+                    'is empty, and a deleted file must not keep it alive'
+  end
+
+  def test_an_edit_attach_failure_deletes_the_new_vhd
+    vm = VmDouble.new
+    cr, = build_cr(fog: allow_standalone(GateFog.new), vm: vm)
+    vm.hard_drives.fail_create = true
+
+    assert_raises(RuntimeError) do
+      cr.update_volumes(vm, volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } })
+    end
+
+    assert_equal 1, vm.vhds.built.size
+    assert_equal 1, vm.vhds.built.first.destroys, 'the unattached file is this call\'s to delete'
   end
 
   # --- the create path's NIC shaping (the full create, not the seam) -------------
