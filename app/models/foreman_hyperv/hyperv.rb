@@ -26,6 +26,8 @@ module ForemanHyperv
     include ForemanHyperv::EndpointIdentity
     include ForemanHyperv::VMFinder
 
+    before_validation :reconcile_key_pass_clear
+
     validates :url, :user, :password, presence: true
     validate :hyperv_node_overrides_shape
     validate :hyperv_ca_trust_path_shape

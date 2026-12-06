@@ -622,11 +622,16 @@ msgid ""
 "path, port 1-65535) — refused, not repaired"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:190
-#: app/models/foreman_hyperv/transport_settings.rb:216
+#: app/models/foreman_hyperv/transport_settings.rb:200
 msgid ""
 "%{value} is not a plain absolute path (no spaces, no backticks, no subshell "
 "characters, no .. segments) — refused, not repaired"
+msgstr ""
+
+#: app/models/foreman_hyperv/transport_settings.rb:212
+msgid ""
+"clearing the stored passphrase and entering a new one are refused in the "
+"same save: clear it in one save, set it in the next"
 msgstr ""
 
 #: app/models/foreman_hyperv/transport_settings.rb:198
@@ -781,6 +786,16 @@ msgstr ""
 msgid "Passphrase of the client key, if it has one."
 msgstr ""
 
+#: app/views/compute_resources/form/_hyperv.html.erb:30
+msgid "Clear the stored passphrase"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:31
+msgid ""
+"Check to remove the stored passphrase on this save; entering a new "
+"passphrase in the same save is refused."
+msgstr ""
+
 #: app/views/compute_resources/form/_hyperv.html.erb:29
 msgid "Operation timeout (seconds)"
 msgstr ""
@@ -788,7 +803,7 @@ msgstr ""
 #: app/views/compute_resources/form/_hyperv.html.erb:30
 msgid ""
 "How long one WinRM operation may run before it is cut off. Blank uses the "
-"measured default (90). Must stay below the receive timeout."
+"default (90). Must stay below the receive timeout."
 msgstr ""
 
 #: app/views/compute_resources/form/_hyperv.html.erb:31
@@ -797,8 +812,8 @@ msgstr ""
 
 #: app/views/compute_resources/form/_hyperv.html.erb:32
 msgid ""
-"How long a receive waits on its operation. Blank uses the measured default "
-"(120). Must strictly exceed the operation timeout, or commands are cut off "
+"How long a receive waits on its operation. Blank uses the default (120). "
+"Must strictly exceed the operation timeout, or commands are cut off "
 "mid-flight."
 msgstr ""
 

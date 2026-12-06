@@ -18,6 +18,7 @@ module ForemanHyperv
                            :hyperv_ca_trust_path, :hyperv_ssl_verify,
                            :hyperv_transport, :hyperv_realm, :hyperv_service,
                            :hyperv_client_cert, :hyperv_client_key, :hyperv_key_pass,
+                           :hyperv_clear_key_pass,
                            :hyperv_operation_timeout, :hyperv_receive_timeout,
                            :hyperv_cache_ttl_seconds
 
