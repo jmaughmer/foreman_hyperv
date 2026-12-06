@@ -111,6 +111,12 @@ msgid ""
 "(measured failure mode)."
 msgstr ""
 
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:36
+msgid ""
+"The boot disk transfer's claim expired or was retired before the task ran; "
+"rebuild the host"
+msgstr ""
+
 #: app/models/foreman_hyperv/bootdisk_provisioning.rb:48
 msgid "iso_upload requires the generated ISO file"
 msgstr ""
@@ -120,7 +126,6 @@ msgid "iso_upload requires a virtual machine id"
 msgstr ""
 
 #: app/models/foreman_hyperv/bootdisk_provisioning.rb:131
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:313
 msgid "iso_attach requires a virtual machine id"
 msgstr ""
 
