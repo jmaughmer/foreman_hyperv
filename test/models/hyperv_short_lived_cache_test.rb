@@ -40,8 +40,8 @@ class HypervShortLivedCacheTest < ActiveSupport::TestCase
     cache = build_cache
     scope_key = "compute_resource_#{cache.compute_resource.id}-cache_scope_key"
     Rails.cache.expects(:fetch)
-               .with(scope_key, has_entries(expires_in: SCOPE_TTL))
-               .returns('a-scope-uuid')
+         .with(scope_key, has_entries(expires_in: SCOPE_TTL))
+         .returns('a-scope-uuid')
     Rails.cache.stubs(:read).returns({})
 
     cache.read('hypervisor-attrs')

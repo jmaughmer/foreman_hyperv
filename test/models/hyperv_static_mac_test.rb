@@ -91,7 +91,6 @@ class HypervStaticMacTest < ActiveSupport::TestCase
       @dirty = false
       true
     end
-    # rubocop:enable Naming/PredicateMethod
 
     def dirty?
       @dirty

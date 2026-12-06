@@ -200,9 +200,7 @@ module ForemanHyperv
       vm
     end
 
-    # The build request is assembled here and nowhere else: every key of the
-    # hash fog is handed arrives through this one contract, and the Foreman
-    # reference provider (vmware.rb) keeps the same single-method assembly.
+    # Assembled here and nowhere else: every key fog is handed arrives through this one contract.
     # rubocop:disable-next Metrics/MethodLength
     def create_vm(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
@@ -394,9 +392,7 @@ module ForemanHyperv
       vm
     end
 
-    # The destroy ladder is one contract: NotFound branch, route invalidation
-    # and bootdisk cleanup run in exactly this order, so the steps do not move
-    # into helpers that the caller would have to re-order.
+    # One contract: NotFound, route invalidation and bootdisk cleanup run in exactly this order.
     # rubocop:disable-next Metrics/MethodLength
     def destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)

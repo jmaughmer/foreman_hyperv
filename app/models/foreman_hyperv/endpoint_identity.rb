@@ -224,9 +224,7 @@ module ForemanHyperv
 
     # Built-in cmdlets only (CLM/WDAC-safe); one JSON line per round trip.
     # Only path constants and a GUID-validated machine id are interpolated.
-    # One verb is one script: the heredoc template IS the body of this method,
-    # and splitting the template across methods would split the PowerShell AST
-    # gate's unit of proof.
+    # One verb is one script: the heredoc IS the method body; splitting it would split the AST gate's proof.
     # rubocop:disable-next Metrics/MethodLength
     def cluster_service_read_script(vm_id: nil)
       checkpoint_line = checkpoint_probe_line(vm_id)
