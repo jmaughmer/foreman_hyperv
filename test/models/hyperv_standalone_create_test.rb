@@ -923,4 +923,42 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_includes strand_lines.first, 'readback-empty',
                     'with no send error the record says the readback never answered'
   end
+
+  # A volume the UI marked for removal before the machine existed never
+  # reaches New-VHD: the old code built every row it was handed, and a
+  # removed row with cleared fields asked for a blank-named disk mid-create
+  # and rolled the whole machine back.
+  def test_a_create_skips_volume_rows_marked_for_removal
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    cr.unstub(:validate_volumes)
+    cr.unstub(:create_volumes)
+
+    cr.create_vm(create_attrs(volumes_attributes: {
+                                '0' => { basename: 'disk-a', size_bytes: 1024 },
+                                '1' => { basename: '', size_bytes: 0, _delete: '1' },
+                                '2' => { basename: 'disk-c', size_bytes: 1024, _destroy: '1' }
+                              }))
+
+    assert_equal %w[disk-a], vm.vhds.built.map(&:basename),
+                 'the surviving row is the only disk the machine gets'
+  end
+
+  # The same rule on the NIC path: a removed row never joins the machine —
+  # the old code configured the pre-created adapter for it and minted a
+  # fresh one for the second row.
+  def test_a_create_skips_interface_rows_marked_for_removal
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    cr.unstub(:create_interfaces)
+    vm.network_adapters.expects(:new).never
+
+    cr.create_vm(create_attrs(interfaces_attributes: {
+                                '0' => { switch_name: 'vSwitch0' },
+                                '1' => { switch_name: 'vSwitch1', _destroy: '1' }
+                              }))
+
+    assert_equal 'vSwitch0', vm.network_adapters.first.switch_name,
+                 'the surviving row configures the pre-created adapter'
+  end
 end

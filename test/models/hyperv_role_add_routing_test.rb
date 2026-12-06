@@ -178,6 +178,29 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
                  'the self-rung identity stays the model name the endpoint itself answers'
   end
 
+  # ---- the standalone self rung: the URL's own host is the endpoint's identity ----
+
+  # placement_target_names accepts URI(url).host beside the endpoint's own
+  # name; a standalone create answering it used to fail self_rung_name?
+  # (shortname only), enter discover_node_address — Get-Cluster on a host
+  # that is not a cluster — and have the create refused.
+  def test_a_standalone_create_on_the_url_host_name_stays_on_the_self_rung
+    cr, = build_cr(answer_name: HOST)
+    cr.stubs(:cluster_endpoint?).returns(false)
+    cr.stubs(:hypervisor).returns(stub('hypervisor', name: 'HV1', virtual_machine_path: 'C:\VMs',
+                                                     virtual_hard_disk_path: 'C:\VMs\Disks'))
+    cr.stubs(:clusterize?).returns(false)
+    cr.stubs(:cluster_named).returns(nil)
+    cr.stubs(:placement_storage).returns(nil)
+    cr.expects(:discover_node_address).never
+    cr.expects(:client_for_node).never
+
+    vm = cr.create_vm(create_attrs(cluster_name: nil, computer_name: HOST))
+
+    assert_equal HOST, vm.computer_name
+    assert_same cr.client.servers.built, vm, 'the machine is built through the endpoint itself'
+  end
+
   # ---- ha_enabled: every spelling the API and hammer actually send ----------------
 
   # The old test was `attr[:ha_enabled].to_s != '0'`: a JSON body's real

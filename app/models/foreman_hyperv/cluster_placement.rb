@@ -52,6 +52,7 @@ module ForemanHyperv
       validate_nic_switches_on_node!(attr)
 
       asked_volumes = nested_attributes_for(:volumes, attr[:volumes_attributes])
+                      .reject { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
                       .filter_map { |vol| vol[:datastore].presence }
       return if asked_volumes.empty?
 
@@ -71,13 +72,18 @@ module ForemanHyperv
 
     def validate_nic_switches_on_node!(attr)
       computer = attr[:computer_name].presence
-      cluster_name = attr[:cluster_name].presence
+      # A create that names no cluster is the endpoint's own machine: the
+      # endpoint IS the node this check reads (validate_placement! resolves
+      # the cluster the same way).
+      cluster_name = attr[:cluster_name].presence || endpoint_cluster&.name
       return if computer.blank? || cluster_name.blank?
 
-      asked = nested_attributes_for(:interfaces, attr[:interfaces_attributes]).filter_map do |iface|
-        compute = iface[:compute_attributes] || iface
-        compute[:switch_id].presence
-      end
+      asked = nested_attributes_for(:interfaces, attr[:interfaces_attributes])
+              .reject { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
+              .filter_map do |iface|
+                compute = iface[:compute_attributes] || iface
+                { id: compute[:switch_id].presence, name: compute[:switch_name].presence }.presence
+              end
       return if asked.empty?
 
       _node, present = switch_hosts_map(cluster_name).find { |node, _names| node.to_s.casecmp?(computer.to_s) }
@@ -86,19 +92,22 @@ module ForemanHyperv
       endpoint = endpoint_switch_list
       return if endpoint.nil?
 
-      asked.each do |guid|
-        named = endpoint.detect { |sw| sw[:id].to_s.casecmp?(guid.to_s) }
+      asked.each do |switch|
+        # A GUID is translated through the endpoint's list first; a name is
+        # the node's own vocabulary already. A switch neither list holds
+        # escapes evaluation — the loud fog error stays its honest answer.
+        named = switch[:name] || endpoint.detect { |sw| sw[:id].to_s.casecmp?(switch[:id].to_s) }&.fetch(:name)
         next if named.nil?
-        next if present.any? { |name| name.to_s.casecmp?(named[:name].to_s) }
+        next if present.any? { |name| name.to_s.casecmp?(named.to_s) }
 
         raise ForemanHyperv::OperationRefused,
               format(NIC_SWITCH_NOT_ON_NODE_REFUSAL,
-                     switch: named[:name], node: computer,
+                     switch: named, node: computer,
                      present: present.empty? ? 'no switches at all' : present.join(', '))
       end
     end
 
-    # Read fresh rather than cached; a failed read is a refusal, not an empty set.
+    # Fails closed: an unreadable membership source refuses rather than answering empty.
     def placement_target_names
       names = []
       begin
@@ -154,7 +163,7 @@ module ForemanHyperv
     def placement_storage_domains(cluster)
       # An identifier that names no cluster answers "no domains", not a crash:
       # a nil cluster has no volumes to sweep.
-      return [[], []] unless cluster.respond_to?(:shared_volumes)
+      return [[], []] if cluster.nil?
 
       offered = []
       excluded = []
@@ -183,7 +192,7 @@ module ForemanHyperv
         'it answered no cluster resource state at all'
       else
         "it answers cluster resource state #{volume.state.inspect}, which is neither " \
-        'measured Online (2) nor Offline (3)'
+        'Online (2) nor Offline (3)'
       end
     end
 

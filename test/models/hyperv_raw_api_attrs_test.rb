@@ -103,6 +103,44 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
+  # A fog NIC as the edit path writes it: the setters fog declares, and
+  # nothing else — the Foreman-only keys that ride the same payload answer
+  # no setter here exactly as they answer none on fog.
+  class NicRec
+    attr_accessor :mac, :identity, :switch_name
+    attr_reader :saves
+
+    def initialize(identity)
+      @identity = identity
+      @saves = 0
+    end
+
+    def save
+      @saves += 1
+    end
+  end
+
+  # fog's per-machine adapter collection as the edit path finds it: get()
+  # answers the row by identity, new() mints — and the test can see it mint.
+  class NetworkAdaptersRec
+    attr_reader :created
+
+    def initialize(nics)
+      @nics = nics
+      @created = []
+    end
+
+    def get(identity)
+      @nics.detect { |nic| nic.identity == identity }
+    end
+
+    def new(_attributes = nil)
+      nic = NicRec.new(nil)
+      @created << nic
+      nic
+    end
+  end
+
   # A machine built the way fog's servers.new builds one — with the plugin's
   # REAL fog extension prepended, so the tests exercise the shipped writer
   # rather than a stub of it. Gen-2 like every machine the firmware apply
@@ -167,6 +205,12 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
 
     def start; end
+
+    # The edit path reads the machine's power state to decide which legacy
+    # writes are legal; the persisted double is stopped, as fog answers it.
+    def state
+      :Off
+    end
   end
 
   class RawApiServers
@@ -568,5 +612,52 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     vm = cr.new_vm(raw_create_attrs(provision_method: 'bootdisk', foreman_firmware: 'bios'))
 
     assert_equal :BIOS, vm.generation
+  end
+
+  # ---- the flat API edit payload: the keys ride at the top level -------------
+
+  # The edit path read only the nested compute_attributes; a flat REST
+  # payload was treated as {} and built a blank NIC instead of updating the
+  # named one. The Foreman keys that ride the same payload (identifier,
+  # managed, subnet_id) answer no fog setter and pass by untouched.
+  def test_a_flat_interface_edit_updates_the_named_adapter
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    nic = NicRec.new('nic-1')
+    adapters = NetworkAdaptersRec.new([nic])
+    vm.network_adapters = adapters
+    cr, = build_cr
+    cr.unstub(:update_interfaces)
+
+    call_save_vm(cr, save_attrs(vm, interfaces_attributes: {
+                                  '0' => { identity: 'nic-1', switch_name: 'vSwitch0',
+                                           identifier: 'eth0', managed: 'true', subnet_id: '7' }
+                                }))
+
+    assert_equal 'vSwitch0', nic.switch_name, 'the flat payload IS the intent'
+    assert_empty adapters.created, 'the named adapter is updated, never duplicated'
+    assert_equal 1, nic.saves
+  end
+
+  # The core mass-assign path receives Foreman's own NIC keys riding the
+  # same payload; only the setters the fog models answer are written, and
+  # the form's nested compute_attributes shape is unwrapped exactly as the
+  # validators read it.
+  def test_new_vm_sets_only_the_keys_the_fog_models_answer
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+
+    vm = cr.new_vm(raw_create_attrs(
+                     interfaces_attributes: {
+                       '0' => { switch_name: 'vSwitch0', identifier: 'eth0', managed: 'true',
+                                primary: 'true', subnet_id: '7' },
+                       '1' => { compute_attributes: { switch_name: 'vSwitch1' }, identifier: 'ignored' }
+                     },
+                     volumes_attributes: { '0' => { basename: 'disk-a', size_bytes: 1024 } }
+                   ))
+
+    assert_equal %w[vSwitch0 vSwitch1], vm.network_adapters.map(&:switch_name),
+                 'fog keys land from the flat row and from the nested block; the Foreman-only ' \
+                 'keys answer no setter and pass by'
+    assert_equal 'disk-a', vm.hard_drives.first.basename
   end
 end

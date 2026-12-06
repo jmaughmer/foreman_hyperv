@@ -179,10 +179,19 @@ module ForemanHyperv
       return nil if vm.nil?
 
       iface_nested_attrs = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      vm.network_adapters = iface_nested_attrs.map do |attr|
-        attr.delete :id
+      vm.network_adapters = iface_nested_attrs.map do |iface|
+        iface.delete :id
+        # The form nests the provider's own keys under compute_attributes —
+        # the validators read the same shape; the top level carries
+        # Foreman's NIC keys.
+        compute = iface[:compute_attributes] || iface
         Fog::Hyperv::Compute::NetworkAdapter.new(service: vm.service, vm: vm).tap do |nic|
-          attr.select { |_, v| v.present? }.each do |k, v|
+          compute.select { |_, v| v.present? }.each do |k, v|
+            # Foreman's own NIC keys ride the same payload; fog's adapter
+            # answers the keys it declares, and nothing else is this
+            # object's to set.
+            next unless nic.respond_to?(:"#{k}=")
+
             nic.send(:"#{k}=", v)
           end
         end
@@ -192,6 +201,8 @@ module ForemanHyperv
         attr.delete :id
         Fog::Hyperv::Compute::HardDrive.new(service: vm.service, vm: vm).tap do |hdd|
           attr.select { |_, v| v.present? }.each do |k, v|
+            next unless hdd.respond_to?(:"#{k}=")
+
             hdd.send(:"#{k}=", v)
           end
         end
@@ -714,6 +725,8 @@ module ForemanHyperv
 
     def create_interfaces(vm, attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
+      # Rows the UI marked for removal before the machine existed never join it.
+      interfaces.reject! { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
       logger.debug "Creating interfaces with: #{interfaces}"
       media_boot = attr[:provision_method].to_s == 'bootdisk'
       first_provisioned = false
@@ -741,7 +754,9 @@ module ForemanHyperv
     end
 
     def save_updated_interface(vm, interface, machine_off)
-      compute = resolve_nic_switch(interface[:compute_attributes] || {})
+      # The flat API payload carries the NIC keys at the top level; the form
+      # nests the provider's under compute_attributes. Both are the intent.
+      compute = resolve_nic_switch(interface[:compute_attributes] || interface)
       legacy_asked = explicit_legacy(compute)
       attrs = compute.except(:is_legacy)
       if attrs[:identity].present?
@@ -771,6 +786,11 @@ module ForemanHyperv
 
     def apply_nic_writes(nic, attrs)
       resolve_nic_switch(attrs).each do |k, v|
+        # The form and the API carry Foreman's own NIC keys (identifier,
+        # subnet_id, managed, …) beside fog's: only the setters the adapter
+        # answers are written — the rest are not this object's to set.
+        next unless nic.respond_to?(:"#{k}=")
+
         nic.send(:"#{k}=", v.is_a?(FalseClass) ? false : v.presence)
       end
     end
@@ -898,7 +918,7 @@ module ForemanHyperv
 
     def validate_volumes(attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
-      volumes.reject! { |vol| vol[:_delete] == '1' }
+      volumes.reject! { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
       volumes.each do |vol|
         raise Foreman::Exception, _('Volume lacks name') if vol[:basename].blank?
 
@@ -924,6 +944,8 @@ module ForemanHyperv
 
     def create_volumes(vm, attr, created_vhds)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
+      # Rows the UI marked for removal before the machine existed never join it.
+      volumes.reject! { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
       logger.debug "Creating volumes with: #{volumes}"
       volumes.each do |vol|
         # vm.vhds is bound to THIS machine, so fog composes the disk folder from it.

@@ -486,6 +486,62 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     end
   end
 
+  # A row the UI marked for removal before the machine existed is not a row
+  # this operation carries: the gate refuses only what it will be asked to
+  # build. Deleting an invalid NIC before submit used to hand the removed
+  # row to the proof — and the create was refused for a switch it never
+  # would have attached.
+  def test_the_gate_ignores_rows_marked_for_removal
+    cr = build_cr
+    silence_warnings
+
+    # GUID_3 is proven absent from NODE1's completed read — but both rows
+    # are already deleted, so the operation carries neither.
+    cr.send(:validate_nic_switches_on_node!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              interfaces_attributes: { '0' => { switch_id: GUID_3, _destroy: '1' } } })
+    cr.send(:validate_nic_switches_on_node!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              interfaces_attributes: { '0' => { switch_id: GUID_3, _delete: '1' } } })
+  end
+
+  # The API and hammer name the switch directly instead of carrying the
+  # dropdown's GUID: the same completed-read proof runs on the name, which
+  # is the node's own vocabulary already.
+  def test_the_gate_reads_an_explicit_switch_name_too
+    cr = build_cr
+    silence_warnings
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.send(:validate_nic_switches_on_node!,
+              { computer_name: 'NODE1', cluster_name: CLUSTER,
+                interfaces_attributes: { '0' => { switch_name: 'SRV-3' } } })
+    end
+
+    assert_includes error.message, 'SRV-3'
+    assert_includes error.message, 'NODE1'
+
+    # The name NODE1 does answer passes.
+    cr.send(:validate_nic_switches_on_node!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              interfaces_attributes: { '0' => { switch_name: 'SRV-1' } } })
+  end
+
+  def test_the_gate_falls_back_to_the_endpoint_cluster_when_no_name_is_asked
+    cr = build_cr
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: CLUSTER))
+    silence_warnings
+
+    # The same refused switch, with no cluster_name in the payload: the
+    # endpoint's own cluster names the node set the check reads.
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.send(:validate_nic_switches_on_node!,
+              { computer_name: 'NODE1', interfaces_attributes: { '0' => { switch_id: GUID_3 } } })
+    end
+
+    assert_includes error.message, 'SRV-3'
+  end
+
   def test_validate_placement_runs_the_gate_before_its_volumes_early_return
     # The wiring pin: with no volumes asked, validate_placement! used to
     # return after the membership checks — a create with zero disks still
@@ -502,5 +558,20 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     # And the same create with a deliverable switch passes placement untouched
     # (no volumes, so the early return is the end of the road).
     cr.send(:validate_placement!, nic_attr(switch_guid: GUID_1, computer: 'NODE1'))
+  end
+
+  # Placement validation reads only the volumes the operation carries: a row
+  # the UI marked for removal is refused by nothing it will never build.
+  def test_placement_validation_ignores_volumes_marked_for_removal
+    cr = build_cr
+    cr.stubs(:placement_target_names).returns(%w[hv-ep01 node1 node2 node3])
+    silence_warnings
+
+    cr.send(:validate_placement!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              volumes_attributes: { '0' => { id: '1', _delete: '1', datastore: 'not-a-volume' } } })
+    cr.send(:validate_placement!,
+            { computer_name: 'NODE1', cluster_name: CLUSTER,
+              volumes_attributes: { '0' => { id: '1', _destroy: '1', datastore: 'not-a-volume' } } })
   end
 end

@@ -298,9 +298,14 @@ module ForemanHyperv
       return false if asked.empty?
 
       host_name = hypervisor.name.to_s.strip
-      return false if host_name.empty?
+      return true if host_name.present? && asked.casecmp(host_name).zero?
+      # The placement gate accepts URI(url).host beside the endpoint's own
+      # name, and a standalone endpoint's URL is its identity too: the FQDN
+      # of its own URL stays on the self rung instead of entering cluster
+      # discovery a standalone host cannot answer.
+      return endpoint_serves_node?(asked) unless cluster_endpoint?
 
-      asked.casecmp(host_name).zero?
+      false
     rescue StandardError => e
       logger.warn "The endpoint could not name itself for the self-check: #{e.class}"
       false
