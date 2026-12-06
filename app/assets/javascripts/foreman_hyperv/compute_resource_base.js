@@ -125,37 +125,57 @@ function hypervFilterSwitchesForHost(hostSelect) {
   });
 }
 
-function hypervVLANModeChange(item) {
-  var parent = [...document.querySelectorAll('fieldset.compute_attributes')].filter(el => el.contains(item))[0];
-  if (parent == undefined) {
-    parent = [...document.querySelectorAll('div.fields')].filter(el => el.contains(item))[0];
+// The row's own container: the provider fieldset, or the bare field group
+// when the partial renders outside one. ES5 on purpose — the lint gate runs
+// the repo's eslintrc, whose default ecmaVersion is 5.
+function hypervVLANParent(item) {
+  var selectors = ['fieldset.compute_attributes', 'div.fields'];
+  for (var i = 0; i < selectors.length; ++i) {
+    var found = Array.prototype.filter.call(document.querySelectorAll(selectors[i]), function (el) {
+      return el.contains(item);
+    })[0];
+    if (found) { return found; }
   }
+  return undefined;
+}
 
-  $(parent.querySelectorAll('[data-hyperv-vlan-mode]')).hide();
-  $(parent.querySelectorAll('[data-hyperv-vlan-mode] input')).attr('disabled', true);
-  $(parent.querySelectorAll('[data-hyperv-vlan-mode] select')).attr('disabled', true);
+// Bootstrap's .hide is display:none !important; toggling the inline style
+// alone loses to it, so the class is toggled with it — in both directions.
+function hypervVLANModeChange(item) {
+  var parent = hypervVLANParent(item);
+  if (!parent) { return; }
 
-  var id = '[data-hyperv-vlan-mode="' + $(item).val().toLowerCase() + '"]';
-  $(parent.querySelectorAll(id)).show();
+  var all = '[data-hyperv-vlan-mode]';
+  $(parent.querySelectorAll(all)).addClass('hide').hide();
+  $(parent.querySelectorAll(all + ' input')).attr('disabled', true);
+  $(parent.querySelectorAll(all + ' select')).attr('disabled', true);
+
+  var mode = String($(item).val() || '').toLowerCase();
+  var id = '[data-hyperv-vlan-mode="' + mode + '"]';
+  $(parent.querySelectorAll(id)).removeClass('hide').show();
   $(parent.querySelectorAll(id + ' input')).removeAttr('disabled');
   $(parent.querySelectorAll(id + ' select')).removeAttr('disabled');
+
+  if (mode === 'private') {
+    // Both secondary inputs carry required; only the active one may stay
+    // enabled, or the hidden required field blocks the submit as unfocusable.
+    var privateSelect = parent.querySelector('[data-hyperv-vlan-mode="private"] select');
+    if (privateSelect) { hypervVLANPrivateModeChange(privateSelect); }
+  }
 }
 
 function hypervVLANPrivateModeChange(item) {
-  var parent = [...document.querySelectorAll('fieldset.compute_attributes')].filter(el => el.contains(item))[0];
-  if (parent == undefined) {
-    parent = [...document.querySelectorAll('div.fields')].filter(el => el.contains(item))[0];
-  }
+  var parent = hypervVLANParent(item);
+  if (!parent) { return; }
 
-  $(parent.querySelectorAll('[data-hyperv-vlan-private-mode]')).hide();
-  $(parent.querySelectorAll('[data-hyperv-vlan-private-mode] input')).attr('disabled', true);
+  var all = '[data-hyperv-vlan-private-mode]';
+  $(parent.querySelectorAll(all)).addClass('hide').hide();
+  $(parent.querySelectorAll(all + ' input')).attr('disabled', true);
 
-  if ($(item).val() == 'Promiscuous') {
-    var id = '[data-hyperv-vlan-private-mode="plural"]';
-  } else {
-    var id = '[data-hyperv-vlan-private-mode="singular"]';
-  }
-  $(parent.querySelectorAll(id)).show();
+  var id = String($(item).val() || '') === 'Promiscuous'
+    ? '[data-hyperv-vlan-private-mode="plural"]'
+    : '[data-hyperv-vlan-private-mode="singular"]';
+  $(parent.querySelectorAll(id)).removeClass('hide').show();
   $(parent.querySelectorAll(id + ' input')).removeAttr('disabled');
 }
 

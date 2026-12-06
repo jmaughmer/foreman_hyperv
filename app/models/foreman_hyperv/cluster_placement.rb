@@ -145,6 +145,12 @@ module ForemanHyperv
               .map { |vol| vol[:datastore].presence }.compact.first
       return offered.first unless asked
 
+      placement_domain(cluster, offered, excluded, asked)
+    end
+
+    # One asked name resolves to its offered domain, or refuses with the
+    # exclusion named.
+    def placement_domain(cluster, offered, excluded, asked)
       match = offered.detect { |domain| domain.name == asked || domain.id == asked }
       return match if match
 
@@ -158,6 +164,36 @@ module ForemanHyperv
       raise Foreman::Exception,
             format(_('Cluster %<cluster>s has no shared volume named %<volume>s'),
                    cluster: cluster.name, volume: asked)
+    end
+
+    # The cluster a submission's disks place against — the resolution
+    # validate_placement! gates on, so the builders and the gate agree.
+    def placement_cluster(attr)
+      cluster_name = attr[:cluster_name].presence
+      cluster_name ? cluster_named(cluster_name) : endpoint_cluster
+    end
+
+    # One row's chosen shared volume, resolved to its domain; a row that
+    # names nothing places where the machine places. The gate has already
+    # refused what the cluster does not offer, so a name the cache no longer
+    # offers is a read that flapped between the two — the disk refuses rather
+    # than landing on the wrong CSV.
+    def volume_storage(attr, volume)
+      asked = volume[:datastore].presence
+      return nil if asked.nil?
+
+      cluster = placement_cluster(attr)
+      return nil if cluster.nil?
+
+      offered, excluded = placement_storage_domains(cluster)
+      domain = placement_domain(cluster, offered, excluded, asked)
+      # A chosen storage with no mount path refuses outright, exactly like
+      # the machine-level placement refuses it.
+      if domain.id.to_s.strip.empty?
+        raise ForemanHyperv::OperationRefused, format(STORAGE_BLANK_PATH_REFUSAL, volume: domain.name)
+      end
+
+      domain
     end
 
     def placement_storage_domains(cluster)

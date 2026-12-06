@@ -973,7 +973,12 @@ module ForemanHyperv
       logger.debug "Creating volumes with: #{volumes}"
       volumes.each do |vol|
         # vm.vhds is bound to THIS machine, so fog composes the disk folder from it.
-        vhd = vm.vhds.create basename: vol[:basename], size: vol[:size_bytes].to_i
+        vhd_attrs = { basename: vol[:basename], size: vol[:size_bytes].to_i }
+        storage = volume_storage(attr, vol)
+        # The row's own CSV, not the machine folder's: volume 2+ may place
+        # on a different shared volume than the first.
+        vhd_attrs[:path] = [storage.id, vm.name, "#{vol[:basename]}.vhdx"].join('\\') if storage
+        vhd = vm.vhds.create(vhd_attrs)
         created_vhds << vhd
         vm.hard_drives.create vhd: vhd
       end
@@ -998,16 +1003,8 @@ module ForemanHyperv
       roots = storage_roots
       machine_folder = folder_deletion_path(vm, roots: roots)
       # Every requested removal is decided before any is executed.
-      deletions = volumes.filter_map do |volume|
-        next unless volume[:id].present? && volume[:_delete] == '1'
-
-        hd = drives_by_id[volume[:id]]
-        unless drive_deletion_allowed?(vm, hd, roots: roots, machine_folder: machine_folder)
-          raise ForemanHyperv::OperationRefused, DISK_UNATTRIBUTED_REFUSAL
-        end
-
-        hd
-      end
+      deletions = requested_deletions(volumes, drives_by_id, vm, roots: roots,
+                                                                 machine_folder: machine_folder)
       deletions.each { |hd| hd.destroy(underlying: true) }
 
       kept = volumes.select { |volume| volume[:id].present? && volume[:_delete] != '1' }
@@ -1016,26 +1013,67 @@ module ForemanHyperv
         if volume[:id].present?
           next if volume[:_delete] == '1'
 
-          hd = drives_by_id[volume[:id]]
-          new_size = volume[:size_bytes].to_i
-          current_size = current_sizes[hd.path.to_s.downcase] || hd.vhd&.size
-          # Hyper-V grows a disk but never shrinks it, so only a real grow asks the wire.
-          next unless new_size.positive? && current_size && new_size > current_size
-
-          vhd = hd.vhd
-          vhd.size = new_size
-          vhd.save
+          grow_volume(drives_by_id[volume[:id]], volume, current_sizes)
         elsif volume[:_delete] != '1'
-          vhd = vm.vhds.create basename: volume[:basename], size: volume[:size_bytes].to_i
-          begin
-            vm.hard_drives.create path: vhd.path
-          rescue StandardError
-            # The file exists and the drive row never did: leaving it here
-            # orphans it exactly like the create path's rollback cleanup.
-            destroy_created_vhd(vhd)
-            raise
-          end
+          add_new_volume(vm, attr, volume)
         end
+      end
+    end
+
+    # A row whose drive the machine does not carry is already satisfied:
+    # there is nothing to attribute and nothing to destroy — nil.path used to
+    # crash the walk instead.
+    def requested_deletions(volumes, drives_by_id, vm, roots:, machine_folder:)
+      volumes.filter_map do |volume|
+        next unless volume[:id].present? && volume[:_delete] == '1'
+
+        hd = drives_by_id[volume[:id]]
+        if hd.nil?
+          logger.info "Volume row #{sanitize_text(volume[:id])} is not on the machine; nothing to remove"
+          next
+        end
+        unless drive_deletion_allowed?(vm, hd, roots: roots, machine_folder: machine_folder)
+          raise ForemanHyperv::OperationRefused, DISK_UNATTRIBUTED_REFUSAL
+        end
+
+        hd
+      end
+    end
+
+    # Hyper-V grows a disk but never shrinks it, so only a real grow asks the
+    # wire. A row naming a drive the machine does not carry refuses clearly:
+    # resizing it is a lie the wire would answer with a crash, not a no-op.
+    def grow_volume(drive, volume, current_sizes)
+      if drive.nil?
+        raise ForemanHyperv::OperationRefused,
+              format(_('Volume %<volume>s is not on the machine: a drive the endpoint does not ' \
+                       'carry cannot be resized or updated'),
+                     volume: sanitize_text(volume[:id]))
+      end
+
+      new_size = volume[:size_bytes].to_i
+      current_size = current_sizes[drive.path.to_s.downcase] || drive.vhd&.size
+      return unless new_size.positive? && current_size && new_size > current_size
+
+      vhd = drive.vhd
+      vhd.size = new_size
+      vhd.save
+    end
+
+    # An existing machine carries no placement folder: without the row's own
+    # CSV the disk would land on node-local default storage.
+    def add_new_volume(vm, attr, volume)
+      vhd_attrs = { basename: volume[:basename], size: volume[:size_bytes].to_i }
+      storage = volume_storage(attr, volume)
+      vhd_attrs[:path] = [storage.id, vm.name, "#{volume[:basename]}.vhdx"].join('\\') if storage
+      vhd = vm.vhds.create(vhd_attrs)
+      begin
+        vm.hard_drives.create path: vhd.path
+      rescue StandardError
+        # The file exists and the drive row never did: leaving it here
+        # orphans it exactly like the create path's rollback cleanup.
+        destroy_created_vhd(vhd)
+        raise
       end
     end
 

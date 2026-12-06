@@ -153,7 +153,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     attr_reader :new_attributes, :generation, :firmware, :create_kwargs, :security
     attr_accessor :network_adapters, :hard_drives, :id, :notes, :processor_count,
                   :dynamic_memory_enabled, :memory_minimum, :memory_maximum, :memory_startup,
-                  :placement_path
+                  :placement_path, :path
 
     def initialize(attributes = {}, persisted: false, firmware: :On)
       @new_attributes = (attributes || {}).dup
@@ -168,6 +168,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
       @memory_minimum = @new_attributes[:memory_minimum]
       @memory_maximum = @new_attributes[:memory_maximum]
       @memory_startup = @new_attributes[:memory_startup]
+      @hard_drives = RawApiHardDrives.new([])
       @persisted = persisted
     end
 
@@ -217,6 +218,59 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     # writes are legal; the persisted double is stopped, as fog answers it.
     def state
       :Off
+    end
+
+    # vm.vhds is the service-backed collection the real model answers; the
+    # double records the VHD builds the walk asked for.
+    def vhds
+      @vhds ||= RawApiVhds.new
+    end
+  end
+
+  # The drive rows the walk attaches: the double answers the collection
+  # surface the walk reads (index_by, first) and records what it attaches.
+  class RawApiHardDrives
+    include Enumerable
+
+    attr_reader :attached
+
+    def initialize(drives = [])
+      @drives = drives
+      @attached = []
+    end
+
+    def each(&block)
+      @drives.each(&block)
+    end
+
+    def create(attrs)
+      @attached << attrs
+      attrs[:vhd] || attrs[:path]
+    end
+  end
+
+  class RawApiVhds
+    attr_reader :created
+
+    def initialize
+      @created = []
+    end
+
+    def create(attrs)
+      vhd = RawApiVhd.new(attrs[:basename], attrs[:path])
+      @created << { attrs: attrs, vhd: vhd }
+      vhd
+    end
+  end
+
+  class RawApiVhd
+    attr_reader :path, :basename
+
+    def initialize(basename, path)
+      @basename = basename
+      # The real model composes a path from the machine's folder; the double
+      # answers exactly what the walk gave it — nil where it gave none.
+      @path = path
     end
   end
 
@@ -430,6 +484,101 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                                                                             size_bytes: 1024 } }))
 
     assert_same vm, result, 'the guard refuses traversal, not honest dots'
+  end
+
+  # ---- 7a. the volume walk: the row's own CSV, and the drive that is not there --
+
+  # build_cr stubs both volume builders; these tests unstub one and let the
+  # shipped walk meet the recording doubles. The cluster reads are stubbed at
+  # their seam: validate_placement! has already refused what the cluster does
+  # not offer, so the builders meet the offered list directly.
+  def volume_cr(_vm, offered: [])
+    cr, = build_cr
+    cr.unstub(:update_volumes)
+    cr.stubs(:storage_roots).returns([])
+    cr.stubs(:batch_vhd_sizes).returns({})
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:placement_storage_domains).returns([offered, []])
+    cr
+  end
+
+  def test_a_removal_of_a_drive_the_machine_does_not_carry_is_already_satisfied
+    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    cr = volume_cr(vm)
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: 'ghost-drive', _delete: '1',
+                                                                   basename: 'disk-a', size_bytes: 1 } }))
+
+    assert_empty vm.vhds.created, 'a removal builds nothing'
+  end
+
+  def test_a_resize_of_a_drive_the_machine_does_not_carry_refuses_clearly
+    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    cr = volume_cr(vm)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: 'ghost-drive',
+                                                                     basename: 'disk-a', size_bytes: 2 } }))
+    end
+
+    assert_includes error.message, 'ghost-drive',
+                    'the refusal names the row the machine does not carry; nil.path used to crash first'
+  end
+
+  def test_an_edit_adding_a_disk_places_it_on_the_csv_the_row_names
+    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    cr = volume_cr(vm, offered: [ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume2', VOL2, 0, 0, nil)])
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: 'disk-b',
+                                                                   size_bytes: 2_147_483_648,
+                                                                   datastore: VOL2 } }))
+
+    created = vm.vhds.created
+    assert_equal 1, created.size, 'the walk builds the disk the row names'
+    assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), created.first[:attrs][:path],
+                 'an existing machine carries no placement folder: without the row\'s own CSV ' \
+                 'the disk lands on node-local default storage'
+  end
+
+  def test_a_create_places_each_disk_on_the_csv_its_own_row_names
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+    cr.unstub(:create_volumes)
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:placement_storage_domains).returns(
+      [[ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume1', VOL1, 0, 0, nil),
+        ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume2', VOL2, 0, 0, nil)], []]
+    )
+    standalone_create(cr)
+
+    vm = cr.create_vm(raw_create_attrs(volumes_attributes: {
+                                         '0' => { basename: 'disk-a', size_bytes: '1073741824', datastore: VOL1 },
+                                         '1' => { basename: 'disk-b', size_bytes: '1073741824', datastore: VOL2 }
+                                       }))
+
+    created = vm.vhds.created
+    assert_equal [VOL1, vm.name, 'disk-a.vhdx'].join('\\'), created[0][:attrs][:path]
+    assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), created[1][:attrs][:path],
+                 'volume 2 used to ride volume 1\'s folder, or the node-local default when no ' \
+                 'first volume named a CSV'
+  end
+
+  # The VLAN list gate: a token past 802.1Q's bounds refuses instead of
+  # expanding into a billion-element range, and a malformed token refuses
+  # instead of converting to a silent VLAN 0. The bounds are checked before
+  # any expansion, so the refusal allocates nothing but the message.
+  def test_the_vlan_list_gate_refuses_the_range_that_would_oom_and_the_zero_it_hides
+    parse = FogExtensions::Hyperv::NetworkAdapter
+
+    %w[1-999999999 0 4095 abc 20-10 10-20-30].each do |list|
+      assert_raises(ForemanHyperv::OperationRefused) { parse.parse_vlan_list(list) }
+    end
+
+    assert_equal [10, 20, 21, 22], parse.parse_vlan_list('10, 20-22')
+    assert_equal [10, 20, 21, 22], parse.parse_vlan_list([10, '20-22'])
+    assert_equal [10, 20], parse.parse_vlan_list([10, 20])
+    assert_equal [10], parse.parse_vlan_list('10, ')
+    assert_equal [], parse.parse_vlan_list('')
   end
 
   def test_automatic_firmware_resolves_through_the_pxe_loader_before_the_flag_is_read

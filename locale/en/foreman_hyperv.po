@@ -44,6 +44,10 @@ msgstr ""
 msgid "Can't modify a physical disk"
 msgstr ""
 
+#: app/models/concerns/fog_extensions/hyperv/network_adapter.rb:14
+msgid "Refusing the VLAN list: %<token>s is not a range of one or two numbers between 1 and 4094"
+msgstr ""
+
 #: app/models/concerns/fog_extensions/hyperv/server.rb:57
 msgid ""
 "Refusing to bind a machine to a cluster this compute resource has not read "
@@ -506,6 +510,12 @@ msgstr ""
 
 #: app/models/foreman_hyperv/hyperv.rb:915
 msgid "Volume names need to be unique"
+msgstr ""
+
+#: app/models/foreman_hyperv/hyperv.rb:1035
+msgid ""
+"Volume %<volume>s is not on the machine: a drive the endpoint does not carry "
+"cannot be resized or updated"
 msgstr ""
 
 #: app/models/foreman_hyperv/node_addressing.rb:9

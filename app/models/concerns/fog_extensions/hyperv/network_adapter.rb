@@ -5,6 +5,14 @@ module FogExtensions
     module NetworkAdapter
       extend ActiveSupport::Concern
 
+      # 802.1Q's bounds: a token past them refuses instead of expanding into
+      # a billion-element range, and a malformed token refuses instead of
+      # converting to a silent VLAN 0.
+      VLAN_TOKEN = /\A\d+(?:-\d+)?\z/
+      VLAN_RANGE = 1..4094
+      VLAN_TOKEN_REFUSAL =
+        N_('Refusing the VLAN list: %<token>s is not a range of one or two numbers between 1 and 4094')
+
       def mac
         return unless mac_address
         return if mac_address.to_i(16).zero?
@@ -116,14 +124,25 @@ module FogExtensions
       end
 
       def self.parse_vlan_list(list)
+        tokens = list.is_a?(Array) ? list.map(&:to_s) : list.to_s.split(',')
         ret = []
-        list.split(',').map do |num|
-          if num.include? '-'
-            rstart, rend = num.split('-')
-            ret += (rstart.to_i..rend.to_i).to_a
-          else
-            ret << num.to_i
+        tokens.each do |token|
+          token = token.strip
+          # A trailing comma is whitespace, not intent: skip it, never zero.
+          next if token.empty?
+
+          unless token.match?(VLAN_TOKEN)
+            raise ForemanHyperv::OperationRefused, format(VLAN_TOKEN_REFUSAL, token: token)
           end
+
+          rstart, rend = token.split('-')
+          rstart = rstart.to_i
+          rend = (rend || rstart).to_i
+          unless VLAN_RANGE.cover?(rstart) && VLAN_RANGE.cover?(rend) && rstart <= rend
+            raise ForemanHyperv::OperationRefused, format(VLAN_TOKEN_REFUSAL, token: token)
+          end
+
+          ret += (rstart..rend).to_a
         end
         ret.sort.uniq
       end

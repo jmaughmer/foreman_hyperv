@@ -84,9 +84,12 @@ module FogExtensions
       def select_nic(fog_nics, nic)
         nic_attrs = nic.compute_attributes
 
-        # Match for exact data
-        match   = fog_nics.detect { |fn| fn.id == nic_attrs['id'].presence }
-        match ||= fog_nics.detect { |fn| fn.mac == nic.mac }
+        # Match for exact data — only on data actually stated: nil == nil
+        # would bind a multi-NIC machine's first adapter to a row that
+        # states neither id nor MAC.
+        match = nil
+        match = fog_nics.detect { |fn| fn.id == nic_attrs['id'].presence } if nic_attrs['id'].present?
+        match ||= fog_nics.detect { |fn| fn.mac == nic.mac } if nic.mac.present?
 
         # No stated intent and no MAC: a single-adapter machine matches its one adapter; more, no guess.
         match ||= if nic_attrs.blank? && nic.mac.blank? && fog_nics.size == 1
@@ -118,24 +121,25 @@ module FogExtensions
         end
         case nic_attrs['vlan_operation_mode']
         when 'Access'
-          potential.select! { |fn| fn.access_vlan_id.to_s == nic_attrs['access_vlan_id'] }
+          potential.select! { |fn| fn.access_vlan_id.to_s == nic_attrs['access_vlan_id'].to_s }
         when 'Trunk'
-          potential.select! { |fn| fn.native_vlan_id.to_s == nic_attrs['native_vlan_id'] }
+          potential.select! { |fn| fn.native_vlan_id.to_s == nic_attrs['native_vlan_id'].to_s }
           if nic_attrs['allowed_vlan_ids'].present?
             potential.select! do |fn|
-              fn.allowed_vlan_ids.split(',').map(&:strip) == nic_attrs['allowed_vlan_ids'].split(',').map(&:strip)
+              fn.allowed_vlan_ids.to_s.split(',').map(&:strip) ==
+                nic_attrs['allowed_vlan_ids'].to_s.split(',').map(&:strip)
             end
           end
         when 'Private'
-          potential.select! { |fn| fn.vlan_private_mode.to_s == nic_attrs['vlan_private_mode'] }
+          potential.select! { |fn| fn.vlan_private_mode.to_s == nic_attrs['vlan_private_mode'].to_s }
           potential.select! { |fn| fn.primary_vlan_id.to_s == nic_attrs['primary_vlan_id'].to_s } \
             if nic_attrs['primary_vlan_id'].present?
 
           if nic_attrs['vlan_private_mode'] == 'Promiscuous'
             if nic_attrs['secondary_vlan_ids'].present?
               potential.select! do |fn|
-                fn.secondary_vlan_ids.split(',').map(&:strip) ==
-                  nic_attrs['secondary_vlan_ids'].split(',').map(&:strip)
+                fn.secondary_vlan_ids.to_s.split(',').map(&:strip) ==
+                  nic_attrs['secondary_vlan_ids'].to_s.split(',').map(&:strip)
               end
             end
           elsif nic_attrs['secondary_vlan_id'].present?
