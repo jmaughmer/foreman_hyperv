@@ -5,7 +5,10 @@ module ForemanHyperv
     extend ActiveSupport::Concern
 
     def update(attributes = {})
-      hyperv_add_attributes(attributes) if provider == 'Hyper-V' && attributes.key?('compute_attributes')
+      # The form posts string keys; code calls symbolise. Both are the
+      # submission, and the compute side must see the NIC rows either way.
+      compute_asked = attributes.key?('compute_attributes') || attributes.key?(:compute_attributes)
+      hyperv_add_attributes(attributes) if provider == 'Hyper-V' && compute_asked
 
       super
     end
@@ -14,15 +17,16 @@ module ForemanHyperv
     # rubocop:disable-next Naming/MethodName
     def setComputeUpdate
       ret = super
-      return ret unless provider == 'Hyper-V'
+      return ret unless ret && provider == 'Hyper-V'
 
-      begin
-        hyperv_sync_interfaces
-      rescue StandardError => e
-        failure format(_('Failed to update a compute %<compute_resource>s instance %<name>s: %<e>s'),
-                       compute_resource: compute_resource, name: name, e: e), e
-      end
+      hyperv_sync_interfaces
       true
+    rescue StandardError => e
+      # failure(...) answers false, and false IS this method's answer on
+      # exception: orchestration rolls back instead of committing the next
+      # task on an update that never finished.
+      failure format(_('Failed to update a compute %<compute_resource>s instance %<name>s: %<e>s'),
+                     compute_resource: compute_resource, name: name, e: e), e
     end
 
     # Light mode renders bootdisk-scope templates so the ISO carries only boot
@@ -73,18 +77,25 @@ module ForemanHyperv
 
         logger.debug "Orchestration::Compute: nic #{nic.inspect} assigned to #{selected_nic.inspect}"
         nic.mac ||= selected_nic.mac
-        nic.save
+        # save! — a NIC that cannot save leaves its identity unmapped, and
+        # the silent no-op used to let the sync answer "done" on a row that
+        # never landed.
+        nic.save!
         fog_nics.delete selected_nic
       end
     end
 
     def hyperv_add_attributes(attributes)
-      return unless attributes['interfaces_attributes'].respond_to?(:each)
+      ifaces = attributes['interfaces_attributes'] || attributes[:interfaces_attributes]
+      return unless ifaces.respond_to?(:each)
 
-      compute = attributes['compute_attributes'] ||= {}
+      # The compute side may arrive under either spelling; mutate the
+      # submission's own hash so super sees the rows, never a duplicate key.
+      compute = attributes['compute_attributes'] || attributes[:compute_attributes]
+      compute ||= attributes['compute_attributes'] = {}
       compute['interfaces_attributes'] ||= {}
 
-      attributes['interfaces_attributes'].each do |idx, interface|
+      ifaces.each do |idx, interface|
         compute['interfaces_attributes'][idx] = interface
       end
     end

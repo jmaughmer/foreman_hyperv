@@ -152,7 +152,8 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
     attr_reader :new_attributes, :generation, :firmware, :create_kwargs, :security
     attr_accessor :network_adapters, :hard_drives, :id, :notes, :processor_count,
-                  :dynamic_memory_enabled, :memory_minimum, :memory_maximum, :placement_path
+                  :dynamic_memory_enabled, :memory_minimum, :memory_maximum, :memory_startup,
+                  :placement_path
 
     def initialize(attributes = {}, persisted: false, firmware: :On)
       @new_attributes = (attributes || {}).dup
@@ -161,6 +162,12 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
       @generation = @new_attributes[:generation].to_i == 1 ? :BIOS : :UEFI
       @firmware = FirmwareRec.new(firmware)
       @security = SecurityRec.new
+      # The memory accessors answer the machine's current state, the way the
+      # fog model's declared attributes do — save_vm reads and writes them.
+      @dynamic_memory_enabled = @new_attributes[:dynamic_memory_enabled]
+      @memory_minimum = @new_attributes[:memory_minimum]
+      @memory_maximum = @new_attributes[:memory_maximum]
+      @memory_startup = @new_attributes[:memory_startup]
       @persisted = persisted
     end
 
@@ -659,5 +666,135 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'fog keys land from the flat row and from the nested block; the Foreman-only ' \
                  'keys answer no setter and pass by'
     assert_equal 'disk-a', vm.hard_drives.first.basename
+  end
+
+  # ---- 8. the memory keys an edit actually names -------------------------------
+
+  # The form renders Startup Memory on both create and edit, and
+  # update_required? schedules the edit when it changes — yet save_vm never
+  # assigned it: the edit answered 200 and the machine kept the old value.
+  # The bounds rode inside the dynamic-memory flag's gate, so a partial API
+  # edit naming them without repeating the flag did nothing at all.
+  def test_a_startup_memory_edit_reaches_the_machine
+    vm = RawApiVm.new({ generation: 2, memory_startup: 536_870_912 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, memory_startup: 1_073_741_824))
+
+    assert_equal 1_073_741_824, vm.memory_startup,
+                 'the key was scheduled, validated and answered 200 — and never written'
+  end
+
+  def test_a_dynamic_memory_toggle_still_writes_both_bounds
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, dynamic_memory_enabled: '1',
+                                    memory_minimum: 1_073_741_824, memory_maximum: 4_294_967_296))
+
+    assert_equal true, vm.dynamic_memory_enabled
+    assert_equal 1_073_741_824, vm.memory_minimum
+    assert_equal 4_294_967_296, vm.memory_maximum
+  end
+
+  def test_bounds_named_without_the_flag_still_write_on_a_dynamic_machine
+    vm = RawApiVm.new({ generation: 2, dynamic_memory_enabled: true, memory_minimum: 536_870_912 }, persisted: true)
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, memory_maximum: 8_589_934_592)
+                           .except(:dynamic_memory_enabled, :memory_minimum))
+
+    assert_equal 8_589_934_592, vm.memory_maximum,
+                 'the partial API edit named the bound; the flag it did not repeat ' \
+                 'must not silence it'
+    assert_equal 536_870_912, vm.memory_minimum, 'the bound not named keeps its answer'
+  end
+
+  # ---- 9. the fog row the change-detect compares -------------------------------
+
+  # The extension's compute_attributes is what the endpoint side of
+  # update_required? carries. Fog's own VLAN keys are operation_mode and
+  # private_vlan_mode; slicing them by the wire names always dropped them, so
+  # the old side never carried a VLAN mode and a mode switch had nothing to
+  # compare against. The readers are the nil-normalised truth, and the row
+  # answers the identity the form's hidden field addresses it by.
+  def test_the_fog_row_carries_the_vlan_readers_and_the_identity
+    nic = Fog::Hyperv::Compute::NetworkAdapter.new(id: 'nic-guid-9', switch_id: 'guid-1')
+    # The endpoint-loaded row answers its own id as the identity; the VLAN
+    # block builds without a service call for a row that was never listed.
+    nic.stubs(:persisted?).returns(false)
+    nic.vlan_operation_mode = 'Access'
+    nic.access_vlan_id = 100
+
+    attrs = nic.compute_attributes
+
+    assert_equal 'nic-guid-9', attrs[:identity], 'the row addresses itself the way the form does'
+    assert_equal :Access, attrs[:vlan_operation_mode], 'the mode the wire never held, now carried'
+    assert_equal 100, attrs[:access_vlan_id]
+    assert_nil attrs[:vlan_private_mode], 'a nil reader stays out of the compacted row'
+    assert_equal 'guid-1', attrs[:switch_id]
+  end
+
+  # ---- 10. update_required?: the change-detect core queues on ------------------
+
+  # The intersection is deliberate: the form's own keys (identifier, managed,
+  # subnet_id, the disabled MAC field) exist on the submission only, and a
+  # union would schedule an update for every edit. What the walk must read is
+  # the fog vocabulary both sides hold — and the rows the old side now
+  # carries, nested the way the form nests them.
+  def test_update_required_reads_a_resize_the_top_arms_cannot_see
+    cr, = build_cr
+    old = { volumes_attributes: { '0' => { id: '1', basename: 'disk-a', size_bytes: 1_073_741_824 } } }
+    new = { volumes_attributes: { '0' => { id: '1', basename: 'disk-a', size_bytes: 2_147_483_648 } } }
+
+    assert cr.update_required?(old, new),
+           'a resize is a fog-vocabulary change on a key both sides hold'
+    assert_not cr.update_required?(old, old), 'unchanged answers no'
+  end
+
+  def test_update_required_reads_a_nested_vlan_mode_switch
+    cr, = build_cr
+    old_nested = { switch_id: 'guid-1', identity: 'nic-1', vlan_operation_mode: :Access }
+    new_nested = { switch_id: 'guid-1', identity: 'nic-1', vlan_operation_mode: 'Untagged' }
+    # The submitted rows carry the row id and destroy flag the form's hidden
+    # layout always renders, which keeps the top-level add/remove arms quiet
+    # and isolates the deep comparison the mode key now rides.
+    old = { interfaces_attributes: { '0' => { compute_attributes: old_nested } } }
+    new = { interfaces_attributes: { '0' => { id: 'nic-1', _destroy: '0',
+                                              compute_attributes: new_nested } } }
+    same = { interfaces_attributes: { '0' => { id: 'nic-1', _destroy: '0',
+                                               compute_attributes: old_nested.dup } } }
+
+    assert cr.update_required?(old, new),
+           'Access -> Untagged: the mode key rides the old row now, and the switch is scheduled'
+    assert_not cr.update_required?(old, same), 'unchanged answers no'
+  end
+
+  def test_update_required_ignores_the_keys_one_side_holds_alone
+    cr, = build_cr
+    # The form's own row keys (identifier, name, managed, the disabled MAC
+    # field) exist on the submission only, and the endpoint's row id exists
+    # on the old side only. The intersection compares what both hold — a
+    # union here would schedule an update for every edit.
+    old_nested = { switch_id: 'guid-1', vlan_operation_mode: 'Access' }
+    new_nested = { switch_id: 'guid-1', vlan_operation_mode: 'Access' }
+    old = { interfaces_attributes: { '0' => { compute_attributes: old_nested } } }
+    submitted = { id: 'nic-1', _destroy: '0', identifier: 'nic0', name: 'web01',
+                  managed: true, compute_attributes: new_nested }
+    new = { interfaces_attributes: { '0' => submitted } }
+
+    assert_not cr.update_required?(old, new),
+               'one-sided keys never fire the comparison'
+  end
+
+  def test_update_required_reads_a_key_populated_from_nil
+    cr, = build_cr
+
+    assert cr.update_required?({ notes: nil }, { notes: 'web tier' }),
+           'a key both sides hold compares nil against the answer'
+    assert cr.update_required?({ preferred_owners: nil }, { preferred_owners: ['node1'] }),
+           'the array answers too'
+    assert_not cr.update_required?({ notes: 'web tier' }, { notes: 'web tier' }),
+               'and equality still answers no'
   end
 end

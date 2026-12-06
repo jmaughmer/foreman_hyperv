@@ -387,12 +387,17 @@ module ForemanHyperv
 
       vm.processor_count = merged[:processor_count].to_i if attr.key?(:processor_count)
       vm.notes = merged[:notes].presence if attr.key?(:notes)
+      vm.memory_startup = merged[:memory_startup].to_i if attr.key?(:memory_startup)
       if attr.key?(:dynamic_memory_enabled)
         vm.dynamic_memory_enabled = Foreman::Cast.to_bool(merged[:dynamic_memory_enabled])
-        if vm.dynamic_memory_enabled
-          vm.memory_minimum = merged[:memory_minimum].to_i
-          vm.memory_maximum = merged[:memory_maximum].to_i
-        end
+      end
+      # min/max are dynamic memory's own settings: an edit naming them IS a
+      # dynamic-memory edit even when it does not repeat the flag, and the
+      # machine's current answer decides whether they mean anything at all.
+      if vm.dynamic_memory_enabled
+        flag_named = attr.key?(:dynamic_memory_enabled)
+        vm.memory_minimum = merged[:memory_minimum].to_i if flag_named || attr.key?(:memory_minimum)
+        vm.memory_maximum = merged[:memory_maximum].to_i if flag_named || attr.key?(:memory_maximum)
       end
       # false.present? is false in ActiveSupport — gating on presence would
       # silently skip the disable the caller explicitly asked for.
@@ -569,7 +574,12 @@ module ForemanHyperv
         :computer_name, :name, :generation,
         :dynamic_memory_enabled,
         :memory_maximum, :memory_minimum, :memory_startup,
-        :notes, :processor_count
+        :notes, :processor_count,
+        # The rows core's change-detect compares against the submission:
+        # without them a VLAN switch or a resize never schedules the update
+        # that writes it, because there is nothing on the old side to
+        # compare against.
+        :volumes_attributes, :interfaces_attributes
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
@@ -591,11 +601,11 @@ module ForemanHyperv
     def set_vm_interfaces_attributes(vm, vm_attrs)
       interfaces = vm.interfaces || []
       vm_attrs[:interfaces_attributes] = interfaces.each_with_index.to_h do |interface, index|
-        interface_attrs = {
-          mac: interface.mac,
-          compute_attributes: interface.compute_attributes
-        }
-        [index.to_s, interface_attrs]
+        # Nested — the shape the form submits: the provider's keys ride
+        # under compute_attributes, where change-detect compares them
+        # against the submission's own nested block. The MAC is structural
+        # — the compute form never edits it — so it stays out of the row.
+        [index.to_s, { compute_attributes: interface.compute_attributes }]
       end
       vm_attrs
     end

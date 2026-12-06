@@ -98,16 +98,17 @@ module FogExtensions
             :switch_id
           )
           .merge(
-            vlan_setting.attributes.slice(
-              :vlan_operation_mode,
-              :vlan_private_mode,
-              :access_vlan_id,
-              :native_vlan_id,
-              :primary_vlan_id,
-              :secondary_vlan_id
-            )
-          )
-          .merge(
+            # The form addresses the row by identity; the VLAN readers are the
+            # nil-normalised truth — fog's own keys are operation_mode and
+            # private_vlan_mode, so slicing them by the wire names always
+            # dropped them, and set_vm_interfaces_attributes lost the mode.
+            identity: id,
+            vlan_operation_mode: vlan_operation_mode,
+            vlan_private_mode: vlan_private_mode,
+            access_vlan_id: access_vlan_id,
+            native_vlan_id: native_vlan_id,
+            primary_vlan_id: primary_vlan_id,
+            secondary_vlan_id: secondary_vlan_id,
             secondary_vlan_ids: secondary_vlan_ids,
             allowed_vlan_ids: allowed_vlan_ids
           )
