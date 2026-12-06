@@ -56,6 +56,10 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
       Collection.new(@names, loaded: attrs.map { |a| Item.new(a[:name], a) })
     end
 
+    def first
+      @items&.first
+    end
+
     def map(&blk)
       @items.map(&blk)
     end
@@ -148,6 +152,84 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     cr.send(:cached_shared_volumes, cluster)
 
     assert_equal 1, collection.all_calls
+  end
+
+  # Every key rides the connection fingerprint — and the listings also ride
+  # the node overrides: a connection edit must not be served the previous
+  # connection's answers. The listing that decides the page's shape, the
+  # verdict, the switches and the scope-based listings are all included; the
+  # doctrine is connection_fingerprint's own ("any connection edit ... reads
+  # live").
+  def test_a_connection_edit_misses_every_cached_answer
+    cr = build_cr
+    host = stub('host', name: 'HV-N1')
+    keys = lambda do
+      [
+        cr.send(:clusters_cache_key),
+        cr.send(:cluster_verdict_cache_key),
+        cr.send(:hypervisors_cache_key),
+        cr.send(:cluster_nodes_cache_key, cluster),
+        cr.send(:shared_volumes_cache_key, cluster),
+        cr.send(:node_addresses_cache_key),
+        cr.send(:switches_cache_key, host)
+      ]
+    end
+
+    before = keys.call
+    before.each { |key| cr.send(:cache).cache(key) { 'stale' } }
+
+    cr.url = 'http://hv2.example:5985/wsman'
+    cr.user = 'u2'
+    cr.password = 'p2'
+    cr.hyperv_node_overrides = 'HV-N1 = 192.0.2.5'
+
+    after = keys.call
+    assert_empty before & after, 'no pre-edit key survives a connection edit'
+    after.each do |key|
+      assert_equal 'fresh', cr.send(:cache).cache(key) { 'fresh' },
+                   "the pre-edit entry must not answer the edited key #{key}"
+    end
+  end
+
+  # The index page asks endpoint_cluster once per clustered row. Under a
+  # listing that cannot be read, the memoised answer serves every row: the
+  # flap pair runs once for the page, not once per row.
+  def test_an_unreadable_listing_costs_one_flap_pair_across_the_whole_page
+    cr = build_cr
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:flap_pause)
+    collection = Collection.new([], raise_error: SocketError.new('listing down'))
+    cr.stubs(:client).returns(stub('client', clusters: collection))
+
+    5.times { assert_nil cr.endpoint_cluster }
+
+    assert_equal 2, collection.all_calls, 'one flap pair for the page — not one per clustered row'
+  end
+
+  # The Edit Host form renders right after the inventory read populated the
+  # node list: the cached list answers the names, and a second render (or a
+  # preferred-owners save) must not re-dial Get-ClusterNode.
+  def test_the_node_names_ride_the_cached_node_list
+    cr = build_cr # the stand-alone scope stub: the key's scope is not the claim
+    collection = Collection.new(%w[HV-N1 HV-N2])
+    cluster.stubs(:nodes).returns(collection)
+    cr.stubs(:endpoint_cluster).returns(cluster)
+
+    assert_equal %w[HV-N1 HV-N2], cr.send(:cluster_node_names)
+    assert_equal %w[HV-N1 HV-N2], cr.send(:cluster_node_names)
+
+    assert_equal 1, collection.all_calls, 'the cached node list answered both renders'
+  end
+
+  # With no endpoint cluster to read from, the names still come from the
+  # endpoint's own node list — the live read the cached path replaced.
+  def test_the_node_names_still_read_live_without_an_endpoint_cluster
+    cr = build_cr
+    node_rows = [Struct.new(:name).new('HV-N1'), Struct.new(:name).new('HV-N2')]
+    cr.stubs(:endpoint_cluster).returns(nil)
+    cr.stubs(:client).returns(stub('client', cluster_nodes: node_rows))
+
+    assert_equal %w[HV-N1 HV-N2], cr.send(:cluster_node_names)
   end
 
   # Membership belongs to the endpoint, not to one request: inside the TTL a

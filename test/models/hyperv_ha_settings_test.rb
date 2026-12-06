@@ -281,6 +281,22 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
                          'no cluster, no cluster knobs — the column already says Stand-alone'
   end
 
+  # A resource already known stand-alone answers the show page's HA question
+  # without a single wire read: no probe, no flap pause, no role enumeration.
+  # The short-circuit is for the answer the page already HOLDS — a cold
+  # verdict still probes once, memoised (the test above).
+  def test_a_known_stand_alone_resource_never_reaches_the_wire_for_its_ha_rows
+    roles = RolesDouble.new([ha_role(priority: 2_000, auto_failback_type: 1,
+                                     window_start: 0, window_end: 0)])
+    fog = NonClusterFogDouble.new(roles)
+    fog.stubs(:supports_clusters?).raises('the gate must not be asked of a known stand-alone resource')
+    cr = build_cr(fog)
+    cr.stubs(:cached_cluster_verdict).returns(false)
+
+    assert_not_predicate cr.cluster_ha_settings(leah), :found?
+    assert_equal 0, roles.calls, 'the role listing never ran'
+  end
+
   def test_a_machine_without_an_id_gets_no_ha_section
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([])))
 

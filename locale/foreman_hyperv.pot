@@ -44,12 +44,6 @@ msgstr ""
 msgid "Refusing the VLAN list: %<token>s is not a range of one or two numbers between 1 and 4094"
 msgstr ""
 
-#: app/models/concerns/fog_extensions/hyperv/server.rb:57
-msgid ""
-"Refusing to bind a machine to a cluster this compute resource has not read "
-"from its endpoint; nothing was asked of the host with that name"
-msgstr ""
-
 #: app/models/concerns/fog_extensions/hyperv/server.rb:120
 msgid "%<cpus>s CPUs and %<ram>s memory"
 msgstr ""

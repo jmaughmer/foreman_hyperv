@@ -243,23 +243,33 @@ module ForemanHyperv
 
     # Refuse-don't-guess: silence, undecodable JSON, a missing cluster witness and an
     # interface-less answer each refuse. Returns label → [addresses, saw-role?].
-    # The refuse ladder is the method: each branch answers its own refusal, and the test order is the contract.
-    # rubocop:disable-next Metrics/MethodLength
     def read_cluster_node_addresses
-      # A cached answer is re-tested on every call, never trusted.
-      reply = begin
-        scoped_cache(node_addresses_cache_key) do
+      # The cache stores only a VALIDATED answer: a transient empty or truncated
+      # reply must not poison the key for the full TTL — a failed read caches
+      # nothing, and the next call reads live (the cluster listing validates
+      # inside its cache block for the same reason).
+      scoped_cache(node_addresses_cache_key) { validated_cluster_address_rows }
+    end
+
+    # The read and its whole refuse ladder, inside the cache block: each branch
+    # answers its own refusal, and the test order is the contract. Every
+    # failure aborts before the block answers, so nothing unvalidated is
+    # ever written.
+    # rubocop:disable-next Metrics/MethodLength
+    def validated_cluster_address_rows
+      reply =
+        begin
           client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
+        rescue StandardError => e
+          raise ForemanHyperv::OperationRefused,
+                format(_('the cluster address read did not answer (%<error>s).'), error: e.class)
         end
-      rescue StandardError => e
-        raise ForemanHyperv::OperationRefused,
-              format(_('the cluster address read did not answer (%<error>s).'), error: e.class)
-      end
-      parsed = begin
-        Fog::JSON.decode(reply)
-      rescue StandardError
-        raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
-      end
+      parsed =
+        begin
+          Fog::JSON.decode(reply)
+        rescue StandardError
+          raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
+        end
       unless parsed.is_a?(Hash)
         raise ForemanHyperv::OperationRefused, _('the cluster address read answered no decodable JSON.')
       end

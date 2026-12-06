@@ -63,8 +63,6 @@ module ForemanHyperv
     SELF_RUNG_CREATE = { doing: 'Creating', aftermath: 'was asked of the host and nothing was created' }.freeze
     SELF_RUNG_DESTROY = { doing: 'Destroying', aftermath: 'was stopped and nothing was deleted' }.freeze
 
-    CLUSTER_VERDICT_CACHE_KEY = :hyperv_cluster_verdict
-
     private
 
     def cluster_membership_state
@@ -346,15 +344,21 @@ module ForemanHyperv
     end
 
     def cached_cluster_verdict
-      cluster_verdict_cache.cache_enabled? ? cluster_verdict_cache.read(CLUSTER_VERDICT_CACHE_KEY) : nil
+      cluster_verdict_cache.cache_enabled? ? cluster_verdict_cache.read(cluster_verdict_cache_key) : nil
     end
 
     def cache_cluster_verdict(verdict)
       return unless cluster_verdict_cache.cache_enabled?
 
-      cluster_verdict_cache.write(CLUSTER_VERDICT_CACHE_KEY, verdict)
+      cluster_verdict_cache.write(cluster_verdict_cache_key, verdict)
     rescue StandardError => e
       Rails.logger.warn "The Hyper-V membership verdict for #{name} could not be cached: #{e.message.lines.first}"
+    end
+
+    # The verdict rides the connection fingerprint: a credential or endpoint
+    # edit must not be served the previous connection's membership answer.
+    def cluster_verdict_cache_key
+      :"hyperv_cluster_verdict-#{connection_fingerprint}"
     end
 
     def cluster_verdict_cache

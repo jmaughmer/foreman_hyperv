@@ -115,6 +115,10 @@ module ForemanHyperv
 
     def cluster_ha_settings(vm)
       return HASettings.new(state: :not_found) if vm.id.blank?
+      # A resource already known stand-alone has no cluster roles to show;
+      # the short-circuit keeps the VM Show page off the probe and the flap
+      # pause entirely. A cold verdict still probes once, memoised.
+      return HASettings.new(state: :not_found) if cached_cluster_verdict == false
 
       roles = cluster_role_index
       return HASettings.new(state: :not_found) if roles.nil? || roles == :not_a_cluster

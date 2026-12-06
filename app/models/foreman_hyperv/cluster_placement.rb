@@ -196,6 +196,25 @@ module ForemanHyperv
       domain
     end
 
+    # The disk form's shared-volume sweep, once per request: the form renders
+    # a row per volume (and the Add Volume template), and every row would
+    # otherwise rebuild the same offered list and re-log the same
+    # excluded-volume lines. A read that fails answers no domains and warns
+    # once per request — never a 500 mid-form.
+    def form_storage_domains(cluster)
+      @form_storage_domains ||= {}
+      key = cluster.name.to_s
+      return @form_storage_domains[key] if @form_storage_domains.key?(key)
+
+      begin
+        @form_storage_domains[key] = available_storage_domains(cluster.name)
+      rescue StandardError => e
+        logger.warn "Hyper-V shared volumes for #{cluster.name} could not be read for the disk form: " \
+                    "#{e.message.lines.first}"
+        @form_storage_domains[key] = []
+      end
+    end
+
     def placement_storage_domains(cluster)
       # An identifier that names no cluster answers "no domains", not a crash:
       # a nil cluster has no volumes to sweep.

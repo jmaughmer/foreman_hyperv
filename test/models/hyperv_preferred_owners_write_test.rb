@@ -411,6 +411,21 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
                foreman_firmware_type: 'uefi', tpm_enabled: false)
   end
 
+  # The unbatched TPM read's accepted cost, pinned per call: the attribute
+  # builder reads the TPM seam exactly once — the read core's change-detect
+  # needs and no batch covers. The wire cost (one security shell per cold
+  # UEFI instance) is fog's own contract, recorded in the WAN budget table;
+  # what the plugin controls is reading it once, and a future in-plugin
+  # multiplication shows up here.
+  def test_compute_attributes_read_the_tpm_seam_exactly_once_per_call
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr = build_cr(fog)
+    vm = server_vm
+    vm.expects(:tpm_enabled).once.returns(false)
+
+    cr.vm_compute_attributes(vm)
+  end
+
   def test_compute_attributes_carry_the_current_list_for_change_detect
     fog = OwnersFog.new(RolesDouble.new([owners_role(preferred: %w[node2 node1])]))
     cr = build_cr(fog)

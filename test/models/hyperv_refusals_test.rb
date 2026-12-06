@@ -229,27 +229,23 @@ class HypervRefusalsTest < ActiveSupport::TestCase
 
   # --- fog_extensions cluster_name= (assignment-time sink) -------------------------
 
-  def test_cluster_name_assignment_reads_the_listing_and_not_the_name
+  def test_cluster_name_assignment_stores_the_name_and_asks_the_host_nothing
     service = FogSpy.new(@fog.calls)
-    listing = FogSpy.new(@fog.calls)
-    member = stub('cluster', name: 'HVCLUSTER', id: 'cid')
-
     fog_server = Fog::Hyperv::Compute::Server.new(service: service)
-    service.stubs(:clusters).returns(listing)
-    listing.stubs(:all).returns([member])
 
-    fog_server.cluster_name = 'hvcluster' # case-insensitive membership
-    assert_equal 'HVCLUSTER', fog_server.cluster.name
+    fog_server.cluster_name = 'hvcluster'
+    assert_equal 'hvcluster', fog_server.cluster_name
+    fog_server.cluster_name = ''
+    assert_nil fog_server.cluster_name
+    fog_server.cluster_name = 'HVCLUSTER'
+    assert_equal 'HVCLUSTER', fog_server.cluster_name
 
-    assert_raises(ForemanHyperv::OperationRefused) { fog_server.cluster_name = 'NOTACLUSTER' }
-    # Not a character question any more: the quoted string is simply not a
-    # member, and membership answers that in Ruby — the string still never
-    # reaches the wire.
-    assert_raises(ForemanHyperv::OperationRefused) { fog_server.cluster_name = "x';whoami;'" }
-    # And the name never went to fog as a filter: no call carried it.
+    # The writer reads nothing at all: membership is the compute resource's
+    # own gate — validate_placement! refuses a cluster the cached listing
+    # does not name, pinned through new_vm above — so a mass-assign never
+    # costs a live cluster listing, and no user string reaches the wire.
     @fog.strings.each { |s| assert_not_includes s, 'whoami' }
-    get_calls = @fog.calls.select { |(name, _args)| name == :get }
-    assert_empty get_calls
+    assert_empty @fog.calls
   end
 
   # --- the connection proof on the render path (WAN budget) --------------------

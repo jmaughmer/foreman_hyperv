@@ -38,19 +38,55 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   # rubocop:disable Lint/StructNewOverride -- the projected fog model really does
   # carry a size attribute; this double overrides Struct#size on purpose.
   VolDouble = Struct.new(:name, :id, :state, :owner_node, :volume_path, :size, :free_space,
-                         :percent_free, :fault_state, keyword_init: true)
+                         :percent_free, :fault_state, keyword_init: true) do
+    # The cache seam serializes the wire answer through #attributes and
+    # rebuilds it through the collection's #load — the round trip the real
+    # fog model makes.
+    def attributes
+      { name: name, id: id, state: state, owner_node: owner_node, volume_path: volume_path,
+        size: size, free_space: free_space, percent_free: percent_free, fault_state: fault_state }
+    end
+  end
   # rubocop:enable Lint/StructNewOverride
+
+  # The fog collection shape the cache seam rides: #all answers the wire
+  # (the scripted volumes), #load rebuilds models from cached attribute
+  # hashes — the real ClusterSharedVolumes answers exactly this way, and a
+  # plain array cannot play either arm.
+  class SharedVolumesCollection
+    include Enumerable
+
+    attr_reader :all_calls
+
+    def initialize(volumes)
+      @volumes = volumes
+      @all_calls = 0
+    end
+
+    def all
+      @all_calls += 1
+      @volumes
+    end
+
+    def load(attrs)
+      SharedVolumesCollection.new(attrs.map { |a| VolDouble.new(**a) })
+    end
+
+    def each(&block)
+      @volumes.each(&block)
+    end
+  end
 
   ClusterDouble = Struct.new(:id, :name, :volumes, keyword_init: true) do
     def shared_volumes
-      volumes
+      @shared_volumes ||= SharedVolumesCollection.new(volumes || [])
     end
   end
 
   # A cluster answer with no volume projection at all.
   NO_VOLUMES_CLUSTER = Struct.new(:id, :name) do
     def shared_volumes
-      []
+      SharedVolumesCollection.new([])
     end
   end
 
@@ -179,6 +215,37 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     cr.stubs(:clusters).returns([cluster])
 
     assert_raises(ForemanHyperv::OperationRefused) { cr.available_storage_domains('c') }
+  end
+
+  # ---- the disk form's sweep, once per request ------------------------------------
+
+  # The disk form renders a row per volume (and the Add Volume template), and
+  # every row would otherwise rebuild the same offered list and re-log the
+  # same excluded-volume lines. The form's sweep runs once per request.
+  def test_form_storage_domains_sweep_once_per_request
+    cr, cluster, = build_cr(volumes: [online_volume('Cluster Volume1', VOL1)])
+    collection = cluster.shared_volumes
+
+    first = cr.form_storage_domains(cluster)
+    second = cr.form_storage_domains(cluster)
+
+    assert_equal ['Cluster Volume1'], first.map(&:name)
+    assert_same first, second, 'the second row rode the request memo'
+    assert_equal 1, collection.all_calls, 'one sweep for the whole form'
+  end
+
+  # A read that fails answers no domains and warns once per request — never
+  # a 500 mid-form, and never the same warn per row.
+  def test_a_failing_form_sweep_warns_once_per_request_and_answers_no_domains
+    cr, cluster, log = build_cr
+    cluster.define_singleton_method(:shared_volumes) do
+      raise Timeout::Error, 'the read did not answer'
+    end
+
+    assert_empty cr.form_storage_domains(cluster)
+    assert_empty cr.form_storage_domains(cluster)
+
+    assert_equal 1, log.warnings.size, 'the failure warns once per request, not once per row'
   end
 
   # ---- the semantics the contract must not move --------------------------------------

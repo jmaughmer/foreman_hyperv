@@ -21,32 +21,16 @@ module FogExtensions
         hard_drives
       end
 
-      def cluster
-        @cluster
-      end
-
       def cluster_name
-        cluster&.name
+        @cluster_name
       end
 
-      # Membership in the cached cluster listing, answered in Ruby: no user text reaches the wire.
+      # The writer stores the name and nothing else — no listing read on every
+      # mass-assign. Membership is the compute resource's own gate:
+      # validate_placement! refuses a cluster the cached listing does not name,
+      # on every new_vm/create_vm/save_vm entry.
       def cluster_name=(name)
-        if name.blank?
-          @cluster = nil
-          return
-        end
-
-        wanted = name.to_s
-        found = service.clusters.all.detect do |candidate|
-          candidate.name.to_s.casecmp?(wanted) || candidate.id.to_s.casecmp?(wanted)
-        end
-        unless found
-          raise ForemanHyperv::OperationRefused,
-                _('Refusing to bind a machine to a cluster this compute resource has not read from ' \
-                  'its endpoint; nothing was asked of the host with that name')
-        end
-
-        @cluster = found
+        @cluster_name = name.presence&.to_s
       end
 
       def foreman_firmware_type

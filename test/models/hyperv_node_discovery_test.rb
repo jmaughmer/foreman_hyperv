@@ -101,9 +101,10 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
 
     attr_reader :fog_calls, :servers_get_calls, :run_cmd_calls
 
-    def initialize(roles: nil, address_answer: nil)
+    def initialize(roles: nil, address_answer: nil, address_answers: nil)
       @roles = roles
       @address_answer = address_answer
+      @address_answers = address_answers
       @fog_calls = []
       @servers_get_calls = []
       @run_cmd_calls = []
@@ -129,7 +130,8 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
 
     def run_cmd(script, _skip_json: nil)
       @run_cmd_calls << script
-      StdoutDouble.new(@address_answer)
+      answer = @address_answers ? @address_answers.shift : @address_answer
+      StdoutDouble.new(answer)
     end
 
     def servers
@@ -305,6 +307,42 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
       cr, = build_cr(fog: CrFog.new(address_answer: answer))
       assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, OWNER_NODE) }
     end
+  end
+
+  # A bad reply must not poison the key: the cache stores only a validated
+  # answer, so the transient empty reply raises, stores nothing, and the
+  # next request's resource reads live and succeeds. The old shape cached
+  # the raw stdout BEFORE validation, so one transient bad reply poisoned
+  # every later request for the full TTL. (Within one instance the read is
+  # memoised, refusal included — the cross-request claim is the cache's.)
+  def test_a_bad_address_reply_stores_nothing_and_the_next_request_reads_live
+    fog = CrFog.new(address_answers: ['', Fog::JSON.encode(measured_answer)])
+    cr = persisted_cr(fog)
+    key = node_addresses_key(cr)
+    Rails.cache.delete(key)
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    assert_nil Rails.cache.read(key), 'the failed read stored nothing — the key stays empty'
+
+    cr2 = persisted_cr(fog)
+    assert_equal DISCOVERED_IP, cr2.send(:discover_node_address, 'node2'),
+                 'the next request reads live and succeeds'
+    assert_equal 2, fog.run_cmd_calls.size, 'the retry read live — the bad answer was never trusted'
+  ensure
+    Rails.cache.delete(key) if defined?(key) && key
+  end
+
+  # The persisted shape core's cache requires (cache_enabled? asks both), the
+  # flap suite's build_persisted_cr pattern.
+  def persisted_cr(fog)
+    cr, = build_cr(fog: fog)
+    cr.stubs(:persisted?).returns(true)
+    cr.stubs(:caching_enabled?).returns(true)
+    cr
+  end
+
+  def node_addresses_key(cr)
+    "#{cr.send(:cache).send(:cache_key)}#{cr.send(:node_addresses_cache_key)}"
   end
 
   def test_an_answer_without_the_answering_cluster_is_refused

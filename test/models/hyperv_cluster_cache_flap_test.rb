@@ -214,17 +214,18 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
   end
 
   def clusters_key(cr)
-    "#{cr.send(:cache).send(:cache_key)}clusters"
+    "#{cr.send(:cache).send(:cache_key)}#{cr.send(:clusters_cache_key)}"
   end
 
   def cleanup_cache(cr)
     cache_key = cr.send(:cache).send(:cache_key)
+    fp = cr.send(:connection_fingerprint, cr.hyperv_node_overrides)
     Rails.cache.delete(clusters_key(cr))
-    Rails.cache.delete("#{cache_key}standalone-hypervisors")
-    Rails.cache.delete("#{cache_key}cluster-a-hypervisors")
-    Rails.cache.delete("#{cache_key}standalone-node-addresses")
-    Rails.cache.delete("#{cache_key}cluster-a-node-addresses")
-    Rails.cache.delete("#{cr.send(:cluster_verdict_cache).send(:cache_key)}hyperv_cluster_verdict")
+    Rails.cache.delete("#{cache_key}standalone-#{fp}-hypervisors")
+    Rails.cache.delete("#{cache_key}cluster-a-#{fp}-hypervisors")
+    Rails.cache.delete("#{cache_key}standalone-#{fp}-node-addresses")
+    Rails.cache.delete("#{cache_key}cluster-a-#{fp}-node-addresses")
+    Rails.cache.delete("#{cr.send(:cluster_verdict_cache).send(:cache_key)}#{cr.send(:cluster_verdict_cache_key)}")
     Rails.cache.delete("compute_resource_#{cr.id}-cache_scope_key")
   end
 
