@@ -172,12 +172,10 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     @fog.stubs(:vhds).returns(vhds)
     assert_equal "a'b", @cr.new_interface(name: "a'b").name
     @cr.new_volume(basename: 'x`whoami`', size: 1024)
-    assert_equal "x';whoami;'", @cr.new_cdrom(path: "x';whoami;'").path
 
     # Legitimate hashes are not collateral damage either.
     @cr.new_interface(name: 'Network Adapter', switch_name: 'Default Switch')
     @cr.new_volume(basename: 'Disk 1', size: 1024)
-    @cr.new_cdrom(path: 'C:\\images\\app.iso')
   end
 
   # --- placement membership ------------------------------------------------------

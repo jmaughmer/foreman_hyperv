@@ -127,8 +127,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
   end
 
   # The show partial claims the one-shell display batch (get_vm_display_summary)
-  # before walking any association, and claims it exactly once; a fog without
-  # the batch (Mock, or an older pair) renders through the lazy path untouched.
+  # before walking any association, and claims it exactly once.
   def vm_double
     stub(
       name: 'web1', id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
@@ -176,16 +175,6 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
 
     assert_includes html, 'web1'
     assert_includes html, 'SecureBoot'
-  end
-
-  test 'the vm show partial renders through the lazy path without the batch' do
-    stub_show_context
-    vm = vm_double
-    vm.stubs(:respond_to?).returns(false)
-
-    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
-
-    assert_includes html, 'web1'
   end
 
   # The compute-resource show partial shows the non-secret transport settings

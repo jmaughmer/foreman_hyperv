@@ -20,7 +20,7 @@ module ForemanHyperv
     end
 
     def humanized_name
-      N_('Transfer boot disk image to the Hyper-V host')
+      _('Transfer boot disk image to the Hyper-V host')
     end
 
     def humanized_input

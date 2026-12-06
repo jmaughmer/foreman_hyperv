@@ -44,9 +44,7 @@ module ForemanHyperv
       controller_number controller_type maximum_iops minimum_iops
     ].freeze
 
-    DVD_KEYS = %i[id identity name path controller_number controller_position].freeze
-
-    CONTEXT_KEYS = { nic: NIC_KEYS, hdd: HDD_KEYS, dvd: DVD_KEYS }.freeze
+    CONTEXT_KEYS = { nic: NIC_KEYS, hdd: HDD_KEYS }.freeze
 
     VM_CHILD_CONTEXTS = { interfaces_attributes: :nic, volumes_attributes: :hdd }.freeze
     # Rails/Foreman nested-attributes JS keys new rows "new_<timestamp>" (or

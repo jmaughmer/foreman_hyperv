@@ -27,6 +27,18 @@ msgstr ""
 msgid "%<name>s is not a Hyper-V compute resource."
 msgstr ""
 
+#: app/helpers/foreman_hyperv/compute_resources_vms_helper.rb:17
+msgid "Network Adapter"
+msgstr ""
+
+#: app/helpers/foreman_hyperv/compute_resources_vms_helper.rb:18
+msgid "DVD"
+msgstr ""
+
+#: app/helpers/foreman_hyperv/compute_resources_vms_helper.rb:19
+msgid "Floppy (Only for BIOS)"
+msgstr ""
+
 #: app/lib/foreman_hyperv/bootdisk_pull.rb:23
 msgid "Transfer boot disk image to the Hyper-V host"
 msgstr ""
@@ -35,8 +47,8 @@ msgstr ""
 msgid "boot disk transfer for compute resource %<cr_id>s"
 msgstr ""
 
-#: app/models/concerns/fog_extensions/hyperv/hard_drive.rb:14
-#: app/models/concerns/fog_extensions/hyperv/hard_drive.rb:25
+#: app/models/concerns/fog_extensions/hyperv/hard_drive.rb:13
+#: app/models/concerns/fog_extensions/hyperv/hard_drive.rb:24
 msgid "Can't modify a physical disk"
 msgstr ""
 
@@ -392,7 +404,7 @@ msgid ""
 "routed the target. Nothing %{aftermath}."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:48
+#: app/models/foreman_hyperv/hyperv.rb:46
 msgid ""
 "Automatic failback was asked for a machine that will not carry a cluster "
 "role: failback is a property of the role, so there is nothing to set it on. "
@@ -400,7 +412,7 @@ msgid ""
 "Nothing was asked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:61
+#: app/models/foreman_hyperv/hyperv.rb:59
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the cluster classification reads did not answer on this attempt, and an "
@@ -408,7 +420,7 @@ msgid ""
 "nothing was deleted; the reads are made again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:67
+#: app/models/foreman_hyperv/hyperv.rb:65
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the machine's cluster role did not answer, and a role that cannot be checked "
@@ -416,7 +428,7 @@ msgid ""
 "the reads are made again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:73
+#: app/models/foreman_hyperv/hyperv.rb:71
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the machine has checkpoints, and deleting its disks would orphan the "
@@ -424,7 +436,7 @@ msgid ""
 "Nothing was stopped, detached or deleted."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:78
+#: app/models/foreman_hyperv/hyperv.rb:76
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the checkpoint read did not answer, and a chain that cannot be seen cannot "
@@ -432,7 +444,7 @@ msgid ""
 "again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:84
+#: app/models/foreman_hyperv/hyperv.rb:82
 msgid ""
 "Removing that disk is refused: its file is not attributable to this "
 "machine’s folder or a storage root the hypervisor named, or its sharing "
@@ -441,96 +453,96 @@ msgid ""
 "deleted; the disk stays exactly as it is."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:143
+#: app/models/foreman_hyperv/hyperv.rb:137
 msgid "%<url>s did not return a Hyper-V host"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:647
+#: app/models/foreman_hyperv/hyperv.rb:638
 msgid "VM lacks generation"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:648
+#: app/models/foreman_hyperv/hyperv.rb:639
 msgid "VM lacks memory"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:649
+#: app/models/foreman_hyperv/hyperv.rb:640
 msgid "VM lacks CPUs"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:652
+#: app/models/foreman_hyperv/hyperv.rb:643
 msgid "VM lacks memory minimum"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:653
+#: app/models/foreman_hyperv/hyperv.rb:644
 msgid "VM lacks memory maximum"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:701
-#: app/models/foreman_hyperv/hyperv.rb:857
+#: app/models/foreman_hyperv/hyperv.rb:692
+#: app/models/foreman_hyperv/hyperv.rb:850
 msgid "A generation 2 virtual machine cannot carry a legacy network adapter"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:709
+#: app/models/foreman_hyperv/hyperv.rb:700
 msgid "Interface is missing access VLAN"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:711
+#: app/models/foreman_hyperv/hyperv.rb:702
 msgid "Interface is missing native VLAN"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:712
+#: app/models/foreman_hyperv/hyperv.rb:703
 msgid "Interface is missing allowed VLANs"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:716
+#: app/models/foreman_hyperv/hyperv.rb:707
 msgid "Interface has unknown VLAN mode"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:721
+#: app/models/foreman_hyperv/hyperv.rb:712
 msgid "Interface is missing primary VLAN"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:724
+#: app/models/foreman_hyperv/hyperv.rb:715
 msgid "Interface is missing secondary VLANs"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:726
+#: app/models/foreman_hyperv/hyperv.rb:717
 msgid "Interface is missing secondary VLAN"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:853
+#: app/models/foreman_hyperv/hyperv.rb:846
 msgid ""
 "Changing an existing synthetic network adapter to a legacy network adapter "
 "is not supported"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:861
+#: app/models/foreman_hyperv/hyperv.rb:854
 msgid ""
 "Converting a legacy network adapter to a synthetic one needs the virtual "
 "machine to be off"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1000
+#: app/models/foreman_hyperv/hyperv.rb:993
 msgid "Volume lacks name"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1003
+#: app/models/foreman_hyperv/hyperv.rb:996
 msgid "Volume name should not include a file extension"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1004
+#: app/models/foreman_hyperv/hyperv.rb:997
 msgid "Volume name is not a plain file name"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1005
+#: app/models/foreman_hyperv/hyperv.rb:998
 msgid "Volume lacks size"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1009
+#: app/models/foreman_hyperv/hyperv.rb:1002
 msgid "Volume names need to be unique"
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:1102
+#: app/models/foreman_hyperv/hyperv.rb:1095
 msgid ""
 "Volume %<volume>s is not on the machine: a drive the endpoint does not carry "
 "cannot be resized or updated"
@@ -917,7 +929,7 @@ msgid "Automatic failback"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:46
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:86
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:88
 msgid "Preferred owners"
 msgstr ""
 
@@ -992,7 +1004,7 @@ msgid "Has effect only for boot disk provisioning."
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:87
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:15
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:6
 msgid "CPUs"
 msgstr ""
 
@@ -1061,7 +1073,7 @@ msgid "Secondary VLANs"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:7
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:14
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:5
 msgid "Name"
 msgstr ""
 
@@ -1084,36 +1096,36 @@ msgid ""
 "moves its files."
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:6
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:20
 msgid ""
 "The cluster did not answer the list of its computers, so this page shows "
 "only the machines the endpoint itself reports. Other machines may exist."
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:8
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:22
 msgid ""
 "The machines owned by these cluster computers are missing from this list "
 "because their registration could not be read: %{nodes}. This is a read "
 "failure, not a set of deleted machines."
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:16
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:7
 msgid "Memory"
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:17
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:8
 msgid "Computer"
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:18
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:9
 msgid "Registration"
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:19
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:10
 msgid "Power"
 msgstr ""
 
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:20
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:11
 msgid "Actions"
 msgstr ""
 
@@ -1149,19 +1161,19 @@ msgstr ""
 msgid "%<name>s - Physical (%<controller>s)"
 msgstr ""
 
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:71
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:73
 msgid "Failover priority"
 msgstr ""
 
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:76
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:78
 msgid "Cluster auto failback"
 msgstr ""
 
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:80
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:82
 msgid "Failback window"
 msgstr ""
 
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:92
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:94
 msgid "Running on"
 msgstr ""
 
@@ -1219,20 +1231,20 @@ msgid ""
 "deferred once the transfer lands. 0 transfers every boot disk image inline."
 msgstr ""
 
-#: lib/foreman_hyperv/input_validation.rb:65
+#: lib/foreman_hyperv/input_validation.rb:63
 msgid ""
 "A virtual machine must be addressed by the GUID Hyper-V gave it; nothing was "
 "asked of the host with this identifier"
 msgstr ""
 
-#: lib/foreman_hyperv/input_validation.rb:101
+#: lib/foreman_hyperv/input_validation.rb:99
 msgid ""
 "A device identifier must be the GUID, the Microsoft: device path, or the "
 "form row id the endpoint reported; nothing was asked of the machine with "
 "this identifier"
 msgstr ""
 
-#: lib/foreman_hyperv/input_validation.rb:153
+#: lib/foreman_hyperv/input_validation.rb:151
 msgid ""
 "Refusing to send this to the Hyper-V host: the value for '%<field>s' is not "
 "text that field is allowed to carry"

@@ -4,14 +4,13 @@ module FogExtensions
   module Hyperv
     module HardDrive
       extend ActiveSupport::Concern
-      include ActionView::Helpers::NumberHelper
 
       # Survives the volume-assignment pass so placement validation can read it;
       # not a declared fog attribute, so it stays out of the composed request.
       attr_accessor :datastore
 
       def size_bytes=(new_size)
-        raise ArgumentError, N_("Can't modify a physical disk") if disk
+        raise ArgumentError, _("Can't modify a physical disk") if disk
 
         self.vhd ||= Fog::Hyperv::Compute::Vhd.new unless persisted?
         vhd.size = new_size
@@ -22,7 +21,7 @@ module FogExtensions
       end
 
       def basename=(new_basename)
-        raise ArgumentError, N_("Can't modify a physical disk") if disk
+        raise ArgumentError, _("Can't modify a physical disk") if disk
 
         self.vhd ||= Fog::Hyperv::Compute::Vhd.new unless persisted?
         vhd.basename = new_basename

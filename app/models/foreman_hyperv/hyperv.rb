@@ -37,8 +37,6 @@ module ForemanHyperv
     validate :hyperv_cache_ttl
     after_validation :validate_connectivity unless Rails.env.test?
 
-    delegate :servers, to: :client
-
     # Request-scoped, not persisted: computers whose registration read failed.
     attr_accessor :unreachable_cluster_computers
     # Speculative endpoint-side reads started for this instance's first listing.
@@ -94,10 +92,6 @@ module ForemanHyperv
 
     def self.provider_friendly_name
       'Hyper-V'
-    end
-
-    def to_label
-      "#{name} (#{provider_friendly_name})"
     end
 
     def self.available?
@@ -171,14 +165,16 @@ module ForemanHyperv
     def new_vm(attr = {})
       # Validate and gate the input before it reaches fog's mass-assign.
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      # Work on our own copy: the caller's hash is never mutated, and string
+      # keys become the symbols fog's mass-assign expects.
+      attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       validate_placement!(attr)
       apply_firmware_attributes(attr)
       attr.delete :id
 
       vm = super
       # Core's new_vm returns nil when the connection test failed (and callers
-      # like pretty_vm_attrs tolerate that). Assigning onto nil here turned a
-      # dead WinRM endpoint into a NoMethodError 500 instead of a clean error.
+      # like pretty_vm_attrs tolerate that).
       return nil if vm.nil?
 
       iface_nested_attrs = nested_attributes_for :interfaces, attr[:interfaces_attributes]
@@ -200,17 +196,16 @@ module ForemanHyperv
         end
       end
       volume_nested_attrs = nested_attributes_for :volumes, attr[:volumes_attributes]
-      vm.hard_drives = volume_nested_attrs.map do |attr|
-        attr.delete :id
+      vm.hard_drives = volume_nested_attrs.map do |volume_attr|
+        volume_attr.delete :id
         Fog::Hyperv::Compute::HardDrive.new(service: vm.service, vm: vm).tap do |hdd|
-          attr.select { |_, v| v.present? }.each do |k, v|
+          volume_attr.select { |_, v| v.present? }.each do |k, v|
             next unless hdd.respond_to?(:"#{k}=")
 
             hdd.send(:"#{k}=", v)
           end
         end
       end
-      vm.id = nil
       vm
     end
 
@@ -382,7 +377,6 @@ module ForemanHyperv
       # Completeness is decided on the merged whole; writes only for named keys.
       vm = find_vm_for_change(uuid)
       merged = vm.attributes.merge(attr)
-      merged.delete(:start)
 
       validate_vm(merged)
       validate_interfaces(merged)
@@ -550,17 +544,14 @@ module ForemanHyperv
 
     def new_volume(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :hdd)
+      # Work on our own copy: the caller's hash is never mutated, and string
+      # keys become the symbols the splat below requires.
+      attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       basename = attr.delete(:basename) { 'Disk' }
       size = attr.delete(:size)
 
       vhd = client.vhds.new({ basename: basename, size: size }.compact)
       Fog::Hyperv::Compute::HardDrive.new vhd: vhd, **attr
-    end
-
-    # Validated rather than deleted: fog's mass-assign is raw.
-    def new_cdrom(attr = {})
-      ForemanHyperv::InputValidation.validate_hash!(attr, context: :dvd)
-      Fog::Hyperv::Compute::DvdDrive.new attr
     end
 
     def vm_instance_defaults
@@ -760,7 +751,7 @@ module ForemanHyperv
     end
 
     def configure_created_nic(nic, iface, media_boot)
-      apply_nic_writes(nic, iface.except(:identity, :ip, :ip6, :is_legacy))
+      apply_nic_writes(nic, resolve_nic_switch(iface.except(:identity, :ip, :ip6, :is_legacy)))
       apply_create_legacy_shape(nic, iface, media_boot)
       nic.save
     end
@@ -818,7 +809,9 @@ module ForemanHyperv
     end
 
     def apply_nic_writes(nic, attrs)
-      resolve_nic_switch(attrs).each do |k, v|
+      # attrs arrives resolved (callers run resolve_nic_switch first): the
+      # switch identity is a name by the time it gets written.
+      attrs.each do |k, v|
         # The form and the API carry Foreman's own NIC keys (identifier,
         # subnet_id, managed, …) beside fog's: only the setters the adapter
         # answers are written — the rest are not this object's to set.

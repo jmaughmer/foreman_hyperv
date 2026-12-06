@@ -77,7 +77,6 @@ class InputValidationTest < ActiveSupport::TestCase
       IV.validate_hash!({ iso_upload_storage: value }, context: :vm)
       IV.validate_hash!({ name: value, switch_name: value, mac: value }, context: :nic)
       IV.validate_hash!({ basename: value, path: value, datastore: value }, context: :hdd)
-      IV.validate_hash!({ path: value }, context: :dvd)
     end
     IV.validate_hash!({ ip: "1.2.3.4';whoami;'" }, context: :nic)
     IV.validate_hash!({ ip6: 'fe80::$(id)' }, context: :nic)
@@ -174,7 +173,6 @@ class InputValidationTest < ActiveSupport::TestCase
     IV.validate_hash!(interfaces_attributes: [{ name: 'Network Adapter', mac_address: '00155D0A0B0C' }])
     IV.validate_hash!(volumes_attributes: [{ basename: 'Disk', size: 1024 }])
     IV.validate_hash!({ mac: '00155D0A0B0C' }, context: :nic)
-    IV.validate_hash!({ path: 'C:\\ClusterStorage\\Volume3\\iso\\cd.iso' }, context: :dvd)
   end
 
   # Core's ComputeResource#host_interfaces_attrs merges ip: and ip6: onto

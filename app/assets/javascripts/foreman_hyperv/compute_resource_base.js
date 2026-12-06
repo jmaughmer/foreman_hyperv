@@ -1,10 +1,15 @@
-// Selects never fire onload, so their first-load pass runs the onchange handlers here.
+// Selects never fire onload, so the host select's first-load dimming runs here.
+// The cluster select needs no first-load pass: a disabled one (Edit Host) changes
+// nothing, a blank one (multi-cluster) keeps the server-rendered options, and a
+// preselected one (single cluster) already shows them — the view preselects only
+// when it also renders the options.
 // Handlers are fail-open: a failed fetch or empty selection leaves the server-rendered choices standing.
 $(document).ready(function () {
-  $('#host_compute_attributes_cluster_name, #compute_attribute_vm_attrs_cluster_name')
-    .each(function () { hypervClusterChange(this); });
   $('#host_compute_attributes_computer_name, #compute_attribute_vm_attrs_computer_name')
-    .each(function () { hypervHostChange(this); });
+    .each(function () {
+      if ($(this).prop('disabled')) { return; }
+      hypervHostChange(this);
+    });
 });
 
 function hypervDynamicMemoryChange(item) {
@@ -27,8 +32,6 @@ function hypervDynamicMemoryChange(item) {
 }
 
 function hypervHostChange(item) {
-  console.log('Hyper-V host changed to ' + $(item).val());
-
   // Ask the endpoint which switches this node answers; options the node is
   // proven to lack are dimmed. The save-time model gate is the enforcement.
   hypervFilterSwitchesForHost(item);
@@ -80,7 +83,7 @@ function hypervFilterSwitchesForHost(hostSelect) {
       $select.find('option').prop('disabled', false);
       $select.next('span.hyperv-switch-hosts-note').remove();
       if (note) {
-        $select.after('<span class="hyperv-switch-hosts-note help-block">' + note + '</span>');
+        $select.after($('<span class="hyperv-switch-hosts-note help-block"></span>').text(note));
       }
     });
   };
@@ -183,10 +186,17 @@ function hypervVLANPrivateModeChange(item) {
 // A failed fetch keeps the server-rendered options; a selection survives only while the new list still offers it.
 var hypervClusterChangeGen = 0;
 function hypervClusterChange(item) {
+  var $form = $(item).closest('form');
+
+  // A cluster change re-keys the switch-hosts map (its cache key carries the
+  // cluster): re-dim every switch select against the new cluster's answers.
+  $form.find('select[name$="computer_name]"]').each(function () {
+    hypervFilterSwitchesForHost(this);
+  });
+
   var url = $(item).data('hyperv-storage-domains-base-url');
   if (!url) { return; }
 
-  var $form = $(item).closest('form');
   var selects = $form.find('select[name$="[datastore]"]');
   if (selects.length === 0) { return; }
 
