@@ -21,11 +21,20 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = '>= 3.0'
 
   # Pre-release floor for 0.3.x lab builds; switch to '~> 0.3' for the final release PR.
-  # The '.a' is load-bearing: rubygems' segment comparison lets '>= 0.3.0.pre' match
-  # digit-led SHA builds (0.3.0.pre.71750be) but NOT letter-led ones (0.3.0.pre.ba39445),
-  # so the bare floor silently rejects exactly the builds deploys must resolve. '>=
-  # 0.3.0.pre.a' accepts every 0.3.0.pre.<hex-sha> and the eventual 0.3.0 release.
-  spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre.a'
+  # Interim floor: 0.3.x is not published to rubygems yet, and the lab serves
+  # letter-led SHA prereleases ('0.3.0.pre.a<sha>') that a bare '~> 0.3' would
+  # refuse — RubyGems matches a prerelease only to a requirement that names one.
+  # The '< 0.4' bound keeps a future 1.x from resolving; the release PR swaps
+  # this for the plain '~> 0.3' the versioning rule describes.
+  spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre.a', '< 0.4'
+
+  # BootdiskPull < ::Actions::Base is eager-loaded, so a Foreman without
+  # foreman-tasks dies at boot (NameError on Actions); the light-mode ISO path
+  # needs foreman_bootdisk's generator. The floors are what the plugin's API
+  # use requires — Foreman core pins neither (deployment-level gems), and the
+  # seam suites pin foreman_bootdisk 24.1.0 as the verified surface.
+  spec.add_dependency 'foreman_bootdisk', '>= 22.0'
+  spec.add_dependency 'foreman-tasks', '>= 11.0'
 
   spec.add_development_dependency 'bundler'
   spec.add_development_dependency 'minitest'

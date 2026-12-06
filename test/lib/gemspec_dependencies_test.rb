@@ -1,0 +1,40 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+
+# The gemspec is the deployment contract, and two of its bounds decide what a
+# bare Foreman can boot and what fog a deploy resolves: BootdiskPull <
+# ::Actions::Base is eager-loaded, so an undeclared foreman-tasks is a
+# NameError at boot; the fog bound must accept the lab's letter-led SHA
+# prereleases and refuse both the 0.2.x era and any future 1.x. These pin
+# what the constraints ACCEPT and REFUSE, not the version numbers — the
+# numbers move, the shapes are the contract.
+class GemspecDependenciesTest < ActiveSupport::TestCase
+  GEMSPEC = Gem::Specification.load(File.expand_path('../../foreman_hyperv.gemspec', __dir__))
+
+  def dependency(name)
+    GEMSPEC.dependencies.find { |d| d.name == name }
+  end
+
+  test 'the eager-loaded action dependency is declared: an undeclared foreman-tasks is a boot NameError' do
+    refute_nil dependency('foreman-tasks'),
+               'BootdiskPull < ::Actions::Base sits in an eager-loaded path; production eager load ' \
+               'evaluates the superclass reference before any provider is touched'
+  end
+
+  test 'the light-mode ISO dependency is declared' do
+    refute_nil dependency('foreman_bootdisk'),
+               'the light boot-disk path renders through ForemanBootdisk::ISOGenerator'
+  end
+
+  test 'the fog bound accepts the lab prereleases and refuses the eras before and after' do
+    requirement = dependency('fog-hyperv').requirement
+
+    assert requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a1b2c3d')),
+           'the lab serves letter-led SHA prereleases; a bound that refuses them unresolves every deploy'
+    assert requirement.satisfied_by?(Gem::Version.new('0.3.0'))
+    refute requirement.satisfied_by?(Gem::Version.new('0.2.2')), 'the 0.2.x era lacks the contract these fixes ride'
+    refute requirement.satisfied_by?(Gem::Version.new('0.4.0'))
+    refute requirement.satisfied_by?(Gem::Version.new('1.0.0')), 'an unbounded fog would one day resolve a 1.x'
+  end
+end

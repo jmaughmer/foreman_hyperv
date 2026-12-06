@@ -215,7 +215,7 @@ module ForemanHyperv
 
       ticket = raw.with_indifferent_access
       task_id = Rails.cache.read(bootdisk_task_key(vm_id))
-      return ticket if task_id.blank? || !defined?(ForemanTasks::Task)
+      return ticket if task_id.blank?
 
       task = ForemanTasks::Task.find_by(id: task_id)
       return ticket if task && %w[stopped paused].exclude?(task.state)
