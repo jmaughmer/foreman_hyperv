@@ -25,10 +25,10 @@ Style/HashSyntax:
 Metrics/MethodLength:
   Max: 40
 
-# Fix S3 (2026-11-28): Metrics/Naming were blanket-disabled (lines 30-33), which let
-# app/models/foreman_hyperv/hyperv.rb reach 4,834 lines without a single warning.
-# Departments are re-enabled with explicit caps; lint runs FULL FILES via
-# hyperv-sandbox/bin/lint.sh (not diff-only OWNED=0 attribution).
+# Metrics/Naming were once blanket-disabled, which let the resource class
+# grow to thousands of lines without a single warning. Departments are
+# re-enabled with explicit caps; lint runs FULL FILES, not diff-only
+# attribution.
 Metrics:
   Enabled: true
 Naming:

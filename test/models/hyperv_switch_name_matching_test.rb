@@ -6,17 +6,17 @@ require 'test_helper'
 # resolved to the shared switch name it names, exactly as the write side
 # resolves it before fog dials the target.
 #
-# The acceptance row proved the shape end to end (evidence §57): the machine was
+# The acceptance shape, end to end: the machine was
 # built on NODE2, NIC connected, disks on Volume1, the role Add landed — and
 # core's own "Query instance details" step then died with "Could not find virtual
 # machine network interface matching 192.0.2.161". setComputeDetails asks the
 # created machine (select_nic) for the MAC of every physical Foreman NIC, and the
 # match runs on mac (the Foreman NIC has none yet on create), then on switch
 # identity. A virtual switch is a per-node resource: the NIC record carries the
-# ENDPOINT's GUID for "External" (908ed04b-… measured on the lab form), while the
+# ENDPOINT's GUID for "External" (908ed04b-…), while the
 # queried adapter answers the node's own GUID for the same switch
-# (Get-VMNetworkAdapter on NODE2), under switch_name "External" (measured on
-# both rungs). Neither GUID matches the other off the endpoint node, the stored
+# (Get-VMNetworkAdapter on NODE2), under switch_name "External". Neither GUID
+# matches the other off the endpoint node, the stored
 # compute_attributes carry no switch_name, and the existing name fallback had
 # nothing to compare — so the match fell through to nothing and the orchestration
 # rolled the machine back. The endpoint's own switch listing is the one table
@@ -25,7 +25,7 @@ require 'test_helper'
 # translation, and select_nic uses it as the last cross-node identity both sides
 # can answer to.
 class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
-  ENDPOINT_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603' # NODE1's GUID for "External" (measured)
+  ENDPOINT_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603' # NODE1's GUID for "External"
   NODE_GUID = '0f4f2b6d-2f77-4715-82a2-64881a921f57'     # NODE2's GUID, same "External"
   ADAPTER_ID = 'Microsoft:47BCF071-75B6-495B-A1C2-0A77622D482B\\84B39840-3455-4A56-A585-D84556520B89'
 
@@ -43,7 +43,7 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
                                                   'vlan_operation_mode' => 'Untagged' })
   end
 
-  # An adapter exactly as the queried machine answers it (measured): the node's
+  # An adapter exactly as the queried machine answers it: the node's
   # GUID, the shared name, a MAC already assigned by the hypervisor.
   AdapterDouble = Struct.new(:id, :mac, :name, :switch_id, :switch_name, :vlan_operation_mode, keyword_init: true)
 
@@ -110,7 +110,7 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VOL1 = 'C:\ClusterStorage\Volume1'
-  VM_NAME = 'plg28-row'
+  VM_NAME = 'switch-row'
   VM_ID = '47bcf071-75b6-495b-a1c2-0a77622d482b'
   NODE = 'NODE2'
   NODE_IP = '192.0.2.67'
@@ -162,7 +162,7 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
   end
 
   def build_cr
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.hyperv_node_overrides = "#{NODE.downcase} = #{NODE_IP}"
     cr.stubs(:client).returns(AttachFog.new)
     cr.stubs(:client_for_node).with(NODE).returns(AttachFog.new)
@@ -172,7 +172,7 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
     cr.stubs(:validate_volumes)
     cr.stubs(:create_interfaces)
     cr.stubs(:create_volumes)
-    cr.stubs(:cluster_named).returns(stub('cluster', name: 'CLUSTER1'))
+    cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
     )
@@ -187,9 +187,9 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
 
   def test_a_created_machine_carries_the_endpoint_translation_of_its_switch_guids
     cr = build_cr
-    vm = cr.create_vm(name: VM_NAME, cluster_name: 'CLUSTER1', computer_name: NODE, start: '0',
+    vm = cr.create_vm(name: VM_NAME, cluster_name: 'mock-cluster', computer_name: NODE, start: '0',
                       generation: 2, memory_startup: '512', processor_count: '1',
-                      dynamic_memory_enabled: '0', notes: 'plg28')
+                      dynamic_memory_enabled: '0', notes: 'switch')
 
     resolver = vm.switch_name_resolver
     assert_not_nil resolver,

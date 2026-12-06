@@ -4,8 +4,8 @@ require 'test_helper'
 require 'active_support/test_case'
 
 # the operator's deliberate opt-out of WinRM certificate verification,
-# and the transport refusals' honesty about it. The trust model is row (w)'s,
-# verbatim: http composes for any identity; https composes for a hostname a
+# and the transport refusals' honesty about it. The trust model:
+# http composes for any identity; https composes for a hostname a
 # certificate can be verified against, which on this platform means an
 # explicit hyperv_ca_trust_path (fog's default store does not see the system
 # anchors). the contract refused to FORCE verification off on the operator; the contract
@@ -33,13 +33,13 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervSslVerifyTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_HOST = 'node1.lab.example.com'
+  CR_HOST = 'node1.example.com'
   CR_URL = "http://#{CR_HOST}:5985/wsman".freeze
   CR_URL_TLS = "https://#{CR_HOST}:5986/wsman".freeze
   OWNER_NODE = 'NODE2'
   NODE_IP = '192.0.2.67'
   NODE_FQDN = 'node2.lab.example.com'
-  CA_FILE = '/etc/pki/hv-lab/ca.crt'
+  CA_FILE = '/etc/pki/test-ca/ca.crt'
 
   def setup
     unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
@@ -53,7 +53,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   end
 
   def build_cr(url: CR_URL, overrides: nil, ca_trust_path: nil, ssl_verify: :unset)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.hyperv_node_overrides = overrides
     cr.hyperv_ca_trust_path = ca_trust_path
     cr.hyperv_ssl_verify = ssl_verify if ssl_verify != :unset
@@ -75,7 +75,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   end
 
   def test_the_new_resource_defaults_to_verifying
-    assert_equal true, ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u',
+    assert_equal true, ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u',
                                                  password: 'p').hyperv_ssl_verify
   end
 
@@ -196,7 +196,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
                  'a CA file changes what the same endpoint answer means'
 
     certified = build_cr
-    certified.hyperv_client_cert = '/etc/pki/hv-lab/client.crt'
+    certified.hyperv_client_cert = '/etc/pki/test-ca/client.crt'
     refute_equal base, certified.send(:hypervisor_cache_key).to_s,
                  'a client certificate is a different identity at the same url'
   end

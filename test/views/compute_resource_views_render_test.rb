@@ -3,7 +3,7 @@
 require 'test_helper'
 require 'ostruct'
 
-# Real ERB rendering (fix S7.1) — the deploy scripts' `ERB.new(...).src | ruby -c`
+# Real ERB rendering — the deploy scripts' `ERB.new(...).src | ruby -c`
 # "test" only syntax-checked the compiled source and NEVER executed it against a
 # Hyperv instance, so the private endpoint_cluster call (a 500 at render time on
 # EVERY resource edit form) and the dead `<select onload=...>` shipped through
@@ -163,7 +163,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_match(/<option selected="selected" value="full">/, html,
                  'the stored media mode pre-selects, so an edit round-trip keeps it')
     assert_match(/<option selected="selected" value="C:\\VMs">/, html,
-                 'the stored storage root pre-selects (N9 rebuild round-trip)')
+                 'the stored storage root pre-selects (the rebuild round-trip)')
   end
 
   test 'the vm show partial claims the display batch exactly once' do

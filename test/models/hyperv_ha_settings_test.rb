@@ -15,8 +15,8 @@ require 'test_helper'
 # Manager is honest; a half-editable knob is a trap.
 #
 # What this suite pins:
-#   1. the measured shape of the lab cluster renders the labeled rows —
-#      priority 2000 → "Medium (2000)", failback 1 → "On (1)", the measured
+#   1. the documented cluster shape renders the labeled rows —
+#      priority 2000 → "Medium (2000)", failback 1 → "On (1)", the
 #      4294967295 sentinel → "None" (the documented map rides WITH its raw
 #      value, because the raw value is what the cluster actually said);
 #   2. values the map does not know show raw only (4500 is a priority, not
@@ -32,8 +32,8 @@ require 'test_helper'
 #      Registration column's join.
 #
 # the contract adds the fourth row the same listing already carries: the cluster's
-# preferred owners for this role. Measured on CLUSTER1 (evidence §76), the
-# three arrived states are three different claims — a list of node names is a
+# preferred owners for this role. The three arrived states are three
+# different claims — a list of node names is a
 # restricted preference, [] is the cluster's own positive "no restricted list,
 # any node may own" answer, and nil means the group's owner read FAILED, which
 # must never render as "no restriction". A fog without the owner-node contract
@@ -42,7 +42,7 @@ require 'test_helper'
 class HypervHaSettingsTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  LEAH = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
+  HA_VM = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
   OTHER = '3323c48a-a1bb-4609-b25d-b02013bc701f'
   SENTINEL = 4_294_967_295
 
@@ -124,55 +124,54 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
   end
 
-  def leah
-    VmDouble.new(id: LEAH, name: 'leah-navia.example.com', path: 'http://hyperv/scim/v2/Machines/leah')
+  def ha_vm
+    VmDouble.new(id: HA_VM, name: 'ha-row.example.com', path: 'http://hyperv/scim/v2/Machines/ha-row')
   end
 
-  # The default preferred: [] is the state the lab cluster answers for every
-  # group today (evidence §76: unset reads []), so the pre-existing rows keep
+  # The default preferred: [] is the state the cluster answers for every
+  # group whose list is unset, so the pre-existing rows keep
   # facing exactly what the page faces.
-  def ha_role(priority:, auto_failback_type:, window_start:, window_end:, id: LEAH, preferred: [])
-    HaRoleDouble.new(name: 'leah-navia.example.com', virtual_machine_id: id, owner_node: 'NODE1',
-                     attributes: { name: 'leah-navia.example.com', owner_node: 'NODE1',
+  def ha_role(priority:, auto_failback_type:, window_start:, window_end:, id: HA_VM, preferred: [])
+    HaRoleDouble.new(name: 'ha-row.example.com', virtual_machine_id: id, owner_node: 'NODE1',
+                     attributes: { name: 'ha-row.example.com', owner_node: 'NODE1',
                                    priority: priority, auto_failback_type: auto_failback_type,
                                    failback_window_start: window_start, failback_window_end: window_end,
                                    preferred_node_names: preferred })
   end
 
   def build_cr(fog)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr
   end
 
-  def test_the_measured_cluster_shape_renders_the_three_labeled_rows
-    # The exact values the live cluster answers for leah-navia (rails-runner
-    # row, evidence §74): priority 2000, AutoFailbackType 1, no window.
+  def test_the_cluster_shape_renders_the_three_labeled_rows
+    # The documented row shape: priority 2000, AutoFailbackType 1, no window.
     role = ha_role(priority: 2_000, auto_failback_type: 1, window_start: SENTINEL, window_end: SENTINEL)
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
-    ha = cr.cluster_ha_settings(leah)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_predicate ha, :found?, 'the cluster owns this machine, so the page may speak of its HA settings'
     assert_equal 'Medium (2000)', ha.priority_label,
                  'the documented word AND the raw number the cluster reported — the operator reads both'
     assert_equal 'On (1)', ha.auto_failback_label
     assert_equal 'None', ha.failback_window_label,
-                 'the measured 4294967295 sentinel means no window, not minute 4294967295'
+                 'the 4294967295 sentinel means no window, not minute 4294967295'
     assert_equal 'Any node (no restriction)', ha.preferred_owners_label,
-                 'the [] leah-navia answers today is the cluster\'s own "no restricted list" state (§76)'
+                 'the [] an unset group answers is the cluster\'s own "no restricted list" state'
   end
 
   def test_the_rest_of_the_documented_map_renders_with_its_raw_alongside
     role = ha_role(priority: 3_000, auto_failback_type: 0, window_start: 120, window_end: 180)
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
-    ha = cr.cluster_ha_settings(leah)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_equal 'High (3000)', ha.priority_label
     assert_equal 'Off (0)', ha.auto_failback_label
     assert_equal '120–180 (raw cluster values)', ha.failback_window_label,
-                 'a real window renders raw: this fork has measured the sentinel, not the unit'
+                 'a real window renders raw: the documented contract names the sentinel, not the unit'
   end
 
   def test_low_and_none_priorities_are_documented_words_not_mystery_numbers
@@ -181,16 +180,16 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     none = build_cr(ContractFogDouble.new(RolesDouble.new([ha_role(priority: 0, auto_failback_type: 1,
                                                                    window_start: SENTINEL, window_end: SENTINEL)])))
 
-    assert_equal 'Low (1000)', low.cluster_ha_settings(leah).priority_label
-    assert_equal 'None (0)', none.cluster_ha_settings(leah).priority_label
-    assert_equal 'On, in failback window (2)', low.cluster_ha_settings(leah).auto_failback_label
+    assert_equal 'Low (1000)', low.cluster_ha_settings(ha_vm).priority_label
+    assert_equal 'None (0)', none.cluster_ha_settings(ha_vm).priority_label
+    assert_equal 'On, in failback window (2)', low.cluster_ha_settings(ha_vm).auto_failback_label
   end
 
   def test_values_the_map_does_not_know_show_their_raw_never_a_guess
     role = ha_role(priority: 4_500, auto_failback_type: 7, window_start: SENTINEL, window_end: SENTINEL)
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
-    ha = cr.cluster_ha_settings(leah)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_equal '4500', ha.priority_label, 'an unmapped priority is a number, not a mapped word'
     assert_equal 'On (7)', ha.auto_failback_label, 'fog\'s own rule for the failback type is nonzero-is-on'
@@ -200,7 +199,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     role = ha_role(priority: nil, auto_failback_type: nil, window_start: nil, window_end: nil, preferred: nil)
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
-    ha = cr.cluster_ha_settings(leah)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_predicate ha, :found?
     assert_equal 'Unknown', ha.priority_label
@@ -208,7 +207,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     assert_equal 'Unknown', ha.failback_window_label,
                  'missing attributes are not the sentinel: an unread window is not "no window"'
     assert_equal 'Unknown', ha.preferred_owners_label,
-                 'a failed owner read is not the unset []: §76 keeps the two answers apart'
+                 'a failed owner read is not the unset []: the two answers stay apart'
   end
 
   # -- the preferred-owners row ---------------------------------------
@@ -221,19 +220,19 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
                    preferred: %w[node1 node3])
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
-    ha = cr.cluster_ha_settings(leah)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_equal 'node1, node3', ha.preferred_owners_label
   end
 
   # A one-node preference is the shape Set-ClusterOwnerNode -Owners node1
-  # leaves behind (§76's write proof) — the row must read it without padding.
+  # leaves behind — the row must read it without padding.
   def test_a_single_preferred_node_shows_alone
     role = ha_role(priority: 2_000, auto_failback_type: 1, window_start: SENTINEL, window_end: SENTINEL,
                    preferred: ['node2'])
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
-    assert_equal 'node2', cr.cluster_ha_settings(leah).preferred_owners_label
+    assert_equal 'node2', cr.cluster_ha_settings(ha_vm).preferred_owners_label
   end
 
   # The owners row rides the listing the page already pays for: the role read
@@ -245,8 +244,8 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     roles = RolesDouble.new([role])
     cr = build_cr(ContractFogDouble.new(roles))
 
-    registration = cr.vm_registration(leah)
-    ha = cr.cluster_ha_settings(leah)
+    registration = cr.vm_registration(ha_vm)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_equal :clustered, registration.state
     assert_equal 'node1', ha.preferred_owners_label
@@ -258,7 +257,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     role = ha_role(id: OTHER, priority: 2_000, auto_failback_type: 1, window_start: SENTINEL, window_end: SENTINEL)
     cr = build_cr(ContractFogDouble.new(RolesDouble.new([role])))
 
-    ha = cr.cluster_ha_settings(leah)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_not_predicate ha, :found?, 'a role for another machine says nothing about this one'
     assert_nil ha.priority_label
@@ -267,7 +266,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
   def test_a_cluster_that_could_not_answer_gets_no_ha_section
     cr = build_cr(FogDouble.new(RaisingRolesDouble.new))
 
-    ha = cr.cluster_ha_settings(leah)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_not_predicate ha, :found?,
                          'the unknown verdict belongs to the Registration column; the HA section says nothing'
@@ -277,7 +276,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
   def test_a_stand_alone_endpoint_gets_no_ha_section
     cr = build_cr(NonClusterFogDouble.new(RolesDouble.new([])))
 
-    assert_not_predicate cr.cluster_ha_settings(leah), :found?,
+    assert_not_predicate cr.cluster_ha_settings(ha_vm), :found?,
                          'no cluster, no cluster knobs — the column already says Stand-alone'
   end
 
@@ -293,7 +292,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     cr = build_cr(fog)
     cr.stubs(:cached_cluster_verdict).returns(false)
 
-    assert_not_predicate cr.cluster_ha_settings(leah), :found?
+    assert_not_predicate cr.cluster_ha_settings(ha_vm), :found?
     assert_equal 0, roles.calls, 'the role listing never ran'
   end
 
@@ -308,8 +307,8 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     roles = RolesDouble.new([role])
     cr = build_cr(ContractFogDouble.new(roles))
 
-    registration = cr.vm_registration(leah)
-    ha = cr.cluster_ha_settings(leah)
+    registration = cr.vm_registration(ha_vm)
+    ha = cr.cluster_ha_settings(ha_vm)
 
     assert_equal :clustered, registration.state
     assert_predicate ha, :found?

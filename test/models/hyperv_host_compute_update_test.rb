@@ -16,7 +16,7 @@ require 'logger'
 class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   class FakeComputeResource
     def to_s
-      'lab-cr'
+      'test-cr'
     end
   end
 

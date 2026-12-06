@@ -2,7 +2,7 @@
 
 require_relative 'contract_helper'
 
-# The recording fog-client double (fix S11's wiring). ContractHelper said the
+# The recording fog-client double. ContractHelper said the
 # ad-hoc Struct doubles were where the silent drift lived; this is the double
 # that cannot drift quietly: it DEFINES its methods from
 # ContractHelper::FOG_CLIENT_CONTRACT itself, so the double and the contract

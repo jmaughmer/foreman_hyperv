@@ -34,7 +34,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
   SilentFog = Class.new
 
   def build_cr(url: IP_URL)
-    ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
   end
 
   # mocha 2.x ignores blocks given to stubs, so Fog::Compute.new is replaced
@@ -244,7 +244,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     )
     fog = EndpointCounterFog.new(endpoint_servers, %w[NODE1 NODE2], names: endpoint_names)
     stage_compositions(fog)
-    cr = ListingCr.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    cr = ListingCr.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.node_fogs = { 'node1' => node1, 'node2' => node2 }
     [cr, endpoint_servers, node1, node2]
   end

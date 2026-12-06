@@ -351,7 +351,7 @@ class HypervBootdiskSeamGuardTest < ActiveSupport::TestCase
     storage_id = host.compute_attributes&.with_indifferent_access&.dig(:iso_upload_storage)
     assert_nil storage_id
 
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'https://host.example:5985', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'https://host.example:5985', user: 'u', password: 'p')
     # PR 4 replaced the named blank-storage refusal with the placement
     # default, so the nil proceeds PAST every input gate and dies at the
     # ride read. Dying there rather than on a storage-id message is the

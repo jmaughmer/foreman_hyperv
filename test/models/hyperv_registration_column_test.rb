@@ -6,7 +6,7 @@ require 'test_helper'
 # held by the cluster, or a bare registration on a node — because the two need
 # opposite cleanups, and the list currently prints neither.
 #
-# The shape that started this (evidence §58): an operator deleted a machine
+# The shape this solves: an operator deleted a machine
 # through Failover Cluster Manager, which released the cluster role and left the
 # VM registration behind on the node. Foreman's instance list — a live fog read,
 # this provider caches nothing — kept showing a machine that looked exactly like
@@ -37,7 +37,7 @@ require 'test_helper'
 #   5. a FLAPPED read is retried before it becomes a verdict. fog's
 #      supports_clusters? answers nil when it could not tell (a transport
 #      error), so one WinRM hiccup prints "Unknown" — never "Stand-alone"
-#      for a clustered machine (§66-era evidence: a fresh instance read
+#      for a clustered machine (a fresh instance read
 #      correctly). A confident answer IS the verdict (fog memoises a
 #      confident false, so a second probe would read the memo); only a nil
 #      earns one re-ask a pause later — nil followed by a yes is a flap,
@@ -47,7 +47,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   VM_WEB01 = '3323c48a-a1bb-4609-b25d-b02013bc701f'
-  NICK = '55fa093f-1d2e-413c-a945-a505b8f4a46e'
+  LEFTOVER = '55fa093f-1d2e-413c-a945-a505b8f4a46e'
   CSV = 'C:\ClusterStorage\Volume1'
 
   setup do
@@ -59,7 +59,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
   # A cluster role exactly as fog's ClusterVirtualMachineRole answers it: the
-  # group name the cluster builds ("Virtual Machine <machine name>", measured
+  # group name the cluster builds ("Virtual Machine <machine name>"
   # prefix), the documented virtual_machine_id, and the node that owns it now.
   RoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :auto_failback, keyword_init: true)
 
@@ -148,7 +148,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   VmDouble = Struct.new(:id, :name, :path, :computer_name, keyword_init: true)
 
   def build_cr(fog)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr
   end
@@ -160,10 +160,10 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
   # The machine the operator released from the cluster and never deleted: same
-  # storage class, no role (measured: the cluster answered with only its core
+  # storage class, no role (the cluster answered with only its core
   # WMI resource while Get-VM on the node still answered this VM).
   def leftover_vm
-    VmDouble.new(id: NICK, name: 'nick-abril.example.com', path: "#{CSV}\\nick-abril.example.com",
+    VmDouble.new(id: LEFTOVER, name: 'leftover.example.com', path: "#{CSV}\\leftover.example.com",
                  computer_name: HOST)
   end
 
@@ -173,7 +173,7 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
   end
 
   def test_a_machine_the_cluster_names_by_guid_reads_as_clustered_with_its_owner
-    # The cluster reports ids upper-case (measured: 'Microsoft:47BCF071-75B6-…');
+    # The cluster reports ids upper-case ('Microsoft:47BCF071-75B6-…');
     # the plugin holds lower-case GUIDs, so the join must not be case-sensitive.
     roles = [RoleDouble.new(name: 'Virtual Machine web-vm01.example.com',
                             virtual_machine_id: VM_WEB01.upcase, owner_node: 'NODE2')]

@@ -39,8 +39,6 @@ module ForemanHyperv
 
     # Request-scoped, not persisted: computers whose registration read failed.
     attr_accessor :unreachable_cluster_computers
-    # Speculative endpoint-side reads started for this instance's first listing.
-    attr_reader :listing_pipeline
 
     FAILBACK_NO_ROLE_REFUSAL =
       N_('Automatic failback was asked for a machine that will not carry a ' \

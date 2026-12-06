@@ -4,11 +4,10 @@ require 'test_helper'
 
 # the cross-node listing runs its WinRM reads CONCURRENTLY.
 #
-# The measured reason (evidence §65 window, operator report): the VM tab of a
-# clustered resource costs ~13.5 s at idle, ~10 s of it in
+# The reason: the VM tab of a clustered resource is dominated by
 # ClusterNodeServers#yield_sources — the endpoint's Get-VM and one fresh
 # WinRM connection + cold Get-VM for every OTHER node, run one after another.
-# The reads are live per call BY DESIGN (§58's ghost-machine decision: this
+# The reads are live per call BY DESIGN (the ghost-machine decision: this
 # page must not cache across calls), so the honest lever is parallelism, not
 # caching.
 #
@@ -151,7 +150,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
   end
 
   def build_cr(fog, node_fogs)
-    cr = CrWithNodes.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = CrWithNodes.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.node_fogs = node_fogs
     cr.stubs(:client).returns(fog)
     # the pipeline composes its own endpoint clients; in these faked

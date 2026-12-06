@@ -86,10 +86,10 @@ class HypervRefusalsTest < ActiveSupport::TestCase
 
     @fog = FogSpy.new
     @cr = ForemanHyperv::Hyperv.new(
-      name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman', user: 'u', password: 'p'
+      name: 'test-cr', url: 'http://node1.example.com:5985/wsman', user: 'u', password: 'p'
     )
     @cr.stubs(:client).returns(@fog)
-    @cr.stubs(:hypervisor).returns(stub('hypervisor', name: 'node1.lab.example.com'))
+    @cr.stubs(:hypervisor).returns(stub('hypervisor', name: 'node1.example.com'))
     @cr.stubs(:endpoint_cluster).returns(nil)
     @cr.stubs(:clusters).returns([])
   end
@@ -197,7 +197,7 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     # Not a PSError instance: fog's PSError takes a parsed command output, and
     # what matters to the placement gate is only that a membership read failed.
     @cr.stubs(:hypervisor).raises(Fog::Errors::Error, 'membership read did not answer')
-    assert_raises(ForemanHyperv::OperationRefused) { @cr.new_vm(computer_name: 'node1.lab.example.com') }
+    assert_raises(ForemanHyperv::OperationRefused) { @cr.new_vm(computer_name: 'node1.example.com') }
     assert_empty @fog.calls
   end
 
@@ -206,7 +206,7 @@ class HypervRefusalsTest < ActiveSupport::TestCase
 
     names = @cr.send(:placement_target_names)
     assert_includes names, 'node2'
-    assert_includes names, 'node1.lab.example.com' # endpoint host from the URL and Get-VMHost
+    assert_includes names, 'node1.example.com' # endpoint host from the URL and Get-VMHost
     # No fog call carried a user string, because none was involved: the reads
     # are the unfiltered Get-VMHost and Get-ClusterNode paths.
     @fog.strings.each { |s| assert_not_includes s, '$(' }
@@ -241,7 +241,7 @@ class HypervRefusalsTest < ActiveSupport::TestCase
   end
 
   def test_a_percent_in_a_discovered_address_renders_the_refusal_instead_of_crashing
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     rows = {
       'node2' => [['100%a', '100%b'], true],
       'node3' => [['fe80::100%'], true]
@@ -256,7 +256,7 @@ class HypervRefusalsTest < ActiveSupport::TestCase
   end
 
   def test_a_percent_in_a_composed_node_endpoint_renders_the_refusal_instead_of_crashing
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'https://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'https://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:hyperv_node_overrides).returns('node1 = 100%.example.com:6000')
     cr.stubs(:hyperv_ca_trust_path).returns(nil)
 
@@ -315,12 +315,12 @@ class HypervRefusalsTest < ActiveSupport::TestCase
 
     def first
       @first_calls += 1
-      Struct.new(:attributes).new({ name: 'HV-N1' })
+      Struct.new(:attributes).new({ name: 'NODE1' })
     end
   end
 
   def render_path_cr(password: 'p')
-    resource = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman',
+    resource = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://node1.example.com:5985/wsman',
                                          user: 'u', password: password)
     # Foreman's ComputeResourceCache only caches for a persisted resource with
     # caching enabled (cache_enabled? asks both) — the form always renders a

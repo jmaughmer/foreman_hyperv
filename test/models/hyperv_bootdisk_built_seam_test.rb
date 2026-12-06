@@ -13,9 +13,8 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
-# bootdisk PR-3: the /unattended/built SEAM, proven rather than wired. The RPM
-# of foreman_bootdisk 24.1.0 (evidence/bootdisk-orchestration-compute.rb) shows
-# the built POST's transition — `old&.build? && !build?` — queueing exactly two
+# The /unattended/built SEAM, proven rather than wired. foreman_bootdisk
+# 24.1.0's built POST transition — `old&.build? && !build?` — queues exactly two
 # tasks, `setDetachIsoImage` at priority 52 and `setDeleteIsoImage` at 53, and
 # those actions call compute_resource.iso_detach(uuid) then
 # compute_resource.iso_delete(bootdisk_isofile, uuid). Nothing here re-queues
@@ -24,7 +23,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 # a rename on our side trips here instead of stranding a host in build mode
 # with a live token. These are PINS — they hold on the tree that already
 # shipped, deliberately: red-first belongs to the new endpoint wiring (see
-# hyperv_bootdisk_endpoint_test.rb), and the live end-to-end ride is spike 0.5.
+# hyperv_bootdisk_endpoint_test.rb); the live end-to-end ride is the lab
+# wave's.
 class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
   ISOFILE = '/tmp/dynflow-private/bd3.example.com.iso'
@@ -61,11 +61,10 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     # hook). We tried it: it is RED on the shipped tree — in the test-suite
     # boot, 'queue_bootdisk_compute' does NOT appear in
     # Host::Managed._validate_callbacks.map(&:filter) even though the concern
-    # IS in Host::Managed.ancestors (both measured in the same test, same run:
-    # seed 24104). The bootdisk engine's to_prepare include survives class
+    # IS in Host::Managed.ancestors (both pinned in the same test, same run).
+    # The bootdisk engine's to_prepare include survives class
     # reloading one way and its callback registration another; a pin that is
-    # red where the suite runs is not a drift guard. Rejecting finding 13's
-    # specific assertion, with that run as evidence. The ancestors pin above
+    # red where the suite runs is not a drift guard. The ancestors pin above
     # plus the method-body pins below stay the guard: a rename or reorder of
     # the chain trips those loudly.
   end
@@ -78,7 +77,7 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     assert host.queue_bootdisk_compute, 'queue_bootdisk_compute answers true or the save itself fails'
 
     assert_equal [52, 53], queued.pluck(:priority),
-                 'delete must run AFTER detach: eject nulls the drive Path (measured), and the delete ' \
+                 'delete must run AFTER detach: eject nulls the drive Path, and the delete ' \
                  'contract reads nothing off the drive but must still run after the eject it depends on'
     assert_equal [host, :setDetachIsoImage], queued[0][:action]
     assert_equal [host, :setDeleteIsoImage], queued[1][:action]

@@ -7,13 +7,11 @@ require_relative '../support/recording_client'
 # the listing's endpoint-side reads run CONCURRENTLY, and the page
 # consumes exactly what it started.
 #
-# The measured reason (production.log + stage probe): the VM tab runs FIVE
-# hops before its fan-out even begins — cluster probe (0.67 s warm, 22–44 s
-# cold), cluster node list (2.6 s), endpoint Get-VM (0.7 s), then the
-# already-parallel other-node reads . Cold loads pay the SUM of the
-# cold hops (measured 172.9 s = 44 s probe + 124 s listing); fusing the
-# endpoint-side hops into the fan-out window turns a page into its SLOWEST
-# single hop instead.
+# The reason: the VM tab runs FIVE hops before its fan-out even begins —
+# cluster probe, cluster node list, endpoint Get-VM, then the
+# already-parallel other-node reads. Cold loads pay the SUM of the
+# cold hops; fusing the endpoint-side hops into the fan-out window turns a
+# page into its SLOWEST single hop instead.
 #
 # What this suite pins, in the order the claims get stronger:
 #
@@ -260,7 +258,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       'node2' => EndpointFog.new(overlap: overlap, machines: node2_machines,
                                  node_names: nodes, sleep_s: sleep_s)
     }
-    cr = PipelineCr.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = PipelineCr.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.client_fog = @client_fog
     cr.pipeline_fog = @pipeline_fog
     cr.node_fogs = node_fogs
@@ -365,7 +363,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     warns = capture_warns { ids = listed_ids(cr) }
 
     assert_equal [VM_WEB01, PLAIN], ids, 'a node list that cannot answer degrades to the endpoint rows'
-    assert_equal 1, warns.count { |m| m.include?('could not be read') && m.include?('lab-cr') },
+    assert_equal 1, warns.count { |m| m.include?('could not be read') && m.include?('test-cr') },
                  "the deferred warn fires exactly once, on consumption, with the known text; got: #{warns.inspect}"
   end
 
@@ -426,9 +424,9 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     warns = capture_warns { ids = listed_ids(cr) }
 
     assert_includes ids, NODE2_VM, 'a probe that cannot answer is asked of the endpoint, not answered false'
-    assert_equal 1, warns.count { |m| m.include?('pipelined cluster probe for lab-cr failed') },
+    assert_equal 1, warns.count { |m| m.include?('pipelined cluster probe for test-cr failed') },
                  'the failed hop is named once with its own words'
-    assert_equal 0, warns.count { |m| m.include?('cluster support for lab-cr could not be read') },
+    assert_equal 0, warns.count { |m| m.include?('cluster support for test-cr could not be read') },
                  'an answered yes is not a fold'
   end
 
@@ -445,7 +443,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     assert_same @client_fog.servers, result,
                 'asked directly, one confirmed no is the stand-alone page, unchanged'
-    assert_equal 1, warns.count { |m| m.include?('pipelined cluster probe for lab-cr failed') },
+    assert_equal 1, warns.count { |m| m.include?('pipelined cluster probe for test-cr failed') },
                  'the failed hop is named even when the direct ask resolves it'
   end
 
@@ -462,9 +460,9 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     assert_same @client_fog.servers, result,
                 'an ask that RAISES is fog outside the contract — the established fold'
-    assert_equal 1, warns.count { |m| m.include?('pipelined cluster probe for lab-cr failed') },
+    assert_equal 1, warns.count { |m| m.include?('pipelined cluster probe for test-cr failed') },
                  'the failed hop is named with its own words'
-    assert_equal 1, warns.count { |m| m.include?('cluster support for lab-cr could not be read') },
+    assert_equal 1, warns.count { |m| m.include?('cluster support for test-cr could not be read') },
                  'the established words still close the raise leg'
   end
 
@@ -502,12 +500,11 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   # fog_client_options; this pins that the wire the pipeline speculates on is
   # the SAME waited wire the sequential page dials, so the pop-site comment can
   # keep its promise and a factory that ever drops a wait fails HERE, not as
-  # a page thread held past every bound this plugin guarantees (review
-  # ruling on this tail: absent the plugin's waits it is the gem's own
-  # measured 60/70 s defaults that cap such a thread — held past every
-  # guarantee this file pins, but not hung forever).
+  # a page thread held past every bound this plugin guarantees (absent the
+  # plugin's waits it is the gem's own 60/70 s defaults that cap such a
+  # thread — held past every guarantee this file pins, but not hung forever).
   def test_every_pipeline_hop_client_carries_the_winrm_waits
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     composed = []
     mutex = Mutex.new
     Fog::Compute.expects(:new).times(3).with do |options|
@@ -569,7 +566,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
   def test_composing_a_client_reads_no_self_reported_names
     calls = Queue.new
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     Fog::Compute.expects(:new).twice.returns(NameReadRecorder.new(calls))
 
     cr.send(:fresh_endpoint_client)
@@ -583,7 +580,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     request_thread_id = Thread.current.object_id
     calls = Queue.new
     clients = 3.times.map { NameReadRecorder.new(calls) }
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:fresh_endpoint_client).returns(*clients)
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
@@ -627,7 +624,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       end
     end
 
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:fresh_endpoint_client).returns(
       client_class.new(closed),
       client_class.new(closed, raise_on_nodes: true),
@@ -641,7 +638,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     3.times { assert_equal :closed, Timeout.timeout(5) { closed.pop } }
   end
 
-  # ---- 6: the frozen wire budget (fix S13's ceiling) ----
+  # ---- 6: the frozen wire budget ----
 
   # The stand-alone page's wire budget: the gate is a WQL read (fog's
   # supports_clusters? runs it — root/mscluster), and the ONE shell is the
@@ -655,7 +652,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       supports_clusters?: false,
       servers: TestSupport::FogCollection.new(endpoint_machines)
     )
-    cr = PipelineCr.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = PipelineCr.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.client_fog = recorder
     cr.pipeline_fog = recorder
     cr.stubs(:client).returns(recorder)
@@ -705,8 +702,6 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     assert_same cr.client_fog.servers, listing,
                 'a known stand-alone endpoint gets the bare fog collection'
-    assert_nil cr.listing_pipeline,
-               'the known stand-alone listing must start no speculative cluster reads'
     assert_equal 0, cr.pipeline_fog.probe_calls
   end
 
@@ -721,7 +716,6 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     ids = cr.vms.all.map { |vm| vm.id.to_s.downcase }
 
     assert_includes ids, NODE2_VM
-    assert_not_nil cr.listing_pipeline
     assert_operator overlap.max_active, :>=, 2, 'the endpoint-side reads still overlap'
   end
 end

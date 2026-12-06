@@ -6,7 +6,7 @@ require 'test_helper'
 # read the Registration column and the HA rows ask for during render — starts
 # with the listing instead of following it, on the pipeline's fourth lane.
 #
-# The measured reason : the page runs the
+# The reason: the page runs the
 # probe, the node list and the endpoint rows together  and THEN, at
 # render, asks the resource's own client for the role index — a membership
 # confirmation probe (~0.67 s warm, tens cold) plus the roles read (2.2 s
@@ -29,7 +29,7 @@ require 'test_helper'
 class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  LEAH = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
+  HA_VM = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
 
   VmDouble = Struct.new(:id, :name, :path, keyword_init: true)
@@ -42,7 +42,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     end
   end
   # A role as the installed fog answers it: the group name the cluster builds
-  # ("Virtual Machine <name>", measured) and the machine id it reports
+  # ("Virtual Machine <name>") and the machine id it reports
   # upper-case on ClusterGroup.
   RoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :auto_failback, keyword_init: true)
 
@@ -124,7 +124,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
       @rows_calls = 0
       @roles_calls = 0
       @servers = ServersCollection.new(self)
-      @clusters = [ClusterDouble.new(id: 'CLUSTER1', name: 'CLUSTER1')]
+      @clusters = [ClusterDouble.new(id: 'mock-cluster', name: 'mock-cluster')]
     end
 
     def servers(_attrs = {})
@@ -149,7 +149,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
 
     # The model reads clusters two ways: client.clusters.all (via _clusters)
     # and client.clusters.load(cached_attribute_rows). Answer both with the
-    # same set so endpoint_cluster&.name resolves to the measured CLUSTER1.
+    # same set so endpoint_cluster&.name resolves to mock-cluster.
     def clusters
       ClustersCollection.new(@clusters)
     end
@@ -251,18 +251,18 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     end
   end
 
-  def leah_role
-    RoleDouble.new(name: 'Virtual Machine leah-navia.example.com',
-                   virtual_machine_id: LEAH.upcase, owner_node: 'NODE1')
+  def ha_vm_role
+    RoleDouble.new(name: 'Virtual Machine ha-row.example.com',
+                   virtual_machine_id: HA_VM.upcase, owner_node: 'NODE1')
   end
 
-  def leah
-    VmDouble.new(id: LEAH, name: 'leah-navia.example.com', path: 'C:\ClusterStorage\CSV1\leah.vhdx')
+  def ha_vm
+    VmDouble.new(id: HA_VM, name: 'ha-row.example.com', path: 'C:\ClusterStorage\CSV1\ha-row.vhdx')
   end
 
-  def build_cr(overlap:, roles: [leah_role], supports: true, roles_error: nil)
+  def build_cr(overlap:, roles: [ha_vm_role], supports: true, roles_error: nil)
     nodes = %w[NODE1 NODE2]
-    machines = [VmDouble.new(id: LEAH, name: 'leah-navia.example.com'),
+    machines = [VmDouble.new(id: HA_VM, name: 'ha-row.example.com'),
                 VmDouble.new(id: 'cccc1111-2222-3333-4444-555566667777', name: 'plain.example.com')]
     @client_fog = EndpointFog.new(overlap: overlap, machines: machines, node_names: nodes, roles: roles,
                                   supports: supports)
@@ -277,7 +277,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     # :clusters key is name+url scoped — a stand-alone test caching [] would
     # poison the clustered full-page test's endpoint_cluster read. The model
     # logic this suite pins is cache-independent; the fakes must be too.
-    cr = LaneCr.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p', caching_enabled: false)
+    cr = LaneCr.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p', caching_enabled: false)
     cr.client_fog = @client_fog
     cr.pipeline_fog = @pipeline_fog
     cr.node_fogs = node_fogs
@@ -301,7 +301,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     index = cr.send(:cluster_role_index)
 
     assert_kind_of Hash, index
-    assert index.key?(LEAH), 'the page-side join finds the machine in the lane-delivered index'
+    assert index.key?(HA_VM), 'the page-side join finds the machine in the lane-delivered index'
     assert_equal 1, @pipeline_fog.roles_calls,
                  'the roles read happened once, on the pipeline client'
     assert_equal 0, @client_fog.roles_calls,
@@ -327,11 +327,11 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     cr = build_cr(overlap: overlap)
 
     ids = cr.vms.all.map { |vm| vm.id.to_s.downcase }
-    registration = cr.vm_registration(leah)
+    registration = cr.vm_registration(ha_vm)
 
     assert_includes ids, NODE2_VM, 'the listing itself is unaffected'
     assert_equal :clustered, registration.state
-    assert_equal 'CLUSTER1', registration.cluster_name
+    assert_equal 'mock-cluster', registration.cluster_name
     assert_equal 1, @pipeline_fog.roles_calls + @client_fog.roles_calls +
                     cr.node_fogs.values.sum(&:roles_calls),
                  'one role listing answers the whole page, wherever it rode'
@@ -372,7 +372,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     end
 
     assert_kind_of Hash, index
-    assert index.key?(LEAH), 'the fallback still answers the page'
+    assert index.key?(HA_VM), 'the fallback still answers the page'
     assert_equal 1, warns.count { |m| m.include?('pipelined') },
                  "the failed lane is named exactly once, before the fallback; got: #{warns.inspect}"
     assert_equal 1, @client_fog.probe_calls, 'the sequential path ran VERBATIM: the contract probe...'
@@ -402,7 +402,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
 
     index = cr.send(:cluster_role_index)
 
-    assert index.key?(LEAH)
+    assert index.key?(HA_VM)
     assert_equal 1, @client_fog.probe_calls, 'confirmation probe...'
     assert_equal 1, @client_fog.roles_calls, '...and its read, exactly once each'
     assert_equal 0, @pipeline_fog.probe_calls + @pipeline_fog.nodes_calls +

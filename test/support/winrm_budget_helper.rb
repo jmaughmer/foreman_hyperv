@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# WinRM shell-count budgets (fix S13) — Rails assert_queries-style wire budget
+# WinRM shell-count budgets — Rails assert_queries-style wire budget
 # helper. Performance regressions shipped silently because tests asserted
 # correctness but never wire call counts (ListingPipeline's ~45 s standalone
 # vms, destroy_vm's 1 + 2D uncached Get-ClusterSharedVolume reads, Server#security
@@ -24,7 +24,7 @@ module WinRmBudgetHelper
     result
   end
 
-  # Frozen ceilings (fix S13) — widen only with a measured WAN budget note in the plan:
+  # Frozen ceilings — widen only with a WAN budget note in the plan:
   #   standalone vms                    <= 1 shell
   #   available_storage_domains (warm)   = 0 shells
   #   DvdDrive#update                    = 1 shell

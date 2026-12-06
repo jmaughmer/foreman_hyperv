@@ -5,12 +5,12 @@ require 'test_helper'
 # on a cluster, the instance list must list the cluster's machines,
 # not just the ones the endpoint node happens to have registered.
 #
-# The shape that started this (evidence §58, §59): Get-VM answers for the
+# The shape this solves: Get-VM answers for the
 # machines registered on the node it ran on and NOTHING else. A clustered
-# machine owned by another node is invisible to the endpoint's read — the
-# acceptance row for the contract (web-vm01, owned by NODE2) never appeared
-# on the list page at all, which is also why its UI Delete had to be aimed at
-# it by hand. Actions already solve this per machine: find_vm_by_uuid asks the
+# machine owned by another node is invisible to the endpoint's read — a
+# machine owned by NODE2 never appeared on the list page at all, which is
+# also why its UI Delete could not be aimed at it from there. Actions solve
+# this per machine: find_vm_by_uuid asks the
 # cluster who owns the machine and reads that node . The list
 # never got the same treatment, so the page could only ever show a subset, and
 # "the machine is gone" was indistinguishable from "another node owns it".
@@ -172,7 +172,7 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
   end
 
   def build_cr(fog, node_fogs = {})
-    cr = CrWithNodes.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = CrWithNodes.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.node_fogs = node_fogs
     cr.stubs(:client).returns(fog)
     # the pipeline composes its own endpoint clients; in these faked
@@ -232,8 +232,8 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
     ids = listed_ids(cr)
 
-    # node2 answers the SAME machine with an upper-case GUID (measured: the
-    # cluster and WMI report ids upper-case); that is one machine, one row.
+    # node2 answers the SAME machine with an upper-case GUID (the cluster
+    # and WMI report ids upper-case); that is one machine, one row.
     assert_equal 1, ids.count(VM_WEB01),
                  'the same GUID with different case is one machine, not two rows'
     assert_equal [VM_WEB01, PLAIN, NODE2_VM], ids,
@@ -281,7 +281,7 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     # probe ALONE — the speculative Get-VM a no-gate pipeline starts and the
     # stand-alone answer discards is never started. The only endpoint read is
     # the listing's own, and a second listing on the same instance re-reads
-    # LIVE (the claim-once rule that keeps §58's ghost out). One listing per
+    # LIVE (the claim-once rule that keeps the ghost read out). One listing per
     # request (what the page actually does) reads exactly once.
     assert_equal 1, endpoint.calls
   end
@@ -289,7 +289,8 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
   def test_the_node_the_endpoint_runs_on_is_never_read_twice
     cr, fog, node_fogs = clustered_cr
     # NODE1 is the endpoint's own node (the URL names it) and is in the
-    # cluster's node list (measured shape). Reading it again would cost a
+    # cluster's node list (the shape the reads answer). Reading it again
+    # would cost a
     # second WinRM round trip and a second copy of every row.
     assert_includes fog.cluster_nodes.map(&:name), HOST.upcase
 
@@ -300,14 +301,18 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
                'the endpoint read'
   end
 
-  def test_get_finds_a_machine_owned_by_another_node
+  def test_a_machine_owned_by_another_node_answers_that_node_s_own_read
     cr, = clustered_cr
 
-    vm = cr.vms.get(NODE2_VM)
+    assert_includes listed_ids(cr), NODE2_VM,
+                    'the union surfaces the machine the endpoint alone cannot see'
+
+    vm = cr.client_for_node('NODE2').servers.get(NODE2_VM)
 
     assert_equal NODE2_VM, vm.id.to_s.downcase,
-                 'the page links each row through vms.get; a listing that shows a machine whose ' \
-                 'get answers NotFound would 404 the row the union just surfaced'
+                 'every row the union prints is a machine its own node can answer for: ' \
+                 'the finder reads it through that node, and a row no node answers would ' \
+                 '404 the page link'
   end
 
   def test_each_call_reads_afresh_and_asks_each_answering_node_exactly_once

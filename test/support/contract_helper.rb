@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Contract-verified test doubles (fix S11). Ad-hoc Struct/stub doubles drifted
+# Contract-verified test doubles. Ad-hoc Struct/stub doubles drifted
 # from the real Fog::Hyperv::Compute::Real and Host::Managed classes — that
 # drift caused a long run of regressions the suites could not see, including
 # the private endpoint_cluster crash. The interface list lives in

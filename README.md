@@ -97,8 +97,9 @@ Do bear in mind that this is still very early in development, so plenty of issue
 
 ### Cluster versus stand-alone endpoints
 
-Cluster membership is detected, not configured, from the endpoint's own reads
-and recorded in the insert-only `foreman_hyperv_cluster_sightings` table. A
+Cluster membership is detected, not configured, from the endpoint's own reads;
+the verdict is cached per resource and connection fingerprint (Rails.cache,
+never a database table), so a credential or endpoint edit reads it live. A
 stand-alone resource answers from its endpoint alone. A clustered resource
 learns the other nodes' unqualified names from cluster reads and routes
 per-node work through `hyperv_node_overrides` or the address the cluster gives
@@ -188,8 +189,9 @@ adapter to synthetic.
 
 * `hyperv_operation_timeout` (90 s default) bounds one WinRM command;
   `hyperv_receive_timeout` (120 s) must strictly exceed it (both accept 1–3600 s).
-* Boot-disk pulls scale their operation window with image size (1 MiB/s,
-  clamped to 90–3600 s, never shorter than `hyperv_operation_timeout`).
+* Boot-disk pulls scale their operation window with image size — a 128 KiB/s
+  floor plus slack, capped at two hours — and the pull itself is a streaming,
+  resumable fetch on the host side; WinRM only verifies what landed.
 * Cluster listing reads run concurrently, and every fog client opened for a
   request is closed when the request completes.
 

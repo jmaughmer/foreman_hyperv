@@ -84,7 +84,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   end
 
   def build_cr
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:cache).returns(FakeCache.new)
     # The cache keys are scoped by the endpoint's cluster verdict; the key's
     # scope is not what these tests assert, and an unstubbed probe would dial.
@@ -100,20 +100,20 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
 
   def test_the_node_listing_dials_once_across_reads
     cr = build_cr
-    collection = Collection.new(%w[HV-N1 HV-N2])
+    collection = Collection.new(%w[NODE1 NODE2])
     cluster.stubs(:nodes).returns(collection)
 
     first = cr.send(:cached_cluster_nodes, cluster)
     second = cr.send(:cached_cluster_nodes, cluster)
 
-    assert_equal %w[HV-N1 HV-N2], first.map(&:name)
-    assert_equal %w[HV-N1 HV-N2], second.map(&:name)
+    assert_equal %w[NODE1 NODE2], first.map(&:name)
+    assert_equal %w[NODE1 NODE2], second.map(&:name)
     assert_equal 1, collection.all_calls, 'the second read rode the cache'
   end
 
   def test_a_dropping_invalidate_makes_the_next_read_dial_again
     cr = build_cr
-    collection = Collection.new(%w[HV-N1])
+    collection = Collection.new(%w[NODE1])
     cluster.stubs(:nodes).returns(collection)
 
     cr.send(:cached_cluster_nodes, cluster)
@@ -136,7 +136,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
 
   def test_a_collection_that_cannot_re_load_passes_through_uncached
     cr = build_cr
-    plain = [%w[HV-N1], %w[HV-N2]]
+    plain = [%w[NODE1], %w[NODE2]]
     cluster.stubs(:nodes).returns(plain)
 
     assert_same plain, cr.send(:cached_cluster_nodes, cluster),
@@ -162,7 +162,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   # live").
   def test_a_connection_edit_misses_every_cached_answer
     cr = build_cr
-    host = stub('host', name: 'HV-N1')
+    host = stub('host', name: 'NODE1')
     keys = lambda do
       [
         cr.send(:clusters_cache_key),
@@ -181,7 +181,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     cr.url = 'http://hv2.example:5985/wsman'
     cr.user = 'u2'
     cr.password = 'p2'
-    cr.hyperv_node_overrides = 'HV-N1 = 192.0.2.5'
+    cr.hyperv_node_overrides = 'NODE1 = 192.0.2.5'
 
     after = keys.call
     assert_empty before & after, 'no pre-edit key survives a connection edit'
@@ -211,12 +211,12 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   # preferred-owners save) must not re-dial Get-ClusterNode.
   def test_the_node_names_ride_the_cached_node_list
     cr = build_cr # the stand-alone scope stub: the key's scope is not the claim
-    collection = Collection.new(%w[HV-N1 HV-N2])
+    collection = Collection.new(%w[NODE1 NODE2])
     cluster.stubs(:nodes).returns(collection)
     cr.stubs(:endpoint_cluster).returns(cluster)
 
-    assert_equal %w[HV-N1 HV-N2], cr.send(:cluster_node_names)
-    assert_equal %w[HV-N1 HV-N2], cr.send(:cluster_node_names)
+    assert_equal %w[NODE1 NODE2], cr.send(:cluster_node_names)
+    assert_equal %w[NODE1 NODE2], cr.send(:cluster_node_names)
 
     assert_equal 1, collection.all_calls, 'the cached node list answered both renders'
   end
@@ -225,11 +225,11 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   # endpoint's own node list — the live read the cached path replaced.
   def test_the_node_names_still_read_live_without_an_endpoint_cluster
     cr = build_cr
-    node_rows = [Struct.new(:name).new('HV-N1'), Struct.new(:name).new('HV-N2')]
+    node_rows = [Struct.new(:name).new('NODE1'), Struct.new(:name).new('NODE2')]
     cr.stubs(:endpoint_cluster).returns(nil)
     cr.stubs(:client).returns(stub('client', cluster_nodes: node_rows))
 
-    assert_equal %w[HV-N1 HV-N2], cr.send(:cluster_node_names)
+    assert_equal %w[NODE1 NODE2], cr.send(:cluster_node_names)
   end
 
   # Membership belongs to the endpoint, not to one request: inside the TTL a

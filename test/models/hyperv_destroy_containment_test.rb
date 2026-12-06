@@ -39,10 +39,10 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
 
   Hdd = Struct.new(:path, :support_persistent_reservations)
 
-  def build_cr(vm_path: 'C:\\VMs\\leah')
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+  def build_cr(vm_path: 'C:\\VMs\\machine')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:storage_roots).returns(ROOTS)
-    vm = stub('vm', name: 'leah', path: vm_path)
+    vm = stub('vm', name: 'machine', path: vm_path)
     [cr, vm]
   end
 
@@ -53,18 +53,18 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
   def test_the_machine_folder_and_any_depth_inside_it_license_the_delete
     cr, vm = build_cr
 
-    assert allowed?(cr, vm, 'C:\\VMs\\leah\\disk.vhdx'), 'directly in the attributed folder'
-    assert allowed?(cr, vm, 'C:\\VMs\\leah\\Virtual Hard Disks\\disk.vhdx'),
+    assert allowed?(cr, vm, 'C:\\VMs\\machine\\disk.vhdx'), 'directly in the attributed folder'
+    assert allowed?(cr, vm, 'C:\\VMs\\machine\\Virtual Hard Disks\\disk.vhdx'),
            'the default subfolder — the folder recursion was already taking it'
-    assert allowed?(cr, vm, 'C:\\VMs\\leah\\a\\b\\disk.vhdx'), 'containment is by path level, any depth'
+    assert allowed?(cr, vm, 'C:\\VMs\\machine\\a\\b\\disk.vhdx'), 'containment is by path level, any depth'
   end
 
   def test_a_disk_folder_named_for_the_machine_under_a_root_licenses_the_delete
     cr, vm = build_cr
 
-    assert allowed?(cr, vm, 'C:\\VHDs\\leah\\disk.vhdx'),
+    assert allowed?(cr, vm, 'C:\\VHDs\\machine\\disk.vhdx'),
            'the stand-alone default layout this rule exists to catch'
-    assert allowed?(cr, vm, 'C:\\VMs\\LEAH\\disk.vhdx'), 'the folder name matches case-insensitively'
+    assert allowed?(cr, vm, 'C:\\VMs\\MACHINE\\disk.vhdx'), 'the folder name matches case-insensitively'
   end
 
   def test_a_disk_directly_under_a_named_root_licenses_the_delete
@@ -77,39 +77,39 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
     cr, vm = build_cr
 
     assert_not allowed?(cr, vm, 'C:\\VHDs\\other-vm\\disk.vhdx'), 'a folder named for a different machine'
-    assert_not allowed?(cr, vm, 'C:\\VHDs\\leah\\deep\\disk.vhdx'),
+    assert_not allowed?(cr, vm, 'C:\\VHDs\\machine\\deep\\disk.vhdx'),
                'the machine-named arm is a direct child of the root, not a walk'
-    assert_not allowed?(cr, vm, 'C:\\VMs\\leah-backup\\disk.vhdx'), 'a sibling that spells itself alike'
-    assert_not allowed?(cr, vm, 'D:\\data\\leah\\disk.vhdx'), 'under no root the hypervisor named'
+    assert_not allowed?(cr, vm, 'C:\\VMs\\machine-backup\\disk.vhdx'), 'a sibling that spells itself alike'
+    assert_not allowed?(cr, vm, 'D:\\data\\machine\\disk.vhdx'), 'under no root the hypervisor named'
     assert_not allowed?(cr, vm, 'C:\\VMs\\..\\Windows\\disk.vhdx'), 'traversal'
-    assert_not allowed?(cr, vm, 'C:\\VHDs\\LEAH~1\\disk.vhdx'), 'an 8.3 short name aliases any long name'
+    assert_not allowed?(cr, vm, 'C:\\VHDs\\MACHINE~1\\disk.vhdx'), 'an 8.3 short name aliases any long name'
     assert_not allowed?(cr, vm, ''), 'no path is no attribution'
   end
 
   def test_a_disk_with_unproven_sharing_keeps_its_file_even_in_a_permitted_folder
     cr, vm = build_cr
 
-    assert_not allowed?(cr, vm, 'C:\\VHDs\\leah\\disk.vhdx', shared: true)
-    assert_not allowed?(cr, vm, 'C:\\VHDs\\leah\\disk.vhdx', shared: nil),
+    assert_not allowed?(cr, vm, 'C:\\VHDs\\machine\\disk.vhdx', shared: true)
+    assert_not allowed?(cr, vm, 'C:\\VHDs\\machine\\disk.vhdx', shared: nil),
                'only a proven-absent reservations state licenses the delete'
   end
 
   def test_no_attributable_roots_means_no_file_deletes_at_all
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:storage_roots).returns([])
-    vm = stub('vm', name: 'leah', path: 'C:\\VMs\\leah')
+    vm = stub('vm', name: 'machine', path: 'C:\\VMs\\machine')
 
-    assert_not cr.send(:drive_deletion_allowed?, vm, Hdd.new('C:\\VMs\\leah\\disk.vhdx', false)),
+    assert_not cr.send(:drive_deletion_allowed?, vm, Hdd.new('C:\\VMs\\machine\\disk.vhdx', false)),
                'a hypervisor that named no roots licenses nothing'
   end
 
   def test_a_folder_inside_is_matched_by_level_not_by_spelling
     cr, = build_cr
 
-    assert_not cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah'), 'a folder does not contain itself'
-    assert_not cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah-backup'), 'the alike sibling'
-    assert_not cr.send(:folder_holds?, '', 'C:\\VMs\\leah'), 'no folder contains'
-    assert cr.send(:folder_holds?, 'C:\\VMs\\leah', 'C:\\VMs\\leah\\Virtual Hard Disks')
+    assert_not cr.send(:folder_holds?, 'C:\\VMs\\machine', 'C:\\VMs\\machine'), 'a folder does not contain itself'
+    assert_not cr.send(:folder_holds?, 'C:\\VMs\\machine', 'C:\\VMs\\machine-backup'), 'the alike sibling'
+    assert_not cr.send(:folder_holds?, '', 'C:\\VMs\\machine'), 'no folder contains'
+    assert cr.send(:folder_holds?, 'C:\\VMs\\machine', 'C:\\VMs\\machine\\Virtual Hard Disks')
   end
 
   # --- finding 41: the name gate, the bare-filename bypass, and UNC fidelity ----
@@ -121,8 +121,8 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
     # first and the class is single, so the answer is linear-time — this must
     # complete in single-digit milliseconds, not never. The second name stays
     # under the length bound, so it proves the character class itself is linear.
-    long_hostile = Struct.new(:name, :path).new("#{' ' * 10_000}:", 'C:\\VMs\\leah')
-    short_hostile = Struct.new(:name, :path).new("#{' ' * 250}:", 'C:\\VMs\\leah')
+    long_hostile = Struct.new(:name, :path).new("#{' ' * 10_000}:", 'C:\\VMs\\machine')
+    short_hostile = Struct.new(:name, :path).new("#{' ' * 250}:", 'C:\\VMs\\machine')
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     assert_nil cr.send(:folder_deletion_path, long_hostile), 'the invalid name is not a folder a read could tie back'
@@ -144,7 +144,7 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
   end
 
   def test_a_unc_path_keeps_its_leading_pair_and_matches_its_unc_root
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:storage_roots).returns(['\\\\fileserver\\share'])
     vm = stub('vm', name: 'vm1', path: '\\\\fileserver\\share\\vm1')
 

@@ -7,8 +7,8 @@ require 'active_support/test_case'
 # placed on another node dials it on the wrong host. The form's switch value
 # is the id from the compute resource's own network list — a list read from
 # the endpoint — and a virtual switch is per-node: the same name on two nodes
-# is two switches with two GUIDs (measured twice, §28 and §33.3's E12b:
-# Get-VMSwitch -Id with a foreign node's GUID RAISES "No Ethernet switch
+# is two switches with two GUIDs (Get-VMSwitch -Id with a foreign node's
+# GUID RAISES "No Ethernet switch
 # could be found matching the specified criteria" rather than answering
 # empty). So a create onto a second cluster node died in fog's NIC switch
 # save (create_interfaces sets the endpoint's switch_id on the VM's NIC, the
@@ -17,7 +17,7 @@ require 'active_support/test_case'
 # the form hit, in that create's own production-log lines.
 #
 # The name is the identifier the nodes share: the network list offers only
-# switches whose names every node answers (§28's shared-name listing), so
+# switches whose names every node answers (the shared-name listing), so
 # the plugin translates the endpoint's GUID back to that name and hands fog
 # the name — Get-VMSwitch -Name on the target answers for the node's own
 # switch of that name. A GUID the endpoint's list does not carry is left
@@ -38,7 +38,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervSwitchTranslationTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_URL = 'http://node1.lab.example.com:5985/wsman'
+  CR_URL = 'http://node1.example.com:5985/wsman'
   ENDPOINT_SWITCH_GUID = '908ed04b-1960-48b2-9cab-037e9cebf603'
   FOREIGN_SWITCH_GUID = '05a9ea44-0000-4000-8000-000000000000'
 
@@ -68,7 +68,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
 
   def build_cr
     cr = ForemanHyperv::Hyperv.new(
-      name: 'lab-hyperv',
+      name: 'test-cr',
       url: CR_URL,
       user: 'admin@lab.example.com',
       password: 'password'

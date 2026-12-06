@@ -13,7 +13,7 @@ require 'zlib'
 # at write time — it accepts the write — so the walk dedupes against this
 # machine's own adapters plus the MACs Foreman has already answered for the
 # resource. A NIC whose walk is exhausted, or a host whose range cannot be
-# read, falls back to the measured populate-by-restart cycle, which stays
+# read, falls back to the documented populate-by-restart cycle, which stays
 # exactly as it was.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
@@ -158,7 +158,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
   end
 
   def build_cr(nics:, min: RANGE_MIN, max: RANGE_MAX, name: nil, host_macs: [])
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     host = stub('host', mac_address_minimum: min, mac_address_maximum: max)
     cr.stubs(:hypervisor).returns(host)
     [cr, VmDouble.new(*nics, name: name, host_macs: host_macs)]
@@ -243,7 +243,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     assert_equal [], vm.calls, 'an inventory collision stepped over is not a reason to restart'
   end
 
-  def test_a_host_without_a_readable_range_falls_back_to_the_measured_cycle
+  def test_a_host_without_a_readable_range_falls_back_to_the_documented_cycle
     nic = NicDouble.new(dynamic: true)
     cr, vm = build_cr(nics: [nic], min: '', max: '')
 
@@ -254,7 +254,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     assert_not_predicate nic, :dynamic_mac_address_enabled
   end
 
-  def test_an_adapter_whose_whole_walk_is_refused_falls_back_to_the_measured_cycle
+  def test_an_adapter_whose_whole_walk_is_refused_falls_back_to_the_documented_cycle
     nic = NicDouble.new(dynamic: true, refuse: every_mac_in_range)
     cr, vm = build_cr(nics: [nic])
 
@@ -312,7 +312,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     assert_equal [], vm.calls, 'a spread walk finds a free address without the restart'
   end
 
-  def test_when_every_candidate_is_taken_the_walk_falls_back_to_the_measured_cycle
+  def test_when_every_candidate_is_taken_the_walk_falls_back_to_the_documented_cycle
     nic = NicDouble.new(dynamic: true)
     cr, vm = build_cr(nics: [nic], host_macs: every_mac_in_range)
 

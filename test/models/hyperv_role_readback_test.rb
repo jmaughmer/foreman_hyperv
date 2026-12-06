@@ -35,7 +35,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
   alias assert_not refute
 
   STRAND_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
-  VM_NAME = 'plg21a-vm'
+  VM_NAME = 'readback-vm'
 
   # Records the fog client's calls. The Add and the role readback get scripted
   # behaviors; every other fog call lands in fog_calls, so a teardown call that
@@ -122,7 +122,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     def initialize
       @id = STRAND_GUID
       @name = VM_NAME
-      @computer_name = 'node1.lab.example.com'
+      @computer_name = 'node1.example.com'
       @path = "C:\\ClusterVolume\\{#{VM_NAME}}"
       @generation = :BIOS
       @calls = []
@@ -205,11 +205,11 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     fog.define_add
 
     cr = ForemanHyperv::Hyperv.new(
-      name: 'lab-cr', url: 'http://node1.lab.example.com:5985/wsman', user: 'u', password: 'p'
+      name: 'test-cr', url: 'http://node1.example.com:5985/wsman', user: 'u', password: 'p'
     )
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(
-      stub('hypervisor', name: 'node1.lab.example.com', virtual_machine_path: 'C:\\VMs')
+      stub('hypervisor', name: 'node1.example.com', virtual_machine_path: 'C:\\VMs')
     )
     cr.stubs(:cluster_named).returns(stub('cluster'))
     cr.stubs(:placement_storage).returns(nil)
@@ -230,13 +230,13 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       memory_startup: '1024',
       processor_count: '1',
       dynamic_memory_enabled: '0',
-      notes: 'plg21a readback tests'
+      notes: 'readback tests'
     }
   end
 
   # --- the indeterminate class: fog raised after the send ---------------------
 
-  # The measured fog behaviour: the Add SUCCEEDS remotely and raises
+  # The fog behaviour: the Add SUCCEEDS remotely and raises
   # Fog::JSON::DecodeError on the empty reply. With the readbacks still not
   # finding the role the outcome is indeterminate — and nothing may be touched.
   def test_decode_error_with_empty_readback_leaves_everything_untouched
@@ -280,7 +280,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
                     'the percent token inside the quoted first line is neutralised, the text survives'
   end
 
-  # N4: EVERY exception class after the send is indeterminate — transport
+  # EVERY exception class after the send is indeterminate — transport
   # faults and timeouts with partial stdout included.
   def test_every_post_send_error_class_is_indeterminate
     [

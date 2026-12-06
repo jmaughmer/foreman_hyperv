@@ -6,15 +6,15 @@ require 'test_helper'
 # never by silence.
 #
 # The three paths that answer "what switches are there" answered three
-# different questions (measured baseline, sandbox pass 159): the NIC partial's
+# different questions: the NIC partial's
 # dropdown rides switches(nil) — the ENDPOINT node's list with that node's
 # GUIDs; available_networks answers the UNION of the cluster's node names and
 # threw its per-node membership away after computing it (only a
 # Rails.logger.warn saw it); and fog's Get-VMSwitch -Name on the owner node
 # raised "No Ethernet switch could be found matching the specified criteria"
-# — naming neither switch nor node — only AFTER the machine existed (fog
-# evidence E12b, measured on builds 28 and 33.3). The operator's chosen fix
-# (C+A-lite+B) keeps every answer where it belongs and adds what was missing:
+# — naming neither switch nor node — only AFTER the machine existed (the fog
+# behaviour pinned in fog's own suite). The fix keeps every answer where it
+# belongs and adds what was missing:
 #
 #   * the fan-out now tells silence from emptiness — a node whose read raised
 #     holds NIL in the answers, not the [] that used to pose as "this node
@@ -40,7 +40,7 @@ require 'test_helper'
 class HypervSwitchHostsTest < ActiveSupport::TestCase
   HOST = 'hv-ep01'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
-  CLUSTER = 'lab-cluster'
+  CLUSTER = 'mock-cluster'
   GUID_LAN = 'lan11111-1111-1111-1111-111111111111'
   GUID_1 = 'srv11111-1111-1111-1111-111111111111'
   GUID_2 = 'srv22222-2222-2222-2222-222222222222'

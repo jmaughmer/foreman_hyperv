@@ -57,7 +57,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
   end
 
   def build_cr(double)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hyperv.example.com:5985/wsman',
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hyperv.example.com:5985/wsman',
                                    user: 'u', password: 'p')
     cr.stubs(:client).returns(double)
     cr.stubs(:cluster_endpoint?).returns(true)
@@ -147,17 +147,17 @@ class RecordingClientContractTest < ActiveSupport::TestCase
     volumes = [ClusterModel.new(id: 'v1', name: 'Volume1', volumes: []),
                ClusterModel.new(id: 'v2', name: 'Volume2', volumes: [])]
     machine = ClusterModel.new(id: 'f5fc878c-0000-0000-0000-000000000000',
-                               name: 'lab-cluster', volumes: volumes)
+                               name: 'mock-cluster', volumes: volumes)
     collection = TestSupport::FogCollection.new([machine])
     double = TestSupport::RecordingFogDouble.new(clusters: collection)
     cr = build_cr(double)
 
     clusters = assert_max_winrm_calls(double, max_shells: 2) { cr.clusters }
 
-    assert_equal ['lab-cluster'], clusters.map(&:name)
+    assert_equal ['mock-cluster'], clusters.map(&:name)
     assert_equal %i[clusters clusters], double.recorded_shells.map(&:first),
                  'one read plus one model load; anything per-cluster is the fan-out this pins'
-    assert_equal [{ id: 'f5fc878c-0000-0000-0000-000000000000', name: 'lab-cluster' }], collection.loaded,
+    assert_equal [{ id: 'f5fc878c-0000-0000-0000-000000000000', name: 'mock-cluster' }], collection.loaded,
                  'the reload rode the attributes the cache block serialized'
   end
 

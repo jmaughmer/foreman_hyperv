@@ -49,12 +49,6 @@ module ForemanHyperv
       rows
     end
 
-    # Same join, same order, so get agrees with all by construction.
-    def get(identifier, filters = {})
-      wanted = identifier.to_s.downcase
-      all(filters).find { |vm| vm.id.to_s.casecmp?(wanted) }
-    end
-
     # Core walks the instance list with .each — the Associate VMs action
     # iterates it directly — and the fog collection this replaces answers
     # that. One read per each: the caller walks once per request, and a

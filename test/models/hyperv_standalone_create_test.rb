@@ -41,9 +41,9 @@ require 'winrm' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervStandaloneCreateTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  VM_NAME = 'plg15b-vm'
+  VM_NAME = 'create-vm'
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
-  HOST = 'node1.lab.example.com'
+  HOST = 'node1.example.com'
 
   # What fog's run_cmd hands back (the same three fields fog's own shell
   # return struct carries): the combined pre-flight answers its JSON in stdout.
@@ -384,7 +384,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
   # case-insensitive, and every green create in this file proves it.
   def build_cr(fog: GateFog.new, vm: VmDouble.new, host_name: HOST.upcase, url: "http://#{HOST}:5985/wsman")
     fog.servers_default = ServersDouble.new(vm)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: url, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name,
                                                      virtual_machine_path: 'C:\\VMs',
@@ -414,12 +414,12 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       memory_startup: '1024',
       processor_count: '1',
       dynamic_memory_enabled: '0',
-      notes: 'plg15b gate tests'
+      notes: 'gate tests'
     }.merge(extra)
   end
 
   # The fog answers of a clean stand-alone host: no membership rows (the 1359
-  # fault the measured not-joined machine raises) and the combined pre-flight
+  # fault a not-joined machine raises) and the combined pre-flight
   # answering a stopped service beside its service record, with both markers
   # answering the not-found exception.
   def allow_standalone(fog)
@@ -544,7 +544,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_nil cr.send(:markers_verdict, token_with), 'both markers absent clears the marker question'
   end
 
-  # One reply that is not the measured shape — empty, whitespace, not JSON,
+  # One reply that is not the documented shape — empty, whitespace, not JSON,
   # a JSON missing legs, or fog raising at all — is no answer, and no answer
   # is a refusal, never a silent pass.
   def test_short_of_a_well_formed_token_is_always_indeterminate
@@ -582,7 +582,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
                  'the same holds mirrored on the registry marker'
   end
 
-  # --- N6: the self rung -----------------------------------------------------------
+  # --- the self rung -------------------------------------------------------------
 
   def test_a_target_that_is_not_the_endpoint_itself_is_refused_before_anything_is_sent
     fog = allow_standalone(GateFog.new)
@@ -654,7 +654,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_empty fog.fog_calls_named(:start_vm), 'no power step left the plugin'
   end
 
-  # N4/rollback: a deterministic failure after the machine exists still rolls
+  # rollback: a deterministic failure after the machine exists still rolls
   # back — but scoped to this transaction's own fog objects. Drives detach
   # (underlying: false); the machine is Remove-VM'd without its store
   # (destroy(false)); the folder and file deletes stay refused territory.

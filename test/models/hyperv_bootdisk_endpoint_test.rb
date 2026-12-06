@@ -20,8 +20,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
-# bootdisk PR-3 opened the transfer shelf; PR 4 moved the door on it from an
-# Apache Alias onto the plugin's own controller. This file owns the STORE side
+# The transfer shelf's door moved from an Apache Alias onto the plugin's own
+# controller. This file owns the STORE side
 # of that move — the served route answering it is a sibling integration file
 # (test/controllers/bootdisk_pull_endpoint_test.rb):
 #
@@ -31,14 +31,14 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #     NOTHING reads a Setting at boot: a fresh install boots and migrates
 #     before plugin settings exist.
 #   * iso_upload ensures the shelf exists (served 0711, staging 0700 — the
-#     modes measured to serve-and-hide) before staging into it; an existing
+#     modes that serve while hiding the listing) before staging into it; an existing
 #     root keeps whatever mode the operator set.
 #   * the pull URL derives from the pull base URL setting first and the
 #     unattended URL second (hosts may reach Foreman on a different authority
 #     than provisioning uses — split containers, NAT, a site front end); a
 #     blank pair refuses before a byte is written, so no orphan can sit in the
 #     served root behind a URL nobody gave the host.
-#   * stage() then PROBES the composed URL (the N8 pre-stage check): the
+#   * stage() then PROBES the composed URL (the pre-stage check): the
 #     misconfiguration class — typo'd host, dead port — answers in five
 #     seconds instead of after a 245 MB hash pass and a hung ride. The probe
 #     seam is pull_url_reachable?, and its honest scope is Foreman's own
@@ -116,7 +116,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
   end
 
   def build_cr(fog = FogBootdisk.new)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:storage_roots).returns(['C:\VMs'])
     machine = MachineStub.new
@@ -227,7 +227,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     assert_empty Dir.children(@staging)
   end
 
-  # ---- the pre-stage probe (N8) ----------------------------------------------------
+  # ---- the pre-stage probe ------------------------------------------------------
 
   test 'an unreachable pull URL refuses BEFORE staging, naming the URL and the setting' do
     FileUtils.mkdir_p([@served, @staging])
@@ -249,7 +249,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
                  'the probe rides the URL-first line, before the hash pass over a 245 MB file'
   end
 
-  # The seam itself, measured without a network: TCP-only on purpose — a TLS
+  # The seam itself, without a network: TCP-only on purpose — a TLS
   # handshake check would refuse a legitimate base URL whose certificate the
   # system store does not carry, while every real puller negotiates it fine.
   # Deliberately UNSTUBS the setup predicate and answers the socket layer,
@@ -413,7 +413,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
 
   # ---- ensuring the shelf ---------------------------------------------------------
 
-  test 'ensure_roots! creates what is missing at the measured modes and never re-modes what it did not create' do
+  test 'ensure_roots! creates what is missing at the documented modes and never re-modes what it did not create' do
     FileUtils.mkdir_p(@served)
     File.chmod(0o750, @served)
 
@@ -426,7 +426,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
                  'the staging root lands 0700 — unserved and unlistable, whatever the worker umask was'
   end
 
-  test 'ensure_roots! creates the SERVED root at 0711 — the mode measured to serve while hiding the listing' do
+  test 'ensure_roots! creates the SERVED root at 0711 — the mode that serves while hiding the listing' do
     ForemanHyperv::BootdiskTransfer.ensure_roots!
 
     assert_equal 0o711, File.stat(@served).mode & 0o777

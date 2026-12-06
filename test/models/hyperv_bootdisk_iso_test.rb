@@ -39,8 +39,8 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 #
 # This suite folds three semantics back in, all of them
 # proven by core code, not taste: (1) the after_build steps run INSIDE the
-# /unattended/built save and core fails the whole save on a falsy step answer
-# (evidence/core-orchestration.rb:149), so detach and delete — cleanup steps
+# /unattended/built save and core fails the whole save on a falsy step answer,
+# so detach and delete — cleanup steps
 # that run on EVERY build and are legitimately "nothing to do" most times —
 # answer true always and log what they skipped; attach and upload keep
 # raising, because a bootdisk that did not mount is a build that must not
@@ -121,8 +121,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     end
 
     # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments; the
-    # ride stand-in's method_missing must forward them as keywords (measured:
-    # a folded positional hash kills host delete with ArgumentError).
+    # ride stand-in's method_missing must forward them as keywords: a folded
+    # positional hash kills host delete with ArgumentError.
     def teardown(delete_vhd_paths: [], underlying: false)
       @teardowns = (@teardowns || []) << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
       true
@@ -153,7 +153,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
     # The async handoff tests mint ride claims; one leaking into an unrelated
-    # attach/detach/delete test turns it into a silent no-op (measured). The
+    # attach/detach/delete test turns it into a silent no-op. The
     # attach record leaks into a later eject test as a stale needle.
     Rails.cache.delete(TICKET_KEY)
     Rails.cache.delete(POWER_KEY)
@@ -162,7 +162,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # Attaches warm the cluster route (the identity proof); one leaking into
     # an unrelated test turns its eager find_vm_by_uuid into a lazy routed
     # machine its doubles never agreed to answer.
-    route_cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    route_cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     route_cr.stubs(:id).returns(7) # the id every build_cr answers with
     route_cr.drop_cluster_route(UUID)
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
@@ -202,7 +202,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     # exact-host gate, the shape the contract rides: this client dials
     # ONLY its own host, and a request carrying another node's
-    # computer_name raises the measured "Refusing to connect" PSError
+    # computer_name raises the "Refusing to connect" PSError
     # before the call is even recorded. Deliberately STRICTER than fog:
     # fog's host_matches? also admits a dotless wanted name as the first
     # label of a registered host (winrm.rb:284-292); these fixtures use
@@ -296,7 +296,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
                generation: :UEFI, sb: false,
                machine: MachineStub.new(UUID, state: state, generation: generation, secure_boot: sb, service: fog),
                cluster: nil, serves: true)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:id).returns(7) # a persisted resource: the route cache is keyed by it
     cr.stubs(:client).returns(fog)
     cr.stubs(:storage_roots).returns(roots)
@@ -400,7 +400,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   test 'a cross-filesystem flip that fails mid-copy leaves NO partial file in the served root' do
     src = make_iso(Dir.mktmpdir('bd-src'))
     # A cross-device FileUtils.mv is copy-then-unlink: it writes into the REAL
-    # target name and can fail partway (review, finding N1). Mocha's stub
+    # target name and can fail partway. Mocha's stub
     # block is not an implementation hook, so the real method is replaced for
     # the duration of the test and restored after.
     original = FileUtils.method(:mv)
@@ -779,7 +779,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # ---- the claim-backed stand-in (PowerManager reads the machine, not the claim) ----
 
   # Core's PowerManager::Virt constructor dials find_vm_by_uuid inside a hard
-  # 15-second Timeout (power_manager/virt.rb, measured live): on a satellite
+  # 15-second Timeout (power_manager/virt.rb): on a satellite
   # link the round trip exceeds it and the power request dies before any
   # deferral can be marked. Under a live claim the answer must come from the
   # claim, with zero node traffic.
@@ -1070,7 +1070,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
            'the execution plan carries no run step: the ride is vacuous'
     # dynflow 2.x: ExecutionPlan#state (Stateful) and #result answer with
     # plain symbols — the 1.x ep.result.state/ep.result.result objects are
-    # gone (measured: NoMethodError undefined method `state' for :success).
+    # gone (a `state' call on the symbol answer raises NoMethodError).
     assert_equal :stopped, ep.state
     assert_equal :success, ep.result
     assert_equal ['TK-9'], finished
@@ -1282,7 +1282,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.iso_detach(UUID)
 
-    assert(log.lines.any? { |line| line.include?('still reads') && line.start_with?('Hyperv lab-cr:') },
+    assert(log.lines.any? { |line| line.include?('still reads') && line.start_with?('Hyperv test-cr:') },
            "the surviving disc is an error naming the machine, got: #{log.lines.inspect}")
     assert(log.lines.none? { |line| line.match?(/ iso_detach ejected /) },
            'the eject did NOT happen: no line may claim it did (the error line itself ' \
@@ -1311,7 +1311,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.iso_detach(UUID)
 
-    assert(log.lines.any? { |line| line.include?('no re-read') && line.start_with?('Hyperv lab-cr:') },
+    assert(log.lines.any? { |line| line.include?('no re-read') && line.start_with?('Hyperv test-cr:') },
            "the unproven eject is warned, got: #{log.lines.inspect}")
     assert(log.lines.none? { |line| line.match?(/ iso_detach ejected /) },
            'a nil answer proves nothing, so the success line must be absent')
@@ -1523,7 +1523,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.iso_delete('/tmp/foreman-d0x/host.example.com.iso', UUID)
 
-    assert(log.lines.any? { |line| line.include?('Hyperv lab-cr:') },
+    assert(log.lines.any? { |line| line.include?('Hyperv test-cr:') },
            "every iso_delete line must open with the compute resource name, got: #{log.lines.inspect}")
     assert(log.lines.none? { |line| line.include?('Hyperv host.example.com.iso:') },
            'the ISO basename in the Hyperv prefix is the shadow: the sweep target lives in the path, ' \
@@ -1540,7 +1540,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     failed = log.lines.grep(/iso_delete for/).first
     assert failed, "the outer rescue must log the failed sweep, got: #{log.lines.inspect}"
-    assert_includes failed, 'Hyperv lab-cr:',
+    assert_includes failed, 'Hyperv test-cr:',
                     'the prefix names the compute resource, not the swept file'
     assert_includes failed, "for #{UUID}",
                     'iso_detach already names the machine in its rescue line; delete does too'
@@ -1554,7 +1554,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
 
-    assert(log.lines.any? { |line| line.include?('Hyperv lab-cr:') },
+    assert(log.lines.any? { |line| line.include?('Hyperv test-cr:') },
            "the stand-down line must open with the compute resource name, got: #{log.lines.inspect}")
     assert(log.lines.none? { |line| line.include?('Hyperv host.example.com.iso:') },
            'the ISO filename in the Hyperv prefix is the local name shadow at work')
@@ -1652,6 +1652,22 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
                  'a finished ride must not keep reporting the Off it held while it lived'
     assert_equal true, machine.ready?
     assert_same on, machine.reload
+  end
+
+  test 'the ride stand-in answers capability checks from the model class without a dial' do
+    stage_ticket
+    fog = FogBootdisk.new
+    cr, = build_cr(fog)
+    cr.unstub(:find_vm_by_uuid)
+    machine = cr.find_vm_by_uuid(UUID)
+
+    assert_equal true, machine.present?,
+                 'present? rides respond_to?(:empty?), which the class answers without the machine'
+    assert_equal true, machine.respond_to?(:start)
+    assert_equal true, machine.respond_to?(:load_display_summary!)
+    assert_equal false, machine.respond_to?(:no_such_method)
+    assert_empty fog.calls,
+                 'a capability check must never pay the real read the stand-in defers'
   end
 
   # The writers — save_vm, destroy_vm, the ride's own steps — must never act on

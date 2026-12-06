@@ -23,7 +23,7 @@ require 'fog/hyperv/compute/models/vhd'
 # key meaning: validate_placement! checks its membership against the
 # cluster's own shared-volume listing and placement_storage composes the
 # placement from it) and sends them as STRINGS — the shape every console
-# produces. Three measured defects sat on that path, all hit by the first
+# produces. Three defects sat on that path, all hit by the first
 # Server-2022 clustered machine driven through the raw API:
 #
 #   1. the create path hands the submitted flag straight to fog_extensions'
@@ -38,17 +38,16 @@ require 'fog/hyperv/compute/models/vhd'
 #      and pin the seam and the live write answering ONE string the same way.
 #
 #   2. save_vm gated the write on foreman_firmware being present, so a bare
-#      secure_boot_enabled PUT answered 200 and changed nothing (measured
-#      twice: the update came back 200, the endpoint kept reading
-#      uefi_secure_boot). The key's presence is now the request: a bare
+#      secure_boot_enabled PUT answered 200 and changed nothing (the update
+#      came back 200 while the endpoint kept reading uefi_secure_boot). The
+#      key's presence is now the request: a bare
 #      secure_boot_enabled write reaches the endpoint, and the
 #      foreman_firmware branch — whose merged boolean wins over a stale
-#      companion flag, review's F3 truth — is pinned unchanged.
+#      companion flag — is pinned unchanged.
 #
 #   3. volumes_attributes datastore died in new_vm's volume assignment with
 #      NoMethodError (undefined method `datastore=' for
-#      Fog::Hyperv::Compute::HardDrive — a measured traceback) before
-#      placement was ever asked. The accessor on the
+#      Fog::Hyperv::Compute::HardDrive) before placement was ever asked. The accessor on the
 #      plugin's HardDrive extension makes the assignment survive; the value
 #      is answered from the request hash, and fog never persists the key —
 #      it is not a declared fog attribute, so it stays out of every request
@@ -145,7 +144,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   # REAL fog extension prepended, so the tests exercise the shipped writer
   # rather than a stub of it. Gen-2 like every machine the firmware apply
   # resolves today; the host answers Secure Boot ON for a fresh Gen-2
-  # machine (measured), which is where the recorder starts; create()
+  # machine, which is where the recorder starts; create()
   # persists exactly as fog's does.
   class RawApiVm
     prepend FogExtensions::Hyperv::Server
@@ -376,7 +375,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   def build_cr(fog: RawApiFog.new)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: HOST, virtual_machine_path: 'C:\VMs'))
     cr.stubs(:test_connection)
@@ -393,7 +392,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   # Stand-alone create args carrying the raw-API flags: strings exactly as a
   # console sends them, no foreman_firmware.
   def raw_create_attrs(extra = {})
-    { name: 'plg58-row', start: '0', generation: 2,
+    { name: 'raw-api-row', start: '0', generation: 2,
       memory_startup: '512', memory_minimum: '0', memory_maximum: '0',
       processor_count: '1', dynamic_memory_enabled: '0' }.merge(extra)
   end
@@ -480,7 +479,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
     assert_equal :Off, vm.firmware.secure_boot,
                  'the old gate required the form firmware selector, so a bare flag answered ' \
-                 '200 and wrote nothing (measured twice); the key is the request now'
+                 '200 and wrote nothing; the key is the request now'
     assert_equal 1, vm.firmware.saves
   end
 
@@ -571,13 +570,13 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     cr.unstub(:update_volumes)
     cr.stubs(:storage_roots).returns([])
     cr.stubs(:batch_vhd_sizes).returns({})
-    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage_domains).returns([offered, []])
     cr
   end
 
   def test_a_removal_of_a_drive_the_machine_does_not_carry_is_already_satisfied
-    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     cr = volume_cr(vm)
 
     call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: 'ghost-drive', _delete: '1',
@@ -587,7 +586,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   def test_a_resize_of_a_drive_the_machine_does_not_carry_refuses_clearly
-    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     cr = volume_cr(vm)
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
@@ -600,7 +599,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   def test_an_edit_adding_a_disk_places_it_on_the_csv_the_row_names
-    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     cr = volume_cr(vm, offered: [ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume2', VOL2, 0, 0, nil)])
 
     call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: 'disk-b',
@@ -618,7 +617,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
     cr.unstub(:create_volumes)
-    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage_domains).returns(
       [[ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume1', VOL1, 0, 0, nil),
         ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume2', VOL2, 0, 0, nil)], []]
@@ -648,7 +647,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     cr, = build_cr
     cr.unstub(:update_volumes)
     cr.stubs(:storage_roots).returns([])
-    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'lab-cluster'))
+    cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage_domains).returns([[], []])
     cr.stubs(:logger).returns(logger)
     vm.stubs(:service).returns(service)
@@ -657,7 +656,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   def test_the_batch_read_answers_every_readable_disk_and_skips_only_the_unreadable_one
-    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     path_a = [VOL1, vm.name, 'disk-a.vhdx'].join('\\')
     path_b = [VOL1, vm.name, 'disk-b.vhdx'].join('\\')
     current = 1_073_741_824
@@ -687,7 +686,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   def test_a_wholesale_batch_failure_falls_back_to_the_per_disk_size
-    vm = RawApiVm.new({ name: 'plg58-row', generation: 2 }, persisted: true)
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     path_b = [VOL1, vm.name, 'disk-b.vhdx'].join('\\')
     current = 1_073_741_824
     requested = 2_147_483_648

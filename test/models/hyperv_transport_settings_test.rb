@@ -42,7 +42,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervTransportSettingsTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  CR_HOST = 'node1.lab.example.com'
+  CR_HOST = 'node1.example.com'
   CR_URL = "http://#{CR_HOST}:5985/wsman".freeze
   # A fixed 64-byte key for the encryption assertions; the real deployment's
   # key comes from ENCRYPTION_KEY / EncryptionKey exactly as core's own does.
@@ -60,7 +60,7 @@ class HypervTransportSettingsTest < ActiveSupport::TestCase
   end
 
   def build_cr(key: TEST_KEY)
-    cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:client).returns(Object.new)
     cr.stubs(:encryption_key).returns(key)
     cr
@@ -250,9 +250,9 @@ class HypervTransportSettingsTest < ActiveSupport::TestCase
 
   def test_a_plain_absolute_path_passes_all_three_fields
     cr = build_cr
-    cr.hyperv_ca_trust_path = '/etc/pki/hv-lab/ca.crt'
-    cr.hyperv_client_cert = '/etc/pki/hv-lab/client.crt'
-    cr.hyperv_client_key = '/etc/pki/hv-lab/client.key'
+    cr.hyperv_ca_trust_path = '/etc/pki/test-ca/ca.crt'
+    cr.hyperv_client_cert = '/etc/pki/test-ca/client.crt'
+    cr.hyperv_client_key = '/etc/pki/test-ca/client.key'
 
     assert cr.valid?
   end

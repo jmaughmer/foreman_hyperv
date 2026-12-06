@@ -55,7 +55,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
   CR_URL = 'https://hyperv.example.com:5985'
 
   def build_cr
-    ForemanHyperv::Hyperv.new(name: 'lab-cr', url: CR_URL, user: 'u', password: 'p')
+    ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
   end
 
   # ---- the :bootdisk word ------------------------------------------------------
@@ -118,10 +118,10 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
   # A create that gets past the refusal reaches the endpoint, and this stub
   # makes the FIRST fog touch loud: create_vm's first read is hypervisor (the
   # endpoint self-name — reached from create_vm via the computer/hypervisor
-  # line before servers.new; measured as a SocketError backtrace through
-  # create_vm before the stub existed). build_client is a LOCAL in create_vm
-  # (hyperv.rb:1113), not a method — stubbing it stubs nothing (review,
-  # F5), so the negative tests assert THIS tripwire's message.
+  # line before servers.new; without the stub it surfaces as a SocketError
+  # backtrace through create_vm). build_client is a LOCAL in create_vm
+  # (hyperv.rb), not a method — stubbing it stubs nothing, so the negative
+  # tests assert THIS tripwire's message.
   def create_cr
     cr = build_cr
     cr.stubs(:hypervisor).raises(RuntimeError, 'fog reads started: hypervisor was reached')
