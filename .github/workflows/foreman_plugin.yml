@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - master
+      - devel
       - '*-stable'
   schedule:
     - cron: '0 4 * * *'
