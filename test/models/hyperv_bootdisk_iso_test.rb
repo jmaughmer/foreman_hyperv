@@ -153,10 +153,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
     # The async handoff tests mint ride claims; one leaking into an unrelated
-    # attach/detach/delete test turns it into a silent no-op (measured).
+    # attach/detach/delete test turns it into a silent no-op (measured). The
+    # attach record leaks into a later eject test as a stale needle.
     Rails.cache.delete(TICKET_KEY)
     Rails.cache.delete(POWER_KEY)
     Rails.cache.delete(TASK_KEY)
+    Rails.cache.delete(ATTACH_KEY)
     # Attaches warm the cluster route (the identity proof); one leaking into
     # an unrelated test turns its eager find_vm_by_uuid into a lazy routed
     # machine its doubles never agreed to answer.
@@ -315,6 +317,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{UUID}".freeze
   POWER_KEY = "foreman_hyperv/bootdisk_power/#{UUID}".freeze
   TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}".freeze
+  ATTACH_KEY = "foreman_hyperv/bootdisk_attach/#{UUID}".freeze
 
   # A staged ride exactly as bootdisk_ticket_async? mints it: the staged
   # bytes on the shelf and a ticket in the cache that names them.
@@ -1309,6 +1312,68 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
            "the unproven eject is warned, got: #{log.lines.inspect}")
     assert(log.lines.none? { |line| line.match?(/ iso_detach ejected /) },
            'a nil answer proves nothing, so the success line must be absent')
+  end
+
+  test 'the attach records the exact host path the eject will look for' do
+    cr, = build_cr(FogBootdisk.new)
+
+    cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
+
+    assert_equal 'C:\VMs\host.example.com.iso', Rails.cache.read(ATTACH_KEY)
+  end
+
+  test 'iso_detach ejects only the drive holding the path the attach recorded' do
+    fog = FogBootdisk.new(dvd_rows: [{ id: 'dvd-1', vm_id: UUID, path: 'C:\VMs\host.example.com.iso' },
+                                     { id: 'dvd-2', vm_id: UUID, path: 'C:\ISO\drivers.iso' }])
+    cr, = build_cr(fog)
+    Rails.cache.write(ATTACH_KEY, 'C:\VMs\host.example.com.iso', expires_in: 60)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert_includes fog.calls, [:eject_vm_dvd_drive, 'dvd-1', UUID], 'the recorded disc is ejected'
+    refute(fog.calls.any? { |c| c.first == :eject_vm_dvd_drive && c[1] == 'dvd-2' },
+           'the operator media stays')
+  end
+
+  test 'iso_detach leaves operator media alone when only that is loaded, and still answers true' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\ISO\drivers.iso' })
+    cr, = build_cr(fog)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    refute(fog.calls.any? { |c| c.first == :eject_vm_dvd_drive }, 'the operator media stays')
+  end
+
+  test 'with no recorded path, a bootdisk-shaped name under a reported root is still ejected' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID,
+                                      path: 'C:\ClusterStorage\Volume1\host.example.com.iso' })
+    cr, = build_cr(fog)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert_includes fog.calls, [:eject_vm_dvd_drive, 'dvd-1', UUID],
+                    'the shape rule is the fallback a cache restart leaves'
+  end
+
+  test 'the recorded path matches case-insensitively' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'c:\vms\HOST.example.com.iso' })
+    cr, = build_cr(fog)
+    Rails.cache.write(ATTACH_KEY, 'C:\VMs\host.example.com.iso', expires_in: 60)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    assert_includes fog.calls, [:eject_vm_dvd_drive, 'dvd-1', UUID], 'Windows paths are case-equal'
+  end
+
+  test 'a record that matches no loaded drive is authoritative — nothing is ejected' do
+    fog = FogBootdisk.new(dvd_rows: { id: 'dvd-1', vm_id: UUID, path: 'C:\ISO\drivers.iso' })
+    cr, = build_cr(fog)
+    Rails.cache.write(ATTACH_KEY, 'C:\VMs\host.example.com.iso', expires_in: 60)
+
+    assert_equal true, cr.iso_detach(UUID)
+
+    refute(fog.calls.any? { |c| c.first == :eject_vm_dvd_drive },
+           'the record says the boot disk is elsewhere; operator media is not a substitute')
   end
 
   test 'an eject that raises is an error line naming the machine, and the answer stays true' do

@@ -38,10 +38,14 @@ module ForemanHyperv
     # Async ride: while an async transfer owns a machine, the cache entry under
     # this key names it; the power step writes its own deferred-on key rather
     # than rewriting the ticket (a read-modify-write would race the release).
+    # The attach key is build-scoped, not ride-scoped: it names the exact host
+    # path the boot disk was mounted at, and the eject looks for it there.
     BOOTDISK_TICKET_PREFIX = 'foreman_hyperv/bootdisk_pull/'
     BOOTDISK_POWER_PREFIX = 'foreman_hyperv/bootdisk_power/'
     BOOTDISK_TASK_PREFIX = 'foreman_hyperv/bootdisk_task/'
+    BOOTDISK_ATTACH_PREFIX = 'foreman_hyperv/bootdisk_attach/'
     BOOTDISK_TICKET_TTL = 4.hours
+    BOOTDISK_ATTACH_TTL = 7.days
 
     # Put the generated ISO on the host's storage. The file rides, it is not
     # pushed: stage under a one-shot nonce, the host pulls and verifies status,
@@ -275,16 +279,30 @@ module ForemanHyperv
              end
       node = reading_node(server)
       node_client = bootdisk_node_client(server)
+      path = bootdisk_host_path(root, disk_name)
 
-      node_client.attach_vm_boot_dvd(vm_id: vm_id, path: bootdisk_host_path(root, disk_name),
+      node_client.attach_vm_boot_dvd(vm_id: vm_id, path: path,
                                      secure_boot_template: bootdisk_secure_boot_template(server),
                                      computer_name: node)
+      # The eject looks for THIS path: recording it is what keeps the eject
+      # off operator media. Best effort — a cache that cannot record falls
+      # back to the shape rule at eject time.
+      record_bootdisk_attach_path(vm_id, path)
       # The ride just proved this node serves the machine; power requests
       # after the ride reach it without paying the endpoint-read dead end.
       # The route is a cluster mechanism — a stand-alone resource has no role
       # ladder behind the name, and caching there would dial through one.
       cache_cluster_route(vm_id, node) if node.present? && cluster_endpoint?
       server
+    end
+
+    # The eject's needle: the exact host path the attach mounted, recorded so
+    # the eject never has to guess which loaded disc is the boot disk.
+    def record_bootdisk_attach_path(vm_id, path)
+      Rails.cache.write(bootdisk_attach_key(vm_id), path, expires_in: BOOTDISK_ATTACH_TTL)
+    rescue StandardError => e
+      logger.warn "Hyperv #{name}: the boot disk attach path could not be recorded for #{vm_id} (#{e.message}); " \
+                  'the eject falls back to the bootdisk shape rule'
     end
 
     # The ride's machine gate: fog's own state read decides power (measured:
@@ -448,6 +466,10 @@ module ForemanHyperv
       "#{BOOTDISK_TASK_PREFIX}#{vm_id}"
     end
 
+    def bootdisk_attach_key(vm_id)
+      "#{BOOTDISK_ATTACH_PREFIX}#{vm_id}"
+    end
+
     # The claim, its deferred power mark and its task id leave together: a
     # failed ride abandons the deferred power with it, and the build's power
     # step re-runs on retry (start_vm's deferral documents the same contract).
@@ -498,65 +520,6 @@ module ForemanHyperv
       end
 
       name
-    end
-
-    # The drive reads answer nil, one bare Hash, or an Array (all measured);
-    # normalizing once here is the honest fix.
-    def dvd_drive_list(answer)
-      case answer
-      when nil then []
-      when Array then answer
-      else [answer]
-      end
-    end
-
-    def eject_loaded_drives(vm_id)
-      server = find_real_vm_by_uuid(vm_id)
-      node = reading_node(server)
-      node_client = bootdisk_node_client(server)
-      drives = dvd_drive_list(node_client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
-      loaded = drives.select { |drive| extract_dvd_path(drive).present? }
-      return logger.debug("Hyperv #{name}: bootdisk iso_detach: no media for #{vm_id}") if loaded.empty?
-
-      loaded.each { |drive| eject_loaded_drive(node_client, node, vm_id, drive) }
-    end
-
-    # The eject is proven by the read that follows it: an answer still naming
-    # a path says the disc is in the drive and first in boot order, and that
-    # is an operator fact, not a warn-and-forget. Like every detach path the
-    # answer to the caller stays true — the /unattended/built save fails on a
-    # falsy return and wedges the host in build mode.
-    def eject_loaded_drive(node_client, node, vm_id, drive)
-      drive_id = if drive.is_a?(Hash)
-                   drive['id'] || drive[:id]
-                 else
-                   (drive.respond_to?(:id) ? drive.id : nil)
-                 end
-      return if drive_id.blank?
-
-      path = extract_dvd_path(drive)
-      answer = node_client.eject_vm_dvd_drive(id: drive_id, vm_id: vm_id, computer_name: node)
-      left = extract_dvd_path([answer].flatten.compact.first)
-      if left.present?
-        logger.error "Hyperv #{name}: bootdisk iso_detach asked #{vm_id} to eject #{path}, " \
-                     "but the drive still reads #{left}; the disc stays first in boot order until ejected"
-      elsif answer.nil?
-        logger.warn "Hyperv #{name}: bootdisk iso_detach's eject of #{path} from #{vm_id} answered no re-read; " \
-                    'the ejection is unproven and the disc may still be first in boot order'
-      else
-        logger.info "Hyperv #{name}: bootdisk iso_detach ejected #{path} from #{vm_id}"
-      end
-    rescue StandardError => e
-      logger.error "Hyperv #{name}: bootdisk iso_detach could not eject #{path} from #{vm_id} " \
-                   "(#{e.message}); the disc stays first in boot order until ejected"
-    end
-
-    # A drive row is a Hash from the raw answer or a fog model on its way
-    # through the collection path; the path is the same question either way.
-    def extract_dvd_path(row)
-      return row['path'] || row[:path] if row.is_a?(Hash)
-
-      row.respond_to?(:path) ? row.path : nil
     end
   end
 end

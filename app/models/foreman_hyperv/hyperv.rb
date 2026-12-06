@@ -19,6 +19,7 @@ module ForemanHyperv
     include ForemanHyperv::ClusterPlacement
     include ForemanHyperv::TransportSettings
     include ForemanHyperv::BootdiskProvisioning
+    include ForemanHyperv::BootdiskEject
     include ForemanHyperv::ClusterInventory
     include ForemanHyperv::VmAssociation
     include ForemanHyperv::SwitchListing
