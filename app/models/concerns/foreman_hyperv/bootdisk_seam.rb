@@ -15,6 +15,9 @@ module ForemanHyperv
     end
 
     def bootdisk_payload_would_go_stale?
+      # The seam is included onto Host::Managed, so it rides every provider;
+      # the payload-staleness contract is Hyper-V's alone.
+      return false unless provider == 'Hyper-V'
       return false unless provision_method == 'bootdisk'
       return false unless (old.nil? || !old&.build?) && build?
       return false unless new_record? || uuid.blank?
@@ -48,6 +51,8 @@ module ForemanHyperv
 
     # A rebuild queues no power-up, so the machine would sit attached and switched off.
     def queue_bootdisk_rebuild_power_up
+      # Same ride-every-provider seam: only Hyper-V's rebuild leaves the machine off.
+      return unless provider == 'Hyper-V'
       return unless compute? && errors.empty?
       return unless provision_method == 'bootdisk'
       return unless old.present? && !old.build? && build?

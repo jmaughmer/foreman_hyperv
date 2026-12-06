@@ -33,6 +33,8 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     host = Host::Managed.new(name: 'bd3.example.com', provision_method: 'bootdisk')
     host.uuid = UUID
     host.stubs(:compute?).returns(true)
+    # The seam rides every provider; these fixtures are the Hyper-V context.
+    host.stubs(:provider).returns('Hyper-V')
     # A SEPARATE instance, not host.dup: a dup taken after host is mocha'd
     # shares the mock state, and stubbing build? on the copy would then
     # re-stub it on the original. queue_bootdisk_compute reads only
@@ -150,6 +152,8 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     host.uuid = uuid
     host.stubs(:compute?).returns(true)
     host.stubs(:new_record?).returns(false)
+    # The seam rides every provider; these fixtures are the Hyper-V context.
+    host.stubs(:provider).returns('Hyper-V')
     old = Host::Managed.new(name: 'bd3.example.com', provision_method: provision_method)
     old.stubs(:build?).returns(false)
     host.stubs(:old).returns(old)
@@ -165,6 +169,18 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     assert host.queue_bootdisk_rebuild_power_up, 'answers true or the save itself fails'
     assert_equal [901], queued.pluck(:priority)
     assert_equal [host, :setBootdiskPowerUp], queued[0][:action]
+  end
+
+  test 'a rebuild on ANOTHER provider queues no power-up: the hijack the global seam used to commit' do
+    host = rebuild_host
+    host.stubs(:provider).returns('VMware')
+    queued = []
+    host.stubs(:queue).returns(recording_queue(queued))
+
+    assert_nil host.queue_bootdisk_rebuild_power_up
+    assert_empty queued,
+                 'setBootdiskPowerUp on a VMware/Libvirt/oVirt/Proxmox rebuild hijacks that provider\'s ' \
+                 'rebuild orchestration and starts a machine core never asked to start'
   end
 
   test 'a create, a built transition, a uuid-less host and a non-bootdisk host queue no power-up' do
