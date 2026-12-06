@@ -83,10 +83,6 @@ module ForemanHyperv
       client.hosts.first&.attributes
     end
 
-    def associated_host(vm)
-      associate_by('mac', vm.network_adapters.map(&:mac))
-    end
-
     def available_storage_domains(cluster_id = nil)
       return [] if cluster_id.blank?
 

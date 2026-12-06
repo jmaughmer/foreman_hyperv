@@ -9,6 +9,8 @@ module ForemanHyperv
   # costs its own rows and nothing else; the ENDPOINT's own refusal is fatal,
   # because answering with the other nodes' rows would print a complete-looking page.
   class ClusterNodeServers
+    include Enumerable
+
     # WinRM caps shells per user; the bound is part of the contract.
     MAX_CONCURRENT_NODE_READS = 8
 
@@ -51,6 +53,19 @@ module ForemanHyperv
     def get(identifier, filters = {})
       wanted = identifier.to_s.downcase
       all(filters).find { |vm| vm.id.to_s.casecmp?(wanted) }
+    end
+
+    # Core walks the instance list with .each — the Associate VMs action
+    # iterates it directly — and the fog collection this replaces answers
+    # that. One read per each: the caller walks once per request, and a
+    # live re-read matches every other read here. The core loading hint
+    # (eager_loading) never reaches the filters: vms drops it before this
+    # class is built, and each passes none.
+    def each(&block)
+      return enum_for(:each) unless block
+
+      all.each(&block)
+      self
     end
 
     private

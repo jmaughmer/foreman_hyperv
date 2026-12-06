@@ -13,11 +13,18 @@ module FogExtensions
       VLAN_TOKEN_REFUSAL =
         N_('Refusing the VLAN list: %<token>s is not a range of one or two numbers between 1 and 4094')
 
-      def mac
-        return unless mac_address
-        return if mac_address.to_i(16).zero?
+      # One MAC reading for every path that needs one — the model's reader
+      # and the association's batch rows answer identically: nil for an
+      # unassigned (all-zero) MAC, else the lower-case colon form.
+      def self.normalize_mac(raw)
+        return unless raw
+        return if raw.to_i(16).zero?
 
-        mac_address.downcase.scan(/.{2}/).join(':')
+        raw.downcase.scan(/.{2}/).join(':')
+      end
+
+      def mac
+        FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac_address)
       end
 
       def mac=(m)

@@ -31,6 +31,12 @@ require 'test_helper'
 #   4. reads are per call: the fog collection this replaces is live, and a
 #      list that cached across calls would resurrect the delete-a-row-see-a-
 #      ghost failure this page has already had once.
+#   5. the list answers the shape core walks: .each (the Associate VMs action
+#      iterates vms directly), and the core loading hint never reaches a read;
+#   6. the association match never queries with a nil MAC — an unassigned
+#      (all-zero) adapter binds an unrelated host — and reads every adapter
+#      on a node in ONE batched shell, falling back to the per-machine read
+#      when the batch fails.
 class HypervCrossNodeListingTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
@@ -38,22 +44,36 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
   PLAIN = 'cccc1111-2222-3333-4444-555566667777'
 
-  # A listed machine: the identity the union keys on, plus a name.
-  VmDouble = Struct.new(:id, :name, keyword_init: true)
+  # A listed machine: the identity the union keys on, plus a name. The
+  # association rows also carry the node that owns the machine (the memo's
+  # key), the fog its batch read rides, and the live adapters the fallback
+  # read answers.
+  VmDouble = Struct.new(:id, :name, :computer_name, :service, :network_adapters, keyword_init: true)
+
+  # An adapter of the per-machine fallback read: the reader answers nil for
+  # an unassigned MAC, exactly like the batch normalization does.
+  NicDouble = Struct.new(:mac)
+
+  # The colon form the association answers; the wire carries bare hex.
+  ASSOC_MAC = '00:15:5d:1a:2b:3c'
 
   # The role the cluster's index carries, to the shape vm_registration reads.
   RoleDoubleLike = Struct.new(:owner_node, :auto_failback)
 
   # A fog Servers collection, counting every read so liveness and the
-  # one-read-per-node claims are observable, and able to stand in for a node
-  # that has stopped answering.
+  # one-read-per-node claims are observable, recording the filters each read
+  # rode, and answering .each like the fog collection it replaces (core
+  # walks the instance list with it).
   class ServersDouble
-    attr_reader :calls
+    include Enumerable
+
+    attr_reader :calls, :filters_seen
 
     def initialize(machines, raise_error: nil)
       @machines = machines
       @raise_error = raise_error
       @calls = 0
+      @filters_seen = []
     end
 
     def all(filters = {})
@@ -62,10 +82,15 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
       # collection it replaces rejected.
       raise TypeError, 'no implicit conversion of nil into Hash' if filters.nil?
 
+      @filters_seen << filters
       @calls += 1
       raise @raise_error if @raise_error
 
       @machines
+    end
+
+    def each(&block)
+      all.each(&block)
     end
 
     def get(identifier = nil, **_filters)
@@ -75,14 +100,18 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
   NodeDouble = Struct.new(:name)
 
-  # The endpoint's fog client on a clustered build: its own servers, and the
-  # cluster's node list.
+  # The endpoint's fog client on a clustered build: its own servers, the
+  # cluster's node list, and the scripted answer to the association's batch
+  # adapter read (one answer per node, recorded per call).
   class ClusterFogDouble
-    attr_reader :servers_collection, :nodes
+    attr_reader :servers_collection, :nodes, :adapter_reads
 
-    def initialize(servers, node_names)
+    def initialize(servers, node_names, adapters: nil, adapter_error: nil)
       @servers_collection = servers
       @nodes = node_names.map { |n| NodeDouble.new(n) }
+      @adapters = adapters
+      @adapter_error = adapter_error
+      @adapter_reads = []
     end
 
     def servers(_attrs = {})
@@ -95,6 +124,13 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
     def supports_clusters?
       true
+    end
+
+    def get_vm_network_adapter(**options)
+      @adapter_reads << options
+      raise @adapter_error if @adapter_error
+
+      @adapters
     end
   end
 
@@ -161,6 +197,21 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
   def listed_ids(cr)
     cr.vms.all.map { |vm| vm.id.to_s.downcase }
+  end
+
+  # A machine of the association walk: the row names the node that owns it
+  # (the memo's key) and carries the fog its batch read rides. The live
+  # adapters answer the per-machine fallback read.
+  def assoc_machine(fog:, id: VM_WEB01, computer: HOST, live_adapters: [])
+    VmDouble.new(id: id, name: 'web-vm01.example.com', computer_name: computer,
+                 service: fog, network_adapters: live_adapters)
+  end
+
+  # The association tests never walk a listing: core hands each listed
+  # machine to associated_host one at a time, and the batch read rides the
+  # machine's own fog — the resource's own client stays untouched.
+  def association_cr
+    build_cr(ClusterFogDouble.new(ServersDouble.new([]), []), {})
   end
 
   def test_a_clustered_listing_includes_the_machines_registered_on_the_other_nodes
@@ -291,5 +342,115 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
     assert_equal :clustered, registration.state
     assert_equal 'NODE2', registration.owner_node
+  end
+
+  # ---- the shape core walks ----
+
+  def test_the_associate_action_walks_the_listing_with_each
+    cr, = clustered_cr
+
+    listed = cr.vms(eager_loading: true)
+
+    assert_equal [VM_WEB01, PLAIN, NODE2_VM], listed.map(&:id),
+                 'core walks vms with .each — the Associate VMs action iterates the listing ' \
+                 'directly — and a listing without it 500s the action on every clustered resource'
+  end
+
+  def test_the_core_loading_hint_never_reaches_a_read
+    cr, fog, node_fogs = clustered_cr
+
+    cr.vms(eager_loading: true).each { |_vm| nil }
+
+    assert_equal [{}], fog.servers_collection.filters_seen,
+                 'eager_loading is a core loading hint, not a Get-VM parameter: forwarded it ' \
+                 'would render as a cmdlet argument'
+    assert_equal [{}], node_fogs['node2'].servers_collection.filters_seen
+  end
+
+  def test_a_standalone_listing_walks_like_the_fog_collection_it_is
+    endpoint = ServersDouble.new(endpoint_machines)
+    fog = StandaloneFogDouble.new(endpoint, [])
+    cr = build_cr(fog)
+
+    assert_same endpoint, cr.vms(eager_loading: true),
+                'the stand-alone path is untouched: the fog collection itself, no union wrapper'
+    listed = cr.vms
+    ids = listed.map { |vm| vm.id.to_s.downcase }
+    assert_equal [VM_WEB01, PLAIN], ids
+  end
+
+  # ---- the association match ----
+
+  def test_a_machine_whose_only_adapter_is_unassigned_is_never_queried
+    fog = ClusterFogDouble.new(ServersDouble.new([]), [],
+                               adapters: [{ vm_id: VM_WEB01, mac_address: '000000000000' }])
+    cr = association_cr
+
+    cr.expects(:associate_by).never
+    assert_nil cr.associated_host(assoc_machine(fog: fog)),
+               'an all-zero MAC answers nil, and a nil element rides into the query as ' \
+               'nics.mac IS NULL — binding an unrelated host whose primary interface has no MAC'
+  end
+
+  def test_an_unassigned_adapter_drops_out_and_the_real_one_matches
+    # The cluster reports GUIDs upper-case; the grouping is case-insensitive.
+    fog = ClusterFogDouble.new(ServersDouble.new([]), [],
+                               adapters: [{ vm_id: VM_WEB01, mac_address: '000000000000' },
+                                          { vm_id: VM_WEB01.upcase, mac_address: '00155D1A2B3C' }])
+    cr = association_cr
+
+    cr.expects(:associate_by).with('mac', [ASSOC_MAC]).returns(nil)
+    cr.associated_host(assoc_machine(fog: fog))
+  end
+
+  def test_a_single_adapter_answers_a_bare_row_not_a_pair_list
+    # run_cmd answers a bare Hash when one machine has one adapter: Array()
+    # on it would turn the row into [[:vm_id, ...], [:mac_address, ...]] and
+    # match nothing.
+    fog = ClusterFogDouble.new(ServersDouble.new([]), [],
+                               adapters: { vm_id: VM_WEB01, mac_address: '00155D1A2B3C' })
+    cr = association_cr
+
+    cr.expects(:associate_by).with('mac', [ASSOC_MAC]).returns(nil)
+    cr.associated_host(assoc_machine(fog: fog))
+  end
+
+  def test_three_machines_on_two_nodes_cost_two_batch_reads
+    endpoint_fog = ClusterFogDouble.new(ServersDouble.new([]), [HOST],
+                                        adapters: [{ vm_id: VM_WEB01, mac_address: '00155D1A2B3C' }])
+    node2_fog = ClusterFogDouble.new(ServersDouble.new([]), [HOST, 'NODE2'],
+                                     adapters: [{ vm_id: NODE2_VM, mac_address: '00155D1A2B3D' },
+                                                { vm_id: PLAIN, mac_address: '00155D1A2B3E' }])
+    cr = association_cr
+    cr.stubs(:associate_by)
+
+    machines = [assoc_machine(id: NODE2_VM, computer: 'NODE2', fog: node2_fog),
+                assoc_machine(id: PLAIN, computer: 'NODE2', fog: node2_fog),
+                assoc_machine(id: VM_WEB01, computer: HOST, fog: endpoint_fog)]
+    machines.each { |vm| cr.associated_host(vm) }
+
+    assert_equal 1, node2_fog.adapter_reads.size,
+                 'the second machine of a node rides the first machine batch: one shell per ' \
+                 'node, not one per machine — the per-machine walk is 70-100 s across the WAN'
+    assert_equal 1, endpoint_fog.adapter_reads.size
+    assert_equal [{ all: true, computer_name: 'NODE2', _return_fields: %i[vm_id mac_address] }],
+                 node2_fog.adapter_reads
+  end
+
+  def test_a_batch_that_raises_falls_back_to_the_per_machine_read
+    fog = ClusterFogDouble.new(ServersDouble.new([]), [], adapter_error: SocketError)
+    cr = association_cr
+    vm = assoc_machine(fog: fog, live_adapters: [NicDouble.new(nil), NicDouble.new(ASSOC_MAC)])
+
+    cr.expects(:associate_by).with('mac', [ASSOC_MAC]).returns(nil)
+    assert_nil cr.associated_host(vm)
+
+    # The failed batch is remembered: the second machine of the node reads
+    # its own adapters instead of re-running the batch per machine.
+    second = assoc_machine(id: PLAIN, fog: fog, live_adapters: [NicDouble.new(ASSOC_MAC)])
+    cr.expects(:associate_by).with('mac', [ASSOC_MAC]).returns(nil)
+    cr.associated_host(second)
+
+    assert_equal 1, fog.adapter_reads.size
   end
 end

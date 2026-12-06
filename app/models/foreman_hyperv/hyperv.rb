@@ -21,6 +21,7 @@ module ForemanHyperv
     include ForemanHyperv::TransportSettings
     include ForemanHyperv::BootdiskProvisioning
     include ForemanHyperv::ClusterInventory
+    include ForemanHyperv::VmAssociation
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
     include ForemanHyperv::VMFinder
