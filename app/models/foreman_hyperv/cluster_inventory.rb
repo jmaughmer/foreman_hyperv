@@ -13,9 +13,6 @@ module ForemanHyperv
     # Nodes join, drain and stop answering without touching the Foreman record.
     CLUSTER_CACHE_EXPIRY = 5.minutes
 
-    # Two asks a pause apart; a read that raises through both is failed, not empty.
-    CLUSTER_LISTING_READ_ATTEMPTS = 2
-
     def available_hypervisors
       client.hosts.load(
         scoped_cache(hypervisors_cache_key) do
@@ -146,7 +143,7 @@ module ForemanHyperv
     end
 
     def read_cluster_listing
-      read_through_flap(CLUSTER_LISTING_READ_ATTEMPTS) { client.clusters.all }
+      read_through_flap(FLAP_READ_ATTEMPTS) { client.clusters.all }
     end
 
     def cluster_named(identifier)
@@ -173,16 +170,12 @@ module ForemanHyperv
       end
     end
 
-    # The per-node Get-VMHost reports ride the inventory cache and the switch
-    # listing's bounded fan out: the machine form re-renders constantly, and a
-    # serialized cold shell per node outran the 60 s proxy budget. Clients are
-    # dialed on the CALLER thread — the request's registry owns them and no
-    # worker may write the client memo or close a sibling's reference — while
-    # a warm cache row answers without a thread at all. A cold read hands over
-    # the node client's own host object (fog binds it to that client, which is
-    # what routes every later read through the node); the cached attributes
-    # rebuild rides the SAME per-node client through the host's attribute
-    # shape, one positional hash, exactly what fog's hosts.new accepts.
+    # Clients are dialed on the caller thread — the request's registry owns
+    # them; cold reads fan out, warm rows answer without a thread. A cold read
+    # hands over the node client's own host object (fog binds it to that
+    # client, routing later reads through the node); cached attributes rebuild
+    # through the same per-node client, one positional hash (what fog's
+    # hosts.new accepts).
     def read_node_hosts(nodes, cluster)
       fingerprint = connection_fingerprint(hyperv_node_overrides)
       answers = Array.new(nodes.size)

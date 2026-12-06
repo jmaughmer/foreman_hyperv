@@ -591,7 +591,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     cr, _fog, vm = build_cr(fog: fog, vm: vm)
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs) }
-    assert_includes error.message, 'needs per-node addressing'
+    assert_includes error.message, 'the name the endpoint gives itself did not match'
     assert_not_includes vm.calls.map { |call| call.is_a?(Array) ? call.first : call }, :create,
                         'the self rung lands before vm.create: servers.new sent nothing'
   end

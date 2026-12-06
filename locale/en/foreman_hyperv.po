@@ -377,12 +377,12 @@ msgid ""
 "its role"
 msgstr ""
 
-#: app/models/foreman_hyperv/endpoint_identity.rb:57
+#: app/models/foreman_hyperv/endpoint_identity.rb:58
 msgid ""
-"Creating a virtual machine on a computer other than this compute resource’s "
-"own endpoint needs per-node addressing: the name the endpoint gives itself "
-"did not match, and no node→endpoint override and no cluster address read "
-"routed the target. Nothing was asked of the host and nothing was created."
+"%{doing} a virtual machine on a computer other than this compute "
+"resource’s own endpoint: the name the endpoint gives itself did not "
+"match, and no node→endpoint override and no cluster address read "
+"routed the target. Nothing %{aftermath}."
 msgstr ""
 
 #: app/models/foreman_hyperv/hyperv.rb:48

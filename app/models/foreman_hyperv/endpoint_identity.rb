@@ -1,15 +1,13 @@
 # frozen_string_literal: true
 
-# hygiene: size-exempt
-
 module ForemanHyperv
   # Endpoint identity: cluster membership, self-identity, and stand-alone
   # eligibility — each read from the host, never from settings.
   # Included into ForemanHyperv::Hyperv; all private.
   module EndpointIdentity
     # WQL query and namespace for the cluster-membership probe, via fog run_wql
-    # (which appends /* itself — passing it doubles the wildcard, measured to
-    # raise "invalid namespace"). A row means membership.
+    # (which appends /* itself — passing it doubles the wildcard and raises
+    # "invalid namespace"). A row means membership.
     CLUSTER_MEMBERSHIP_QUERY = 'SELECT Name FROM MSCluster_Cluster'
     CLUSTER_MEMBERSHIP_NAMESPACE = 'root/mscluster'
 
@@ -47,19 +45,20 @@ module ForemanHyperv
     PRE_FLIGHT_LEGS = %w[service svc cdir params clusdb].freeze
     MARKER_LEGS = %w[params clusdb].freeze
 
-    # SafeDestroy's pre-flight checkpoint probe, escaped for its ride inside
-    # the compound script's double-quoted PowerShell strings.
-    CHECKPOINT_PROBE_SCRIPT = ForemanHyperv::SafeDestroy::CHECKPOINT_PREFLIGHT_SCRIPT.gsub('"') { '\"' }
+    # SafeDestroy's pre-flight checkpoint probe. It rides the compound script
+    # as a bare PowerShell statement, not inside a double-quoted string, so
+    # the script's own quotes are correct exactly as they stand.
+    CHECKPOINT_PROBE_SCRIPT = ForemanHyperv::SafeDestroy::CHECKPOINT_PREFLIGHT_SCRIPT
     CHECKPOINT_GUID_PATTERN = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/i
 
-    # One fact, two verbs: a machine on another computer is unreachable until
-    # per-node addressing lands. Create and destroy share the fact; the verb and
-    # the aftermath differ.
+    # One fact, two verbs: this endpoint cannot reach a machine on another
+    # computer. Create and destroy share the fact; the verb and the aftermath
+    # differ.
     SELF_RUNG_REFUSAL =
       N_('%{doing} a virtual machine on a computer other than this compute ' \
-         'resource’s own endpoint needs per-node addressing: the name the endpoint ' \
-         'gives itself did not match, and no node→endpoint override and no cluster ' \
-         'address read routed the target. Nothing %{aftermath}.')
+         'resource’s own endpoint: the name the endpoint gives itself did not ' \
+         'match, and no node→endpoint override and no cluster address read ' \
+         'routed the target. Nothing %{aftermath}.')
     SELF_RUNG_CREATE = { doing: 'Creating', aftermath: 'was asked of the host and nothing was created' }.freeze
     SELF_RUNG_DESTROY = { doing: 'Destroying', aftermath: 'was stopped and nothing was deleted' }.freeze
 
@@ -127,7 +126,7 @@ module ForemanHyperv
     end
 
     # One combined pre-flight: markers, service, directory, and optionally
-    # the checkpoint chain. Accepts measured shapes only; every denied read,
+    # the checkpoint chain. Accepts recognized shapes only; every denied read,
     # unknown status, or malformed token is indeterminate.
     def cluster_service_state(vm_id: nil)
       token = combined_pre_flight_token(vm_id)
@@ -223,6 +222,9 @@ module ForemanHyperv
     # Built-in cmdlets only (CLM/WDAC-safe); one JSON line per round trip.
     # Only path constants and a GUID-validated machine id are interpolated.
     # One verb is one script: the heredoc IS the method body; splitting it would split the AST gate's proof.
+    # The bag gains a leg property ONLY through pre-declaration: assigning a
+    # property absent from a fixed pscustomobject is a runtime failure that
+    # parses clean and passes every fake, and it only ever speaks on a real host.
     # rubocop:disable-next Metrics/MethodLength
     def cluster_service_read_script(vm_id: nil)
       checkpoint_line = checkpoint_probe_line(vm_id)
@@ -244,10 +246,6 @@ module ForemanHyperv
             [pscustomobject]@{ result = 'unreadable'; type = $_.Exception.GetType().FullName }
           }
         }
-        # PS comment kept in the script: this bag gains a leg property ONLY
-        # through pre-declaration — assigning a property absent from a fixed
-        # pscustomobject is a runtime failure that parses clean and passes
-        # every fake, and it only ever speaks on a real host (measured).
         $ForemanHypervServiceRead = [pscustomobject]@{ service = $null; svc = $null; cdir = $null; params = $null; clusdb = $null; checkpoints = $null }
         $ForemanHypervServiceRead.service = try {
           $ForemanHypervClusSvc = Get-Service -Name ClusSvc -ErrorAction Stop
@@ -328,7 +326,7 @@ module ForemanHyperv
       end
 
       probe = consumed_endpoint_probe
-      answer = probe.nil? ? cluster_probe? : probe
+      answer = probe.nil? ? client.supports_clusters? : probe
 
       if answer.nil?
         @cluster_probe_raised = true
@@ -362,9 +360,10 @@ module ForemanHyperv
     end
 
     def cluster_verdict_cache
+      ttl = hyperv_cache_ttl_seconds
       @cluster_verdict_cache ||= ForemanHyperv::ShortLivedCache.new(
         self,
-        entry_duration: (hyperv_cache_ttl_seconds || ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY).seconds
+        entry_duration: ttl ? ttl.seconds : ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY
       )
     end
 
@@ -375,10 +374,6 @@ module ForemanHyperv
       ForemanHyperv::LaneTake.take(name, 'cluster probe', 'asking the endpoint directly') do
         @listing_pipeline.take_probe
       end
-    end
-
-    def cluster_probe?
-      client.supports_clusters?
     end
   end
 end

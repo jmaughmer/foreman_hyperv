@@ -298,4 +298,19 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     assert_equal 1, node2.servers_collection.calls
     assert_equal [ENDPOINT_VM, NODE2_VM], listing_ids(rows)
   end
+
+  # The compound destroy pre-flight carries the checkpoint probe as a bare
+  # PowerShell statement — the raw script's quotes are correct there. The
+  # gsub-escape this probe once carried produced a backslash-quoted string,
+  # which PowerShell reads as a stray command: a machine WITH checkpoints
+  # answered UNKNOWN instead of PRESENT:N, and the destroy refusal named the
+  # wrong remedy for exactly the case the refusal exists for.
+  def test_the_compound_script_carries_the_checkpoint_probe_without_escaped_quotes
+    cr = build_cr
+    script = cr.send(:cluster_service_read_script, vm_id: 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77')
+
+    assert_not_includes script, '\"'
+    assert_includes script, '"PRESENT:$($hvSnaps.Count)"'
+    assert_includes script, '$ForemanHypervServiceRead.checkpoints = try {'
+  end
 end
