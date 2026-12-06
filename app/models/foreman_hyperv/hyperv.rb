@@ -7,10 +7,8 @@ require 'ipaddr'
 require 'zlib'
 
 module ForemanHyperv
-  # The release cycle extracted every separable concern (safe destroy, node
-  # addressing, cluster roles/inventory/placement, bootdisk provisioning and
-  # transfer, transport, listing, endpoint identity); what remains is the
-  # compute-resource verb surface that binds fog calls to Foreman's contract.
+  # The compute-resource verb surface that binds fog calls to Foreman's
+  # contract.
   # rubocop:disable-next Metrics/ClassLength
   class Hyperv < ::ComputeResource
     include ComputeResourceCaching
@@ -633,7 +631,8 @@ module ForemanHyperv
       end
     end
 
-    # The node that answered the read: the owner only for stand-alone machines.
+    # The node the read ran through (vm.computer_name); for a stand-alone
+    # machine that is the owner itself.
     def reading_node(vm)
       vm.computer_name
     end
@@ -859,8 +858,8 @@ module ForemanHyperv
       nic.is_legacy = legacy_asked
     end
 
-    # Assign static MACs from the host's administered range instead of the
-    # old populate-by-restart cycle; fall back to the restart when a walk fails.
+    # Assign static MACs from the host's administered range; the
+    # populate-by-restart cycle answers only the adapters a walk could not pin.
     # The listener does not refuse a duplicated static MAC at write time — it
     # accepts the write and the collision survives as two machines answering
     # one address — so the walk dedupes against this machine's adapters, the
@@ -1125,6 +1124,8 @@ module ForemanHyperv
       end
     end
 
+    private
+
     # The current VHD sizes as one wire round trip (downcased path => bytes).
     def batch_vhd_sizes(vm, paths)
       return {} if paths.blank?
@@ -1143,6 +1144,5 @@ module ForemanHyperv
       logger.warn "The batch VHD size read failed for #{vm.name}: #{e.class}"
       {}
     end
-    private :batch_vhd_sizes
   end
 end
