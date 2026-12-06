@@ -1,0 +1,111 @@
+# frozen_string_literal: true
+
+module ForemanHyperv
+  # The edit path: core's save_vm verb applied key by key to the machine,
+  # and the change-detect core asks before it schedules an update at all.
+  module VmEdits
+    extend ActiveSupport::Concern
+
+    def save_vm(uuid, web_attr)
+      ForemanHyperv::InputValidation.validate_id!(uuid)
+      attr = web_attr.deep_symbolize_keys
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      # Placement strings the submission names must be hypervisor members.
+      validate_placement!(attr)
+      attr.delete :start
+
+      # Completeness is decided on the merged whole; writes only for named keys.
+      vm = find_vm_for_change(uuid)
+      merged = vm.attributes.merge(attr)
+
+      validate_vm(merged)
+      validate_interfaces(merged)
+      validate_volumes(merged)
+
+      vm.processor_count = merged[:processor_count].to_i if attr.key?(:processor_count)
+      vm.notes = merged[:notes].presence if attr.key?(:notes)
+      vm.memory_startup = merged[:memory_startup].to_i if attr.key?(:memory_startup)
+      if attr.key?(:dynamic_memory_enabled)
+        vm.dynamic_memory_enabled = Foreman::Cast.to_bool(merged[:dynamic_memory_enabled])
+      end
+      # min/max are dynamic memory's own settings: an edit naming them IS a
+      # dynamic-memory edit even when it does not repeat the flag, and the
+      # machine's current answer decides whether they mean anything at all.
+      if vm.dynamic_memory_enabled
+        flag_named = attr.key?(:dynamic_memory_enabled)
+        vm.memory_minimum = merged[:memory_minimum].to_i if flag_named || attr.key?(:memory_minimum)
+        vm.memory_maximum = merged[:memory_maximum].to_i if flag_named || attr.key?(:memory_maximum)
+      end
+      # false.present? is false in ActiveSupport — gating on presence would
+      # silently skip the disable the caller explicitly asked for.
+      if vm.generation == :UEFI && attr.key?(:tpm_enabled) && !attr[:tpm_enabled].nil? && attr[:tpm_enabled] != ''
+        security = vm.security
+        security.tpm_enabled = Foreman::Cast.to_bool(merged[:tpm_enabled])
+        security.change_key_protector :new if security.tpm_enabled && security.key_protector.nil?
+        security.save
+      end
+      if merged[:foreman_firmware].present? && attr.key?(:foreman_firmware)
+        # The generation of an existing VM can not be changed, only its secure boot setting
+        apply_firmware_attributes(merged, set_generation: false)
+        vm.secure_boot_enabled = merged[:secure_boot_enabled]
+      elsif attr.key?(:secure_boot_enabled)
+        # A raw-API edit naming Secure Boot without the firmware selector writes
+        # the flag directly; the machine's generation still has the last word.
+        vm.secure_boot_enabled = merged[:secure_boot_enabled]
+      end
+
+      update_interfaces(vm, merged) if attr.key?(:interfaces_attributes)
+      update_volumes(vm, merged) if attr.key?(:volumes_attributes)
+      vm.save if vm.dirty?
+      # Preferred owners applied after the save, so a refusal never half-writes.
+      apply_preferred_owners(vm, attr[:preferred_owners]) if attr.key?(:preferred_owners)
+      vm
+    end
+
+    def update_required?(old_attrs, new_attrs)
+      new_attrs.deep_symbolize_keys[:volumes_attributes]&.each_value do |hdd|
+        if hdd[:id].present? && hdd[:_delete] == '1'
+          Rails.logger.debug 'Scheduling compute instance update because a volume was removed'
+          return true
+        elsif hdd[:id].blank? && hdd[:_delete] != '1'
+          Rails.logger.debug 'Scheduling compute instance update because a new volume was added'
+          return true
+        end
+      end
+      new_attrs.deep_symbolize_keys[:interfaces_attributes]&.each_value do |iface|
+        if iface[:id].present? && iface[:_destroy] == '1'
+          Rails.logger.debug 'Scheduling compute instance update because an interface was removed'
+          return true
+        elsif iface[:id].blank? && iface[:_destroy] != '1'
+          Rails.logger.debug 'Scheduling compute instance update because a new interface was added'
+          return true
+        end
+      end
+
+      deep_update_required = proc do |path, old, new|
+        old.merge(new) do |k, old_v, new_v|
+          k_path = path + [k]
+          if %i[allowed_vlan_ids secondary_vlan_ids].include?(k)
+            old_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(old_v.to_s))
+            new_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(new_v.to_s))
+          end
+
+          if old_v.is_a?(Hash) && new_v.is_a?(Hash)
+            deep_update_required.call(k_path, old_v, new_v)
+          elsif old_v.to_s != new_v.to_s
+            Rails.logger.debug do
+              "Scheduling compute instance update because #{k_path.join('.')} " \
+                "changed it's value from '#{old_v}' (#{old_v.class}) " \
+                "to '#{new_v}' (#{new_v.class})"
+            end
+            return true
+          end
+          new_v
+        end
+      end
+      deep_update_required.call([], old_attrs.deep_symbolize_keys, new_attrs.deep_symbolize_keys)
+
+      false
+    end
+  end
+end
