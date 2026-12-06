@@ -122,6 +122,12 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
       @saves = 0
     end
 
+    # fog's adapter declares `identity :id` — the two names are one value,
+    # and the edit path's one-pass index reads id.
+    def id
+      identity
+    end
+
     def save
       @saves += 1
     end

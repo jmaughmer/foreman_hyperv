@@ -141,6 +141,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   # test watches.
   class HostDouble
     attr_reader :name, :switches
+    attr_accessor :service
 
     def initialize(name, switches)
       @name = name
@@ -158,6 +159,9 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
   class NodeFog
     def initialize(host_double)
       @host_double = host_double
+      # A fog host answers the client it was read through; the listing's
+      # swap check compares that answer against the resource's own client.
+      @host_double.service = self
     end
 
     def hosts
