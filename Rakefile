@@ -10,6 +10,8 @@ Rake::TestTask.new(:test) do |t|
 end
 
 desc 'Generate the gettext catalog (locale/foreman_hyperv.pot) and merge en'
+# One linear recipe — extract, msgcat, header, en, move: the order is the byte-stability contract.
+# rubocop:disable-next Metrics/BlockLength
 task :gettext_do_extract do
   # The gettext gem's own extractor, whose built-in parsers read both Ruby
   # (_ / N_ / n_) and ERB; the old gettext/tools/popular + rbx2pot requires
@@ -26,7 +28,7 @@ task :gettext_do_extract do
   # One midnight-aligned stamp per run: a regeneration that only moved
   # references must not churn the header.
   stamp = "#{Time.now.utc.strftime('%Y-%m-%d')} 00:00+0000"
-  bugs = 'https://github.com/maughynya/fog-hyperv/issues'
+  bugs = 'https://github.com/ananace/foreman_hyperv/issues'
 
   Dir.chdir(root) do
     sources = (Dir.glob('app/**/*.{rb,erb}') + Dir.glob('lib/**/*.{rb,erb}')).sort
@@ -72,7 +74,7 @@ task :gettext_do_extract do
     mkdir_p File.dirname(en_path)
     File.write(en_path, File.read(pot))
     write_header(en_path, en_header)
-    system('msgfmt', '--check', '-o', '/dev/null', en_path) || raise('en catalogue fails msgfmt --check')
+    system('msgfmt', '--check', '-o', File::NULL, en_path) || raise('en catalogue fails msgfmt --check')
 
     mv pot, "locale/#{domain}.pot"
   end
@@ -81,7 +83,7 @@ end
 # Replace everything above the first entry reference with the given header.
 def write_header(path, header)
   body = File.read(path)
-  cut = body.index("#:") || body.index("\nmsgid \"", 1)
+  cut = body.index('#:') || body.index("\nmsgid \"", 1)
   File.write(path, "#{header}\n#{body[cut..].to_s.sub(/\A\n+/, '')}")
 end
 

@@ -75,6 +75,15 @@ Metrics/BlockLength:
 Rails/RefuteMethods:
   Enabled: false
 
+# The catalog task is environment-independent BY DESIGN: it reads the version
+# from the file the gemspec reads and runs xgettext/msgcat over the sources, so
+# a maintainer regenerates the catalog from a bare checkout with no Foreman
+# booted. :environment exists only under Foreman's own Rakefile and depending
+# on it would make that impossible.
+Rails/RakeEnvironment:
+  Exclude:
+    - 'Rakefile'
+
 # Same decision fog-hyperv shipped: the boolean contracts of these verbs are
 # stated in place, and the cop's rename would collide with them (the two
 # in-place Naming/PredicateMethod directives become redundant and drop).

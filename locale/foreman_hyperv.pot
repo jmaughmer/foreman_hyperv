@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: foreman_hyperv 0.2.2\n"
-"Report-Msgid-Bugs-To: https://github.com/maughynya/fog-hyperv/issues\n"
+"Report-Msgid-Bugs-To: https://github.com/ananace/foreman_hyperv/issues\n"
 "POT-Creation-Date: 2026-12-02 00:00+0000\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -376,14 +376,6 @@ msgid ""
 "role: failback is a property of the role, so there is nothing to set it on. "
 "Choose a cluster (and keep the machine clustered), or uncheck failback. "
 "Nothing was asked of the host and nothing was created."
-msgstr ""
-
-#: app/models/foreman_hyperv/hyperv.rb:56
-msgid ""
-"Destroying a virtual machine on a computer other than this compute "
-"resource’s own endpoint is refused until per-node addressing lands: the name "
-"the endpoint gives itself did not match the machine’s computer name. Nothing "
-"was stopped and nothing was deleted."
 msgstr ""
 
 #: app/models/foreman_hyperv/hyperv.rb:69
