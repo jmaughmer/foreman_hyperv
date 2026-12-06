@@ -1,0 +1,89 @@
+# frozen_string_literal: true
+
+module ForemanHyperv
+  # The VM attribute builders core and the forms call: the new-machine and
+  # new-volume constructors, the instance defaults, the compute-attribute
+  # projection, and the two nested-attribute setters.
+  module VMAttributes
+    extend ActiveSupport::Concern
+
+    def new_interface(attr = {})
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :nic)
+      Fog::Hyperv::Compute::NetworkAdapter.new attr
+    end
+
+    def new_volume(attr = {})
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :hdd)
+      # Work on our own copy: the caller's hash is never mutated, and string
+      # keys become the symbols the splat below requires.
+      attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
+      basename = attr.delete(:basename) { 'Disk' }
+      size = attr.delete(:size)
+
+      vhd = client.vhds.new({ basename: basename, size: size }.compact)
+      Fog::Hyperv::Compute::HardDrive.new vhd: vhd, **attr
+    end
+
+    def vm_instance_defaults
+      super.merge(
+        generation: 2,
+        memory_startup: 1024.megabytes,
+        processor_count: 1,
+        interfaces: [new_interface]
+      )
+    end
+
+    def vm_compute_attributes(vm)
+      attr = super.slice(
+        :computer_name, :name, :generation,
+        :dynamic_memory_enabled,
+        :memory_maximum, :memory_minimum, :memory_startup,
+        :notes, :processor_count,
+        # The rows core's change-detect compares against the submission:
+        # without them a VLAN switch or a resize never schedules the update
+        # that writes it, because there is nothing on the old side to
+        # compare against.
+        :volumes_attributes, :interfaces_attributes
+      )
+      attr[:foreman_firmware] = vm.foreman_firmware_type
+      attr[:tpm_enabled] = vm.tpm_enabled
+      # The current preferred-owners list, when it can be honestly offered.
+      owners = cluster_preferred_owners_for(vm)
+      attr[:preferred_owners] = owners if owners
+
+      attr
+    end
+
+    def set_vm_volumes_attributes(vm, vm_attrs)
+      volumes = vm.hard_drives || []
+      vm_attrs[:volumes_attributes] = volumes.each_with_index.to_h do |volume, index|
+        [index.to_s, volume.compute_attributes]
+      end
+      vm_attrs
+    end
+
+    def set_vm_interfaces_attributes(vm, vm_attrs)
+      interfaces = vm.interfaces || []
+      vm_attrs[:interfaces_attributes] = interfaces.each_with_index.to_h do |interface, index|
+        # Nested — the shape the form submits: the provider's keys ride
+        # under compute_attributes, where change-detect compares them
+        # against the submission's own nested block. The MAC is structural
+        # — the compute form never edits it — so it stays out of the row.
+        [index.to_s, { compute_attributes: interface.compute_attributes }]
+      end
+      vm_attrs
+    end
+
+    protected
+
+    def validate_vm(attr, new: false)
+      raise Foreman::Exception, _('VM lacks generation') if new && attr[:generation].blank?
+      raise Foreman::Exception, _('VM lacks memory') unless attr[:memory_startup].to_i.positive?
+      raise Foreman::Exception, _('VM lacks CPUs') unless attr[:processor_count].to_i.positive?
+
+      return unless Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
+      raise Foreman::Exception, _('VM lacks memory minimum') unless attr[:memory_minimum].to_i.positive?
+      raise Foreman::Exception, _('VM lacks memory maximum') unless attr[:memory_maximum].to_i.positive?
+    end
+  end
+end
