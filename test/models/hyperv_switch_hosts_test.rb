@@ -396,7 +396,7 @@ class HypervSwitchHostsTest < ActiveSupport::TestCase
     # The create gate and the NIC translation read through the same list: the
     # create passes and the translation answers nothing, never a crash.
     cr.send(:validate_nic_switches_on_node!, nic_attr(switch_guid: GUID_1, computer: 'NODE1'))
-    assert_equal({ switch_id: GUID_1 }, cr.resolve_nic_switch(switch_id: GUID_1),
+    assert_equal({ switch_id: GUID_1 }, cr.send(:resolve_nic_switch, switch_id: GUID_1),
                  'an unknown GUID passes through untranslated, exactly as a completed read does')
   end
 

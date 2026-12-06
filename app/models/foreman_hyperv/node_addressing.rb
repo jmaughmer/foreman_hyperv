@@ -88,11 +88,16 @@ module ForemanHyperv
 
       return false if cluster_endpoint?
 
+      # A client without the self-report vocabulary (an older fog) or one that
+      # reported nothing leaves no note: the capability gate degrades to the
+      # URL rule instead of guessing, and an empty answer is never pinned for
+      # the instance's life.
       @endpoint_self_names ||= begin
-        reported = client.local_host_names
-        Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?).freeze
+        reported = client.local_host_names if client.respond_to?(:local_host_names)
+        names = Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?)
+        names.freeze if names.any?
       end
-      @endpoint_self_names.include?(asked)
+      @endpoint_self_names ? @endpoint_self_names.include?(asked) : false
     end
 
     private

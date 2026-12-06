@@ -211,14 +211,14 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
 
     [false, 'false', '0', 0].each do |off|
-      refute cr.clusterize?(ha_enabled: off), "#{off.inspect} must opt out"
+      refute cr.send(:clusterize?, ha_enabled: off), "#{off.inspect} must opt out"
     end
     [true, '1'].each do |on|
-      assert cr.clusterize?(ha_enabled: on), "#{on.inspect} stays clustered"
+      assert cr.send(:clusterize?, ha_enabled: on), "#{on.inspect} stays clustered"
     end
     [nil, '', '   '].each do |blank|
-      assert cr.clusterize?(ha_enabled: blank), "#{blank.inspect} is no answer: blank means clustered"
+      assert cr.send(:clusterize?, ha_enabled: blank), "#{blank.inspect} is no answer: blank means clustered"
     end
-    assert cr.clusterize?({}), 'the create form never posts the flag: absent means clustered'
+    assert cr.send(:clusterize?, {}), 'the create form never posts the flag: absent means clustered'
   end
 end

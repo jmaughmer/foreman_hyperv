@@ -179,8 +179,9 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       @fail_destroys = false
     end
 
-    def create(basename:, size:)
-      vhd = VhdDouble.new(basename: basename, size: size, ledger: @ledger)
+    # fog's collection shape: one attributes hash, positional.
+    def create(attributes = {})
+      vhd = VhdDouble.new(basename: attributes[:basename], size: attributes[:size], ledger: @ledger)
       vhd.raise_on_destroy = @fail_destroys
       @built << vhd
       vhd

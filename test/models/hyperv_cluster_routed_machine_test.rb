@@ -70,6 +70,11 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
       @supports_clusters
     end
 
+    # The endpoint's self-report: the names the URL rule alone would miss.
+    def local_host_names
+      @serve
+    end
+
     def cluster_virtual_machine_roles
       fog = self
       Object.new.tap do |roles|
@@ -333,7 +338,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     override_cr.stubs(:client_for_node).returns(@node_client)
     override_cr.expects(:discover_node_address).never
 
-    assert_kind_of VmDouble, override_cr.vm_from_cluster_owner(VM_GUID)
+    assert_kind_of VmDouble, override_cr.send(:vm_from_cluster_owner, VM_GUID)
     assert_equal NODE2, override_cr.cluster_route_identity(VM_GUID)
     assert_equal [[VM_GUID, OVERRIDE_HOST]], @node_servers.calls,
                  'the override host dials through the node client, not the endpoint'
@@ -354,7 +359,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     @endpoint.role_owner = 'NODE2'
     @endpoint.supports_clusters = true
 
-    assert_kind_of VmDouble, @cr.vm_from_cluster_owner(VM_GUID)
+    assert_kind_of VmDouble, @cr.send(:vm_from_cluster_owner, VM_GUID)
 
     assert_equal NODE2, @cr.cluster_route_identity(VM_GUID)
     assert_equal [[VM_GUID, DISCOVERED_IP]], @node_servers.calls

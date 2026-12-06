@@ -292,7 +292,7 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
     # cluster's node list (the shape the reads answer). Reading it again
     # would cost a
     # second WinRM round trip and a second copy of every row.
-    assert_includes fog.cluster_nodes.map(&:name), HOST.upcase
+    assert_includes fog.cluster_nodes.all.map(&:name), HOST.upcase
 
     listed_ids(cr)
 

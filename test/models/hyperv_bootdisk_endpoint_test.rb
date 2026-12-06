@@ -257,14 +257,18 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
 
   test 'the probe opens exactly the URL authority — host and scheme-correct port' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    Socket.expects(:tcp).with('pull.example.com', 8443, hash_including(connect_timeout: 5))
+    Socket.expects(:tcp).with do |host, port, opts|
+      host == 'pull.example.com' && port == 8443 && opts[:connect_timeout] == 5
+    end
 
     assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('https://pull.example.com:8443/bootdisk-pull')
   end
 
   test 'the probe defaults the port from the scheme' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    Socket.expects(:tcp).with('foreman.test', 80, hash_including(connect_timeout: 5))
+    Socket.expects(:tcp).with do |host, port, opts|
+      host == 'foreman.test' && port == 80 && opts[:connect_timeout] == 5
+    end
 
     assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
   end
@@ -273,7 +277,9 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
     # uri.host keeps the brackets the socket layer refuses; uri.hostname
     # strips them — the literal must arrive bracketless.
-    Socket.expects(:tcp).with('2001:db8::1', 8000, hash_including(connect_timeout: 5))
+    Socket.expects(:tcp).with do |host, port, opts|
+      host == '2001:db8::1' && port == 8000 && opts[:connect_timeout] == 5
+    end
 
     assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://[2001:db8::1]:8000/bootdisk-pull')
   end
@@ -342,14 +348,26 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     FileUtils.mkdir_p([@served, @staging])
     stub_urls
     src = make_iso(@root)
-    # Only the temp's durability open is made to fail; everything else rides
-    # the real filesystem (the source file's own reads are untouched).
-    File.stubs(:open).with { |path, *| path.to_s.end_with?('.iso.part') }.raises(IOError)
+    # Only the temp's durability open — the .iso.part 'rb' open that carries
+    # a block — is made to fail; every other open rides the real filesystem,
+    # the source file's own reads included (a mocha parameter-restricted stub
+    # would refuse those instead of passing them through).
+    real_open = File.method(:open)
+    File.define_singleton_method(:open) do |*args, &blk|
+      path, mode = args
+      raise IOError, 'the durability open failed' if path.to_s.end_with?('.iso.part') && mode == 'rb' && blk
 
-    assert_raises(IOError) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+      real_open.call(*args, &blk)
+    end
 
-    assert_empty Dir.children(@served)
-    assert_empty Dir.children(@staging)
+    begin
+      assert_raises(IOError) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+
+      assert_empty Dir.children(@served)
+      assert_empty Dir.children(@staging)
+    ensure
+      File.define_singleton_method(:open, real_open)
+    end
   end
 
   test 'a sidecar failure leaves neither temp, sidecar nor final behind' do

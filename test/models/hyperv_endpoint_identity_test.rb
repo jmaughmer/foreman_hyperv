@@ -109,7 +109,8 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     assert_nil cr.instance_variable_get(:@endpoint_self_names), 'a fog with no self-report vocabulary leaves no note'
     assert_not serves?(cr, 'NODE1'),
                'with old fog the IP miss is kept — the capability gate degrades, it does not guess'
-    assert serves?(cr, '192'), 'the first-label rule survives exactly as it was'
+    assert_not serves?(cr, '192'),
+               'an IPv4 endpoint has no first label to skip to — the refusal IS the URL rule'
     assert serves?(cr, '192.0.2.5'), 'the whole URL host matches, as it did'
   end
 

@@ -226,8 +226,8 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     cr, cluster, = build_cr(volumes: [online_volume('Cluster Volume1', VOL1)])
     collection = cluster.shared_volumes
 
-    first = cr.form_storage_domains(cluster)
-    second = cr.form_storage_domains(cluster)
+    first = cr.send(:form_storage_domains, cluster)
+    second = cr.send(:form_storage_domains, cluster)
 
     assert_equal ['Cluster Volume1'], first.map(&:name)
     assert_same first, second, 'the second row rode the request memo'
@@ -242,8 +242,8 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
       raise Timeout::Error, 'the read did not answer'
     end
 
-    assert_empty cr.form_storage_domains(cluster)
-    assert_empty cr.form_storage_domains(cluster)
+    assert_empty cr.send(:form_storage_domains, cluster)
+    assert_empty cr.send(:form_storage_domains, cluster)
 
     assert_equal 1, log.warnings.size, 'the failure warns once per request, not once per row'
   end

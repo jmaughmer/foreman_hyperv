@@ -67,6 +67,14 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   CR_URL = "http://#{HOST}:5985/wsman".freeze
   UUID = '7e5cfebe-e6f1-4923-bb32-7e471ed58a69'
 
+  # Device identifiers take the shape the endpoint really reports: the
+  # validation layer refuses any other id before the wire, so the test rows
+  # carry GUIDs the way the form does.
+  GHOST_GUID = 'cccc1111-2222-3333-4444-555566667777'
+  DRIVE_A_GUID = 'aaaa1111-2222-3333-4444-555566667777'
+  DRIVE_B_GUID = 'bbbb1111-2222-3333-4444-555566667777'
+  NIC_GUID = 'dddd1111-2222-3333-4444-555566667777'
+
   # The firmware collection exactly as the Server writer drives it: records
   # the verb it is given and counts the saves, so a test can tell a write
   # that reached the endpoint (Set-VMFirmware) from one that never left.
@@ -579,7 +587,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     cr = volume_cr(vm)
 
-    call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: 'ghost-drive', _delete: '1',
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: GHOST_GUID, _delete: '1',
                                                                    basename: 'disk-a', size_bytes: 1 } }))
 
     assert_empty vm.vhds.created, 'a removal builds nothing'
@@ -590,11 +598,11 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     cr = volume_cr(vm)
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: 'ghost-drive',
+      call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: GHOST_GUID,
                                                                      basename: 'disk-a', size_bytes: 2 } }))
     end
 
-    assert_includes error.message, 'ghost-drive',
+    assert_includes error.message, GHOST_GUID,
                     'the refusal names the row the machine does not carry; nil.path used to crash first'
   end
 
@@ -666,13 +674,13 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     # asked); only the batch hash's smaller answer lets it through — and the
     # batch answer is the one the walk reads, never the lazy one.
     vhd_b = GrowVhd.new(10 * current)
-    drive_a = stub('drive-a', id: 'drive-a', path: path_a, vhd: vhd_a)
-    drive_b = stub('drive-b', id: 'drive-b', path: path_b, vhd: vhd_b)
+    drive_a = stub('drive-a', id: DRIVE_A_GUID, path: path_a, vhd: vhd_a)
+    drive_b = stub('drive-b', id: DRIVE_B_GUID, path: path_b, vhd: vhd_b)
     service = GrowService.new(stdout: "#{path_b}|#{current}\n")
     logger = GrowLogger.new
     cr = grow_cr(vm, service: service, logger: logger, drives: [drive_a, drive_b])
-    volumes = { '0' => { id: 'drive-a', basename: 'disk-a', size_bytes: requested },
-                '1' => { id: 'drive-b', basename: 'disk-b', size_bytes: requested } }
+    volumes = { '0' => { id: DRIVE_A_GUID, basename: 'disk-a', size_bytes: requested },
+                '1' => { id: DRIVE_B_GUID, basename: 'disk-b', size_bytes: requested } }
 
     call_save_vm(cr, save_attrs(vm, volumes_attributes: volumes))
 
@@ -691,11 +699,11 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     current = 1_073_741_824
     requested = 2_147_483_648
     vhd_b = GrowVhd.new(current)
-    drive_b = stub('drive-b', id: 'drive-b', path: path_b, vhd: vhd_b)
+    drive_b = stub('drive-b', id: DRIVE_B_GUID, path: path_b, vhd: vhd_b)
     service = GrowService.new(error: RuntimeError.new('the transport failed'))
     logger = GrowLogger.new
     cr = grow_cr(vm, service: service, logger: logger, drives: [drive_b])
-    volumes = { '0' => { id: 'drive-b', basename: 'disk-b', size_bytes: requested } }
+    volumes = { '0' => { id: DRIVE_B_GUID, basename: 'disk-b', size_bytes: requested } }
 
     call_save_vm(cr, save_attrs(vm, volumes_attributes: volumes))
 
@@ -921,14 +929,14 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   # managed, subnet_id) answer no fog setter and pass by untouched.
   def test_a_flat_interface_edit_updates_the_named_adapter
     vm = RawApiVm.new({ generation: 2 }, persisted: true)
-    nic = NicRec.new('nic-1')
+    nic = NicRec.new(NIC_GUID)
     adapters = NetworkAdaptersRec.new([nic])
     vm.network_adapters = adapters
     cr, = build_cr
     cr.unstub(:update_interfaces)
 
     call_save_vm(cr, save_attrs(vm, interfaces_attributes: {
-                                  '0' => { identity: 'nic-1', switch_name: 'vSwitch0',
+                                  '0' => { identity: NIC_GUID, switch_name: 'vSwitch0',
                                            identifier: 'eth0', managed: 'true', subnet_id: '7' }
                                 }))
 

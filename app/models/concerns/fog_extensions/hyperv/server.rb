@@ -62,8 +62,17 @@ module FogExtensions
       # The endpoint's switch-GUID-to-name translation, supplied by the compute resource.
       attr_accessor :switch_name_resolver
 
+      # Create-form request state; the write rides the cluster-role request, never this model.
+      attr_accessor :auto_failback
+
+      # Lets the form key survive servers.new mass assignment; the write rides the cluster-role request.
+      attr_accessor :preferred_owners
+
       # ISO-upload storage id read back by the bootdisk orchestration; fog never persists it.
       attr_accessor :iso_upload_storage
+
+      # Boot-disk media mode for the generator: 'light' or 'full'.
+      attr_accessor :bootdisk_mode
 
       def select_nic(fog_nics, nic)
         nic_attrs = nic.compute_attributes

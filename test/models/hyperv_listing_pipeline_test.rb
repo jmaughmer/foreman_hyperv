@@ -657,7 +657,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     cr.pipeline_fog = recorder
     cr.stubs(:client).returns(recorder)
 
-    assert_max_winrm_calls(recorder, BUDGETS[:vms_standalone].merge(max_wql: 1)) do
+    assert_max_winrm_calls(recorder, **BUDGETS[:vms_standalone], max_wql: 1) do
       cr.vms.all
     end
   end

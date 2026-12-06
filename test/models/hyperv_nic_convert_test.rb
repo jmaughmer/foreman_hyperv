@@ -253,7 +253,12 @@ class HypervNicConvertTest < ActiveSupport::TestCase
 
     # save_vm writes machine-level intents through these and then asks
     # dirty? whether a vm.save is owed — the fake tracks exactly that.
-    attr_reader :saved
+    attr_reader :saved, :dynamic_memory_enabled
+
+    def memory_startup=(value)
+      @memory_startup = value
+      @dirty = true
+    end
 
     def processor_count=(value)
       @processor_count = value

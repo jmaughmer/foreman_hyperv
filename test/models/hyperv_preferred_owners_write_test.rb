@@ -226,6 +226,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
               dynamic_memory_enabled: false, dirty?: false, attributes: {})
     vm.stubs(:processor_count=)
     vm.stubs(:notes=)
+    vm.stubs(:memory_startup=)
     vm.stubs(:dynamic_memory_enabled=)
     cr.stubs(:find_vm_for_change).returns(vm)
     cr.stubs(:validate_placement!)

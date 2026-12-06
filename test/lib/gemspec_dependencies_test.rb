@@ -10,7 +10,17 @@ require 'test_helper'
 # what the constraints ACCEPT and REFUSE, not the version numbers — the
 # numbers move, the shapes are the contract.
 class GemspecDependenciesTest < ActiveSupport::TestCase
-  GEMSPEC = Gem::Specification.load(File.expand_path('../../foreman_hyperv.gemspec', __dir__))
+  # The tree under test is the one Rails loaded: the gem root when installed,
+  # the archived root when the harness shadows the gem with a ref, the repo
+  # when run from a checkout. A path relative to the test file only holds in
+  # the last one.
+  GEMSPEC_PATH =
+    if defined?(ForemanHyperv::Engine) && ForemanHyperv::Engine.respond_to?(:root) && ForemanHyperv::Engine.root
+      File.join(ForemanHyperv::Engine.root.to_s, 'foreman_hyperv.gemspec')
+    else
+      File.expand_path('../../foreman_hyperv.gemspec', __dir__)
+    end
+  GEMSPEC = Gem::Specification.load(GEMSPEC_PATH)
 
   def dependency(name)
     GEMSPEC.dependencies.find { |d| d.name == name }

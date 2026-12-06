@@ -193,7 +193,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   end
 
   def documented_answer
-    Marshal.load(Marshal.dump(MEASURED_ANSWER))
+    Marshal.load(Marshal.dump(DOCUMENTED_ANSWER))
   end
 
   # ---- the script: one shell, a witness, both cluster legs, no pipeline-breaking shortcuts ----

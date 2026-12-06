@@ -329,9 +329,12 @@ module ForemanHyperv
     end
 
     # The read runs once per TTL and later calls load cached attributes onto a
-    # fresh collection.
+    # fresh collection. An answer that is not a collection (a double, a seam
+    # that changed shape) passes through untouched: no load, no caching.
     def cached_cluster_nodes(cluster)
       nodes = cluster.nodes
+      return nodes unless nodes.respond_to?(:load) && nodes.respond_to?(:all)
+
       nodes.load(
         scoped_cache(cluster_nodes_cache_key(cluster)) do
           nodes.all.map(&:attributes)
@@ -341,6 +344,8 @@ module ForemanHyperv
 
     def cached_shared_volumes(cluster)
       volumes = cluster.shared_volumes
+      return volumes unless volumes.respond_to?(:load) && volumes.respond_to?(:all)
+
       volumes.load(
         scoped_cache(shared_volumes_cache_key(cluster)) do
           volumes.all.map(&:attributes)
