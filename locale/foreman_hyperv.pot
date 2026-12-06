@@ -73,6 +73,11 @@ msgid ""
 "Failed to power on a compute %<compute_resource>s instance %<name>s: %<e>s"
 msgstr ""
 
+#: app/models/concerns/foreman_hyperv/bootdisk_seam.rb:96
+msgid ""
+"Failed to roll back the boot disk power-on for %<compute_resource>s instance %<name>s: %<e>s"
+msgstr ""
+
 #: app/models/concerns/foreman_hyperv/host_managed_extensions.rb:23
 msgid ""
 "Failed to update a compute %<compute_resource>s instance %<name>s: %<e>s"

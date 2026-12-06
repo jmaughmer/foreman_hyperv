@@ -7,7 +7,6 @@ require 'digest'
 require 'fileutils'
 require 'json'
 require 'socket'
-require 'timeout'
 require 'uri'
 
 module ForemanHyperv
@@ -137,9 +136,11 @@ module ForemanHyperv
         return false unless %w[http https].include?(uri.scheme)
         return false if uri.host.blank?
 
-        Timeout.timeout(5) { TCPSocket.open(uri.host, uri.port) }.close
+        # hostname strips the IPv6 brackets the socket layer refuses; the OS
+        # connect timeout closes the socket on every path, timeout included.
+        Socket.tcp(uri.hostname, uri.port, connect_timeout: 5, &:close)
         true
-      rescue Timeout::Error, SocketError, SystemCallError, URI::Error
+      rescue SocketError, SystemCallError, URI::Error
         false
       end
 

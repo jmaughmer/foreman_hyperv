@@ -252,47 +252,56 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
   # The seam itself, measured without a network: TCP-only on purpose — a TLS
   # handshake check would refuse a legitimate base URL whose certificate the
   # system store does not carry, while every real puller negotiates it fine.
-  # Deliberately UNSTUBS the setup predicate and answers TCPSocket, because
-  # the whole claim under test is what the predicate asks the socket.
+  # Deliberately UNSTUBS the setup predicate and answers the socket layer,
+  # because the whole claim under test is what the predicate asks the socket.
 
   test 'the probe opens exactly the URL authority — host and scheme-correct port' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).with('pull.example.com', 8443).returns(stub('sock', close: nil))
+    Socket.expects(:tcp).with('pull.example.com', 8443, hash_including(connect_timeout: 5))
 
     assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('https://pull.example.com:8443/bootdisk-pull')
   end
 
   test 'the probe defaults the port from the scheme' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).with('foreman.test', 80).returns(stub('sock', close: nil))
+    Socket.expects(:tcp).with('foreman.test', 80, hash_including(connect_timeout: 5))
 
     assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
   end
 
+  test 'an IPv6 literal reaches the socket layer without brackets' do
+    ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
+    # uri.host keeps the brackets the socket layer refuses; uri.hostname
+    # strips them — the literal must arrive bracketless.
+    Socket.expects(:tcp).with('2001:db8::1', 8000, hash_including(connect_timeout: 5))
+
+    assert ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://[2001:db8::1]:8000/bootdisk-pull')
+  end
+
   test 'a refused connection answers unreachable' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).raises(Errno::ECONNREFUSED)
+    Socket.expects(:tcp).raises(Errno::ECONNREFUSED)
 
     assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
   end
 
-  test 'a silent endpoint answers unreachable within the timeout, not forever' do
+  test 'a silent endpoint answers unreachable — the connect timeout is a refusal, not a hang' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).raises(Timeout::Error)
+    Socket.expects(:tcp).raises(Errno::ETIMEDOUT)
 
     assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://foreman.test/bootdisk-pull')
   end
 
   test 'a name that never resolves answers unreachable' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).raises(SocketError)
+    Socket.expects(:tcp).raises(SocketError)
 
     assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?('http://nowhere.example/bootdisk-pull')
   end
 
   test 'shapes the probe cannot open never touch the network' do
     ForemanHyperv::BootdiskTransfer.unstub(:pull_url_reachable?)
-    TCPSocket.expects(:open).never
+    Socket.expects(:tcp).never
 
     ['', 'not a url', 'ftp://foreman.test/bootdisk-pull', 'http://', 'http:///no-host'].each do |candidate|
       assert_not ForemanHyperv::BootdiskTransfer.pull_url_reachable?(candidate), "#{candidate} must answer false"

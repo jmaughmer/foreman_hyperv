@@ -255,6 +255,15 @@ module ForemanHyperv
       nil
     end
 
+    # The host record rolled back under a live ride: the build's boot disk is
+    # not wanted, and the pull task must not attach or power for a build
+    # Foreman has abandoned. The orchestration seam on the host rides this —
+    # core's rollback calls the del counterpart, which has no send into
+    # private machinery.
+    def abandon_bootdisk_ride!(uuid)
+      abandon_bootdisk_ride(uuid)
+    end
+
     private
 
     # The claim's machine, read for real: a vanished machine answers nil so the

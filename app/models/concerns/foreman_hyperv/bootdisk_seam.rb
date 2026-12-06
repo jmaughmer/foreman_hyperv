@@ -70,5 +70,31 @@ module ForemanHyperv
       failure format(_('Failed to power on a compute %<compute_resource>s instance %<name>s: %<e>s'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
+
+    # Core's rollback rewrites the queued action's set… to del… and calls it
+    # (orchestration.rb's execute: "rollback are expected to replace set with
+    # del in the method name") — without this counterpart the rollback logs
+    # "invalid method delBootdiskPowerUp" and the machine this task powered on
+    # keeps booting a build Foreman has rolled back.
+    def delBootdiskPowerUp # rubocop:disable Naming/MethodName
+      logger.info "Rolling back the boot disk power-up for #{uuid} on #{name}"
+      if compute_resource.live_bootdisk_ticket(uuid).present?
+        # The ride is still running: its pull task would attach and power a
+        # machine whose host record no longer exists. The staged bytes, the
+        # claim, the deferred power mark and the task id leave together; the
+        # pull task then finds no claim and refuses.
+        logger.info "Abandoning the boot disk ride for #{uuid}: the host record rolled back"
+        compute_resource.abandon_bootdisk_ride!(uuid)
+        return
+      end
+
+      vm = compute_resource.find_vm_for_change(uuid)
+      return if vm.state == :Off
+
+      compute_resource.stop_vm(uuid)
+    rescue StandardError => e
+      failure format(_('Failed to roll back the boot disk power-on for %<compute_resource>s instance %<name>s: %<e>s'),
+                     compute_resource: compute_resource, name: name, e: e), e
+    end
   end
 end

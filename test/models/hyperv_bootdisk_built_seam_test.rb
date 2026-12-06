@@ -220,4 +220,75 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     end.returns(false)
     failing.setBootdiskPowerUp
   end
+
+  # ---- the rollback counterpart (core's set…→del… rewrite) -------------------------
+
+  # Core's orchestration rollback rewrites the queued action's set… to del…
+  # and calls it (orchestration.rb's execute: "rollback are expected to
+  # replace set with del in the method name") — without the counterpart the
+  # rollback logs "invalid method delBootdiskPowerUp". The pinned shapes: a
+  # live ride is abandoned (the pull task must not attach or power a machine
+  # whose host record rolled back), a machine this task actually powered on
+  # is stopped — but only when it is not already off.
+  test 'the rollback counterpart abandons a live ride instead of stopping an off machine' do
+    host = rebuild_host
+    assert host.respond_to?(:delBootdiskPowerUp, true),
+           'core\'s rollback rewrites the action\'s set… to del… — the counterpart must answer or the ' \
+           'rollback fails with "invalid method"'
+
+    calls = []
+    compute = Object.new
+    compute.define_singleton_method(:live_bootdisk_ticket) do |vm_id|
+      calls << [:live, vm_id]
+      { vm_id: vm_id }
+    end
+    compute.define_singleton_method(:abandon_bootdisk_ride!) { |vm_id| calls << [:abandon, vm_id] }
+    compute.define_singleton_method(:stop_vm) { |vm_id| calls << [:stop, vm_id] }
+    host.stubs(:compute_resource).returns(compute)
+
+    host.delBootdiskPowerUp
+
+    assert_equal [[:live, UUID], [:abandon, UUID]], calls,
+                 'the ride leaves staged bytes, claim, mark and task id together; the pull task then ' \
+                 'refuses a machine whose host record rolled back'
+  end
+
+  test 'the rollback counterpart stops the machine it powered on, and never an already-off one' do
+    stopped = []
+    host = rebuild_host
+    compute = Object.new
+    compute.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    compute.define_singleton_method(:find_vm_for_change) { |_vm_id| stub('vm', state: :Running) }
+    compute.define_singleton_method(:stop_vm) { |vm_id| stopped << vm_id }
+    host.stubs(:compute_resource).returns(compute)
+
+    host.delBootdiskPowerUp
+    assert_equal [UUID], stopped, 'the machine this task powered on is stopped on rollback'
+
+    stopped.clear
+    off_host = rebuild_host
+    off = Object.new
+    off.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    off.define_singleton_method(:find_vm_for_change) { |_vm_id| stub('vm', state: :Off) }
+    off.define_singleton_method(:stop_vm) { |vm_id| stopped << vm_id }
+    off_host.stubs(:compute_resource).returns(off)
+
+    off_host.delBootdiskPowerUp
+    assert_empty stopped, 'the already-off machine is not stopped again'
+  end
+
+  test 'a rollback failure lands on the core failure channel' do
+    host = rebuild_host
+    boom = Fog::Hyperv::Errors::ServiceError.new('Stop-VM: access denied')
+    compute = Object.new
+    compute.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    compute.define_singleton_method(:find_vm_for_change) { |_vm_id| stub('vm', state: :Running) }
+    compute.define_singleton_method(:stop_vm) { |_vm_id| raise boom }
+    host.stubs(:compute_resource).returns(compute)
+    host.expects(:failure).with do |message, error|
+      message.include?('Stop-VM: access denied') && error.equal?(boom)
+    end.returns(false)
+
+    host.delBootdiskPowerUp
+  end
 end

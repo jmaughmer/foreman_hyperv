@@ -168,6 +168,27 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     assert_equal 404, status
   end
 
+  test 'a file vanishing between lookup and serve answers 404, not 500' do
+    staged = stage_file
+    # A sweep or a discarded ride can unlink the file after staged_file names
+    # it: the lookup's answer is a path to nothing. Serving it must be a 404 —
+    # fog reads a 500 as a dead shelf and gives up on the pull.
+    ForemanHyperv::BootdiskTransfer.stubs(:staged_file).returns(staged.tap { |path| File.delete(path) })
+
+    status, = pull!
+
+    assert_equal 404, status
+  end
+
+  test 'a file vanishing under a resume answers 404 too' do
+    staged = stage_file(bytes: 'ABCDEFGHIJKLMNOP')
+    ForemanHyperv::BootdiskTransfer.stubs(:staged_file).returns(staged.tap { |path| File.delete(path) })
+
+    status, = pull!(headers: { 'RANGE' => 'bytes=4-' })
+
+    assert_equal 404, status, 'the size read before the partial must answer the vanished file as one'
+  end
+
   test 'a dormant shelf answers 503, not 404 — the file may exist and be unserved' do
     stage_file
     ForemanHyperv::BootdiskTransfer.served_root = nil
