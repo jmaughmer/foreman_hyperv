@@ -4,6 +4,7 @@
 
 require 'fog/hyperv/utils/ps_quote'
 require 'ipaddr'
+require 'zlib'
 
 module ForemanHyperv
   # The release cycle extracted every separable concern (safe destroy, node
@@ -747,8 +748,10 @@ module ForemanHyperv
         first_provisioned = true
         configure_created_nic(nic || vm.network_adapters.new, iface, media_boot)
       end
-      dynamic_adapters = vm.network_adapters.all(_return_fields: %i[dynamic_mac_address_enabled])
-      assign_static_macs(vm) if dynamic_adapters.any?(&:dynamic_mac_address_enabled)
+      # ONE full-field read for the gate, the taken set and the walk: a
+      # projected read carries no id, and the models must stay writable.
+      adapters = vm.network_adapters.all
+      assign_static_macs(vm, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
     end
 
     def configure_created_nic(nic, iface, media_boot)
@@ -860,9 +863,10 @@ module ForemanHyperv
     # old populate-by-restart cycle; fall back to the restart when a walk fails.
     # The listener does not refuse a duplicated static MAC at write time — it
     # accepts the write and the collision survives as two machines answering
-    # one address — so the walk dedupes against this machine's adapters AND
-    # the MACs Foreman has already answered for the resource.
-    def assign_static_macs(vm)
+    # one address — so the walk dedupes against this machine's adapters, the
+    # MACs the host itself answers for, and the MACs Foreman has answered for
+    # the resource.
+    def assign_static_macs(vm, adapters)
       bounds = hypervisor_mac_range
       if bounds.nil?
         logger.warn 'The host MAC range did not answer; new adapters take the populate-by-restart path'
@@ -871,35 +875,77 @@ module ForemanHyperv
 
       min, max = bounds
       span = max - min + 1
-      step = [span / MAC_ASSIGN_ATTEMPTS, 1].max
-      taken = vm.network_adapters
-                .all(_return_fields: %i[mac_address])
-                .filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
-      taken |= assigned_macs_on_this_resource
-      walk = 0
+      taken = static_mac_taken_set(adapters, vm)
+      # A name-derived start spreads machines across the whole range and keeps
+      # a retried create re-walking the same ladder.
+      start = Zlib.crc32(vm.name.to_s) % span
+      failed = walk_unpinned_adapters(adapters, min, span, start, taken)
 
-      vm.network_adapters.reload.each do |nic|
-        next unless nic.dynamic_mac_address_enabled
-
-        MAC_ASSIGN_ATTEMPTS.times do
-          candidate = format('%012X', min + (walk * step % span))
-          walk += 1
-          next if taken.include?(candidate)
-
-          nic.dynamic_mac_address_enabled = false
-          nic.mac_address = candidate
-          nic.save
-          taken << candidate
-          break
-        rescue StandardError => e
-          # The host refused this candidate; the walk moves on.
-          logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
-        end
-      end
-
-      return unless vm.network_adapters.reload.any?(&:dynamic_mac_address_enabled)
+      return if failed.empty?
 
       populate_macs_by_restart(vm)
+    end
+
+    # This machine's adapters, the host's own inventory, and Foreman's
+    # inventory for this resource — the three places a MAC can already be
+    # spoken for.
+    def static_mac_taken_set(adapters, vm)
+      taken = adapters.filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
+      taken |= in_use_macs_on_this_host(vm)
+      taken |= assigned_macs_on_this_resource
+      taken
+    end
+
+    # The MACs the host itself answers for, read once over the machine's own
+    # client: machines built outside Foreman stay outside Foreman's inventory,
+    # and their MACs are exactly the duplicates the DB dedupe cannot see. A
+    # read that fails degrades the walk to this machine plus Foreman's
+    # inventory — the walk still runs.
+    def in_use_macs_on_this_host(vm)
+      raw = vm.service.get_vm_network_adapter(all: true, _return_fields: %i[mac_address])
+      rows = raw.is_a?(Array) ? raw : [raw].compact
+      rows.filter_map do |row|
+        row.is_a?(Hash) ? row[:mac_address].to_s.delete(':').upcase.presence : nil
+      end
+    rescue StandardError => e
+      logger.warn 'The host MAC inventory read failed; the walk dedupes against this machine and ' \
+                  "Foreman's inventory: #{e.class}"
+      []
+    end
+
+    # One walk over the range, shared across the machine's adapters: each
+    # dynamic adapter takes the next address the walk offers. A taken address
+    # is stepped over WITHOUT spending a wire attempt, so a block of taken MACs
+    # cannot exhaust the walk; only real writes count against the cap. The
+    # cursor is shared, so no two adapters receive one MAC.
+    def walk_unpinned_adapters(adapters, min, span, start, taken)
+      cursor = 0
+      failed = []
+      adapters.each do |nic|
+        next unless nic.dynamic_mac_address_enabled
+
+        attempts = 0
+        pinned = false
+        while cursor < span && !pinned && attempts < MAC_ASSIGN_ATTEMPTS
+          candidate = format('%012X', min + ((start + cursor) % span))
+          cursor += 1
+          next if taken.include?(candidate)
+
+          attempts += 1
+          begin
+            nic.dynamic_mac_address_enabled = false
+            nic.mac_address = candidate
+            nic.save
+            taken << candidate
+            pinned = true
+          rescue StandardError => e
+            # The host refused this candidate; the walk moves on.
+            logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
+          end
+        end
+        failed << nic unless pinned
+      end
+      failed
     end
 
     # Fallback: run the machine once so the hypervisor populates dynamic MACs, then pin them.
@@ -935,7 +981,8 @@ module ForemanHyperv
       max = host.mac_address_maximum.to_s.delete(':').upcase
       return nil unless /\A\h{12}\z/.match?(min) && /\A\h{12}\z/.match?(max)
 
-      [min.to_i(16), max.to_i(16)]
+      bounds = [min.to_i(16), max.to_i(16)]
+      bounds if bounds[0] <= bounds[1]
     rescue StandardError => e
       logger.warn "The host MAC range read failed: #{e.class}"
       nil

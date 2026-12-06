@@ -2,6 +2,7 @@
 
 require 'test_helper'
 require 'active_support/test_case'
+require 'zlib'
 
 # A brand-new synthetic adapter starts dynamic, and the old create path ran
 # the machine once to let the hypervisor populate the MAC before pinning it:
@@ -98,27 +99,49 @@ class HypervStaticMacTest < ActiveSupport::TestCase
   end
 
   class AdaptersDouble
-    attr_reader :nics
+    attr_reader :nics, :all_calls
 
     def initialize(*nics)
       @nics = nics
+      @all_calls = 0
     end
 
     def all(_opts = {})
+      @all_calls += 1
       @nics
     end
+
+    delegate :first, to: :@nics
 
     def reload
       @nics
     end
   end
 
-  class VmDouble
-    attr_reader :calls
+  # The machine's own fog client, answering the host-wide adapter read the
+  # MAC walk dedupes against — one scripted answer per node, counted per call.
+  class ServiceDouble
+    attr_reader :adapter_reads
 
-    def initialize(*nics)
+    def initialize(host_macs: [])
+      @host_macs = host_macs
+      @adapter_reads = 0
+    end
+
+    def get_vm_network_adapter(**_options)
+      @adapter_reads += 1
+      @host_macs.map { |mac| { mac_address: mac } }
+    end
+  end
+
+  class VmDouble
+    attr_reader :calls, :name, :service
+
+    def initialize(*nics, name: nil, host_macs: [])
       @adapters = AdaptersDouble.new(*nics)
+      @service = ServiceDouble.new(host_macs: host_macs)
       @calls = []
+      @name = name
     end
 
     def network_adapters
@@ -134,11 +157,11 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     end
   end
 
-  def build_cr(nics:, min: RANGE_MIN, max: RANGE_MAX)
+  def build_cr(nics:, min: RANGE_MIN, max: RANGE_MAX, name: nil, host_macs: [])
     cr = ForemanHyperv::Hyperv.new(name: 'lab-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     host = stub('host', mac_address_minimum: min, mac_address_maximum: max)
     cr.stubs(:hypervisor).returns(host)
-    [cr, VmDouble.new(*nics)]
+    [cr, VmDouble.new(*nics, name: name, host_macs: host_macs)]
   end
 
   # Empty interfaces_attributes: the switch/adapter shaping is not what these
@@ -147,6 +170,18 @@ class HypervStaticMacTest < ActiveSupport::TestCase
 
   def mac_value(hex)
     hex.to_i(16)
+  end
+
+  # The walk's first candidate for a machine: the name-derived start the
+  # shipped walk computes, so a test can stage a refusal or a host-side MAC
+  # exactly where the walk begins for the name it uses.
+  def first_candidate(name)
+    span = mac_value(RANGE_MAX) - mac_value(RANGE_MIN) + 1
+    format('%012X', mac_value(RANGE_MIN) + (Zlib.crc32(name.to_s) % span))
+  end
+
+  def every_mac_in_range
+    (mac_value(RANGE_MIN)..mac_value(RANGE_MAX)).map { |value| format('%012X', value) }
   end
 
   def test_dynamic_adapters_take_static_macs_from_the_host_range_without_a_restart
@@ -170,13 +205,15 @@ class HypervStaticMacTest < ActiveSupport::TestCase
   end
 
   def test_the_walk_steps_over_a_mac_the_listener_refuses
-    nic = NicDouble.new(dynamic: true, refuse: [RANGE_MIN])
-    cr, vm = build_cr(nics: [nic])
+    name = 'web01.example.com'
+    refused = first_candidate(name)
+    nic = NicDouble.new(dynamic: true, refuse: [refused])
+    cr, vm = build_cr(nics: [nic], name: name)
 
     cr.send(:create_interfaces, vm, ATTRS)
 
     assert_equal 2, nic.save_attempts.size, 'the first candidate was refused and the walk moved on'
-    assert_not_equal RANGE_MIN, nic.mac_address
+    assert_not_equal refused, nic.mac_address
     assert_equal [], vm.calls, 'a refused candidate is not a reason to restart'
   end
 
@@ -218,16 +255,13 @@ class HypervStaticMacTest < ActiveSupport::TestCase
   end
 
   def test_an_adapter_whose_whole_walk_is_refused_falls_back_to_the_measured_cycle
-    refused = Array.new(ForemanHyperv::Hyperv::MAC_ASSIGN_ATTEMPTS) do |k|
-      format('%012X', RANGE_MIN.to_i(16) + (k * 16))
-    end
-    nic = NicDouble.new(dynamic: true, refuse: refused)
+    nic = NicDouble.new(dynamic: true, refuse: every_mac_in_range)
     cr, vm = build_cr(nics: [nic])
 
     cr.send(:create_interfaces, vm, ATTRS)
 
-    assert_equal refused, nic.save_attempts.first(ForemanHyperv::Hyperv::MAC_ASSIGN_ATTEMPTS),
-                 'the walk offered every candidate it planned and the listener refused them all'
+    assert_operator nic.save_attempts.size, :>=, ForemanHyperv::Hyperv::MAC_ASSIGN_ATTEMPTS,
+                    'the walk spent its whole attempt budget on refusals before giving up'
     assert_includes vm.calls, :start, 'the exhausted walk hands the NIC to the populate-by-restart path'
     assert_includes vm.calls, [:stop, { turn_off: true }]
     assert_not_predicate nic, :dynamic_mac_address_enabled, 'the fallback cycle still pins the adapter'
@@ -241,6 +275,62 @@ class HypervStaticMacTest < ActiveSupport::TestCase
 
     assert_equal [], nic.save_attempts
     assert_equal [], vm.calls
+  end
+
+  def test_a_host_side_mac_at_the_walks_first_candidate_is_stepped_over
+    # Machines built outside Foreman stay outside Foreman's NIC table; the
+    # host-wide read is the only place their MACs are visible, and handing one
+    # out again is the silent network collision the DB dedupe cannot see.
+    name = 'web03.example.com'
+    first = first_candidate(name)
+    nic = NicDouble.new(dynamic: true)
+    cr, vm = build_cr(nics: [nic], name: name, host_macs: [first])
+
+    cr.send(:create_interfaces, vm, ATTRS)
+
+    assert_not_equal first, nic.mac_address,
+                     'a host-side MAC the walk would offer first is stepped over, not handed out twice'
+    assert_equal 1, nic.save_attempts.size
+    assert_equal [], vm.calls, 'stepping over a host-side MAC is not a reason to restart'
+    assert_equal 1, vm.service.adapter_reads, 'the host-wide dedupe read happens once per create'
+  end
+
+  def test_sixteen_inventory_macs_do_not_exhaust_the_walk
+    # The old walk offered 16 fixed slots (min + k*16); sixteen taken addresses
+    # exhausted it and powered the machine on mid-create. The new walk steps
+    # across the whole range, so the same inventory still leaves free addresses.
+    old_ladder = Array.new(16) { |k| format('%012X', mac_value(RANGE_MIN) + (k * 16)) }
+    nic = NicDouble.new(dynamic: true)
+    cr, vm = build_cr(nics: [nic])
+    cr.stubs(:assigned_macs_on_this_resource).returns(old_ladder)
+
+    cr.send(:create_interfaces, vm, ATTRS)
+
+    assert_equal 1, nic.save_attempts.size
+    assert_not_includes old_ladder, nic.mac_address
+    assert_includes (mac_value(RANGE_MIN)..mac_value(RANGE_MAX)), mac_value(nic.mac_address)
+    assert_equal [], vm.calls, 'a spread walk finds a free address without the restart'
+  end
+
+  def test_when_every_candidate_is_taken_the_walk_falls_back_to_the_measured_cycle
+    nic = NicDouble.new(dynamic: true)
+    cr, vm = build_cr(nics: [nic], host_macs: every_mac_in_range)
+
+    cr.send(:create_interfaces, vm, ATTRS)
+
+    assert_includes vm.calls, :start, 'a walk that finds no free address falls back to the restart'
+    assert_includes vm.calls, [:stop, { turn_off: true }]
+    assert_not_predicate nic, :dynamic_mac_address_enabled, 'the fallback cycle still pins the adapter'
+  end
+
+  def test_the_walk_costs_one_adapter_read_and_one_host_read
+    nic = NicDouble.new(dynamic: true)
+    cr, vm = build_cr(nics: [nic])
+
+    cr.send(:create_interfaces, vm, ATTRS)
+
+    assert_equal 1, vm.network_adapters.all_calls, 'the gate, the taken set and the walk share one read'
+    assert_equal 1, vm.service.adapter_reads, 'the host-wide dedupe read happens once per create'
   end
 
   # The writer an operator-spoken MAC rides: the create writes and the edit
