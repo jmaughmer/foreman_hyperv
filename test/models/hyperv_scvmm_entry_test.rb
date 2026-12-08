@@ -215,6 +215,9 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     fog.expects(:servers).returns(servers)
     cr.stubs(:client).returns(fog)
     cr.stubs(:cache).returns(stub(cache_enabled?: false))
+    # A name-only placement names no cluster, so the placement gate reads no
+    # listing; endpoint_cluster is stubbed so that is deterministic, not a dial.
+    cr.stubs(:endpoint_cluster).returns(nil)
 
     vm = cr.new_vm(name: 'vm-1')
     refute_nil vm, 'the direct preview answers through the class body untouched'
