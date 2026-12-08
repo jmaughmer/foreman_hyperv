@@ -20,7 +20,9 @@ module ForemanHyperv
                            :hyperv_client_cert, :hyperv_client_key, :hyperv_key_pass,
                            :hyperv_clear_key_pass,
                            :hyperv_operation_timeout, :hyperv_receive_timeout,
-                           :hyperv_cache_ttl_seconds
+                           :hyperv_cache_ttl_seconds,
+                           :hyperv_management_mode, :hyperv_scvmm_server,
+                           :hyperv_scvmm_port, :hyperv_scvmm_job_timeout
 
           settings do
             category(:hyperv, N_('Hyper-V')) do
@@ -115,6 +117,17 @@ module ForemanHyperv
       # switch_hosts API: prepend for authorization, include for the action body.
       Api::V2::ComputeResourcesController.prepend Api::V2::ComputeResourcesControllerHyperv
       Api::V2::ComputeResourcesController.include ForemanHyperv::SwitchHostsAction
+
+      # scvmm_fabric API: the same prepend-for-authorization, include-for-body
+      # pair; the action module answers a non-SCVMM resource 422, never 500.
+      Api::V2::ComputeResourcesController.include ForemanHyperv::ScvmmFabricAction
+
+      # The SCVMM mode's entry branches ride a PREPENDED module so hyperv.rb
+      # stays at its per-file cap; the included concerns sit last in the class
+      # body, so their available_* overrides win over ClusterInventory and
+      # SwitchListing. Prepended here (after the class body's includes) the
+      # branch module wins over the body's own methods.
+      ForemanHyperv::Hyperv.prepend ForemanHyperv::ScvmmEntry
     end
   end
 end

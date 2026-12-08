@@ -39,6 +39,10 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
     cr.hyperv_ssl_verify = false
     cr.hyperv_ca_trust_path = '/etc/pki/ca-trust/ca.pem'
     cr.hyperv_node_overrides = 'hv2.example = 198.51.100.12'
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_scvmm_server = 'vmm.example.com'
+    cr.hyperv_scvmm_port = '8100'
+    cr.hyperv_scvmm_job_timeout = '45'
     cr
   end
 
@@ -79,6 +83,10 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
     assert_equal false, json['hyperv_ssl_verify']
     assert_equal '/etc/pki/ca-trust/ca.pem', json['hyperv_ca_trust_path']
     assert_equal 'hv2.example = 198.51.100.12', json['hyperv_node_overrides']
+    assert_equal 'scvmm', json['hyperv_management_mode']
+    assert_equal 'vmm.example.com', json['hyperv_scvmm_server']
+    assert_equal 8100, json['hyperv_scvmm_port']
+    assert_equal 45, json['hyperv_scvmm_job_timeout']
   end
 
   def test_the_key_passphrase_never_leaves_the_host

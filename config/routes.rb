@@ -9,6 +9,7 @@ Rails.application.routes.draw do
       resources :compute_resources, only: [] do
         member do
           get :switch_hosts
+          get :scvmm_fabric
         end
       end
     end

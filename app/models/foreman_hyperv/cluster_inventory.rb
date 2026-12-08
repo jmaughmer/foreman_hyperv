@@ -283,12 +283,16 @@ module ForemanHyperv
 
     # Secret-free and rotation-aware: an HMAC under the application's key
     # generator, so a cache-key listing is not a password oracle, and any
-    # connection edit — credentials, transport posture, or the timeout window
-    # a read may succeed inside — reads live.
+    # connection edit — credentials, transport posture, the timeout window
+    # a read may succeed inside, or the SCVMM management mode/server/port —
+    # reads live. The three SCVMM keys ride every fingerprint so a mode
+    # switch or server/port edit invalidates the cached answers, fabric
+    # included.
     def connection_fingerprint(*extra)
       material = [url, user, password, hyperv_ssl_verify, hyperv_ca_trust_path, hyperv_transport,
                   hyperv_realm, hyperv_service, hyperv_client_cert, hyperv_client_key, hyperv_key_pass,
-                  hyperv_operation_timeout, hyperv_receive_timeout, *extra].join("\u0000")
+                  hyperv_operation_timeout, hyperv_receive_timeout,
+                  hyperv_management_mode, hyperv_scvmm_server, hyperv_scvmm_port, *extra].join("\u0000")
       key = Rails.application.key_generator.generate_key('foreman_hyperv/cache-fingerprint', 32)
       OpenSSL::HMAC.hexdigest('SHA256', key, material)[0, 16]
     end

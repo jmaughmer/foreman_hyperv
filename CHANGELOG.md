@@ -1,5 +1,32 @@
-## Unreleased
+## v0.3.0
 
+- Add the SCVMM management mode to the Hyper-V compute resource: four settings
+  (management mode, SCVMM server, VMM service port, job-timeout window) stored
+  in the resource attrs with refuse-don't-repair validators — the job timeout
+  must sit strictly below the effective operation wait, the port in 1..65535,
+  the server a bare host fog's own rule accepts — and the three fog options
+  attach to the PRIMARY client only, so a per-node client stays a direct-mode
+  client and the data plane never changes shape. The connection fingerprint
+  carries mode/server/port, so any edit invalidates every cached answer.
+- Add the SCVMM fabric: a fingerprint-keyed, short-lived-cache-backed batched
+  read (one shell cold, zero warm) whose typed readers answer the contract's
+  fifteen sections, and a failed read that is never cached. The placement
+  listings — available_clusters, available_networks, available_storage_domains
+  — answer from the fabric, and the id available_clusters emits round-trips
+  through available_storage_domains the way the direct-mode cluster guid does.
+- Add the scvmm_fabric API member route
+  (GET /api/v2/compute_resources/:id/scvmm_fabric), which answers a non-Hyper-V
+  resource, a direct-mode resource, and a fabric read that failed each as 422 —
+  never a 500 — and renders the fabric under its own key.
+- Route the SCVMM mode's entry branches through a prepended module so the
+  resource class stays at its per-file cap: capabilities gain :image (the
+  template/hardware-profile surface), the connection probe is the
+  server-info read and never the Get-VMHost WQL the direct arm dials, and the
+  create/destroy/new-machine verbs refuse until the lifecycle is wired. The
+  SCVMM machine listing is one shell with no per-node fan-out, and the
+  find-by-uuid read warms the cluster route with the owning node's FQDN.
+- Extend the API's compute-resource show answer with the four SCVMM settings;
+  the key passphrase still never leaves the host.
 - The VM form's volume partial reads `endpoint_cluster` on the compute
   resource, and that read shipped against a method sitting in the private
   section — every VM form a Hyper-V resource renders, create or edit,

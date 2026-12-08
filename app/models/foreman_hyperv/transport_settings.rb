@@ -154,10 +154,15 @@ module ForemanHyperv
 
     # Composition only: building the client never dials for the endpoint's self-reported names.
     def client
-      @client ||= ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(url)))
+      @client ||= ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(url, primary: true)))
     end
 
-    def fog_client_options(endpoint)
+    # The one option bag every client is composed from. `primary: true` is the
+    # resource's own endpoint client — the one the SCVMM control plane rides —
+    # so only it carries the management-mode options; the per-node clients
+    # (client_for_node) and the fan-out endpoint clients stay direct-mode, and
+    # the data plane never changes shape.
+    def fog_client_options(endpoint, primary: false)
       options = {
         provider: :HyperV,
         hyperv_endpoint: endpoint,
@@ -174,6 +179,7 @@ module ForemanHyperv
       options[:hyperv_key_pass] = hyperv_key_pass if hyperv_key_pass.present?
       options[:hyperv_operation_timeout] = hyperv_operation_timeout || WINRM_OPERATION_TIMEOUT
       options[:hyperv_receive_timeout] = hyperv_receive_timeout || WINRM_RECEIVE_TIMEOUT
+      options.merge!(scvmm_fog_options) if primary
       options
     end
 

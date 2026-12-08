@@ -1,0 +1,177 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require 'active_support/test_case'
+require 'ostruct'
+
+# The SCVMM entry branches, via the module PREPENDED onto the resource. Every
+# branch answers super in direct mode (the existing suite is the direct-mode
+# gate); these pin the SCVMM arm: capabilities gain :image, the connection
+# probe is the server-info read and never Get-VMHost WQL, the lifecycle verbs
+# refuse until Phase 4 wires them, the listing is one shell with no per-node
+# fan-out, and the find-by-uuid read resolves either GUID, warms the cluster
+# route with the owning node's FQDN, and answers RecordNotFound on a miss.
+ENV['RAILS_ENV'] = 'test'
+unless defined?(FOREMAN_BOOT)
+  FOREMAN_BOOT = [
+    File.expand_path('../../config/environment.rb', __dir__),
+    File.expand_path('../../../config/environment.rb', __dir__),
+    File.expand_path('../../../../config/environment.rb', __dir__)
+  ].find { |path| File.exist?(path) }
+end
+require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
+
+require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
+
+# A fog double that scripts the listing/lookup read (an Array lists, a Hash of
+# id=>row looks up, a miss raises the D3 sentinel) and the model builder, so
+# the one-shell budget and the route warm are counted, not inferred.
+class ScvmmFogDouble
+  attr_reader :listing_calls, :servers
+
+  def initialize(rows:, servers:)
+    @rows = rows
+    @servers = servers
+    @listing_calls = 0
+  end
+
+  def get_scvmm_vm(id: nil)
+    @listing_calls += 1
+    return @rows unless id
+
+    row = @rows[id]
+    raise Fog::Errors::NotFound, "no virtual machine matches #{id}" if row.nil?
+
+    row
+  end
+end
+
+class ScvmmServersDouble
+  def new(row)
+    OpenStruct.new(name: row[:name], id: row[:id])
+  end
+end
+
+class HypervScvmmEntryTest < ActiveSupport::TestCase
+  alias assert_not refute
+
+  CR_URL = 'http://vmm.example:5985/wsman'
+
+  def setup
+    unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
+      skip 'Needs a booted Foreman (rake test:plugins): these cover the SCVMM entry branches.'
+    end
+    begin
+      require 'mocha/minitest'
+    rescue LoadError
+      skip 'mocha is not available outside the Foreman bundle.'
+    end
+  end
+
+  def build_scvmm_cr
+    cr = ForemanHyperv::Hyperv.new(name: 'scvmm-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.hyperv_management_mode = 'scvmm'
+    cr.stubs(:client).returns(mock('fog'))
+    cr
+  end
+
+  def build_direct_cr
+    ForemanHyperv::Hyperv.new(name: 'direct-cr', url: CR_URL, user: 'u', password: 'p')
+  end
+
+  # ---- capabilities: the image surface the templates add ------------------------
+
+  def test_capabilities_gain_image_in_scvmm_mode
+    cr = build_scvmm_cr
+    assert_equal %i[build bootdisk image], cr.capabilities
+  end
+
+  def test_capabilities_in_direct_mode_are_unchanged
+    assert_equal %i[build bootdisk], build_direct_cr.capabilities
+  end
+
+  # ---- the connection probe is the server-info read -----------------------------
+
+  def test_connection_error_probes_server_info_in_scvmm_mode
+    cr = build_scvmm_cr
+    fog = mock('fog')
+    fog.expects(:get_scvmm_server_info).returns(name: 'vmm', product_version: '10.0')
+    cr.stubs(:client).returns(fog)
+
+    assert_nil cr.connection_error
+  end
+
+  def test_connection_error_flags_an_empty_server_info_answer
+    cr = build_scvmm_cr
+    fog = mock('fog')
+    fog.expects(:get_scvmm_server_info).returns({})
+    cr.stubs(:client).returns(fog)
+
+    refute_nil cr.connection_error
+  end
+
+  def test_connection_error_surfaces_a_probe_failure_as_its_message
+    cr = build_scvmm_cr
+    fog = mock('fog')
+    fog.expects(:get_scvmm_server_info).raises(Fog::Hyperv::Errors::ServiceError, 'no answer')
+    cr.stubs(:client).returns(fog)
+
+    assert_equal 'no answer', cr.connection_error
+  end
+
+  # ---- the lifecycle verbs refuse until Phase 4 wires them ----------------------
+
+  def test_create_vm_is_refused_in_scvmm_mode
+    cr = build_scvmm_cr
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(name: 'x') }
+    assert_includes error.message, 'not supported yet'
+  end
+
+  def test_destroy_vm_is_refused_in_scvmm_mode
+    cr = build_scvmm_cr
+    assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm('a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d') }
+  end
+
+  def test_new_vm_is_refused_in_scvmm_mode
+    cr = build_scvmm_cr
+    assert_raises(ForemanHyperv::OperationRefused) { cr.new_vm(name: 'x') }
+  end
+
+  # ---- the listing is one shell, no per-node fan-out ----------------------------
+
+  def test_vms_answers_the_central_listing_in_one_shell
+    cr = build_scvmm_cr
+    rows = [
+      { id: 'vm-1', name: 'vm-1', computer_name: 'node1' },
+      { id: 'vm-2', name: 'vm-2', computer_name: 'node2' }
+    ]
+    fog = ScvmmFogDouble.new(rows: rows, servers: ScvmmServersDouble.new)
+    cr.stubs(:client).returns(fog)
+
+    assert_equal %w[vm-1 vm-2], cr.vms.map(&:name)
+    assert_equal 1, fog.listing_calls, 'the listing is one shell, no per-node fan-out'
+  end
+
+  # ---- the find-by-uuid read: D3 lookup, route warm, miss contract --------------
+
+  def test_find_vm_by_uuid_resolves_and_warms_the_route_with_the_owning_fqdn
+    cr = build_scvmm_cr
+    guid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+    row = { id: guid, scvmm_id: 'scvmm-1', name: 'vm-1', computer_name: 'node1', state: :Running }
+    fog = ScvmmFogDouble.new(rows: { guid => row }, servers: ScvmmServersDouble.new)
+    cr.stubs(:client).returns(fog)
+    cr.stubs(:scvmm_hosts).returns([{ computer_name: 'node1', fqdn: 'node1.example.com' }])
+    cr.expects(:cache_cluster_route).with(guid, 'node1.example.com')
+
+    assert_equal 'vm-1', cr.find_vm_by_uuid(guid).name
+  end
+
+  def test_find_vm_by_uuid_answers_record_not_found_on_a_miss
+    cr = build_scvmm_cr
+    guid = 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e'
+    fog = ScvmmFogDouble.new(rows: {}, servers: ScvmmServersDouble.new)
+    cr.stubs(:client).returns(fog)
+
+    assert_raises(ActiveRecord::RecordNotFound) { cr.find_vm_by_uuid(guid) }
+  end
+end

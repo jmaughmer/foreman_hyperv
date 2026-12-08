@@ -26,6 +26,8 @@ module ForemanHyperv
     include ForemanHyperv::VMInterfaces
     include ForemanHyperv::VMVolumes
     include ForemanHyperv::VMCreation
+    include ForemanHyperv::ScvmmSettings
+    include ForemanHyperv::ScvmmFabric
 
     before_validation :reconcile_key_pass_clear
 

@@ -43,12 +43,17 @@ module ContractHelper
   # implements on top of the `servers` collection and the Server model;
   # switch_hosts is the plugin's own API route and JSON field, backed by
   # switch_hosts_map reading `switches`.
+  # The three SCVMM management-mode reads joined when the plugin began
+  # consuming them: get_scvmm_server_info (the SCVMM-mode connection probe),
+  # get_scvmm_fabric (the batched 15-section read behind the fabric cache),
+  # and get_scvmm_vm (the one-shell listing + D3 lookup).
   FOG_CLIENT_CONTRACT = %i[
     servers clusters cluster_nodes cluster_virtual_machine_roles
     hosts switches local_host_names supports_clusters?
     run_cmd run_wql get_vm_network_adapter get_vm_dvd_drive eject_vm_dvd_drive attach_vm_boot_dvd vhds
     fetch_url_to_path remove_file remove_files set_cluster_virtual_machine_role_owner_nodes
     set_cluster_virtual_machine_role_auto_failback remove_cluster_virtual_machine_role
+    get_scvmm_server_info get_scvmm_fabric get_scvmm_vm
   ].freeze
 
   def verify_fog_double!(double)
