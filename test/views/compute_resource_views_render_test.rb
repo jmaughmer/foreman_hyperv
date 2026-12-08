@@ -166,6 +166,23 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                  'the stored storage root pre-selects (the rebuild round-trip)')
   end
 
+  # The production shape of the new-machine form: core wraps @vm — the preview
+  # new_vm answers — in the builder, and the selects read the object's values
+  # through public_send. The OpenStruct legs answer everything; this one answers
+  # only what fog and the extensions declare — the shape that caught the
+  # boot-device select rendering dead when its reader went missing.
+  test 'the direct vm form renders against the real preview object' do
+    @cr.stubs(:test_connection).returns(true)
+    @cr.stubs(:bootdisk_storage_roots).returns(['C:\VMs'])
+    vm = @cr.new_vm
+    refute_nil vm, 'the preview builds under the mocked client'
+    f = ActionView::Helpers::FormBuilder.new('vm', vm, @view, {})
+    html = render_partial('compute_resources_vms/form/hyperv/base',
+                          locals: { f: f, compute_resource: @cr, new_host: true, new_vm: true })
+    assert_match(/<option selected="selected" value="NetworkAdapter">/, html,
+                 "the boot-device select renders the preview's answer")
+  end
+
   test 'the vm show partial claims the display batch exactly once' do
     stub_show_context
     vm = vm_double

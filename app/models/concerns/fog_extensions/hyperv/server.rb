@@ -74,6 +74,13 @@ module FogExtensions
       # Boot-disk media mode for the generator: 'light' or 'full'.
       attr_accessor :bootdisk_mode
 
+      # The create's default boot rung: the new-machine preview answers it for
+      # the form's boot-device select (select_f reads the object's value), and
+      # the create defaults the same rung when the submitted key is absent.
+      def boot_device
+        :NetworkAdapter
+      end
+
       # The SCVMM identity round-trip: the keys the SCVMM form and core's
       # change-detect compare an existing machine against. The SCVMM attributes
       # ride as fog declares them (scvmm_id, cloud, host group, cluster, job);
