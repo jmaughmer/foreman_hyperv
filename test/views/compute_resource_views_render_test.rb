@@ -181,6 +181,9 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert vm.respond_to?(:boot_device), 'the boot-device reader the select reads'
     assert vm.respond_to?(:interfaces_attributes=), 'the NIC nested-attributes writer'
     assert vm.respond_to?(:volumes_attributes=), 'the volume nested-attributes writer'
+    assert vm.respond_to?(:vm_description), 'the vm_description reader core labels the attribute with'
+    assert_match(/CPUs and .* memory/, vm.vm_description.to_s,
+                 'the pretty label humanizes the preview (the NumberHelper include is wired)')
     f = ActionView::Helpers::FormBuilder.new('vm', vm, @view, {})
     html = render_partial('compute_resources_vms/form/hyperv/base',
                           locals: { f: f, compute_resource: @cr, new_host: true, new_vm: true })

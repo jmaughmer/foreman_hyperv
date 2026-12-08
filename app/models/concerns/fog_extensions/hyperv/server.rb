@@ -4,6 +4,7 @@ module FogExtensions
   module Hyperv
     module Server
       extend ActiveSupport::Concern
+      include ActionView::Helpers::NumberHelper
 
       def to_s
         name
@@ -65,6 +66,15 @@ module FogExtensions
         return unless persisted?
 
         firmware.secure_boot == :On
+      end
+
+      # Core reads this through pretty_vm_attrs (compute_attribute.rb names it a
+      # FogExtensions expectation for every resource) to label the compute
+      # attribute; without it the label silently blanks.
+      def vm_description
+        format _('%<cpus>s CPUs and %<ram>s memory'),
+               cpus: processor_count,
+               ram: number_to_human_size(memory_startup)
       end
 
       # The endpoint's switch-GUID-to-name translation, supplied by the compute resource.
