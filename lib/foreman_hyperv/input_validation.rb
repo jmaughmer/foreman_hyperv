@@ -13,8 +13,15 @@ module ForemanHyperv
     # A value accepted here is exactly a value fog's Servers#get takes down its id branch.
     GUID_PATTERN = /\A#{Fog::Hyperv::GUID}\z/i
 
-    # Keys whose value addresses a machine or switch on the wire; GUID-shaped only.
-    GUID_KEYS = %i[vm_id switch_id].freeze
+    # Keys whose value addresses a machine or switch on the wire; GUID-shaped
+    # only. The SCVMM fabric references join: fog resolves them name-or-GUID,
+    # the plugin's gate is stricter — the form answers ids from the fabric API.
+    GUID_KEYS = %i[
+      vm_id switch_id
+      cloud_id host_group_id
+      vm_network_id vm_subnet_id logical_switch_id port_classification_id
+      mac_address_pool_id ipv4_address_pool_id ipv6_address_pool_id
+    ].freeze
 
     # Device identities inside a GUID-addressed machine, round-tripped from the
     # endpoint's or the DB's own answers: GUID, numeric row id, or Microsoft: WMI path.
@@ -26,6 +33,9 @@ module ForemanHyperv
     FORBIDDEN_VM_KEYS = %i[path service].freeze
 
     # The send() fixpoint: fog's writable attributes, the plugin accessors, and form traffic.
+    # The SCVMM fabric attributes ride the NIC list: an SCVMM adapter is
+    # attached through VM Network / VM Subnet / Logical Switch / Port
+    # Classification and its addresses come from the MAC / Static IP pools.
     NIC_KEYS = %i[
       _destroy _delete id identity mac mac_address name switch_name switch_id
       ip ip6
@@ -36,12 +46,20 @@ module ForemanHyperv
       compute_attributes
       vlan_operation_mode vlan_private_mode access_vlan_id native_vlan_id
       primary_vlan_id secondary_vlan_id secondary_vlan_ids allowed_vlan_ids
+      vm_network_id vm_network_name vm_subnet_id vm_subnet_name
+      logical_switch_id logical_switch_name port_classification_id port_classification_name
+      mac_address_type mac_address_pool_id
+      ipv4_address_type ipv4_address_pool_id ipv4_addresses
+      ipv6_address_type ipv6_address_pool_id ipv6_addresses
+      vlan_enabled vlan_id
     ].freeze
 
     # The disk keys: fog HardDrive attributes, plugin accessors, the form's structural keys, datastore.
+    # The SCVMM disk shape (bus, lun) and its storage classification join.
     HDD_KEYS = %i[
       _destroy _delete id identity name basename size size_bytes path datastore
       controller_number controller_type maximum_iops minimum_iops
+      bus lun storage_classification_id
     ].freeze
 
     CONTEXT_KEYS = { nic: NIC_KEYS, hdd: HDD_KEYS }.freeze

@@ -44,9 +44,11 @@ module ContractHelper
   # switch_hosts is the plugin's own API route and JSON field, backed by
   # switch_hosts_map reading `switches`.
   # The three SCVMM management-mode reads joined when the plugin began
-  # consuming them: get_scvmm_server_info (the SCVMM-mode connection probe),
-  # get_scvmm_fabric (the batched 15-section read behind the fabric cache),
-  # and get_scvmm_vm (the one-shell listing + D3 lookup).
+  # consuming them (the read-path phase), and the fourteen lifecycle/NIC/
+  # pool/disk requests joined with the lifecycle phase: the compound create
+  # and its answer map, the edit/removal/power verbs, the job read behind the
+  # Dynflow wait, the NIC CRUD with its grant coupling, and the disk add/
+  # removal. refresh_scvmm_vm and the disk expand ride the bootdisk phase.
   FOG_CLIENT_CONTRACT = %i[
     servers clusters cluster_nodes cluster_virtual_machine_roles
     hosts switches local_host_names supports_clusters?
@@ -54,6 +56,11 @@ module ContractHelper
     fetch_url_to_path remove_file remove_files set_cluster_virtual_machine_role_owner_nodes
     set_cluster_virtual_machine_role_auto_failback remove_cluster_virtual_machine_role
     get_scvmm_server_info get_scvmm_fabric get_scvmm_vm
+    new_scvmm_vm set_scvmm_vm remove_scvmm_vm start_scvmm_vm
+    get_scvmm_vm_display_summary get_scvmm_job
+    add_scvmm_vm_network_adapter set_scvmm_vm_network_adapter remove_scvmm_vm_network_adapter
+    grant_scvmm_mac_address grant_scvmm_ip_address revoke_scvmm_ip_address
+    add_scvmm_vm_hard_disk_drive remove_scvmm_vm_hard_disk_drive
   ].freeze
 
   def verify_fog_double!(double)

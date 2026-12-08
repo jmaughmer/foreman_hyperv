@@ -1,5 +1,46 @@
 ## v0.3.0
 
+- Wire the SCVMM lifecycle: the compute resource's create, edit, and destroy
+  verbs now ride the SCVMM control plane behind the same prepended entry. The
+  compound create validates the placement scope (a cloud xor a host group,
+  and a named host inside the named scope) and the fabric membership of every
+  named template, hardware profile, and storage classification before any
+  wire, composes the NIC children under the job-group spine, and maps the
+  answer three ways: a completed job returns the ready machine; a job
+  outliving the sync window with a materialized machine hands off to the
+  Dynflow ScvmmJobWait — which polls the job on the create poll's own
+  terminal vocabulary, reconciles the machine's uuid to its materialized
+  VMId, and runs the deferred power-on, answering indeterminate at its
+  ceiling instead of dying on one failed poll; and an unmaterialized or
+  transport-unknown outcome raises StrandIndeterminate carrying the job id.
+  Nothing is torn down blindly: a failed create never removes the machine.
+  Edit carries only the named changes the frozen verb can carry — a
+  dynamic-memory, TPM, or preferred-owner ask is refused naming the key,
+  never silently dropped. Destroy guards checkpoints fail-closed on the raw
+  row before any mutation, then rides the removal (which releases the pool
+  grants — the plugin never pre-revokes), and cleans the route and the
+  bootdisk ride.
+- Route every SCVMM NIC mutation through the seven fail-closed fabric gates —
+  VM Network and cloud scope, VM Subnet membership (required on a
+  software-defined network, or a VLAN network carrying more than one subnet),
+  logical switch and port classification attachment, isolation-aware VLAN (a
+  manual 802.1Q is refused on a software-defined or external network, and a
+  VLAN-backed network takes its VLAN from the chosen subnet), MAC allocation
+  (dynamic, explicit static, or pool — the direct host-range walk never runs
+  in this mode), Static IP pools (subnet membership, address family, and an
+  exhausted pool refusing before the wire), and NIC add/update/remove with
+  grant revocation — all validated against the cached fabric before any wire.
+  The grants couple the way the probe records them: the MAC grant targets an
+  already-created adapter, the IP grant carries Foreman's address first, and
+  a removal or a re-pool revokes the granted addresses before it touches the
+  adapter.
+- Round-trip the SCVMM identity through the fog extensions: the adapter's
+  compute_attributes carries its fabric keys (so core's change-detect sees
+  an SCVMM NIC change and the edit form round-trips), the server's
+  compute_attributes carries the SCVMM identity keys, and the input gate's
+  GUID/NIC/HDD lists carry the fabric references and the SCVMM disk keys —
+  the fabric references GUID-only at the plugin's gate, stricter than the
+  wire. Direct-mode answers stay byte-identical.
 - Add the SCVMM management mode to the Hyper-V compute resource: four settings
   (management mode, SCVMM server, VMM service port, job-timeout window) stored
   in the resource attrs with refuse-don't-repair validators — the job timeout

@@ -1,0 +1,469 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require 'active_support/test_case'
+require_relative '../support/scvmm_lifecycle_double'
+
+# The SCVMM lifecycle, driven through the prepended entry's branches: the
+# compound create's three-way answer map (ready, ScvmmJobWait handoff,
+# StrandIndeterminate), the placement and fabric-membership gates that run
+# BEFORE any wire, the named-change save, the fail-closed checkpoint destroy,
+# and the job wait's poll/reconcile/deferred-power. Every refusal names what
+# was refused and nothing was asked of the SCVMM server; nothing is torn down
+# blindly — an unknown outcome raises StrandIndeterminate and a failed create
+# never removes the machine.
+ENV['RAILS_ENV'] = 'test'
+unless defined?(FOREMAN_BOOT)
+  FOREMAN_BOOT = [
+    File.expand_path('../../config/environment.rb', __dir__),
+    File.expand_path('../../../config/environment.rb', __dir__),
+    File.expand_path('../../../../config/environment.rb', __dir__)
+  ].find { |path| File.exist?(path) }
+end
+require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
+
+require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
+
+class HypervScvmmLifecycleTest < ActiveSupport::TestCase
+  alias assert_not refute
+
+  CR_URL = 'http://vmm.example:5985/wsman'
+  VM_GUID = '6cc7ff7b-2d34-4b52-8f97-5f0fef77e04e'
+  SCVMM_ID = '0f9e8d7c-6b5a-4938-2c1b-0a9f8e7d6c5b'
+  CLOUD_ID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+  GROUP_ID = '8b9c0d1e-2f3a-4b4c-5d6e-7f8091a2b3c4'
+  HOST_ID = '7a8b9c0d-1e2f-4a3b-4c5d-6e7f8091a2b3'
+  TEMPLATE_ID = '9c0d1e2f-3a4b-4c5d-6e7f-8091a2b3c4d5'
+  PROFILE_ID = '0d1e2f3a-4b5c-4d6e-7f80-91a2b3c4d5e6'
+  STORAGE_ID = '1e2f3a4b-5c6d-4e7f-8091-a2b3c4d5e6f7'
+  JOB_ID = '2f3a4b5c-6d7e-4f80-91a2-b3c4d5e6f708'
+
+  def setup
+    unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
+      skip 'Needs a booted Foreman (rake test:plugins): these cover the SCVMM lifecycle.'
+    end
+    begin
+      require 'mocha/minitest'
+    rescue LoadError
+      skip 'mocha is not available outside the Foreman bundle.'
+    end
+  end
+
+  def build_scvmm_cr(answers = {})
+    cr = ForemanHyperv::Hyperv.new(name: 'scvmm-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.hyperv_management_mode = 'scvmm'
+    cr.stubs(:client).returns(TestSupport::ScvmmLifecycleFogDouble.new(answers))
+    # The fabric answers an empty world unless a test names one: the gates
+    # read the typed readers, never the wire, for membership.
+    %i[scvmm_clouds scvmm_hosts scvmm_host_groups scvmm_vm_templates
+       scvmm_hardware_profiles scvmm_storage_classifications].each do |reader|
+      cr.stubs(reader).returns([])
+    end
+    cr.stubs(:drop_cluster_route)
+    cr.stubs(:abandon_bootdisk_ride)
+    cr
+  end
+
+  def cloud_row
+    { id: CLOUD_ID, name: 'cloud-1', host_group_ids: [GROUP_ID], vm_network_ids: [] }
+  end
+
+  def create_attrs(overrides = {})
+    {
+      name: 'vm-1',
+      cloud_id: CLOUD_ID,
+      placement_path: 'C:\\ClusterStorage\\Volume1\\vm-1',
+      generation: 2,
+      memory_startup: 2 * 1024 * 1024 * 1024,
+      processor_count: 2,
+      start: false
+    }.merge(overrides)
+  end
+
+  def completed_answer
+    { vm: { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running },
+      job: { id: JOB_ID, name: 'create', status: 'Completed' }, completed: true }
+  end
+
+  # ---- the compound create: sync completion ------------------------------------
+
+  def test_sync_completion_returns_the_ready_machine
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    server = cr.create_vm(create_attrs(start: true))
+
+    assert_equal VM_GUID, server.id
+    assert_equal 1, server.starts
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_compound_create_maps_the_intent_and_rides_one_shell
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    cr.create_vm(create_attrs(notes: 'lab machine'))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal 'vm-1', intent[:name]
+    assert_equal CLOUD_ID, intent[:cloud]
+    assert_equal 'C:\\ClusterStorage\\Volume1\\vm-1', intent[:path]
+    assert_equal 2048, intent[:memory]
+    assert_equal 2, intent[:cpu_count]
+    assert_equal 'lab machine', intent[:description]
+    assert_equal 2, intent[:generation]
+    assert_equal 45, intent[:job_timeout]
+    # No NIC or disk rows: the create composes NO children.
+    assert_equal [], intent[:network_adapters]
+    assert_equal [], intent[:hard_drives]
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_bootdisk_machine_is_never_powered_during_its_own_build
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    server = cr.create_vm(create_attrs(start: true, provision_method: 'bootdisk'))
+
+    assert_equal 0, server.starts
+  end
+
+  def test_the_secure_boot_template_rides_gen2_only
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    cr.create_vm(create_attrs(secure_boot_enabled: true))
+    assert_equal 'MicrosoftUEFICertificateAuthority', cr.client.last_kwargs(:new_scvmm_vm)[:secure_boot_template]
+
+    cr2 = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr2.stubs(:scvmm_clouds).returns([cloud_row])
+    cr2.create_vm(create_attrs(secure_boot_enabled: true, generation: 1))
+    assert_nil cr2.client.last_kwargs(:new_scvmm_vm)[:secure_boot_template]
+  end
+
+  # ---- the compound create: handoff and indeterminate --------------------------
+
+  def test_a_job_outliving_the_window_hands_off_to_the_job_wait
+    cr = build_scvmm_cr(new_scvmm_vm: { vm: { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' },
+                                        job: { id: JOB_ID, name: 'clone', status: 'Running' },
+                                        completed: false })
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, cr.id, SCVMM_ID, JOB_ID, false)
+
+    server = cr.create_vm(create_attrs)
+
+    assert_equal JOB_ID, server.scvmm_job_id
+    assert_equal 'Running', server.scvmm_status
+    assert_equal 0, server.starts
+  end
+
+  def test_a_deferred_power_rides_the_handoff
+    cr = build_scvmm_cr(new_scvmm_vm: { vm: { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' },
+                                        job: { id: JOB_ID, name: 'clone', status: 'Running' },
+                                        completed: false })
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, cr.id, SCVMM_ID, JOB_ID, true)
+
+    cr.create_vm(create_attrs(start: true))
+  end
+
+  def test_no_materialized_machine_is_indeterminate_not_a_teardown
+    cr = build_scvmm_cr(new_scvmm_vm: { vm: nil, job: { id: JOB_ID, name: 'clone', status: 'Running' },
+                                        completed: false })
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    ForemanTasks.expects(:async_task).never
+
+    error = assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
+
+    assert_includes error.message, JOB_ID
+  end
+
+  def test_no_machine_and_no_job_is_indeterminate_too
+    cr = build_scvmm_cr(new_scvmm_vm: { vm: nil, job: nil, completed: false })
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
+  end
+
+  def test_a_materialized_row_without_a_job_returns_the_machine_untracked
+    cr = build_scvmm_cr(new_scvmm_vm: { vm: { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' },
+                                        job: nil, completed: false })
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    ForemanTasks.expects(:async_task).never
+
+    server = cr.create_vm(create_attrs)
+
+    assert_equal VM_GUID, server.id
+  end
+
+  def test_a_transport_failure_mid_create_is_indeterminate
+    cr = build_scvmm_cr(new_scvmm_vm: Fog::Hyperv::Errors::ServiceError.new('the wire dropped'))
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
+  end
+
+  def test_a_refusal_or_a_kwarg_guard_re_raises_without_indeterminate
+    cr = build_scvmm_cr(new_scvmm_vm: Fog::Hyperv::Errors::OperationRefused.new('refused'))
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    assert_raises(Fog::Hyperv::Errors::OperationRefused) { cr.create_vm(create_attrs) }
+
+    cr2 = build_scvmm_cr(new_scvmm_vm: ArgumentError.new('a blank vm_host requires a cloud or host_group'))
+    cr2.stubs(:scvmm_clouds).returns([cloud_row])
+    assert_raises(ArgumentError) { cr2.create_vm(create_attrs) }
+  end
+
+  # ---- the placement and membership gates: refused before any wire --------------
+
+  def test_cloud_and_host_group_together_refuse_before_any_wire
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(host_group_id: GROUP_ID))
+    end
+
+    assert_includes error.message, 'ONE placement scope'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_no_scope_and_no_host_refuses_before_any_wire
+    cr = build_scvmm_cr
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(cloud_id: nil))
+    end
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_scope_the_fabric_does_not_name_refuses
+    cr = build_scvmm_cr
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs) }
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_host_outside_the_named_scope_refuses
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_hosts).returns([{ id: HOST_ID, name: 'node2', host_group_id: 'another-group' }])
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_host: 'node2'))
+    end
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_host_inside_the_named_scope_passes
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_hosts).returns([{ id: HOST_ID, name: 'node1', host_group_id: GROUP_ID }])
+
+    cr.create_vm(create_attrs(vm_host: 'node1'))
+
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_template_or_profile_or_storage_the_fabric_does_not_name_refuses
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(vm_template_id: TEMPLATE_ID)) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(hardware_profile_id: PROFILE_ID)) }
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(storage_classification_id: STORAGE_ID))
+    end
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_named_template_that_the_fabric_names_passes
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'template-1' }])
+
+    cr.create_vm(create_attrs(vm_template_id: TEMPLATE_ID))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal TEMPLATE_ID, intent[:vm_template]
+    # A clone's generation comes from its template — the intent carries none.
+    assert_nil intent[:generation]
+  end
+
+  # ---- the refused keys ----------------------------------------------------------
+
+  def test_a_key_the_frozen_verb_cannot_carry_is_refused_not_dropped
+    cr = build_scvmm_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(dynamic_memory_enabled: true))
+    end
+
+    assert_includes error.message, 'dynamic_memory_enabled'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_disk_row_missing_the_wires_demands_refuses
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(volumes_attributes: { '0' => { bus: 0, lun: 0 } }))
+    end
+
+    assert_includes error.message, 'path'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # ---- the save ------------------------------------------------------------------
+
+  def test_a_named_edit_rides_only_the_named_change
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      set_scvmm_vm: { id: VM_GUID, name: 'vm-1', processor_count: 4 }
+    )
+
+    cr.save_vm(VM_GUID, processor_count: 4)
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm)
+    assert_equal VM_GUID, kwargs[:id]
+    assert_equal 4, kwargs[:cpu_count]
+    assert_not kwargs.key?(:memory)
+    assert_not kwargs.key?(:name)
+    assert_equal 1, cr.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_the_save_refuses_a_key_the_verb_cannot_carry
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, tpm_enabled: true) }
+
+    assert_includes error.message, 'tpm_enabled'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_the_save_reloads_the_row_after_the_writes
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      set_scvmm_vm: { id: VM_GUID, name: 'vm-1' }
+    )
+
+    server = cr.save_vm(VM_GUID, name: 'vm-1')
+
+    assert_equal 1, server.reloads
+  end
+
+  def test_the_save_removes_a_marked_disk
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    drive_id = '3a4b5c6d-7e8f-4091-a2b3-c4d5e6f70819'
+
+    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: drive_id, _delete: '1' } })
+
+    assert_equal drive_id, cr.client.last_kwargs(:remove_scvmm_vm_hard_disk_drive)[:hard_disk_drive_id]
+  end
+
+  # ---- the destroy ----------------------------------------------------------------
+
+  def test_a_checkpointed_machine_refuses_before_any_mutation
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', has_checkpoints: true } }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
+
+    assert_includes error.message, 'checkpoints'
+    assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
+  end
+
+  def test_an_unanswered_checkpoint_read_refuses_fail_closed
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', has_checkpoints: nil } }
+    )
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
+    assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
+  end
+
+  def test_a_clean_machine_is_removed_with_the_route_and_ride_cleaned
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', has_checkpoints: false } }
+    )
+    cr.expects(:drop_cluster_route).with(VM_GUID)
+    cr.expects(:abandon_bootdisk_ride).with(VM_GUID)
+
+    assert cr.destroy_vm(VM_GUID)
+
+    kwargs = cr.client.last_kwargs(:remove_scvmm_vm)
+    assert_equal VM_GUID, kwargs[:id]
+    assert_equal false, kwargs[:force]
+    assert_equal true, kwargs[:delete_vhd]
+  end
+
+  def test_a_missing_machine_answers_the_direct_miss_contract
+    cr = build_scvmm_cr(get_scvmm_vm: {})
+    cr.expects(:drop_cluster_route).with(VM_GUID)
+    cr.expects(:abandon_bootdisk_ride).with(VM_GUID)
+
+    assert cr.destroy_vm(VM_GUID)
+    assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
+  end
+
+  # ---- the job wait's finisher ----------------------------------------------------
+
+  def test_the_finished_job_reconciles_and_powers_on
+    cr = build_scvmm_cr(
+      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+
+    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
+    assert_equal 1, cr.client.call_count(:start_scvmm_vm)
+    assert_equal VM_GUID, cr.client.last_kwargs(:start_scvmm_vm)[:id]
+  end
+
+  def test_a_failed_job_fails_the_task_loudly
+    cr = build_scvmm_cr(get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Failed' })
+
+    error = assert_raises(Foreman::Exception) { cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false) }
+
+    assert_includes error.message, 'Failed'
+    assert_equal 0, cr.client.call_count(:start_scvmm_vm)
+  end
+
+  def test_one_failed_poll_does_not_kill_the_wait
+    cr = build_scvmm_cr(
+      get_scvmm_job: [Fog::Hyperv::Errors::ServiceError.new('the wire dropped'),
+                      { id: JOB_ID, name: 'clone', status: 'Completed' }],
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    cr.stubs(:sleep)
+    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+
+    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+  end
+
+  def test_the_ceiling_answers_indeterminate_without_tearing_down
+    cr = build_scvmm_cr(get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Running' })
+    cr.stubs(:scvmm_job_wait_deadline).returns(Time.now.utc - 1)
+
+    assert_equal :indeterminate, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
+    assert_equal 0, cr.client.call_count(:start_scvmm_vm)
+  end
+
+  def test_the_reconcile_corrects_a_host_uuid_that_disagrees
+    cr = build_scvmm_cr(
+      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    host = mock('host')
+    host.stubs(:uuid).returns(SCVMM_ID)
+    host.expects(:update_column).with(:uuid, VM_GUID)
+    Host::Managed.stubs(:where).returns(mock('relation', first: host))
+
+    cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+  end
+end

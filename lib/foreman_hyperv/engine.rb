@@ -128,6 +128,13 @@ module ForemanHyperv
       # SwitchListing. Prepended here (after the class body's includes) the
       # branch module wins over the body's own methods.
       ForemanHyperv::Hyperv.prepend ForemanHyperv::ScvmmEntry
+
+      # The SCVMM lifecycle + NIC concerns ride the same to_prepare: included
+      # after the class body (so any override of theirs wins), and under the
+      # prepended entry (which owns the mode branches and delegates to them).
+      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmLifecycle
+      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmInterfaces
+      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmNicWrites
     end
   end
 end

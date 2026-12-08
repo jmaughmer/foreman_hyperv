@@ -74,6 +74,21 @@ module FogExtensions
       # Boot-disk media mode for the generator: 'light' or 'full'.
       attr_accessor :bootdisk_mode
 
+      # The SCVMM identity round-trip: the keys the SCVMM form and core's
+      # change-detect compare an existing machine against. The SCVMM attributes
+      # ride as fog declares them (scvmm_id, cloud, host group, cluster, job);
+      # a direct-mode machine answers the core keys only.
+      def compute_attributes
+        attributes
+          .slice(
+            :name, :computer_name, :generation,
+            :memory_startup, :processor_count, :notes,
+            :scvmm_id, :cloud_id, :cloud_name, :host_group_id,
+            :host_cluster_name, :scvmm_job_id, :scvmm_status
+          )
+          .compact
+      end
+
       def select_nic(fog_nics, nic)
         nic_attrs = nic.compute_attributes
 

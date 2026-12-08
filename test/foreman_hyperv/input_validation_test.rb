@@ -256,4 +256,45 @@ class InputValidationTest < ActiveSupport::TestCase
       end
     end
   end
+
+  # The SCVMM fabric references join the GUID-shaped keys: fog resolves them
+  # name-or-GUID, but the plugin's gate is stricter — the form answers ids
+  # from the fabric API, and a name-shaped reference here is a bug, not
+  # round-trip traffic.
+  def test_scvmm_fabric_references_stay_bare_guid
+    assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!({ cloud_id: 'cloud-1' }) }
+    assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!({ host_group_id: 'grp' }) }
+    IV.validate_hash!({ cloud_id: GUID, host_group_id: '8b9c0d1e-2f3a-4b4c-5d6e-7f8091a2b3c4' })
+
+    nested = { interfaces_attributes: { '0' => { vm_network_id: 'net-1' } } }
+    assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!(nested) }
+    IV.validate_hash!({ interfaces_attributes: { '0' => { vm_network_id: GUID } } })
+  end
+
+  def test_scvmm_nic_and_disk_keys_pass_the_gate
+    nic = {
+      vm_network_id: GUID, vm_network_name: 'net-1',
+      vm_subnet_id: '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e',
+      logical_switch_id: '3c4d5e6f-7a8b-4c9d-0e1f-2a3b4c5d6e7f',
+      port_classification_id: '4d5e6f7a-8b9c-4d0e-1f2a-3b4c5d6e7f80',
+      mac_address_type: 'Static', mac_address_pool_id: '5e6f7a8b-9c0d-4e1f-2a3b-4c5d6e7f8091',
+      ipv4_address_type: 'Static', ipv4_address_pool_id: '6f7a8b9c-0d1e-4f2a-3b4c-5d6e7f8091a2',
+      ipv4_addresses: ['192.0.2.10'],
+      ipv6_address_type: 'DHCP', ipv6_address_pool_id: '7a8b9c0d-1e2f-4a3b-4c5d-6e7f8091a2b3',
+      vlan_enabled: true, vlan_id: 100
+    }
+    IV.validate_hash!({ interfaces_attributes: { '0' => nic } })
+
+    disk = { bus: 0, lun: 1, storage_classification_id: '1e2f3a4b-5c6d-4e7f-8091-a2b3c4d5e6f7',
+             path: 'C:\\ClusterStorage\\Volume1\\disk' }
+    IV.validate_hash!({ volumes_attributes: { '0' => disk } })
+
+    # The fixed lists stay fixed: an unrecognised SCVMM-shaped key still refuses.
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      IV.validate_hash!({ interfaces_attributes: { '0' => { scvmm_bogus: 'x' } } })
+    end
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      IV.validate_hash!({ volumes_attributes: { '0' => { shared_inches: 1 } } })
+    end
+  end
 end

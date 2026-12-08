@@ -1,0 +1,441 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require 'active_support/test_case'
+require_relative '../support/scvmm_lifecycle_double'
+
+# The seven fail-closed NIC gates, driven through the public create/save
+# surface (the gates are protected; the suite pins them where the operator
+# reaches them). Every gate refuses BEFORE any wire — the compound create is
+# never called for a refused intent — and every grant couples the way the
+# probe records it: Grant-SCMACAddress targets an ALREADY-CREATED adapter,
+# the Static IP grant carries Foreman's address first (D7), and a removal or
+# a re-pool revokes the granted addresses before it touches the adapter.
+ENV['RAILS_ENV'] = 'test'
+unless defined?(FOREMAN_BOOT)
+  FOREMAN_BOOT = [
+    File.expand_path('../../config/environment.rb', __dir__),
+    File.expand_path('../../../config/environment.rb', __dir__),
+    File.expand_path('../../../../config/environment.rb', __dir__)
+  ].find { |path| File.exist?(path) }
+end
+require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
+
+require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
+
+class HypervScvmmInterfacesTest < ActiveSupport::TestCase
+  alias assert_not refute
+
+  CR_URL = 'http://vmm.example:5985/wsman'
+  VM_GUID = '6cc7ff7b-2d34-4b52-8f97-5f0fef77e04e'
+  SCVMM_ID = '0f9e8d7c-6b5a-4938-2c1b-0a9f8e7d6c5b'
+  CLOUD_ID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+  NETWORK_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
+  OTHER_NETWORK_ID = '1b3c5d7e-9f0a-4c2b-1d3e-5f7a9b1c3d5e'
+  SUBNET_ID = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
+  OTHER_SUBNET_ID = '2c4d6e8f-0a1b-4c3d-2e5f-7a9b1c3d5e7f'
+  SWITCH_ID = '3c4d5e6f-7a8b-4c9d-0e1f-2a3b4c5d6e7f'
+  PORT_CLASS_ID = '4d5e6f7a-8b9c-4d0e-1f2a-3b4c5d6e7f80'
+  OTHER_PORT_CLASS_ID = '4e6f8a0b-9c1d-4e2f-3a4b-5c6d7e8f9012'
+  MAC_POOL_ID = '5e6f7a8b-9c0d-4e1f-2a3b-4c5d6e7f8091'
+  IP_POOL_ID = '6f7a8b9c-0d1e-4f2a-3b4c-5d6e7f8091a2'
+  IP_POOL_2_ID = '7a8b9c0d-1e2f-4a3b-4c5d-6e7f8091a2b3'
+  ADAPTER_ID = '3a4b5c6d-7e8f-4091-a2b3-c4d5e6f70819'
+  EXPLICIT_MAC = '00-16-D3-CC-00-1A'
+
+  def setup
+    unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
+      skip 'Needs a booted Foreman (rake test:plugins): these cover the SCVMM NIC gates.'
+    end
+    begin
+      require 'mocha/minitest'
+    rescue LoadError
+      skip 'mocha is not available outside the Foreman bundle.'
+    end
+  end
+
+  def build_scvmm_cr(answers = {}, fabric = {})
+    cr = ForemanHyperv::Hyperv.new(name: 'scvmm-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.hyperv_management_mode = 'scvmm'
+    cr.stubs(:client).returns(TestSupport::ScvmmLifecycleFogDouble.new(answers))
+    fabric_defaults = {
+      scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [], vm_network_ids: [NETWORK_ID] }],
+      scvmm_vm_networks: [{ id: NETWORK_ID, name: 'net-1', isolation_type: 'NoIsolation' }],
+      scvmm_vm_subnets: [{ id: SUBNET_ID, name: 'subnet-1', vm_network_id: NETWORK_ID, subnet_vlans: [100] }],
+      scvmm_logical_switches: [{ id: SWITCH_ID, name: 'switch-1', host_ids: [],
+                                 port_classification_ids: [PORT_CLASS_ID] }],
+      scvmm_port_classifications: [{ id: PORT_CLASS_ID, name: 'pc-1' }],
+      scvmm_mac_pools: [{ id: MAC_POOL_ID, name: 'mac-pool-1', available_addresses: 100 }],
+      scvmm_ip_pools: [{ id: IP_POOL_ID, name: 'ip-pool-1', vm_subnet_id: SUBNET_ID,
+                         available_addresses: 10, is_ipv6: false }],
+      scvmm_hosts: [], scvmm_host_groups: [], scvmm_vm_templates: [],
+      scvmm_hardware_profiles: [], scvmm_storage_classifications: []
+    }
+    merged = fabric_defaults.merge(fabric)
+    merged.each { |reader, values| cr.stubs(reader).returns(values) }
+    cr.stubs(:drop_cluster_route)
+    cr.stubs(:abandon_bootdisk_ride)
+    cr
+  end
+
+  def completed_answer
+    { vm: { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running },
+      job: { id: '2f3a4b5c-6d7e-4f80-91a2-b3c4d5e6f708', name: 'create', status: 'Completed' },
+      completed: true }
+  end
+
+  # The NIC intent rides the row (or its compute_attributes block — the gate
+  # reads either); this builder takes the row shape.
+  def create_attrs(nic = { mac_address_type: 'Dynamic' }, overrides = {})
+    {
+      name: 'vm-1',
+      cloud_id: CLOUD_ID,
+      placement_path: 'C:\\ClusterStorage\\Volume1\\vm-1',
+      generation: 2,
+      memory_startup: 2 * 1024 * 1024 * 1024,
+      processor_count: 2,
+      start: false,
+      interfaces_attributes: { '0' => nic }
+    }.merge(overrides)
+  end
+
+  def test_a_failed_fabric_read_refuses_rather_than_guessing
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_vm_networks).raises(Fog::Hyperv::Errors::ServiceError, 'the fabric read dropped')
+
+    assert_raises(Fog::Hyperv::Errors::ServiceError) do
+      cr.create_vm(create_attrs(vm_network_id: NETWORK_ID))
+    end
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_failed_post_create_grant_leaves_the_machine_and_re_raises
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] },
+                        grant_scvmm_mac_address: Fog::Hyperv::Errors::ServiceError.new('the grant dropped'))
+
+    assert_raises(Fog::Hyperv::Errors::ServiceError) do
+      cr.create_vm(create_attrs(mac_address_pool_id: MAC_POOL_ID))
+    end
+    # Nothing is torn down blindly: the machine the call created stays.
+    assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
+  end
+
+  # ---- gate 1: the VM Network and the cloud scope -------------------------------
+
+  def test_a_vm_network_the_fabric_does_not_name_refuses
+    cr = build_scvmm_cr({}, scvmm_vm_networks: [])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_network_id: NETWORK_ID))
+    end
+
+    assert_includes error.message, 'VM networks'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_network_outside_the_named_cloud_refuses
+    cr = build_scvmm_cr({}, scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [],
+                                             vm_network_ids: [] }])
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(vm_network_id: NETWORK_ID)) }
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # ---- gate 2: the VM Subnet membership ------------------------------------------
+
+  def test_a_subnet_of_another_network_refuses
+    cr = build_scvmm_cr({}, scvmm_vm_subnets: [{ id: SUBNET_ID, name: 'subnet-1',
+                                                 vm_network_id: OTHER_NETWORK_ID, subnet_vlans: [] }])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_network_id: NETWORK_ID, vm_subnet_id: SUBNET_ID))
+    end
+
+    assert_includes error.message, 'different VM network'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_software_defined_network_requires_a_subnet
+    cr = build_scvmm_cr({}, scvmm_vm_networks: [{ id: NETWORK_ID, name: 'sdn-net',
+                                                  isolation_type: 'WindowsNetworkVirtualization' }])
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(vm_network_id: NETWORK_ID)) }
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_vlan_network_carrying_two_subnets_requires_one
+    cr = build_scvmm_cr({},
+                        scvmm_vm_networks: [{ id: NETWORK_ID, name: 'vlan-net', isolation_type: 'VLANNetwork' }],
+                        scvmm_vm_subnets: [
+                          { id: SUBNET_ID, name: 'subnet-1', vm_network_id: NETWORK_ID, subnet_vlans: [100] },
+                          { id: OTHER_SUBNET_ID, name: 'subnet-2', vm_network_id: NETWORK_ID, subnet_vlans: [200] }
+                        ])
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(vm_network_id: NETWORK_ID)) }
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # ---- gate 3: the logical switch and its port classification -------------------
+
+  def test_a_logical_switch_the_fabric_does_not_name_refuses
+    cr = build_scvmm_cr({}, scvmm_logical_switches: [])
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(logical_switch_id: SWITCH_ID)) }
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_port_classification_not_attached_to_the_switch_refuses
+    cr = build_scvmm_cr({}, scvmm_port_classifications: [{ id: OTHER_PORT_CLASS_ID, name: 'pc-other' }])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(logical_switch_id: SWITCH_ID, port_classification_id: OTHER_PORT_CLASS_ID))
+    end
+
+    assert_includes error.message, 'not attached'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_switch_not_deployed_on_the_named_host_refuses
+    cr = build_scvmm_cr(
+      {},
+      scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: ['grp-1'], vm_network_ids: [NETWORK_ID] }],
+      scvmm_hosts: [{ id: 'host-id-1', name: 'node1', host_group_id: 'grp-1' }],
+      scvmm_logical_switches: [{ id: SWITCH_ID, name: 'switch-1', host_ids: ['other-host'],
+                                 port_classification_ids: [PORT_CLASS_ID] }]
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs({ logical_switch_id: SWITCH_ID }, vm_host: 'node1'))
+    end
+
+    assert_includes error.message, 'not deployed'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # ---- gate 4: isolation-aware VLAN ----------------------------------------------
+
+  def test_a_manual_vlan_on_a_software_defined_network_refuses
+    cr = build_scvmm_cr({},
+                        scvmm_vm_networks: [{ id: NETWORK_ID, name: 'sdn-net',
+                                              isolation_type: 'WindowsNetworkVirtualization' }],
+                        scvmm_vm_subnets: [{ id: SUBNET_ID, name: 'subnet-1',
+                                             vm_network_id: NETWORK_ID, subnet_vlans: [] }])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_network_id: NETWORK_ID, vm_subnet_id: SUBNET_ID, vlan_id: 100))
+    end
+
+    assert_includes error.message, 'manual 802.1Q'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_manual_vlan_conflicting_with_the_subnet_refuses
+    cr = build_scvmm_cr({},
+                        scvmm_vm_networks: [{ id: NETWORK_ID, name: 'vlan-net', isolation_type: 'VLANNetwork' }])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_network_id: NETWORK_ID, vm_subnet_id: SUBNET_ID, vlan_id: 200))
+    end
+
+    assert_includes error.message, 'not the one'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_vlan_network_takes_its_vlan_from_the_subnet
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        scvmm_vm_networks: [{ id: NETWORK_ID, name: 'vlan-net', isolation_type: 'VLANNetwork' }])
+
+    server = cr.create_vm(create_attrs(vm_network_id: NETWORK_ID, vm_subnet_id: SUBNET_ID, vlan_id: 100))
+
+    assert_equal VM_GUID, server.id
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_manual_vlan_outside_the_range_refuses
+    cr = build_scvmm_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_network_id: NETWORK_ID, vlan_id: 9999))
+    end
+
+    assert_includes error.message, 'between 1 and 4094'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # ---- gate 5: MAC allocation -----------------------------------------------------
+
+  def test_an_explicit_mac_and_a_pool_together_refuse
+    cr = build_scvmm_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(mac_address: EXPLICIT_MAC, mac_address_pool_id: MAC_POOL_ID))
+    end
+
+    assert_includes error.message, 'one or the other'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_an_exhausted_mac_pool_refuses_before_the_wire
+    cr = build_scvmm_cr({}, scvmm_mac_pools: [{ id: MAC_POOL_ID, name: 'mac-pool-1', available_addresses: 0 }])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(mac_address_pool_id: MAC_POOL_ID))
+    end
+
+    assert_includes error.message, 'no addresses left'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # ---- gate 6: the Static IP pools ------------------------------------------------
+
+  def test_an_exhausted_ip_pool_refuses_before_the_wire
+    cr = build_scvmm_cr({}, scvmm_ip_pools: [{ id: IP_POOL_ID, name: 'ip-pool-1', vm_subnet_id: SUBNET_ID,
+                                               available_addresses: 0, is_ipv6: false }])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_subnet_id: SUBNET_ID, ipv4_address_pool_id: IP_POOL_ID))
+    end
+
+    assert_includes error.message, 'no addresses left'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_an_ip_pool_of_another_subnet_refuses
+    cr = build_scvmm_cr({}, scvmm_ip_pools: [{ id: IP_POOL_ID, name: 'ip-pool-1', vm_subnet_id: OTHER_SUBNET_ID,
+                                               available_addresses: 10, is_ipv6: false }])
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_subnet_id: SUBNET_ID, ipv4_address_pool_id: IP_POOL_ID))
+    end
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_an_ipv6_key_on_an_ipv4_pool_refuses
+    cr = build_scvmm_cr
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_subnet_id: SUBNET_ID, ipv6_address_pool_id: IP_POOL_ID))
+    end
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # ---- the create's happy path: children compose, grants couple ------------------
+
+  def test_the_create_composes_the_nic_child_and_rides_one_shell
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    cr.create_vm(create_attrs(vm_network_id: NETWORK_ID, vm_subnet_id: SUBNET_ID))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal [{ vm_network: NETWORK_ID, vm_subnet: SUBNET_ID }], intent[:network_adapters]
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_mac_pool_grant_targets_the_created_adapter
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+
+    cr.create_vm(create_attrs(mac_address_pool_id: MAC_POOL_ID))
+
+    kwargs = cr.client.last_kwargs(:grant_scvmm_mac_address)
+    assert_equal VM_GUID, kwargs[:id]
+    assert_equal ADAPTER_ID, kwargs[:network_adapter_id]
+    assert_equal MAC_POOL_ID, kwargs[:mac_address_pool]
+  end
+
+  def test_an_explicit_static_mac_rides_the_set_verbs_path
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+
+    cr.create_vm(create_attrs(mac_address: EXPLICIT_MAC))
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_equal ADAPTER_ID, kwargs[:network_adapter_id]
+    assert_equal EXPLICIT_MAC, kwargs[:mac_address]
+    assert_equal 'Static', kwargs[:mac_address_type]
+  end
+
+  def test_the_ip_grant_carries_foreman_address_first
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+
+    cr.create_vm(create_attrs(vm_subnet_id: SUBNET_ID, ipv4_address_pool_id: IP_POOL_ID, ip: '192.0.2.10'))
+
+    kwargs = cr.client.last_kwargs(:grant_scvmm_ip_address)
+    assert_equal IP_POOL_ID, kwargs[:ip_address_pool]
+    assert_equal '192.0.2.10', kwargs[:ip_address]
+  end
+
+  def test_an_unpairable_adapter_count_refuses_the_materialization
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        get_scvmm_vm_display_summary: { network_adapters: [] })
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(mac_address_pool_id: MAC_POOL_ID))
+    end
+
+    assert_includes error.message, 'could not prove'
+    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
+  end
+
+  # ---- gate 7: the save path's add/update/remove with revocation ------------------
+
+  def saved_cr(answers = {})
+    build_scvmm_cr({ get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } } }.merge(answers))
+  end
+
+  def test_a_removed_nic_revokes_its_granted_addresses_first
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       ipv4_address_pool_id: IP_POOL_ID,
+                                                                       ipv4_addresses: ['192.0.2.10'] }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, _destroy: '1' } })
+
+    revocations = cr.client.kwargs_for(:revoke_scvmm_ip_address)
+    assert_equal 1, revocations.size
+    assert_equal '192.0.2.10', revocations.first[:ip_address]
+    assert_equal 1, cr.client.call_count(:remove_scvmm_vm_network_adapter)
+  end
+
+  def test_an_updated_nic_re_gates_and_re_pools_with_revocation
+    cr = build_scvmm_cr(
+      { get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+        get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                             ipv4_address_pool_id: IP_POOL_ID,
+                                                             ipv4_addresses: ['192.0.2.10'] }] } },
+      scvmm_ip_pools: [{ id: IP_POOL_2_ID, name: 'ip-pool-2', vm_subnet_id: SUBNET_ID,
+                         available_addresses: 5, is_ipv6: false }]
+    )
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_subnet_id: SUBNET_ID,
+                                                          ipv4_address_pool_id: IP_POOL_2_ID } })
+
+    assert_equal 1, cr.client.call_count(:revoke_scvmm_ip_address)
+    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 1, cr.client.call_count(:grant_scvmm_ip_address)
+  end
+
+  def test_a_new_nic_row_adds_then_grants
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
+                  add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { mac_address_pool_id: MAC_POOL_ID } })
+
+    assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
+    assert_equal 1, cr.client.call_count(:grant_scvmm_mac_address)
+  end
+
+  def test_an_update_of_a_refused_intent_never_reaches_the_wire
+    cr = saved_cr
+
+    # A GUID-shaped network the fabric does not name: past the input gate
+    # (GUID-only), the membership gate refuses — still before any wire.
+    unknown_network = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeffffffff'
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                            vm_network_id: unknown_network } })
+    end
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+end

@@ -4,20 +4,20 @@ module ForemanHyperv
   # The SCVMM mode's entry branches, PREPENDED onto the resource so they win
   # over the class body's own methods (which sit at the per-file cap). Every
   # branch answers `super` in direct mode, so the direct paths stay
-  # byte-identical; only an SCVMM resource takes the SCVMM arm. The read-only
-  # lifecycle refusals lift when Phase 4 wires the create/destroy flows.
+  # byte-identical; only an SCVMM resource takes the SCVMM arm. The
+  # lifecycle verbs delegate to the ScvmmLifecycle/ScvmmInterfaces/
+  # ScvmmNicWrites concerns; the new-machine preview still refuses.
   module ScvmmEntry
     # The SCVMM server runs no Hyper-V WMI, so the connection probe is the
     # server-info read; an empty answer is a server that did not identify.
     SCVMM_NO_SERVER_REFUSAL =
       N_('%<url>s did not answer as an SCVMM management server.')
 
-    SCVMM_LIFECYCLE_REFUSAL =
-      N_('Creating, destroying, or editing virtual machines through an SCVMM-managed ' \
-         'compute resource is not supported yet: the SCVMM control plane currently ' \
-         'reads — connect test, VM listing, and fabric — and the lifecycle verbs are ' \
-         'not wired. Nothing was asked of the SCVMM server, and nothing was created, ' \
-         'destroyed, or changed.')
+    SCVMM_NEW_VM_REFUSAL =
+      N_('Building the unsaved-machine preview through an SCVMM-managed compute resource is not supported ' \
+         'yet: the create, edit, and destroy flows are wired, and the SCVMM form surface (templates and ' \
+         'hardware profiles) lands with the UI phase. Nothing was asked of the SCVMM server, and nothing ' \
+         'was created.')
 
     # SCVMM adds the image capability: VM templates and hardware profiles are
     # the image surface the control plane provisions from.
@@ -39,22 +39,33 @@ module ForemanHyperv
       e.message
     end
 
+    # The create/edit/destroy branches delegate to the SCVMM lifecycle
+    # concern; the direct arm answers super untouched.
     def create_vm(attr = {})
       return super unless scvmm_management?
 
-      raise ForemanHyperv::OperationRefused, SCVMM_LIFECYCLE_REFUSAL
+      scvmm_create_vm(attr)
+    end
+
+    def save_vm(uuid, web_attr)
+      return super unless scvmm_management?
+
+      scvmm_save_vm(uuid, web_attr)
     end
 
     def destroy_vm(uuid)
       return super unless scvmm_management?
 
-      raise ForemanHyperv::OperationRefused, SCVMM_LIFECYCLE_REFUSAL
+      scvmm_destroy_vm(uuid)
     end
 
-    def new_vm(attr = {})
+    # The new-machine preview has no SCVMM arm yet: it builds the unsaved
+    # machine the form renders from, and the SCVMM form surface (the
+    # template/hardware-profile controls) lands with the UI phase.
+    def new_vm(_attr = {})
       return super unless scvmm_management?
 
-      raise ForemanHyperv::OperationRefused, SCVMM_LIFECYCLE_REFUSAL
+      raise ForemanHyperv::OperationRefused, SCVMM_NEW_VM_REFUSAL
     end
 
     # The SCVMM listing is ONE shell — the central Get-SCVirtualMachine answers

@@ -8,9 +8,10 @@ require 'ostruct'
 # branch answers super in direct mode (the existing suite is the direct-mode
 # gate); these pin the SCVMM arm: capabilities gain :image, the connection
 # probe is the server-info read and never Get-VMHost WQL, the lifecycle verbs
-# refuse until Phase 4 wires them, the listing is one shell with no per-node
-# fan-out, and the find-by-uuid read resolves either GUID, warms the cluster
-# route with the owning node's FQDN, and answers RecordNotFound on a miss.
+# delegate to the SCVMM concerns (the new-machine preview still refuses), the
+# listing is one shell with no per-node fan-out, the find-by-uuid read
+# resolves either GUID and warms the cluster route with the owning node's
+# FQDN, and the resource class stays at its 400-line cap.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -119,22 +120,46 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     assert_equal 'no answer', cr.connection_error
   end
 
-  # ---- the lifecycle verbs refuse until Phase 4 wires them ----------------------
+  # ---- the lifecycle verbs delegate to the SCVMM concerns -----------------------
 
-  def test_create_vm_is_refused_in_scvmm_mode
+  def test_create_vm_delegates_to_the_lifecycle_concern
     cr = build_scvmm_cr
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(name: 'x') }
+    attr = { name: 'vm-1' }
+    cr.stubs(:scvmm_create_vm).with(attr).returns('built')
+
+    assert_equal 'built', cr.create_vm(attr)
+  end
+
+  def test_save_vm_delegates_to_the_lifecycle_concern
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_save_vm).with('a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d', { name: 'x' }).returns('saved')
+
+    assert_equal 'saved', cr.save_vm('a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d', name: 'x')
+  end
+
+  def test_destroy_vm_delegates_to_the_lifecycle_concern
+    cr = build_scvmm_cr
+    uuid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+    cr.stubs(:scvmm_destroy_vm).with(uuid).returns(true)
+
+    assert cr.destroy_vm(uuid)
+  end
+
+  def test_new_vm_keeps_refusing_until_the_ui_phase
+    cr = build_scvmm_cr
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.new_vm(name: 'x') }
     assert_includes error.message, 'not supported yet'
   end
 
-  def test_destroy_vm_is_refused_in_scvmm_mode
-    cr = build_scvmm_cr
-    assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm('a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d') }
-  end
+  # ---- the 400-line cap on the resource class -----------------------------------
 
-  def test_new_vm_is_refused_in_scvmm_mode
-    cr = build_scvmm_cr
-    assert_raises(ForemanHyperv::OperationRefused) { cr.new_vm(name: 'x') }
+  def test_hyperv_rb_stays_at_its_line_cap
+    path = ForemanHyperv::Engine.root.join('app', 'models', 'foreman_hyperv', 'hyperv.rb')
+    lines = path.read.each_line.count
+
+    assert_operator lines, :<=, 400,
+                    "hyperv.rb is #{lines} lines — the SCVMM mode branches ride the prepended entry, " \
+                    'the class body stays at its cap'
   end
 
   # ---- the listing is one shell, no per-node fan-out ----------------------------
