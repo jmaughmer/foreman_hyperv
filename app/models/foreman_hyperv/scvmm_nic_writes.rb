@@ -115,16 +115,23 @@ module ForemanHyperv
 
     # The fog NIC verbs' parameter names differ from the model's: the wire
     # takes logical_network/vlans_enabled, the model carries
-    # logical_switch_id/vlan_enabled.
+    # logical_switch_id/vlan_enabled. An empty-string VLAN key is the gate's
+    # own "no VLAN intent" vocabulary — normalized to absence here, so a
+    # form field left empty never reaches the wire as a value (a false or a
+    # number rides untouched; only the empty string is absence).
     def scvmm_nic_edits(compute)
       {
         vm_network: compute[:vm_network_id].presence,
         vm_subnet: compute[:vm_subnet_id].presence,
         logical_network: compute[:logical_switch_id].presence,
         port_classification: compute[:port_classification_id].presence,
-        vlans_enabled: compute[:vlan_enabled],
-        vlan_id: compute[:vlan_id]
+        vlans_enabled: scvmm_blank_to_nil(compute[:vlan_enabled]),
+        vlan_id: scvmm_blank_to_nil(compute[:vlan_id])
       }.compact
+    end
+
+    def scvmm_blank_to_nil(value)
+      value.is_a?(String) && value.strip.empty? ? nil : value
     end
 
     # A re-pool is a new grant question: the old addresses go back before the

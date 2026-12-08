@@ -1,5 +1,33 @@
 ## v0.3.0
 
+- Give the SCVMM management mode its Web UI surface: the compute-resource
+  form gains the management-mode selector and the server/port/job-timeout
+  fields (the model's refuse-don't-repair bounds — 5..55 and strictly below
+  the operation wait — surface from the validators, the form states them),
+  and the show page gains the mode rows with their honest defaults. The VM
+  form partials become thin mode gates over the new SCVMM arms: a base
+  partial carrying the cloud-xor-host-group placement (the JS clears the
+  other; the create gate stays the enforcement), the rating-resolved blank
+  host, the mandatory placement path, the template/hardware-profile/storage-
+  classification selects the :image capability adds, and the boot-disk
+  writers the SCVMM form keeps — the storage roots answer the derived CSV
+  roots; a NIC row carrying the VM Network with its isolation badge, the VM
+  Subnet, the logical switch and port classification, the MAC type and pool,
+  the IPv4/IPv6 types and static IP pools (Foreman's own address riding the
+  grant first), and the manual VLAN the isolation rules gate; a disk row
+  carrying the bus/lun/path/size the create's children ride. The new-machine
+  preview answers the unsaved machine through core's contract without ever
+  refusing placement — the scope is the create gate's — and the frozen verbs
+  cannot carry (dynamic memory, TPM, preferred owners) the form never
+  renders. The ES5 cascade fetches the fabric once per form render — cold
+  one shell, warm none, the server-side render and the endpoint riding the
+  same cache — and every cascade (cloud to networks and storage, VM network
+  to subnets and VLAN visibility, subnet to static IP pools, logical switch
+  to port classifications, address type to pool) reads off that one answer,
+  failing open to the server-rendered choices. The empty VLAN field is the
+  gate's own "no VLAN intent", normalized to absence at the NIC-edit seam;
+  a manual VLAN asked at create is gated but rides the adapter's save path,
+  fog's frozen create-children composition carrying no VLAN argument.
 - Ride the boot disk on an SCVMM-managed compute resource: the data plane
   keeps dialing the owning Hyper-V node directly, while the control plane
   stays in sync. The node's address now answers from the fabric — the

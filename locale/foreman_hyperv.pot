@@ -2,19 +2,44 @@ msgid ""
 msgstr ""
 "Project-Id-Version: foreman_hyperv 0.2.2\n"
 "Report-Msgid-Bugs-To: https://github.com/ananace/foreman_hyperv/issues\n"
-"POT-Creation-Date: 2026-12-02 00:00+0000\n"
+"POT-Creation-Date: 2026-12-08 00:00+0000\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "nplurals=INTEGER; plural=EXPRESSION;\n"
 
+#: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:20
+msgid ""
+"Read the SCVMM fabric — clusters, hosts, clouds, networks, pools, templates "
+"— of an SCVMM-managed Hyper-V compute resource"
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:22
+#: app/controllers/concerns/foreman_hyperv/switch_hosts_action.rb:21
+msgid "ID of a compute resource"
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:24
+msgid "Read the fabric live instead of riding the cached answer."
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:47
+msgid "%{name} did not answer its SCVMM fabric."
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:55
+msgid "%{name} is not a Hyper-V compute resource."
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:58
+msgid ""
+"%{name} is a Hyper-V compute resource in direct mode: the SCVMM fabric "
+"exists only when its management mode is scvmm."
+msgstr ""
+
 #: app/controllers/concerns/foreman_hyperv/switch_hosts_action.rb:20
 msgid ""
 "List the virtual-switch names each node of a Hyper-V compute resource answers"
-msgstr ""
-
-#: app/controllers/concerns/foreman_hyperv/switch_hosts_action.rb:21
-msgid "ID of a compute resource"
 msgstr ""
 
 #: app/controllers/concerns/foreman_hyperv/switch_hosts_action.rb:22
@@ -47,13 +72,23 @@ msgstr ""
 msgid "boot disk transfer for compute resource %<cr_id>s"
 msgstr ""
 
-#: app/models/concerns/fog_extensions/hyperv/hard_drive.rb:13
-#: app/models/concerns/fog_extensions/hyperv/hard_drive.rb:24
+#: app/lib/foreman_hyperv/scvmm_job_wait.rb:26
+msgid "Wait for the SCVMM job to finish"
+msgstr ""
+
+#: app/lib/foreman_hyperv/scvmm_job_wait.rb:30
+msgid "SCVMM job %<job>s for compute resource %<cr_id>s"
+msgstr ""
+
+#: app/models/concerns/fog_extensions/hyperv/hard_drive.rb:21
+#: app/models/concerns/fog_extensions/hyperv/hard_drive.rb:32
 msgid "Can't modify a physical disk"
 msgstr ""
 
 #: app/models/concerns/fog_extensions/hyperv/network_adapter.rb:14
-msgid "Refusing the VLAN list: %<token>s is not a range of one or two numbers between 1 and 4094"
+msgid ""
+"Refusing the VLAN list: %<token>s is not a range of one or two numbers "
+"between 1 and 4094"
 msgstr ""
 
 #: app/models/concerns/foreman_hyperv/bootdisk_seam.rb:44
@@ -77,7 +112,8 @@ msgstr ""
 
 #: app/models/concerns/foreman_hyperv/bootdisk_seam.rb:96
 msgid ""
-"Failed to roll back the boot disk power-on for %<compute_resource>s instance %<name>s: %<e>s"
+"Failed to roll back the boot disk power-on for %<compute_resource>s instance "
+"%<name>s: %<e>s"
 msgstr ""
 
 #: app/models/concerns/foreman_hyperv/host_managed_extensions.rb:28
@@ -89,78 +125,169 @@ msgstr ""
 msgid "Could not find virtual machine network interface matching %s"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:15
+#: app/models/concerns/foreman_hyperv/vm_attributes.rb:80
+msgid "VM lacks generation"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_attributes.rb:81
+msgid "VM lacks memory"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_attributes.rb:82
+msgid "VM lacks CPUs"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_attributes.rb:85
+msgid "VM lacks memory minimum"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_attributes.rb:86
+msgid "VM lacks memory maximum"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:27
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:185
+msgid "A generation 2 virtual machine cannot carry a legacy network adapter"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:35
+msgid "Interface is missing access VLAN"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:37
+msgid "Interface is missing native VLAN"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:38
+msgid "Interface is missing allowed VLANs"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:42
+msgid "Interface has unknown VLAN mode"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:47
+msgid "Interface is missing primary VLAN"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:50
+msgid "Interface is missing secondary VLANs"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:52
+msgid "Interface is missing secondary VLAN"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:181
+msgid ""
+"Changing an existing synthetic network adapter to a legacy network adapter "
+"is not supported"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:189
+msgid ""
+"Converting a legacy network adapter to a synthetic one needs the virtual "
+"machine to be off"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_volumes.rb:18
+msgid "Volume lacks name"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_volumes.rb:21
+msgid "Volume name should not include a file extension"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_volumes.rb:22
+msgid "Volume name is not a plain file name"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_volumes.rb:23
+msgid "Volume lacks size"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_volumes.rb:27
+msgid "Volume names need to be unique"
+msgstr ""
+
+#: app/models/concerns/foreman_hyperv/vm_volumes.rb:120
+msgid ""
+"Volume %<volume>s is not on the machine: a drive the endpoint does not carry "
+"cannot be resized or updated"
+msgstr ""
+
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:13
 msgid ""
 "The boot disk cannot be attached while the machine is %<state>s: setting a "
 "DVD image and moving the boot order both require the machine powered off. "
 "Nothing was changed."
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:20
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:18
 msgid ""
 "The boot disk ride is refused: no virtual machine %<vm_id>s answers on this "
 "resource (the catalog does not hold it and the cluster-owner lookup found "
 "nothing). Nothing was transferred or changed."
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:25
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:23
 msgid ""
 "The boot disk file cannot be deleted: the host reported no storage roots, so "
 "the sweep had nowhere to look. The file is left in place and the build "
 "proceeds."
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:30
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:28
 msgid ""
 "The boot disk ISO did not reach the host: the host reported receiving "
 "%<received>s bytes of the %<requested>s it was asked to fetch. Nothing was "
 "attached; the build is aborted rather than left to hang on a missing disc."
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:35
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:33
 msgid ""
 "The boot disk transfer's claim expired or was retired before the task ran; "
 "rebuild the host"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:54
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:40
 msgid "iso_upload requires the generated ISO file"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:55
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:41
 msgid "iso_upload requires a virtual machine id"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:160
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:146
 msgid "iso_attach requires a virtual machine id"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:178
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:164
 msgid "iso_detach requires a virtual machine id"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:202
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:188
 msgid "iso_delete requires a virtual machine id"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:396
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:337
 msgid ""
 "%<step>s: storage_id %<storage_id>s is not a storage root the host reported "
 "%<roots>s. Nothing was %<phase>s."
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:420
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:361
 msgid ""
 "%<step>s: no storage id was given, the machine path %<path>s sits under no "
 "reported root, and the endpoint default %<default>s is not one of %<roots>s. "
 "Nothing was %<phase>s."
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:528
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:383
 msgid "%<step>s requires a filename"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:531
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:386
 msgid "%<step>s received %<name>s, which is not a bare filename"
 msgstr ""
 
@@ -168,8 +295,8 @@ msgstr ""
 msgid ""
 "The boot disk file cannot be staged for the host to pull: %<url>s does not "
 "answer a TCP connection from Foreman (%<error>s). Check the boot disk pull "
-"base URL setting (it overrides the unattended URL for the pull) and that "
-"the port it names is listening. Nothing was staged."
+"base URL setting (it overrides the unattended URL for the pull) and that the "
+"port it names is listening. Nothing was staged."
 msgstr ""
 
 #: app/models/foreman_hyperv/bootdisk_transfer.rb:48
@@ -213,45 +340,45 @@ msgid ""
 "answers: %<present>s). Nothing was asked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_placement.rb:41
+#: app/models/foreman_hyperv/cluster_placement.rb:61
 msgid ""
 "Refusing to place a machine on a computer this compute resource has not seen "
 "its own host or cluster report; nothing was asked of the host with that name"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_placement.rb:48
+#: app/models/foreman_hyperv/cluster_placement.rb:68
 msgid ""
 "Refusing to place a machine in a cluster this compute resource has not read "
 "from its endpoint; nothing was asked of the host with that name"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_placement.rb:71
+#: app/models/foreman_hyperv/cluster_placement.rb:91
 msgid ""
 "Refusing to place a disk on a shared volume this compute resource has not "
 "read from its cluster; nothing was asked of the host with that name"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_placement.rb:125
+#: app/models/foreman_hyperv/cluster_placement.rb:145
 msgid ""
 "Refusing to choose a placement target while the hypervisor could not report "
 "its own nodes"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_placement.rb:136
+#: app/models/foreman_hyperv/cluster_placement.rb:156
 msgid "Cluster %<cluster>s has no shared volumes to place a virtual machine on"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_placement.rb:142
+#: app/models/foreman_hyperv/cluster_placement.rb:162
 msgid ""
 "%{cluster} has no placeable shared volume to place a virtual machine on "
 "(excluded: %{excluded})"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_placement.rb:162
+#: app/models/foreman_hyperv/cluster_placement.rb:182
 msgid "%{cluster} has no placeable shared volume named %{volume}: %{reason}"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_placement.rb:167
+#: app/models/foreman_hyperv/cluster_placement.rb:187
 msgid "Cluster %<cluster>s has no shared volume named %<volume>s"
 msgstr ""
 
@@ -287,18 +414,18 @@ msgstr ""
 msgid "Stand-alone"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_registration.rb:32
-msgid ""
-"Preferred owners were not changed: no readable cluster role was found for "
-"this virtual machine, and the edit is refused rather than silently dropped"
-msgstr ""
-
-#: app/models/foreman_hyperv/cluster_registration.rb:109
 #: app/models/foreman_hyperv/cluster_registration.rb:24
 #: app/models/foreman_hyperv/cluster_registration.rb:69
 #: app/models/foreman_hyperv/cluster_registration.rb:82
 #: app/models/foreman_hyperv/cluster_registration.rb:94
+#: app/models/foreman_hyperv/cluster_registration.rb:109
 msgid "Unknown"
+msgstr ""
+
+#: app/models/foreman_hyperv/cluster_registration.rb:32
+msgid ""
+"Preferred owners were not changed: no readable cluster role was found for "
+"this virtual machine, and the edit is refused rather than silently dropped"
 msgstr ""
 
 #: app/models/foreman_hyperv/cluster_registration.rb:70
@@ -363,7 +490,7 @@ msgid ""
 "compute resource reports"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_roles.rb:37
+#: app/models/foreman_hyperv/cluster_roles.rb:39
 msgid ""
 "Placing the virtual machine %<uuid>s in the cluster did not provably succeed "
 "(the request reached the cluster, its outcome is unknown): %<error_class>s — "
@@ -373,7 +500,7 @@ msgid ""
 "is in the log for an operator to resolve by hand."
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_roles.rb:45
+#: app/models/foreman_hyperv/cluster_roles.rb:47
 msgid ""
 "Placing the virtual machine %<uuid>s in the cluster did not provably succeed "
 "(the request reached the cluster, its outcome is unknown): readback-empty. "
@@ -383,14 +510,14 @@ msgid ""
 "log for an operator to resolve by hand."
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_roles.rb:312
+#: app/models/foreman_hyperv/cluster_roles.rb:324
 msgid ""
 "Refusing to remove a cluster role while the target node name is not a name "
 "this plugin can put through its identity guard; nothing was asked of the "
 "host with that name"
 msgstr ""
 
-#: app/models/foreman_hyperv/cluster_roles.rb:322
+#: app/models/foreman_hyperv/cluster_roles.rb:334
 msgid ""
 "Refusing to delete a clustered virtual machine while the cluster still holds "
 "its role"
@@ -398,13 +525,13 @@ msgstr ""
 
 #: app/models/foreman_hyperv/endpoint_identity.rb:58
 msgid ""
-"%{doing} a virtual machine on a computer other than this compute "
-"resource’s own endpoint: the name the endpoint gives itself did not "
-"match, and no node→endpoint override and no cluster address read "
-"routed the target. Nothing %{aftermath}."
+"%{doing} a virtual machine on a computer other than this compute resource’s "
+"own endpoint: the name the endpoint gives itself did not match, and no "
+"node→endpoint override and no cluster address read routed the target. "
+"Nothing %{aftermath}."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:44
+#: app/models/foreman_hyperv/hyperv.rb:47
 msgid ""
 "Automatic failback was asked for a machine that will not carry a cluster "
 "role: failback is a property of the role, so there is nothing to set it on. "
@@ -412,7 +539,7 @@ msgid ""
 "Nothing was asked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:57
+#: app/models/foreman_hyperv/hyperv.rb:60
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the cluster classification reads did not answer on this attempt, and an "
@@ -420,7 +547,7 @@ msgid ""
 "nothing was deleted; the reads are made again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:63
+#: app/models/foreman_hyperv/hyperv.rb:66
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the machine's cluster role did not answer, and a role that cannot be checked "
@@ -428,7 +555,7 @@ msgid ""
 "the reads are made again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:69
+#: app/models/foreman_hyperv/hyperv.rb:72
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the machine has checkpoints, and deleting its disks would orphan the "
@@ -436,7 +563,7 @@ msgid ""
 "Nothing was stopped, detached or deleted."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:74
+#: app/models/foreman_hyperv/hyperv.rb:77
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the checkpoint read did not answer, and a chain that cannot be seen cannot "
@@ -444,7 +571,7 @@ msgid ""
 "again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:80
+#: app/models/foreman_hyperv/hyperv.rb:83
 msgid ""
 "Removing that disk is refused: its file is not attributable to this "
 "machine’s folder or a storage root the hypervisor named, or its sharing "
@@ -453,99 +580,8 @@ msgid ""
 "deleted; the disk stays exactly as it is."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:135
+#: app/models/foreman_hyperv/hyperv.rb:138
 msgid "%<url>s did not return a Hyper-V host"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_attributes.rb:81
-msgid "VM lacks generation"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_attributes.rb:82
-msgid "VM lacks memory"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_attributes.rb:83
-msgid "VM lacks CPUs"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_attributes.rb:86
-msgid "VM lacks memory minimum"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_attributes.rb:87
-msgid "VM lacks memory maximum"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:28
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:186
-msgid "A generation 2 virtual machine cannot carry a legacy network adapter"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:36
-msgid "Interface is missing access VLAN"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:38
-msgid "Interface is missing native VLAN"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:39
-msgid "Interface is missing allowed VLANs"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:43
-msgid "Interface has unknown VLAN mode"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:48
-msgid "Interface is missing primary VLAN"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:51
-msgid "Interface is missing secondary VLANs"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:53
-msgid "Interface is missing secondary VLAN"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:182
-msgid ""
-"Changing an existing synthetic network adapter to a legacy network adapter "
-"is not supported"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_interfaces.rb:190
-msgid ""
-"Converting a legacy network adapter to a synthetic one needs the virtual "
-"machine to be off"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_volumes.rb:19
-msgid "Volume lacks name"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_volumes.rb:22
-msgid "Volume name should not include a file extension"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_volumes.rb:23
-msgid "Volume name is not a plain file name"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_volumes.rb:24
-msgid "Volume lacks size"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_volumes.rb:28
-msgid "Volume names need to be unique"
-msgstr ""
-
-#: app/models/concerns/foreman_hyperv/vm_volumes.rb:121
-msgid ""
-"Volume %<volume>s is not on the machine: a drive the endpoint does not carry "
-"cannot be resized or updated"
 msgstr ""
 
 #: app/models/foreman_hyperv/node_addressing.rb:11
@@ -559,22 +595,21 @@ msgstr ""
 #: app/models/foreman_hyperv/node_addressing.rb:18
 msgid ""
 "Refusing to reach %<endpoint>s over https: an IPv4 identity gives the "
-"certificate no hostname to verify against (no hostname-verified path "
-"exists for an IP endpoint). A hyperv_node_overrides entry "
-"naming the node with a verifiable hostname composes, or the "
-"hyperv_ssl_verify opt-out composes it as it stands — verification off is the "
-"operator’s deliberate choice, never this plugin’s. No node operation was "
-"attempted."
+"certificate no hostname to verify against (no hostname-verified path exists "
+"for an IP endpoint). A hyperv_node_overrides entry naming the node with a "
+"verifiable hostname composes, or the hyperv_ssl_verify opt-out composes it "
+"as it stands — verification off is the operator’s deliberate choice, never "
+"this plugin’s. No node operation was attempted."
 msgstr ""
 
 #: app/models/foreman_hyperv/node_addressing.rb:27
 msgid ""
 "Refusing to reach %<endpoint>s over https: hyperv_ca_trust_path is not set "
 "on this compute resource, so the node certificate has nothing to verify "
-"against — https is composed only with an explicit CA trust. "
-"Either name the CA file, or take the hyperv_ssl_verify opt-out — "
-"verification off is the operator’s deliberate choice, never this plugin’s. "
-"No node operation was attempted."
+"against — https is composed only with an explicit CA trust. Either name the "
+"CA file, or take the hyperv_ssl_verify opt-out — verification off is the "
+"operator’s deliberate choice, never this plugin’s. No node operation was "
+"attempted."
 msgstr ""
 
 #: app/models/foreman_hyperv/node_addressing.rb:36
@@ -618,72 +653,345 @@ msgid ""
 "asked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:290
+#: app/models/foreman_hyperv/node_addressing.rb:304
 msgid "the cluster address read did not answer (%<error>s)."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:296
-#: app/models/foreman_hyperv/node_addressing.rb:299
+#: app/models/foreman_hyperv/node_addressing.rb:310
+#: app/models/foreman_hyperv/node_addressing.rb:313
 msgid "the cluster address read answered no decodable JSON."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:304
+#: app/models/foreman_hyperv/node_addressing.rb:318
 msgid ""
 "the answer names no answering cluster, so its interface list proves nothing."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:315
+#: app/models/foreman_hyperv/node_addressing.rb:329
 msgid ""
 "%{cluster} answered with no cluster network interfaces at all — a cluster "
 "that answers and names no interface is a contradiction, not an empty "
 "directory."
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:228
-msgid "line %{line} is not NODE = host[:port]"
-msgstr ""
-
-#: app/models/foreman_hyperv/transport_settings.rb:238
+#: app/models/foreman_hyperv/scvmm_bootdisk.rb:17
 msgid ""
-"for node %{node}: %{value} is not a bare host or host:port (no scheme, no "
-"path, port 1-65535) — refused, not repaired"
+"Refusing to address cluster node %<node>s: the SCVMM fabric names no host "
+"for it (no FQDN, no computer name), and the SCVMM server answers no cluster "
+"network-interface read to fall back on. A hyperv_node_overrides entry naming "
+"the node carries the data plane there. No node operation was attempted."
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:200
+#: app/models/foreman_hyperv/scvmm_bootdisk.rb:24
+msgid ""
+"%<step>s: the machine reports no usable storage root: its path %<path>s sits "
+"under no drive-rooted directory, so the boot disk has no provable home "
+"beside its config. Nothing was %<phase>s."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_bootdisk.rb:29
+msgid ""
+"The boot disk attached, but the SCVMM control plane could not re-read the "
+"machine to sync its model (%<error>s): SCVMM may still read the machine as "
+"having no media. The build retries rather than ride on a drifted model."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_entry.rb:16
+msgid "%<url>s did not answer as an SCVMM management server."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:17
+msgid ""
+"The VM network %<value>s is not one of this fabric's VM networks; nothing "
+"was attached"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:18
+msgid ""
+"The host %<value>s is not one of this fabric's hosts; nothing was asked of "
+"the server"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:19
+msgid ""
+"The cloud %<value>s is not one of this fabric's clouds; nothing was attached"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:20
+msgid ""
+"The VM network %<value>s does not belong to the cloud named for placement"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:21
+msgid "The host group %<value>s is not one of this fabric's host groups"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:22
+msgid ""
+"The VM template %<value>s is not one of this fabric's VM templates; nothing "
+"was created"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:24
+msgid ""
+"The hardware profile %<value>s is not one of this fabric's hardware "
+"profiles; nothing was created"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:26
+msgid ""
+"The storage classification %<value>s is not one of this fabric's storage "
+"classifications; nothing was created"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:28
+msgid ""
+"The VM network %<value>s leaves its addressing to the fabric and carries "
+"more than one VM Subnet (or is software-defined); a VM Subnet must be named"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:30
+msgid ""
+"The VM Subnet %<value>s is not one of this fabric's VM Subnets; nothing was "
+"attached"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:31
+msgid ""
+"The VM Subnet %<value>s belongs to a different VM network than the adapter's"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:32
+msgid ""
+"The logical switch %<value>s is not one of this fabric's logical switches"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:33
+msgid ""
+"The logical switch %<value>s is not deployed on the host named for placement"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:34
+msgid ""
+"The port classification %<value>s is not one of this fabric's port "
+"classifications"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:36
+msgid ""
+"The port classification %<value>s is not attached to the logical switch "
+"named for the adapter"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:38
+msgid "A manual VLAN must be a number between 1 and 4094"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:39
+msgid ""
+"A manual 802.1Q VLAN is refused on a %<isolation>s VM network: the fabric "
+"owns the VLAN there and a manual override drifts the machine out of SCVMM's "
+"model"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:41
+msgid ""
+"On a VLAN-backed VM network the VLAN comes from the chosen VM Subnet; a "
+"manual VLAN must carry the id the subnet rides"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:43
+msgid "The manual VLAN %<value>s is not the one the subnet %<subnet>s carries"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:44
+msgid ""
+"On a VLAN-backed VM network a manual VLAN must name the VM Subnet it rides"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:45
+msgid ""
+"An explicit MAC address and a MAC address pool are two ways to answer the "
+"same question; name one or the other"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:47
+msgid ""
+"The MAC address pool %<value>s is not one of this fabric's MAC address pools"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:48
+msgid ""
+"The MAC address pool %<value>s has no addresses left; the pool was not "
+"touched"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:49
+msgid ""
+"The Static IP pool %<value>s is not one of this fabric's Static IP pools"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:50
+msgid ""
+"A Static IP pool requires the adapter to name the VM Subnet the pool belongs "
+"to"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:52
+msgid ""
+"The Static IP pool %<value>s belongs to a different VM Subnet than the "
+"adapter's"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:53
+msgid ""
+"The Static IP pool %<value>s does not answer the address family the adapter "
+"names"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:54
+msgid ""
+"The Static IP pool %<value>s has no addresses left; the pool was not touched"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_interfaces.rb:55
+msgid ""
+"The machine was created, but its NIC materialization could not prove which "
+"adapters the requested grants target (the adapter count does not match the "
+"requested NICs); nothing was granted and the machine stays for the operator"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:29
+msgid ""
+"Creating through an SCVMM-managed compute resource takes ONE placement "
+"scope: a cloud xor a host group. Both were named; nothing was asked of the "
+"SCVMM server and nothing was created."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:32
+msgid ""
+"Creating through an SCVMM-managed compute resource needs a placement: a "
+"cloud, a host group, or an explicit host. None was named; nothing was asked "
+"of the SCVMM server and nothing was created."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:35
+msgid ""
+"The host %<value>s does not belong to the placement scope named for the "
+"create; nothing was asked of the SCVMM server and nothing was created."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:38
+msgid ""
+"An SCVMM disk for the create must name the bus, the lun, and the path "
+"(missing: %<keys>s); nothing was asked of the SCVMM server and nothing was "
+"created."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:41
+msgid ""
+"The SCVMM control plane cannot carry %<key>s for a virtual machine on this "
+"compute resource; the setting was refused, not dropped, and nothing was "
+"changed."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:44
+msgid ""
+"The SCVMM create ended indeterminate: the job %<job>s outlived the sync "
+"window and no virtual machine has materialized. Nothing was torn down — the "
+"job's outcome is the operator's to check."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:47
+msgid ""
+"The SCVMM create ended indeterminate: the sync window closed with neither a "
+"virtual machine nor a job to track. Nothing was torn down — the SCVMM "
+"server's state is the operator's to check."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:50
+msgid ""
+"The SCVMM create ended indeterminate: the connection failed mid-create "
+"(%<error>s) and the SCVMM server's state is unknown. Nothing was torn down — "
+"the server's state is the operator's to check."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:54
+msgid ""
+"The SCVMM job ended %<status>s; the machine was not powered on and nothing "
+"was torn down — the job's outcome is the operator's to check."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_settings.rb:95
+msgid "%{mode} is not a management mode: direct or scvmm"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_settings.rb:105
+msgid ""
+"%{value} is not one host name or address (letters, digits, dots, hyphens, or "
+"a bracketed IPv6) — refused, not repaired"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_settings.rb:114
+msgid "%{value} is not a port between %{min} and %{max}"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_settings.rb:126
+msgid ""
+"%{value} is not a job timeout in whole seconds between %{min} and %{max}"
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_settings.rb:135
+msgid ""
+"%{timeout} does not sit strictly below the %{operation}s operation wait — a "
+"job poll that outlives its operation cuts the create off mid-flight"
+msgstr ""
+
+#: app/models/foreman_hyperv/transport_settings.rb:206
 msgid ""
 "%{value} is not a plain absolute path (no spaces, no backticks, no subshell "
 "characters, no .. segments) — refused, not repaired"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:213
+#: app/models/foreman_hyperv/transport_settings.rb:219
 msgid ""
 "clearing the stored passphrase and entering a new one are refused in the "
 "same save: clear it in one save, set it in the next"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:255
+#: app/models/foreman_hyperv/transport_settings.rb:234
+msgid "line %{line} is not NODE = host[:port]"
+msgstr ""
+
+#: app/models/foreman_hyperv/transport_settings.rb:244
+msgid ""
+"for node %{node}: %{value} is not a bare host or host:port (no scheme, no "
+"path, port 1-65535) — refused, not repaired"
+msgstr ""
+
+#: app/models/foreman_hyperv/transport_settings.rb:261
 msgid ""
 "%{transport} is not one of: negotiate, kerberos, ssl (blank means the "
 "transport is chosen from what else is configured)"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:264
+#: app/models/foreman_hyperv/transport_settings.rb:270
 msgid ""
 "%{value} carries characters a realm or service class does not carry "
 "(letters, digits, dots and hyphens only)"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:281
+#: app/models/foreman_hyperv/transport_settings.rb:287
 msgid "%{value} is not a wait in seconds between %{min} and %{max}"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:291
+#: app/models/foreman_hyperv/transport_settings.rb:297
 msgid ""
 "%{receive} does not exceed the operation wait %{operation} — a receive that "
 "ties or loses its operation cuts commands off mid-flight"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:301
+#: app/models/foreman_hyperv/transport_settings.rb:307
 msgid "%{value} is not a lifetime in seconds between %{min} and %{max}"
 msgstr ""
 
@@ -703,11 +1011,66 @@ msgstr ""
 msgid "Password"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:7
+#: app/views/compute_resources/form/_hyperv.html.erb:8
+#: app/views/compute_resources/show/_hyperv.html.erb:6
+msgid "Direct (Hyper-V on the WinRM endpoint)"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:9
+#: app/views/compute_resources/show/_hyperv.html.erb:6
+msgid "SCVMM management server"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:10
+msgid "Management mode"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:12
+msgid ""
+"Direct dials the endpoint's own Hyper-V. SCVMM rides a System Center Virtual "
+"Machine Manager management server as the control plane, while the boot disk "
+"keeps dialing the owning Hyper-V node directly."
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:14
+msgid "SCVMM server"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:15
+msgid ""
+"The management server the control plane names. Blank is the VMM server "
+"itself (the WinRM endpoint's own host — no Kerberos double-hop); an FQDN, an "
+"IPv4/IPv6 address, or a NetBIOS name."
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:16
+msgid "SCVMM port"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:17
+msgid ""
+"The VMM service port (TCP) — the default is 8100, the VMM service port "
+"rather than the WinRM listener. Must be a number between 1 and 65535."
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:18
+msgid "SCVMM job timeout (seconds)"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:19
+msgid ""
+"How long a compound create may ride its bounded sync wait before the job "
+"handoff takes over. Whole seconds between 5 and 55 (the default is 45), and "
+"strictly below the operation timeout — a job poll that outlives its "
+"operation cuts the create off mid-flight. Both bounds are refused on save, "
+"never repaired."
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:23
 msgid "Verify SSL certificate"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:8
+#: app/views/compute_resources/form/_hyperv.html.erb:24
 msgid ""
 "On (the default) an https endpoint is accepted only when its certificate "
 "verifies. Off is a deliberate opt-out: the certificate is not checked, and "
@@ -715,265 +1078,285 @@ msgid ""
 "http endpoints."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:9
+#: app/views/compute_resources/form/_hyperv.html.erb:25
 msgid "CA trust file path"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:10
+#: app/views/compute_resources/form/_hyperv.html.erb:26
 msgid ""
 "Absolute path, on the Foreman server, to a CA certificate file that https "
 "endpoints are verified against (a bare absolute path or nothing at all — "
 "anything else is refused on save)."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:11
+#: app/views/compute_resources/form/_hyperv.html.erb:27
 msgid "Cluster node endpoint overrides"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:12
+#: app/views/compute_resources/form/_hyperv.html.erb:28
 msgid ""
 "One NODE = host[:port] line per cluster node this endpoint does not serve. "
 "The value is a bare host or host:port — the scheme and port come from the "
 "WinRM endpoint above."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:16
+#: app/views/compute_resources/form/_hyperv.html.erb:32
 msgid "Automatic"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:16
+#: app/views/compute_resources/form/_hyperv.html.erb:32
 msgid "Negotiate (NTLM)"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:17
+#: app/views/compute_resources/form/_hyperv.html.erb:33
 msgid "Certificate (https)"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:17
+#: app/views/compute_resources/form/_hyperv.html.erb:33
 msgid "Kerberos"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:18
+#: app/views/compute_resources/form/_hyperv.html.erb:34
 msgid "Auth transport"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:19
+#: app/views/compute_resources/form/_hyperv.html.erb:35
 msgid ""
 "Automatic chooses from what else is configured: a realm means Kerberos, a "
 "client certificate means the certificate transport, everything else "
 "Negotiate. NTLM is deprecated by its vendor; prefer a realm."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:20
+#: app/views/compute_resources/form/_hyperv.html.erb:36
 msgid "Kerberos realm"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:21
+#: app/views/compute_resources/form/_hyperv.html.erb:37
 msgid ""
 "The realm to obtain a Kerberos ticket for (letters, digits, dots and "
 "hyphens). Setting a realm makes an automatic transport Kerberos."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:22
+#: app/views/compute_resources/form/_hyperv.html.erb:38
 msgid "Kerberos service class"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:23
+#: app/views/compute_resources/form/_hyperv.html.erb:39
 msgid ""
 "The service class the ticket is requested for. Blank asks for WSMAN, the "
 "Windows WinRM listener default."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:24
+#: app/views/compute_resources/form/_hyperv.html.erb:40
 msgid "Client certificate path"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:25
+#: app/views/compute_resources/form/_hyperv.html.erb:41
 msgid ""
 "Absolute path, on the Foreman server, to the client certificate an https "
 "listener that authenticates by certificate is presented. Setting one makes "
 "an automatic transport the certificate transport."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:26
+#: app/views/compute_resources/form/_hyperv.html.erb:42
 msgid "Client key path"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:27
+#: app/views/compute_resources/form/_hyperv.html.erb:43
 msgid ""
 "Absolute path, on the Foreman server, to the private key for the client "
 "certificate above."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:28
+#: app/views/compute_resources/form/_hyperv.html.erb:44
 msgid "Client key passphrase"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:29
+#: app/views/compute_resources/form/_hyperv.html.erb:45
 msgid "Passphrase of the client key, if it has one."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:30
+#: app/views/compute_resources/form/_hyperv.html.erb:46
 msgid "Clear the stored passphrase"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:31
+#: app/views/compute_resources/form/_hyperv.html.erb:47
 msgid ""
 "Check to remove the stored passphrase on this save; entering a new "
 "passphrase in the same save is refused."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:32
+#: app/views/compute_resources/form/_hyperv.html.erb:48
 msgid "Operation timeout (seconds)"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:33
+#: app/views/compute_resources/form/_hyperv.html.erb:49
 msgid ""
 "How long one WinRM operation may run before it is cut off. Blank uses the "
 "default (90). Must stay below the receive timeout."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:34
+#: app/views/compute_resources/form/_hyperv.html.erb:50
 msgid "Receive timeout (seconds)"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:35
+#: app/views/compute_resources/form/_hyperv.html.erb:51
 msgid ""
 "How long a receive waits on its operation. Blank uses the default (120). "
-"Must strictly exceed the operation timeout, or commands are cut off "
-"mid-flight."
+"Must strictly exceed the operation timeout, or commands are cut off mid-"
+"flight."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:36
+#: app/views/compute_resources/form/_hyperv.html.erb:52
 msgid "Listing cache lifetime (seconds)"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:37
+#: app/views/compute_resources/form/_hyperv.html.erb:53
 msgid ""
 "How long the cached listings of this resource live (10-86400). Blank uses "
 "the built-in lifetimes."
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:8
+#: app/views/compute_resources/show/_hyperv.html.erb:5
+msgid "Management Mode"
+msgstr ""
+
+#: app/views/compute_resources/show/_hyperv.html.erb:10
+msgid "SCVMM Server"
+msgstr ""
+
+#: app/views/compute_resources/show/_hyperv.html.erb:14
+msgid "SCVMM Port"
+msgstr ""
+
+#: app/views/compute_resources/show/_hyperv.html.erb:18
+msgid "SCVMM Job Timeout"
+msgstr ""
+
+#: app/views/compute_resources/show/_hyperv.html.erb:23
 msgid "WinRM Transport"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:9
+#: app/views/compute_resources/show/_hyperv.html.erb:24
 msgid "Automatic (chosen from the other settings)"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:12
+#: app/views/compute_resources/show/_hyperv.html.erb:27
 msgid "Kerberos Realm"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:16
+#: app/views/compute_resources/show/_hyperv.html.erb:31
 msgid "Kerberos Service"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:20
+#: app/views/compute_resources/show/_hyperv.html.erb:35
 msgid "Verify TLS Certificate"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:21
+#: app/views/compute_resources/show/_hyperv.html.erb:36
 msgid "No"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:21
+#: app/views/compute_resources/show/_hyperv.html.erb:36
 msgid "Yes"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:24
+#: app/views/compute_resources/show/_hyperv.html.erb:39
 msgid "CA Trust Path"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:28
+#: app/views/compute_resources/show/_hyperv.html.erb:43
 msgid "Client Certificate"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:32
+#: app/views/compute_resources/show/_hyperv.html.erb:47
 msgid "Client Key"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:36
+#: app/views/compute_resources/show/_hyperv.html.erb:51
 msgid "Cluster Node Overrides"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:40
+#: app/views/compute_resources/show/_hyperv.html.erb:55
 msgid "WinRM Operation Timeout"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:44
+#: app/views/compute_resources/show/_hyperv.html.erb:59
 msgid "WinRM Receive Timeout"
 msgstr ""
 
-#: app/views/compute_resources/show/_hyperv.html.erb:48
+#: app/views/compute_resources/show/_hyperv.html.erb:63
 msgid "Cache TTL (seconds)"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:22
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:25
 msgid "Cluster"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:25
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:28
 msgid "Computer Name"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:29
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:31
 msgid ""
 "After the machine joins the cluster, turn on automatic failback for it. The "
 "instance list shows what the cluster reports."
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:30
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:32
 msgid "Automatic failback"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:46
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:74
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:48
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:71
 msgid "Preferred owners"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:47
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:49
 msgid ""
 "Nodes the cluster may run this machine on. Leave the list empty to allow any "
 "node; the instance list shows what the cluster reports."
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:62
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:63
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:67
 msgid ""
 "Choose 'Automatic' to set the firmware based on the PXE loader of the host. "
 "If no PXE loader is selected, firmware defaults to BIOS."
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:62
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:63
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:67
 msgid "Firmware"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:70
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:71
 msgid "Add Virtual TPM module to the VM."
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:71
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:72
 msgid "Virtual TPM"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:72
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:73
 msgid "Only compatible with UEFI firmware."
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:74
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:75
 msgid "Boot device"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:74
+#: app/views/compute_resources_vms/form/hyperv/_base.html.erb:75
 msgid "Has effect only for network based provisioning"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:78
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:78
 msgid "The storage the machine is placed on"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:79
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:79
 msgid "Boot disk storage"
 msgstr ""
 
@@ -984,31 +1367,38 @@ msgid ""
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:81
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:81
 msgid "Small config image (the machine fetches its kernel)"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:82
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:82
 msgid "Complete ISO image"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:83
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:83
 msgid "Complete ISO image (default)"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:84
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:84
 msgid "Boot disk media"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:85
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:85
 msgid "Has effect only for boot disk provisioning."
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:87
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:87
 #: app/views/compute_resources_vms/index/_hyperv.html.erb:6
 msgid "CPUs"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:88
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:88
 msgid "Memory (Startup)"
 msgstr ""
 
@@ -1025,88 +1415,283 @@ msgid "Memory Minimum"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:95
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:91
 msgid "Power ON this machine"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:95
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:91
 msgid "Start"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base.html.erb:97
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:93
 msgid "Notes"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:4
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:40
+msgid "Cloud"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:42
+msgid ""
+"A cloud xor a host group scopes the create; naming one clears the other."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:44
+msgid "Host group"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:46
+msgid ""
+"A host group xor a cloud scopes the create; naming one clears the other."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:48
+msgid "Host"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:49
+msgid ""
+"Leave blank to let SCVMM rate the scope's hosts and place the machine on the "
+"best-rated one."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:50
+msgid "Placement path"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:51
+msgid ""
+"The placement path a host-deployed create requires — the machine's "
+"configuration home on the host it lands on."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:55
+msgid "VM template"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:56
+msgid ""
+"Clone the machine from a library template; a clone's generation comes from "
+"its template."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:58
+msgid "Hardware profile"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:59
+msgid "The hardware profile a blank machine is created with."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:61
+msgid "Storage classification"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:62
+msgid ""
+"The storage classification the machine's disks are governed by; the fabric "
+"must name it."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:80
+msgid ""
+"Has effect only for boot disk provisioning; the choices are the storage "
+"roots the fabric names."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:8
 msgid "Network switch"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:7
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:11
 msgid "VLAN mode"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:12
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:16
 msgid "Access VLAN"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:16
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:20
 msgid "Native VLAN"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:17
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:21
 msgid "Allowed VLANs"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:22
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:26
 msgid "VLAN private mode"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:25
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:29
 msgid "Primary VLAN"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:28
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:32
 msgid "Secondary VLAN"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:32
+#: app/views/compute_resources_vms/form/hyperv/_network.html.erb:36
 msgid "Secondary VLANs"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:7
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:43
+msgid "VM Network"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:45
+msgid ""
+"The fabric VM network the adapter attaches to; a cloud-scoped create accepts "
+"only the cloud's networks."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:49
+msgid "VM Subnet"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:51
+msgid ""
+"Required on a software-defined network, or a VLAN network carrying more than "
+"one subnet; a VLAN-backed network takes its VLAN from the chosen subnet."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:54
+msgid "Logical switch"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:56
+msgid ""
+"The logical switch the adapter connects to; it must reach the placement host."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:58
+msgid "Port classification"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:59
+msgid "Must be attached to the named logical switch."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:62
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:75
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:83
+msgid "Dynamic (default)"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:62
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:75
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:83
+msgid "Static"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:63
+msgid "MAC address type"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:66
+msgid "MAC address"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:68
+msgid ""
+"An explicit static MAC. Mutually exclusive with a MAC pool — name one or the "
+"other."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:70
+msgid "MAC pool"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:71
+msgid "The pool the adapter's MAC is granted from after the create."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:76
+msgid "IPv4 address type"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:80
+msgid "IPv4 static pool"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:81
+msgid ""
+"The pool the IPv4 address is granted from. The machine's Foreman IP address "
+"rides the grant first; leave it blank and the pool allocates."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:84
+msgid "IPv6 address type"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:88
+msgid "IPv6 static pool"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:89
+msgid ""
+"The pool the IPv6 address is granted from. The machine's Foreman IPv6 "
+"address rides the grant first; leave it blank and the pool allocates."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:93
+msgid "Manual VLAN (802.1Q)"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:94
+msgid ""
+"Allowed only on a network with no isolation; a VLAN-backed network takes its "
+"VLAN from the chosen VM Subnet, and a software-defined or external network "
+"refuses a manual VLAN. Leave blank for no VLAN intent."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:8
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:20
 #: app/views/compute_resources_vms/index/_hyperv.html.erb:5
 msgid "Name"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:7
-msgid "This is the VHD filename on disk, without extension"
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:9
+msgid "The disk's name; it rides a disk added to an existing machine."
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:8
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:10
+msgid "Bus"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:11
+msgid "LUN"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:12
+msgid "Path"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:13
+msgid ""
+"The VHD path the disk lands on — the storage placement the create carries."
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:14
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:21
 msgid "Size"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:18
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:20
+msgid "This is the VHD filename on disk, without extension"
+msgstr ""
+
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:31
 msgid "Shared volume"
 msgstr ""
 
-#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:19
+#: app/views/compute_resources_vms/form/hyperv/_volume.html.erb:32
 msgid ""
 "Cluster shared volume to place this disk on. Blank lets placement pick the "
 "cluster's first offered volume. Decided at create: editing a disk never "
 "moves its files."
-msgstr ""
-
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:20
-msgid ""
-"The cluster did not answer the list of its computers, so this page shows "
-"only the machines the endpoint itself reports. Other machines may exist."
-msgstr ""
-
-#: app/views/compute_resources_vms/index/_hyperv.html.erb:22
-msgid ""
-"The machines owned by these cluster computers are missing from this list "
-"because their registration could not be read: %{nodes}. This is a read "
-"failure, not a set of deleted machines."
 msgstr ""
 
 #: app/views/compute_resources_vms/index/_hyperv.html.erb:7
@@ -1127,6 +1712,19 @@ msgstr ""
 
 #: app/views/compute_resources_vms/index/_hyperv.html.erb:11
 msgid "Actions"
+msgstr ""
+
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:20
+msgid ""
+"The cluster did not answer the list of its computers, so this page shows "
+"only the machines the endpoint itself reports. Other machines may exist."
+msgstr ""
+
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:22
+msgid ""
+"The machines owned by these cluster computers are missing from this list "
+"because their registration could not be read: %{nodes}. This is a read "
+"failure, not a set of deleted machines."
 msgstr ""
 
 #: app/views/compute_resources_vms/show/_hyperv.html.erb:8
@@ -1161,31 +1759,31 @@ msgstr ""
 msgid "%<name>s - Physical (%<controller>s)"
 msgstr ""
 
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:59
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:56
 msgid "Failover priority"
 msgstr ""
 
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:64
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:61
 msgid "Cluster auto failback"
 msgstr ""
 
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:68
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:65
 msgid "Failback window"
 msgstr ""
 
-#: app/views/compute_resources_vms/show/_hyperv.html.erb:80
+#: app/views/compute_resources_vms/show/_hyperv.html.erb:77
 msgid "Running on"
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:26
+#: lib/foreman_hyperv/engine.rb:28
 msgid "Hyper-V"
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:31
+#: lib/foreman_hyperv/engine.rb:33
 msgid "Hyper-V boot disk pull root"
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:32
+#: lib/foreman_hyperv/engine.rb:34
 msgid ""
 "Directory Hyper-V hosts pull generated boot disk ISOs from, served by the "
 "plugin at /bootdisk-pull/<nonce>.iso (created 0711, owner foreman, when "
@@ -1194,22 +1792,22 @@ msgid ""
 "iso_upload refuses before staging."
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:41
+#: lib/foreman_hyperv/engine.rb:43
 msgid "Hyper-V boot disk staging root"
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:42
+#: lib/foreman_hyperv/engine.rb:44
 msgid ""
 "Private directory beside the pull root holding in-flight copies and sidecars "
 "(created 0700, owner foreman, when missing; never served). Blank keeps boot "
 "disk transfers dormant: iso_upload refuses before staging."
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:49
+#: lib/foreman_hyperv/engine.rb:51
 msgid "Hyper-V boot disk pull base URL"
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:50
+#: lib/foreman_hyperv/engine.rb:52
 msgid ""
 "Base URL Hyper-V hosts use to reach the boot disk pull endpoint (for example "
 "https://foreman.example.com). Blank (the default) derives the URL from the "
@@ -1219,11 +1817,11 @@ msgid ""
 "blank unattended URL keeps transfers dormant."
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:61
+#: lib/foreman_hyperv/engine.rb:63
 msgid "Hyper-V boot disk async pull threshold (MB)"
 msgstr ""
 
-#: lib/foreman_hyperv/engine.rb:62
+#: lib/foreman_hyperv/engine.rb:64
 msgid ""
 "Boot disk images larger than this many megabytes transfer to the host in a "
 "background task, so a multi-minute wide-area-network pull never occupies a "
@@ -1231,20 +1829,20 @@ msgid ""
 "deferred once the transfer lands. 0 transfers every boot disk image inline."
 msgstr ""
 
-#: lib/foreman_hyperv/input_validation.rb:63
+#: lib/foreman_hyperv/input_validation.rb:81
 msgid ""
 "A virtual machine must be addressed by the GUID Hyper-V gave it; nothing was "
 "asked of the host with this identifier"
 msgstr ""
 
-#: lib/foreman_hyperv/input_validation.rb:99
+#: lib/foreman_hyperv/input_validation.rb:117
 msgid ""
 "A device identifier must be the GUID, the Microsoft: device path, or the "
 "form row id the endpoint reported; nothing was asked of the machine with "
 "this identifier"
 msgstr ""
 
-#: lib/foreman_hyperv/input_validation.rb:151
+#: lib/foreman_hyperv/input_validation.rb:169
 msgid ""
 "Refusing to send this to the Hyper-V host: the value for '%<field>s' is not "
 "text that field is allowed to carry"

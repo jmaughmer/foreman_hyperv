@@ -8,8 +8,9 @@ require 'ostruct'
 # branch answers super in direct mode (the existing suite is the direct-mode
 # gate); these pin the SCVMM arm: capabilities gain :image, the connection
 # probe is the server-info read and never Get-VMHost WQL, the lifecycle verbs
-# delegate to the SCVMM concerns (the new-machine preview still refuses), the
-# listing is one shell with no per-node fan-out, the find-by-uuid read
+# delegate to the SCVMM concerns, the new-machine preview answers the unsaved
+# machine without ever refusing placement (the scope is the create gate's),
+# the listing is one shell with no per-node fan-out, the find-by-uuid read
 # resolves either GUID and warms the cluster route with the owning node's
 # FQDN, and the resource class stays at its 400-line cap.
 ENV['RAILS_ENV'] = 'test'
@@ -145,10 +146,78 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     assert cr.destroy_vm(uuid)
   end
 
-  def test_new_vm_keeps_refusing_until_the_ui_phase
+  def test_new_vm_answers_the_unsaved_machine_in_scvmm_mode
     cr = build_scvmm_cr
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.new_vm(name: 'x') }
-    assert_includes error.message, 'not supported yet'
+    fog = mock('fog')
+    fog.expects(:get_scvmm_server_info).returns(name: 'vmm', product_version: '10.0')
+    built = nil
+    servers = mock('servers')
+    servers.expects(:new).with do |attrs|
+      built = attrs
+      true
+    end.returns(OpenStruct.new(name: 'vm-1', network_adapters: [], hard_drives: []))
+    fog.expects(:servers).returns(servers)
+    cr.stubs(:client).returns(fog)
+
+    vm = cr.new_vm(name: 'vm-1', cloud_id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+                   placement_path: 'C:\\ClusterStorage\\Volume1\\vm-1')
+
+    refute_nil vm, 'the preview answers the unsaved machine'
+    assert_equal 'vm-1', built[:name]
+    assert_equal 2, built[:generation], 'the instance defaults ride the preview'
+    assert_nil built[:id]
+  end
+
+  def test_the_preview_never_refuses_placement
+    cr = build_scvmm_cr
+    fog = mock('fog')
+    fog.stubs(:get_scvmm_server_info).returns(name: 'vmm')
+    servers = mock('servers')
+    servers.stubs(:new).returns(OpenStruct.new(name: 'vm-1', network_adapters: [], hard_drives: []))
+    fog.stubs(:servers).returns(servers)
+    cr.stubs(:client).returns(fog)
+
+    # A cloud-only, group-only, or host-only preview all render: the placement
+    # scope (cloud xor host group, the fabric membership) is the create gate's.
+    assert_nothing_raised do
+      cr.new_vm(name: 'vm-1', cloud_id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d')
+    end
+    assert_nothing_raised do
+      cr.new_vm(name: 'vm-1', host_group_id: 'c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e7f')
+    end
+    assert_nothing_raised do
+      cr.new_vm(name: 'vm-1', vm_host: 'node1')
+    end
+  end
+
+  def test_new_vm_answers_nil_when_the_probe_fails
+    cr = build_scvmm_cr
+    fog = mock('fog')
+    fog.expects(:get_scvmm_server_info).returns({})
+    fog.expects(:servers).never
+    cr.stubs(:client).returns(fog)
+
+    assert_nil cr.new_vm(name: 'vm-1'), 'core\'s contract: a failed connection answers nil'
+  end
+
+  def test_new_vm_in_direct_mode_answers_super_untouched
+    cr = build_direct_cr
+    # The direct arm never dials the SCVMM probe: the connection probe is the
+    # endpoint's own report, and the preview answers through core's contract.
+    # The cache is stubbed off so the proof is the delegation, not the cache.
+    fog = mock('fog')
+    fog.expects(:get_scvmm_server_info).never
+    hosts = mock('hosts')
+    hosts.expects(:first).returns(stub(attributes: { name: 'hv.example.com' }))
+    fog.expects(:hosts).returns(hosts)
+    servers = mock('servers')
+    servers.expects(:new).returns(OpenStruct.new(name: 'vm-1'))
+    fog.expects(:servers).returns(servers)
+    cr.stubs(:client).returns(fog)
+    cr.stubs(:cache).returns(stub(cache_enabled?: false))
+
+    vm = cr.new_vm(name: 'vm-1')
+    refute_nil vm, 'the direct preview answers through the class body untouched'
   end
 
   # ---- the 400-line cap on the resource class -----------------------------------

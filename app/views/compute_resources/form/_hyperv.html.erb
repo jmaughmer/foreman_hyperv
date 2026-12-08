@@ -2,6 +2,27 @@
 <%= text_f f, :user, label: _('User') %>
 <%= password_f f, :password, label: _('Password') %>
 
+<%# The management mode picks what the control plane dials with. The SCVMM
+    fields render hidden while the mode is direct; a hidden field submits
+    empty and the writers normalize, so a mode switch never leaks a stale
+    value. The mode toggle rides the plugin's JS (fail-open: without it the
+    server-rendered visibility stands). %>
+<%= javascript_include_tag('foreman_hyperv/compute_resource_base.js') %>
+<%= select_f f, :hyperv_management_mode,
+             [['', _('Direct (Hyper-V on the WinRM endpoint)')],
+              ['scvmm', _('SCVMM management server')]],
+             :first, :last, include_blank: false, label: _('Management mode'),
+             onchange: 'hypervManagementModeChange(this);',
+             help_block: _('Direct dials the endpoint\'s own Hyper-V. SCVMM rides a System Center Virtual Machine Manager management server as the control plane, while the boot disk keeps dialing the owning Hyper-V node directly.') %>
+<div data-hyperv-scvmm-fields class="<%= 'hide' unless f.object.scvmm_management? %>">
+  <%= text_f f, :hyperv_scvmm_server, label: _('SCVMM server'),
+             help_block: _('The management server the control plane names. Blank is the VMM server itself (the WinRM endpoint\'s own host — no Kerberos double-hop); an FQDN, an IPv4/IPv6 address, or a NetBIOS name.') %>
+  <%= text_f f, :hyperv_scvmm_port, label: _('SCVMM port'),
+             help_block: _('The VMM service port (TCP) — the default is 8100, the VMM service port rather than the WinRM listener. Must be a number between 1 and 65535.') %>
+  <%= text_f f, :hyperv_scvmm_job_timeout, label: _('SCVMM job timeout (seconds)'),
+             help_block: _('How long a compound create may ride its bounded sync wait before the job handoff takes over. Whole seconds between 5 and 55 (the default is 45), and strictly below the operation timeout — a job poll that outlives its operation cuts the create off mid-flight. Both bounds are refused on save, never repaired.') %>
+</div>
+
 <%# Transport controls previously reachable only through the API. Verification stays
     ON by default (https is trustable only against an explicit CA file); off is a deliberate opt-out. %>
 <%= checkbox_f f, :hyperv_ssl_verify, label: _('Verify SSL certificate'),

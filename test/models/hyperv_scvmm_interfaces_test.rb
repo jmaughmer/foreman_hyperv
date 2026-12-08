@@ -416,6 +416,31 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:grant_scvmm_ip_address)
   end
 
+  # The form's empty VLAN vocabulary is the gate's own "no VLAN intent": an
+  # empty field never reaches the wire as a value, and a filled one rides.
+  def test_an_empty_manual_vlan_from_the_form_never_reaches_the_wire
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vlan_id: '',
+                                                          vlan_enabled: '' } })
+
+    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_not kwargs.key?(:vlan_id), 'an empty VLAN field is absence, not a value'
+    assert_not kwargs.key?(:vlans_enabled)
+  end
+
+  def test_a_filled_manual_vlan_rides_the_edit
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          vm_network_id: NETWORK_ID,
+                                                          vlan_id: '100' } })
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_equal '100', kwargs[:vlan_id]
+  end
+
   def test_a_new_nic_row_adds_then_grants
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
                   add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })

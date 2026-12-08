@@ -249,4 +249,118 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     @cr.unreachable_cluster_computers = []
     assert_not_includes render_index.call, 'alert-warning'
   end
+
+  # ---- the SCVMM mode's form surface ---------------------------------------------
+  #
+  # The SCVMM partials render ONLY on an SCVMM resource (the direct bodies
+  # above are the byte-identical gate); the fabric behind them is the same
+  # cached read the API endpoint answers (the Fog.mock! fixtures), and a
+  # failed read rides the warning banner — never a 500 mid-form.
+
+  def build_scvmm_cr
+    cr = ForemanHyperv::Hyperv.new(
+      name: 'scvmm-cr', url: 'http://vmm.example:5985/wsman', user: 'svc', password: 'x'
+    )
+    cr.hyperv_management_mode = 'scvmm'
+    cr.stubs(:client).returns(
+      Fog::Compute.new(provider: :HyperV, hyperv_endpoint: 'http://vmm.example:5985/wsman',
+                       hyperv_username: 'svc', hyperv_password: 'x')
+    )
+    # The member-route path helper needs the persisted id the real pages carry.
+    cr.stubs(:id).returns(7)
+    cr
+  end
+
+  test 'the cr form renders the management-mode surface, gated by the mode' do
+    direct_form = ActionView::Helpers::FormBuilder.new('compute_resource', @cr, @view, {})
+    direct_html = render_partial('compute_resources/form/hyperv', locals: { f: direct_form })
+    assert_includes direct_html, 'compute_resource_hyperv_management_mode'
+    assert_match(/data-hyperv-scvmm-fields class="hide"/, direct_html,
+                 'the direct resource renders the SCVMM fields hidden')
+
+    scvmm_cr = build_scvmm_cr
+    scvmm_form = ActionView::Helpers::FormBuilder.new('compute_resource', scvmm_cr, @view, {})
+    scvmm_html = render_partial('compute_resources/form/hyperv', locals: { f: scvmm_form })
+    assert_no_match(/data-hyperv-scvmm-fields class="hide"/, scvmm_html,
+                    'the SCVMM resource renders the fields visible')
+    %w[hyperv_scvmm_server hyperv_scvmm_port hyperv_scvmm_job_timeout].each do |key|
+      assert_includes scvmm_html, "compute_resource_#{key}"
+    end
+    assert_includes scvmm_html, 'SCVMM server'
+  end
+
+  test 'the show partial renders the mode rows behind the mode' do
+    direct_html = render_partial('compute_resources/show/hyperv', locals: { compute_resource: @cr })
+    assert_includes direct_html, 'Management Mode'
+    assert_includes direct_html, 'Direct (Hyper-V on the WinRM endpoint)'
+    assert_not_includes direct_html, 'SCVMM Server'
+
+    scvmm_html = render_partial('compute_resources/show/hyperv',
+                                locals: { compute_resource: build_scvmm_cr })
+    assert_includes scvmm_html, 'SCVMM management server'
+    assert_includes scvmm_html, 'localhost', 'the server default is the honest blank'
+    assert_includes scvmm_html, "#{ForemanHyperv::ScvmmSettings::SCVMM_DEFAULT_PORT}</td>"
+    assert_includes scvmm_html, "#{ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT}</td>"
+  end
+
+  test 'the vm form partials render the scvmm surface the mock fabric names' do
+    attrs = OpenStruct.new(memory_startup: 2.gigabytes, processor_count: 2)
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
+    locals = { f: f, compute_resource: build_scvmm_cr, new_host: true, new_vm: true }
+
+    base = render_partial('compute_resources_vms/form/hyperv/base', locals: locals)
+    %w[cloud_id host_group_id vm_host placement_path vm_template_id hardware_profile_id
+       storage_classification_id iso_upload_storage bootdisk_mode].each do |key|
+      assert_includes base, "host_compute_attributes_#{key}", "the SCVMM base renders #{key}"
+    end
+    assert_includes base, 'lab-cloud.example.com', 'the fabric clouds are the choices'
+    assert_includes base, 'C:\\ClusterStorage\\Volume1',
+                    'the bootdisk writer rides the derived CSV roots'
+
+    network = render_partial('compute_resources_vms/form/hyperv/network', locals: locals)
+    %w[vm_network_id vm_subnet_id logical_switch_id port_classification_id mac_address_type
+       mac_address_pool_id ipv4_address_type ipv4_address_pool_id ipv6_address_type
+       ipv6_address_pool_id vlan_id].each do |key|
+      assert_includes network, "host_compute_attributes_#{key}", "the SCVMM NIC row renders #{key}"
+    end
+    assert_includes network, 'lab-vlan-network', 'the fabric VM networks are the choices'
+    assert_includes network, 'data-hyperv-scvmm-isolation', 'the isolation badge rides the row'
+
+    volume = render_partial('compute_resources_vms/form/hyperv/volume', locals: locals)
+    %w[name bus lun path size].each do |key|
+      assert_includes volume, "host_compute_attributes_#{key}", "the SCVMM disk row renders #{key}"
+    end
+  end
+
+  test 'the scvmm partials never render on a direct resource' do
+    attrs = OpenStruct.new(memory_startup: 2.gigabytes, processor_count: 2)
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
+    locals = { f: f, compute_resource: @cr, new_host: true, new_vm: true }
+
+    base = render_partial('compute_resources_vms/form/hyperv/base', locals: locals)
+    network = render_partial('compute_resources_vms/form/hyperv/network', locals: locals)
+    volume = render_partial('compute_resources_vms/form/hyperv/volume', locals: locals)
+
+    [base, network, volume].each_with_index do |html, index|
+      assert_not_includes html, 'cloud_id', "the direct surface grew the SCVMM placement (row #{index})"
+      assert_not_includes html, 'vm_network_id', "the direct surface grew the SCVMM NIC (row #{index})"
+    end
+    assert_not_includes base, 'hypervScvmm', 'the direct base never loads the SCVMM cascade'
+  end
+
+  test 'the scvmm form renders degraded through a failed fabric read' do
+    scvmm_cr = build_scvmm_cr
+    scvmm_cr.stubs(:scvmm_fabric).raises(Fog::Hyperv::Errors::ServiceError, 'the fabric read dropped')
+    attrs = OpenStruct.new(memory_startup: 2.gigabytes, processor_count: 2)
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
+    locals = { f: f, compute_resource: scvmm_cr, new_host: true, new_vm: true }
+
+    base = render_partial('compute_resources_vms/form/hyperv/base', locals: locals)
+    assert_includes base, 'alert-warning', 'the failed read rides the banner, not a 500'
+    assert_includes base, 'the fabric read dropped'
+    assert_includes base, 'Cloud', 'the rest of the form still renders'
+
+    network = render_partial('compute_resources_vms/form/hyperv/network', locals: locals)
+    assert_includes network, 'alert-warning'
+  end
 end

@@ -9,6 +9,14 @@ module FogExtensions
       # not a declared fog attribute, so it stays out of the composed request.
       attr_accessor :datastore
 
+      # The SCVMM disk shape rides the form rows as plain keys — the
+      # lifecycle's gate and the wire read them from the submitted
+      # compute_attributes, never from this object — so the accessors only
+      # let the form render against it. The same posture datastore rides:
+      # not declared fog attributes, so they stay out of the composed
+      # request.
+      attr_accessor :bus, :lun, :size
+
       def size_bytes=(new_size)
         raise ArgumentError, _("Can't modify a physical disk") if disk
 

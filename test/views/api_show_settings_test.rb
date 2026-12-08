@@ -49,13 +49,13 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
   # Rendering core's show drags in the taxonomies partial, whose scoping asks
   # the session who is looking; the render happens with no session at all, so
   # the test wears an unsaved admin for the duration of the render.
-  def render_show
+  def render_show(cr = build_cr)
     was = User.current
     User.current = User.new(login: 'api-tester', admin: true)
     ApplicationController.render(
       template: 'api/v2/compute_resources/show',
       formats: [:json],
-      assigns: { compute_resource: build_cr }
+      assigns: { compute_resource: cr }
     )
   ensure
     User.current = was
@@ -95,5 +95,20 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
     assert_not_includes body, 'a-passphrase-that-must-not-travel',
                         'the rendered answer carries the passphrase nowhere'
     assert_not_includes JSON.parse(body).keys, 'hyperv_key_pass'
+  end
+
+  # UI + API parity: the direct resource answers the SAME four keys (blank,
+  # the mode's default standing aside) — the settings surface is identical in
+  # both modes, only the values differ.
+  def test_a_direct_resource_answers_the_same_four_settings_keys
+    cr = ForemanHyperv::Hyperv.new(name: 'direct-cr', url: 'http://hv.example:5985/wsman',
+                                   user: 'u', password: 'p')
+    json = JSON.parse(render_show(cr))
+
+    assert json.key?('hyperv_management_mode'), 'the mode key answers in direct mode too'
+    assert_nil json['hyperv_management_mode']
+    assert_nil json['hyperv_scvmm_server']
+    assert_nil json['hyperv_scvmm_port']
+    assert_nil json['hyperv_scvmm_job_timeout']
   end
 end

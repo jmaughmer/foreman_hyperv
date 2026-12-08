@@ -1,0 +1,108 @@
+<%# The SCVMM mode's base form: placement, image, and hardware ride the
+    control plane's cached fabric (one read cold, none warm — the same cache
+    the scvmm_fabric API endpoint answers). A failed fabric read rides the
+    warning banner: the form renders degraded, never a 500 mid-form. The
+    direct-mode _base stays byte-identical for direct resources. %>
+<%= javascript_include_tag('foreman_hyperv/compute_resource_scvmm.js') %>
+<%
+  fabric_errors = []
+  begin
+    clouds = compute_resource.scvmm_clouds
+    host_groups = compute_resource.scvmm_host_groups
+    hosts = compute_resource.scvmm_hosts
+    templates = compute_resource.scvmm_vm_templates
+    profiles = compute_resource.scvmm_hardware_profiles
+    classifications = compute_resource.scvmm_storage_classifications
+  rescue StandardError => ex
+    clouds = []
+    host_groups = []
+    hosts = []
+    templates = []
+    profiles = []
+    classifications = []
+    fabric_errors << ex
+  end
+  # The fabric rows are plain hashes; the selects answer id/value pairs.
+  cloud_choices = clouds.map { |row| [row[:id], row[:name]] }
+  host_group_choices = host_groups.map { |row| [row[:id], row[:name]] }
+  host_choices = hosts.map { |row| [row[:name], row[:name]] }
+  template_choices = templates.map { |row| [row[:id], row[:name]] }
+  profile_choices = profiles.map { |row| [row[:id], row[:name]] }
+  classification_choices = classifications.map { |row| [row[:id], row[:name]] }
+  fabric_url = scvmm_fabric_api_compute_resource_path(compute_resource)
+-%>
+<% fabric_errors.each do |err| -%>
+<div class="alert alert-warning alert-dismissable">
+  <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
+  <%# PSError carries the PowerShell detail in #info; Foreman errors already name
+      themselves in #message, so the suffix rides only what has it. -%>
+  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= err.message %><%= " (#{err.info})" if err.respond_to?(:info) %></span>
+</div>
+<% end -%>
+
+<%# Placement scope: a cloud xor a host group (the JS clears the other; the
+    create gate refuses both). A blank host rides the rating pre-step. These
+    are create-only knobs — the SCVMM save surface carries named changes only,
+    and placement is not among them — so they render disabled on edit, the
+    direct form's posture for its create-only selects. -%>
+<%= select_f f, :cloud_id, cloud_choices, :first, :last, { include_blank: true },
+             label: _('Cloud'), onchange: 'hypervScvmmPlacementScopeChange(this, "cloud");',
+             disabled: !new_host,
+             data: { hyperv_scvmm_fabric_url: fabric_url },
+             help_inline: _('A cloud xor a host group scopes the create; naming one clears the other.') %>
+<%= select_f f, :host_group_id, host_group_choices, :first, :last, { include_blank: true },
+             label: _('Host group'), onchange: 'hypervScvmmPlacementScopeChange(this, "host_group");',
+             disabled: !new_host,
+             data: { hyperv_scvmm_fabric_url: fabric_url },
+             help_inline: _('A host group xor a cloud scopes the create; naming one clears the other.') %>
+<%= select_f f, :vm_host, host_choices, :first, :last, { include_blank: true },
+             label: _('Host'), disabled: !new_host,
+             help_inline: _('Leave blank to let SCVMM rate the scope\'s hosts and place the machine on the best-rated one.') %>
+<%= text_f f, :placement_path, label: _('Placement path'), required: new_host, disabled: !new_host,
+           help_block: _('The placement path a host-deployed create requires — the machine\'s configuration home on the host it lands on.') %>
+
+<%# The image surface the :image capability adds: a template clone or a blank
+    machine on a hardware profile. Create-only, like the placement scope. -%>
+<%= select_f f, :vm_template_id, template_choices, :first, :last, { include_blank: true },
+             label: _('VM template'), disabled: !new_host,
+             help_inline: _('Clone the machine from a library template; a clone\'s generation comes from its template.') %>
+<%= select_f f, :hardware_profile_id, profile_choices, :first, :last, { include_blank: true },
+             label: _('Hardware profile'), disabled: !new_host,
+             help_inline: _('The hardware profile a blank machine is created with.') %>
+<%= select_f f, :storage_classification_id, classification_choices, :first, :last, { include_blank: true },
+             label: _('Storage classification'), disabled: !new_host,
+             help_inline: _('The storage classification the machine\'s disks are governed by; the fabric must name it.') %>
+
+<%
+  firmware_type = compute_resource.firmware_type(f.object.foreman_firmware, f.object.secure_boot_enabled)
+-%>
+<%= field(f, :foreman_firmware, :label => _('Firmware'), :label_help => _("Choose 'Automatic' to set the firmware based on the PXE loader of the host. If no PXE loader is selected, firmware defaults to BIOS."), :label_size => "col-md-2") do
+  compute_resource.firmware_types.collect do |type, name|
+    enabled = new_vm
+    enabled ||= firmware_type != 'bios' && type.to_s.start_with?('uefi')
+
+    radio_button_f f, :foreman_firmware, { :checked => (firmware_type == type), :disabled => !enabled, :value => type, :text => _(name) }
+  end.join(' ').html_safe
+end %>
+<%# The frozen verbs cannot carry dynamic memory, TPM, or preferred owners —
+    the form never renders what the create would refuse naming the key. -%>
+<%# Boot-disk provisioning: the plugin owns the iso_upload_storage writer in
+    BOTH modes (the bootdisk seam reads it); in SCVMM mode the choices are the
+    derived CSV storage roots the fabric names. -%>
+<%= select_f f, :iso_upload_storage, compute_resource.bootdisk_storage_roots, :to_s, :to_s,
+             { include_blank: _('The storage the machine is placed on') },
+             label: _('Boot disk storage'), label_size: 'col-md-2',
+             help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the fabric names.') %>
+<%= select_f f, :bootdisk_mode, [['light', _('Small config image (the machine fetches its kernel)')],
+                                 ['full', _('Complete ISO image')]], :first, :last,
+             { include_blank: _('Complete ISO image (default)') },
+             label: _('Boot disk media'), label_size: 'col-md-2',
+             help_inline: _('Has effect only for boot disk provisioning.') %>
+
+<%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
+<%= byte_size_f f, :memory_startup, label: _('Memory (Startup)'), label_size: 'col-md-2' %>
+
+<% checked = params[:host] && params[:host][:compute_attributes] && params[:host][:compute_attributes][:start] || '1' -%>
+<%= checkbox_f f, :start, { checked: (checked == '1'), help_inline: _("Power ON this machine"), label: _('Start'), label_size: "col-md-2"} if new_host && controller_name != "compute_attributes" %>
+
+<%= textarea_f f, :notes, rows: '3', label: _('Notes') %>

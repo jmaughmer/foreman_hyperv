@@ -10,7 +10,28 @@ $(document).ready(function () {
       if ($(this).prop('disabled')) { return; }
       hypervHostChange(this);
     });
+  // The CR form's mode select: the server rendered the SCVMM fieldset's initial
+  // visibility, so the first-load pass only re-asserts it (a disabled select
+  // changes nothing).
+  $('select[name$="[hyperv_management_mode]"]').each(function () {
+    if ($(this).prop('disabled')) { return; }
+    hypervManagementModeChange(this);
+  });
 });
+
+// The CR form's management-mode selector reveals the SCVMM fieldset. The
+// fields submit empty while hidden and the writers normalize, so a mode
+// switch never leaks a stale value.
+function hypervManagementModeChange(item) {
+  var fields = $(item).closest('form').find('[data-hyperv-scvmm-fields]');
+  if (fields.length === 0) { return; }
+
+  if (String($(item).val() || '') === 'scvmm') {
+    fields.removeClass('hide').show();
+  } else {
+    fields.addClass('hide').hide();
+  }
+}
 
 function hypervDynamicMemoryChange(item) {
   var toIter = [

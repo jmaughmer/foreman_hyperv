@@ -1,3 +1,9 @@
+<% if compute_resource.scvmm_management? -%>
+  <%# The SCVMM mode's placement surface: the control plane's fabric, not the
+      endpoint's cluster. The direct body below stays byte-identical for direct
+      resources — the SCVMM partials render only in SCVMM mode. -%>
+  <%= render partial: 'compute_resources_vms/form/hyperv/base_scvmm', locals: local_assigns %>
+<% else -%>
 <%= javascript_include_tag("foreman_hyperv/compute_resource_base.js") %>
 <%
   cluster_errors = []
@@ -95,3 +101,4 @@ end %>
 <%= checkbox_f f, :start, { checked: (checked == '1'), help_inline: _("Power ON this machine"), label: _('Start'), label_size: "col-md-2"} if new_host && controller_name != "compute_attributes" %>
 
 <%= textarea_f f, :notes, rows: '3', label: _('Notes') %>
+<% end -%>

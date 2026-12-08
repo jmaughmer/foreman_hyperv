@@ -1,0 +1,106 @@
+<%# The SCVMM mode's NIC row: every knob rides the fabric, and the seven gates
+    validate them before any wire (the save path re-gates; the create path
+    gates the compound's children). The direct _network stays byte-identical
+    for direct resources — this partial renders only in SCVMM mode. %>
+<%= f.hidden_field :identity %>
+<%
+  fabric_errors = []
+  begin
+    networks = compute_resource.scvmm_vm_networks
+    subnets = compute_resource.scvmm_vm_subnets
+    switches = compute_resource.scvmm_logical_switches
+    classifications = compute_resource.scvmm_port_classifications
+    mac_pools = compute_resource.scvmm_mac_pools
+    ip_pools = compute_resource.scvmm_ip_pools
+  rescue StandardError => ex
+    networks = []
+    subnets = []
+    switches = []
+    classifications = []
+    mac_pools = []
+    ip_pools = []
+    fabric_errors << ex
+  end
+  network_choices = networks.map { |row| [row[:id], row[:name]] }
+  subnet_choices = subnets.map { |row| [row[:id], row[:name]] }
+  switch_choices = switches.map { |row| [row[:id], row[:name]] }
+  classification_choices = classifications.map { |row| [row[:id], row[:name]] }
+  mac_pool_choices = mac_pools.map { |row| [row[:id], row[:name]] }
+  ip_pool_choices = ip_pools.map { |row| [row[:id], row[:name]] }
+  fabric_url = scvmm_fabric_api_compute_resource_path(compute_resource)
+  # The isolation badge + the manual-VLAN field follow the preselected
+  # network: the gate allows a manual 802.1Q only where nothing is isolated.
+  selected_network = networks.find { |row| row[:id].to_s.casecmp?(f.object.vm_network_id.to_s) }
+  isolation = selected_network ? selected_network[:isolation_type].to_s : ''
+  manual_vlan_allowed = isolation == 'NoIsolation'
+-%>
+<% fabric_errors.each do |err| -%>
+<div class="alert alert-warning alert-dismissable">
+  <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
+  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= err.message %><%= " (#{err.info})" if err.respond_to?(:info) %></span>
+</div>
+<% end -%>
+
+<%# The VM Network + the isolation badge it answers (the JS updates it when
+    the selection changes; the server renders the preselected network's). -%>
+<%= select_f f, :vm_network_id, network_choices, :first, :last, { include_blank: true },
+             label: _('VM Network'), onchange: 'hypervScvmmNetworkChange(this);',
+             data: { hyperv_scvmm_fabric_url: fabric_url },
+             help_inline: _('The fabric VM network the adapter attaches to; a cloud-scoped create accepts only the cloud\'s networks.') %>
+<span class="label label-info hyperv-scvmm-isolation" data-hyperv-scvmm-isolation aria-live="polite"><%= isolation.presence || '' %></span>
+
+<%= select_f f, :vm_subnet_id, subnet_choices, :first, :last, { include_blank: true },
+             label: _('VM Subnet'), onchange: 'hypervScvmmSubnetChange(this);',
+             data: { hyperv_scvmm_fabric_url: fabric_url },
+             help_inline: _('Required on a software-defined network, or a VLAN network carrying more than one subnet; a VLAN-backed network takes its VLAN from the chosen subnet.') %>
+
+<%= select_f f, :logical_switch_id, switch_choices, :first, :last, { include_blank: true },
+             label: _('Logical switch'), onchange: 'hypervScvmmSwitchChange(this);',
+             data: { hyperv_scvmm_fabric_url: fabric_url },
+             help_inline: _('The logical switch the adapter connects to; it must reach the placement host.') %>
+<%= select_f f, :port_classification_id, classification_choices, :first, :last, { include_blank: true },
+             label: _('Port classification'),
+             help_inline: _('Must be attached to the named logical switch.') %>
+
+<%# MAC allocation: dynamic is the default; static is an explicit address or a
+    pool (the two are mutually exclusive — the gate refuses both). The type
+    select drives the fields: dynamic disables them, so the payload never
+    contradicts the type. %>
+<%= select_f f, :mac_address_type, [['Dynamic', _('Dynamic (default)')], ['Static', _('Static')]], :first, :last,
+             { include_blank: true }, label: _('MAC address type'),
+             onchange: 'hypervScvmmMacTypeChange(this);' %>
+<div data-hyperv-scvmm-mac-static class="<%= 'hide' unless f.object.mac_address_type.to_s == 'Static' %>">
+  <%= text_f f, :mac_address, label: _('MAC address'),
+             disabled: (f.object.mac_address_type.to_s != 'Static'),
+             help_block: _('An explicit static MAC. Mutually exclusive with a MAC pool — name one or the other.') %>
+  <%= select_f f, :mac_address_pool_id, mac_pool_choices, :first, :last, { include_blank: true },
+               label: _('MAC pool'), disabled: (f.object.mac_address_type.to_s != 'Static'),
+               help_inline: _('The pool the adapter\'s MAC is granted from after the create.') %>
+</div>
+
+<%# Address families: the pool is the knob that rides the grant; Foreman's own
+    NIC address rides first (the D7 posture), else the pool allocates. %>
+<%= select_f f, :ipv4_address_type, [['Dynamic', _('Dynamic (default)')], ['Static', _('Static')]], :first, :last,
+             { include_blank: true }, label: _('IPv4 address type'),
+             onchange: 'hypervScvmmAddressTypeChange(this, "ipv4");' %>
+<div data-hyperv-scvmm-ipv4-static class="<%= 'hide' unless f.object.ipv4_address_type.to_s == 'Static' %>">
+  <%= select_f f, :ipv4_address_pool_id, ip_pool_choices, :first, :last, { include_blank: true },
+               label: _('IPv4 static pool'), disabled: (f.object.ipv4_address_type.to_s != 'Static'),
+               help_inline: _('The pool the IPv4 address is granted from. The machine\'s Foreman IP address rides the grant first; leave it blank and the pool allocates.') %>
+</div>
+<%= select_f f, :ipv6_address_type, [['Dynamic', _('Dynamic (default)')], ['Static', _('Static')]], :first, :last,
+             { include_blank: true }, label: _('IPv6 address type'),
+             onchange: 'hypervScvmmAddressTypeChange(this, "ipv6");' %>
+<div data-hyperv-scvmm-ipv6-static class="<%= 'hide' unless f.object.ipv6_address_type.to_s == 'Static' %>">
+  <%= select_f f, :ipv6_address_pool_id, ip_pool_choices, :first, :last, { include_blank: true },
+               label: _('IPv6 static pool'), disabled: (f.object.ipv6_address_type.to_s != 'Static'),
+               help_inline: _('The pool the IPv6 address is granted from. The machine\'s Foreman IPv6 address rides the grant first; leave it blank and the pool allocates.') %>
+</div>
+
+<%# The manual VLAN: allowed only where nothing is isolated; a VLAN-backed
+    network takes its VLAN from the subnet, and a software-defined/external
+    network refuses it (the field rides disabled there; the gate refuses it
+    at save). An empty field is the gate's own "no VLAN intent". %>
+<%= number_f f, :vlan_id, label: _('Manual VLAN (802.1Q)'),
+             help_block: _('Allowed only on a network with no isolation; a VLAN-backed network takes its VLAN from the chosen VM Subnet, and a software-defined or external network refuses a manual VLAN. Leave blank for no VLAN intent.'),
+             disabled: !manual_vlan_allowed %>

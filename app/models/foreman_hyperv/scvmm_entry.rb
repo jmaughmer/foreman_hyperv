@@ -6,18 +6,14 @@ module ForemanHyperv
   # branch answers `super` in direct mode, so the direct paths stay
   # byte-identical; only an SCVMM resource takes the SCVMM arm. The
   # lifecycle verbs delegate to the ScvmmLifecycle/ScvmmInterfaces/
-  # ScvmmNicWrites concerns; the new-machine preview still refuses.
+  # ScvmmNicWrites concerns; the new-machine preview builds the unsaved
+  # machine core's contract answers (the placement scope stays a create
+  # gate — a preview never refuses placement).
   module ScvmmEntry
     # The SCVMM server runs no Hyper-V WMI, so the connection probe is the
     # server-info read; an empty answer is a server that did not identify.
     SCVMM_NO_SERVER_REFUSAL =
       N_('%<url>s did not answer as an SCVMM management server.')
-
-    SCVMM_NEW_VM_REFUSAL =
-      N_('Building the unsaved-machine preview through an SCVMM-managed compute resource is not supported ' \
-         'yet: the create, edit, and destroy flows are wired, and the SCVMM form surface (templates and ' \
-         'hardware profiles) lands with the UI phase. Nothing was asked of the SCVMM server, and nothing ' \
-         'was created.')
 
     # SCVMM adds the image capability: VM templates and hardware profiles are
     # the image surface the control plane provisions from.
@@ -59,13 +55,15 @@ module ForemanHyperv
       scvmm_destroy_vm(uuid)
     end
 
-    # The new-machine preview has no SCVMM arm yet: it builds the unsaved
-    # machine the form renders from, and the SCVMM form surface (the
-    # template/hardware-profile controls) lands with the UI phase.
-    def new_vm(_attr = {})
+    # The new-machine preview: core's contract — the connection probe plus an
+    # unsaved machine — without the direct placement gate. The SCVMM placement
+    # scope (cloud xor host group, the fabric membership) is the CREATE gate's
+    # (ScvmmLifecycle): the preview renders the form and never refuses
+    # placement; the create enforces.
+    def new_vm(attr = {})
       return super unless scvmm_management?
 
-      raise ForemanHyperv::OperationRefused, SCVMM_NEW_VM_REFUSAL
+      scvmm_preview_vm(attr)
     end
 
     # The SCVMM listing is ONE shell — the central Get-SCVirtualMachine answers
@@ -91,6 +89,45 @@ module ForemanHyperv
     end
 
     private
+
+    # The preview's shape: validate the input's shape, resolve the firmware
+    # merge, then core's own two steps — the connection probe (the SCVMM arm
+    # dials get_scvmm_server_info, never WQL) and the unsaved machine from the
+    # instance defaults. A failed probe answers nil, the contract's answer.
+    def scvmm_preview_vm(attr)
+      ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
+      apply_firmware_attributes(attr)
+      attr.delete :id
+      test_connection
+      return nil if errors.any?
+
+      vm = client.servers.new(vm_instance_defaults.merge(attr))
+      scvmm_preview_children(vm, attr)
+      vm
+    end
+
+    # The NIC/disk children materialize from the nested attributes exactly as
+    # the direct arm's preview does, so a stored compute attribute set
+    # round-trips through the compute-profile form's rows.
+    def scvmm_preview_children(vm, attr)
+      interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
+      vm.network_adapters =
+        interfaces.map { |iface| scvmm_preview_child(Fog::Hyperv::Compute::NetworkAdapter, vm, iface) }
+      volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
+      vm.hard_drives =
+        volumes.map { |volume| scvmm_preview_child(Fog::Hyperv::Compute::HardDrive, vm, volume) }
+    end
+
+    def scvmm_preview_child(klass, vm, row)
+      row.delete :id
+      compute = row[:compute_attributes] || row
+      klass.new(service: vm.service, vm: vm).tap do |child|
+        compute.select { |_, value| value.present? }.each do |key, value|
+          child.send(:"#{key}=", value) if child.respond_to?(:"#{key}=")
+        end
+      end
+    end
 
     # Best-effort: a fabric that cannot be read leaves the machine's own
     # HostName as the route — a name the node dial re-resolves — never a raise.

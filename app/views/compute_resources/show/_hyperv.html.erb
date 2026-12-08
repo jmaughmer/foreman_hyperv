@@ -4,6 +4,27 @@
     setting displays the default its reader answers with; a setting with no
     default displays a dash. -%>
 <% compute_resource = local_assigns.fetch(:compute_resource, @compute_resource) -%>
+<%# The management mode is structural: the row rides every resource, and the
+    SCVMM rows behind it only an SCVMM one (a direct resource's mode-specific
+    settings would be noise). -%>
+<tr>
+  <td><%= _('Management Mode') %></td>
+  <td><%= compute_resource.scvmm_management? ? _('SCVMM management server') : _('Direct (Hyper-V on the WinRM endpoint)') %></td>
+</tr>
+<% if compute_resource.scvmm_management? -%>
+<tr>
+  <td><%= _('SCVMM Server') %></td>
+  <td><%= compute_resource.hyperv_scvmm_server.presence || 'localhost' %></td>
+</tr>
+<tr>
+  <td><%= _('SCVMM Port') %></td>
+  <td><%= compute_resource.hyperv_scvmm_port || ForemanHyperv::ScvmmSettings::SCVMM_DEFAULT_PORT %></td>
+</tr>
+<tr>
+  <td><%= _('SCVMM Job Timeout') %></td>
+  <td><%= compute_resource.hyperv_scvmm_job_timeout || ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT %></td>
+</tr>
+<% end -%>
 <tr>
   <td><%= _('WinRM Transport') %></td>
   <td><%= compute_resource.hyperv_transport.present? ? compute_resource.hyperv_transport : _('Automatic (chosen from the other settings)') %></td>

@@ -1,3 +1,8 @@
+<% if compute_resource.scvmm_management? -%>
+  <%# The SCVMM mode's NIC row: the fabric surface. The direct row below stays
+      byte-identical for direct resources. -%>
+  <%= render partial: 'compute_resources_vms/form/hyperv/network_scvmm', locals: local_assigns %>
+<% else -%>
 <%= f.hidden_field :identity %>
 
 <%= select_f f, :switch_id, hyperv_networks(compute_resource), :first, :last, { include_blank: true },
@@ -32,3 +37,4 @@
     <%= text_f f, :secondary_vlan_ids, placeholder: '10,20-40,50', label: _('Secondary VLANs'), label_size: 'col-md-3', size: 'col-md-8', required: true, disabled: (f.object.vlan_operation_mode.to_s != 'Private' || f.object.vlan_private_mode.to_s != 'Promiscuous') %>
   </div>
 </div>
+<% end -%>
