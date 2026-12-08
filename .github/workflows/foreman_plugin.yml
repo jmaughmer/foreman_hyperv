@@ -51,6 +51,9 @@ jobs:
   fog-pairing:
     name: fog-hyperv pairing (${{ matrix.fog }})
     runs-on: ubuntu-latest
+    # min-gemspec stays red until fog-hyperv 0.3 publishes (see above); let it
+    # report red without failing the run, so a real regression stays visible.
+    continue-on-error: ${{ matrix.fog == 'min-gemspec' }}
     strategy:
       fail-fast: false
       matrix:
