@@ -135,6 +135,10 @@ module ForemanHyperv
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmLifecycle
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmInterfaces
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmNicWrites
+      # The hybrid bootdisk arms ride LAST: they override seams owned by the
+      # class body's own concerns (node addressing, safe destroy, the bootdisk
+      # provisioning/eject machinery), so they must sit above all of them.
+      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmBootdisk
     end
   end
 end

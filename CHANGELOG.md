@@ -1,5 +1,24 @@
 ## v0.3.0
 
+- Ride the boot disk on an SCVMM-managed compute resource: the data plane
+  keeps dialing the owning Hyper-V node directly, while the control plane
+  stays in sync. The node's address now answers from the fabric — the
+  operator's override map first, then the node's FQDN (or reported computer
+  name) from the cached fabric read, composed through the same scheme/port
+  inheritance and TLS refusal ladder the direct mode rides, and the node
+  client stays a direct-mode client so the data plane never changes shape.
+  The storage roots derive from the cached fabric's shared volumes as the
+  canonical cluster mount form at zero extra shells, and the per-machine
+  hosting root is the machine's own reported location — the boot disk lands
+  beside its config, refused before staging when no drive-rooted location
+  answers. Every node mutation is followed by the control plane's refresh
+  read so SCVMM never drifts: after the attach it is mandatory (a failed
+  refresh re-raises naming the step and the build retries), after the eject
+  it is best-effort (the built-callback save never blocks on a sync), and
+  the ride's power-on rides the control plane's start verb. The plugin
+  composes no boot-order write of its own — the refresh is a read, and the
+  SCVMM-side boot-order write stays the documented fallback for the live
+  check. Direct mode answers its own seams untouched on every verb.
 - Wire the SCVMM lifecycle: the compute resource's create, edit, and destroy
   verbs now ride the SCVMM control plane behind the same prepended entry. The
   compound create validates the placement scope (a cloud xor a host group,

@@ -116,9 +116,10 @@ module ForemanHyperv
     end
 
     # The id round-trip (core passes the ids available_clusters emitted into
-    # here): resolve the cluster by id OR name, then answer its CSVs. The id a
-    # storage domain carries is the CSV's own name until Phase 5 decides the
-    # storage-root path derivation.
+    # here): resolve the cluster by id OR name, then answer its CSVs. The id
+    # a storage domain carries is the DERIVED storage root (D-P5-1 — the
+    # canonical CSV mount form), so a form pick validates against the roots
+    # the bootdisk seam answers.
     def available_storage_domains(cluster_id = nil)
       return super unless scvmm_management?
 
@@ -156,9 +157,15 @@ module ForemanHyperv
       return [] if cluster.nil?
 
       cluster_name = cluster[:name].to_s
-      scvmm_csvs.select { |csv| csv[:cluster_name].to_s == cluster_name }.map do |csv|
-        Hyperv::ApiStorageDomain.new(csv[:name], csv[:name], csv[:capacity], csv[:free_space], nil)
-      end
+      scvmm_csvs.select { |csv| csv[:cluster_name].to_s == cluster_name }
+                .filter_map do |csv|
+                  # A CSV whose name the canonical form cannot carry names no
+                  # root: it is dropped, never offered as a placement.
+                  root = scvmm_csv_root(csv)
+                  next if root.nil?
+
+                  Hyperv::ApiStorageDomain.new(csv[:name], root, csv[:capacity], csv[:free_space], nil)
+                end
     rescue StandardError => e
       Rails.logger.warn "The SCVMM storage domains for #{name} could not be read: #{e.class}"
       []

@@ -128,6 +128,15 @@ module ForemanHyperv
         else
           [discover_node_address(node_name), nil]
         end
+      compose_node_endpoint(identity_host, identity_port)
+    end
+
+    # The composition half of node_endpoint: the CR's scheme/port wrap the
+    # resolved identity, and the transport ladder runs on the composed
+    # endpoint. The SCVMM arm resolves its identity from the fabric and
+    # rides this same ladder (finding 6: overrides first, then the fabric's
+    # node identity; direct-mode addressing rides it untouched).
+    def compose_node_endpoint(identity_host, identity_port)
       base = begin
         URI.parse(url.to_s)
       rescue URI::Error
