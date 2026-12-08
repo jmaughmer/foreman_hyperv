@@ -170,12 +170,17 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
   # new_vm answers — in the builder, and the selects read the object's values
   # through public_send. The OpenStruct legs answer everything; this one answers
   # only what fog and the extensions declare — the shape that caught the
-  # boot-device select rendering dead when its reader went missing.
+  # boot-device select and the nested-attributes writers going missing (core's
+  # fields_for keys its collection path off the *_attributes= writers; without
+  # them the form renders one phantom row and trips a local it never passes).
   test 'the direct vm form renders against the real preview object' do
     @cr.stubs(:test_connection).returns(true)
     @cr.stubs(:bootdisk_storage_roots).returns(['C:\VMs'])
     vm = @cr.new_vm
     refute_nil vm, 'the preview builds under the mocked client'
+    assert vm.respond_to?(:boot_device), 'the boot-device reader the select reads'
+    assert vm.respond_to?(:interfaces_attributes=), 'the NIC nested-attributes writer'
+    assert vm.respond_to?(:volumes_attributes=), 'the volume nested-attributes writer'
     f = ActionView::Helpers::FormBuilder.new('vm', vm, @view, {})
     html = render_partial('compute_resources_vms/form/hyperv/base',
                           locals: { f: f, compute_resource: @cr, new_host: true, new_vm: true })

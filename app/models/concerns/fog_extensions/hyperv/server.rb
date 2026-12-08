@@ -21,6 +21,14 @@ module FogExtensions
         hard_drives
       end
 
+      # Not dead: core's fields_for keys its nested-collection path off these
+      # writers (a respond_to? on *_attributes=). Without them the new-machine
+      # form renders one phantom row and trips a local it never passes; the
+      # create path reads the nested attrs from the hash, so the sink is empty.
+      def interfaces_attributes=(_attributes); end
+
+      def volumes_attributes=(_attributes); end
+
       def cluster_name
         @cluster_name
       end
