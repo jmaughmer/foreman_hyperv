@@ -68,10 +68,13 @@ module ForemanHyperv
 
     # The SCVMM listing is ONE shell — the central Get-SCVirtualMachine answers
     # every machine, so there is no per-node fan-out and no listing pipeline.
+    # The fog servers collection answers it lazily through the dispatch (get_vm
+    # rides the SCVMM listing), the shape core's vms and the stand-alone
+    # direct arm answer.
     def vms(attrs = {})
       return super unless scvmm_management?
 
-      client.get_scvmm_vm.map { |row| client.servers.new(row) }
+      client.servers(attrs)
     end
 
     # The D3 lookup (either GUID), the miss contract core expects, and the

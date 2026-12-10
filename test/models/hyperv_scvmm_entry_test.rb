@@ -26,10 +26,11 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
 # A fog double that scripts the listing/lookup read (an Array lists, a Hash of
-# id=>row looks up, a miss raises the D3 sentinel) and the model builder, so
-# the one-shell budget and the route warm are counted, not inferred.
+# id=>row looks up, a miss raises the D3 sentinel), the servers collection it
+# answers, and the model builder, so the one-shell budget and the route warm
+# are counted, not inferred.
 class ScvmmFogDouble
-  attr_reader :listing_calls, :servers
+  attr_reader :listing_calls
 
   def initialize(rows:, servers:)
     @rows = rows
@@ -45,6 +46,12 @@ class ScvmmFogDouble
     raise Fog::Errors::NotFound, "no virtual machine matches #{id}" if row.nil?
 
     row
+  end
+
+  # The fog servers collection: it answers .new(row) (the lookup's model
+  # builder) and the listing dispatch reads through it.
+  def servers(_attrs = {})
+    @servers
   end
 end
 
@@ -236,17 +243,16 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
 
   # ---- the listing is one shell, no per-node fan-out ----------------------------
 
-  def test_vms_answers_the_central_listing_in_one_shell
+  def test_vms_answers_the_fog_collection_and_defers_the_listing_to_it
     cr = build_scvmm_cr
-    rows = [
-      { id: 'vm-1', name: 'vm-1', computer_name: 'node1' },
-      { id: 'vm-2', name: 'vm-2', computer_name: 'node2' }
-    ]
-    fog = ScvmmFogDouble.new(rows: rows, servers: ScvmmServersDouble.new)
+    servers_double = ScvmmServersDouble.new
+    fog = ScvmmFogDouble.new(rows: {}, servers: servers_double)
     cr.stubs(:client).returns(fog)
 
-    assert_equal %w[vm-1 vm-2], cr.vms.map(&:name)
-    assert_equal 1, fog.listing_calls, 'the listing is one shell, no per-node fan-out'
+    listed = cr.vms
+
+    assert_same servers_double, listed, 'the SCVMM listing answers the fog servers collection'
+    assert_equal 0, fog.listing_calls, 'the listing rides the collection lazily (the get_vm dispatch), not the call'
   end
 
   # ---- the find-by-uuid read: D3 lookup, route warm, miss contract --------------
