@@ -332,6 +332,19 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
+  def test_a_network_less_nic_child_is_skipped_not_composed
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    # Foreman's default NIC for a template clone carries no VM-network source.
+    # A bare New-SCVirtualNetworkAdapter NullReferenceExceptions on the server,
+    # so the child is SKIPPED (the template carries its own hardware), not sent.
+    cr.create_vm(create_attrs)
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal [], intent[:network_adapters], 'a network-less NIC must not compose a child'
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
   def test_the_mac_pool_grant_targets_the_created_adapter
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
                         get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })

@@ -73,11 +73,13 @@ module ForemanHyperv
 
     # The fog child hashes for the compound create's -JobGroup NIC children
     # (the probe's VMHost composition set: no MAC parameter — the grants ride
-    # after the create).
+    # after the create). A network-less NIC is SKIPPED, not composed: SCVMM
+    # NullReferenceExceptions on a bare New-SCVirtualNetworkAdapter, and a
+    # template clone already carries its own hardware.
     def scvmm_compose_nic_children(interfaces)
-      interfaces.map do |iface|
+      interfaces.filter_map do |iface|
         compute = scvmm_nic_compute(iface)
-        {
+        child = {
           vm_network: compute[:vm_network_id].presence,
           vm_subnet: compute[:vm_subnet_id].presence,
           logical_switch: compute[:logical_switch_id].presence,
@@ -85,6 +87,7 @@ module ForemanHyperv
           ipv4_address_pool: compute[:ipv4_address_pool_id].presence,
           ipv6_address_pool: compute[:ipv6_address_pool_id].presence
         }.compact
+        child if child.any?
       end
     end
 
