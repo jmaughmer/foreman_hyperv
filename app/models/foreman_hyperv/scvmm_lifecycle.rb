@@ -357,10 +357,11 @@ module ForemanHyperv
     # failed read keeps polling (one unreachable read is not a failed job)
     # until the ceiling answers indeterminate.
     def scvmm_poll_job(job_id)
+      deadline = Time.now.utc + SCVMM_JOB_WAIT_CEILING
       loop do
         status = scvmm_job_status(job_id)
         return status if status.match?(SCVMM_JOB_TERMINAL)
-        break if Time.now.utc >= scvmm_job_wait_deadline
+        break if Time.now.utc >= deadline
 
         sleep SCVMM_JOB_POLL_INTERVAL
       end
@@ -372,10 +373,6 @@ module ForemanHyperv
     rescue StandardError => e
       logger.warn "Hyperv #{name}: the SCVMM job read failed (#{e.class}); the wait keeps polling"
       ''
-    end
-
-    def scvmm_job_wait_deadline
-      Time.now.utc + SCVMM_JOB_WAIT_CEILING
     end
 
     # The finding-5 safety net: the host's uuid is corrected when the

@@ -450,7 +450,10 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   def test_the_ceiling_answers_indeterminate_without_tearing_down
     cr = build_scvmm_cr(get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Running' })
-    cr.stubs(:scvmm_job_wait_deadline).returns(Time.now.utc - 1)
+    # The ceiling is computed once at poll start; move the clock past it at the
+    # first deadline check — the wait must end itself indeterminate, never spin.
+    t0 = Time.now.utc
+    Time.stubs(:now).returns(t0, t0 + ForemanHyperv::ScvmmLifecycle::SCVMM_JOB_WAIT_CEILING + 60)
 
     assert_equal :indeterminate, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
     assert_equal 0, cr.client.call_count(:start_scvmm_vm)
