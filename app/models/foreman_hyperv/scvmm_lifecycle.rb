@@ -236,7 +236,9 @@ module ForemanHyperv
     rescue ArgumentError, Fog::Hyperv::Errors::OperationRefused, Fog::Errors::NotFound
       raise
     rescue StandardError => e
-      raise StrandIndeterminate, format(_(TRANSPORT_INDETERMINATE_REFUSAL), error: e.class)
+      Rails.logger.warn("SCVMM compound create failed: #{e.class}: #{e.message}")
+      Rails.logger.warn(e.backtrace&.first(20)&.join("\n").to_s)
+      raise StrandIndeterminate, format(_(TRANSPORT_INDETERMINATE_REFUSAL), error: "#{e.class}: #{e.message}")
     end
 
     def scvmm_create_intent(attr, interfaces, volumes)

@@ -200,7 +200,9 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr = build_scvmm_cr(new_scvmm_vm: Fog::Hyperv::Errors::ServiceError.new('the wire dropped'))
     cr.stubs(:scvmm_clouds).returns([cloud_row])
 
-    assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
+    error = assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
+
+    assert_includes error.message, 'the wire dropped', 'the capture keeps the real error message'
   end
 
   def test_a_refusal_or_a_kwarg_guard_re_raises_without_indeterminate
