@@ -34,19 +34,23 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
 
   def test_plan_puts_a_run_step_in_the_plan
     action = ForemanHyperv::ScvmmJobWait.allocate
-    action.expects(:plan_self).with(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: true)
+    action.expects(:plan_self).with(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: true,
+                                    interfaces: [{ mac_address_pool_id: 'pool-1' }])
 
-    action.plan(7, SCVMM_ID, JOB_ID, true)
+    action.plan(7, SCVMM_ID, JOB_ID, true, [{ mac_address_pool_id: 'pool-1' }])
   end
 
   def test_run_delegates_to_the_resource_and_closes_the_clients
     compute = mock('compute')
-    compute.expects(:scvmm_finish_job_wait).with(SCVMM_ID, JOB_ID, start_after: true).returns(:completed)
+    ifaces = [{ mac_address_pool_id: 'pool-1' }]
+    compute.expects(:scvmm_finish_job_wait).with(SCVMM_ID, JOB_ID, start_after: true,
+                                                                   interfaces: ifaces).returns(:completed)
     ::ComputeResource.expects(:unscoped).returns(mock('scope', find: compute))
     ForemanHyperv::ClientRegistry.expects(:close_all)
 
     action = ForemanHyperv::ScvmmJobWait.allocate
-    action.stubs(:input).returns(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: true)
+    action.stubs(:input).returns(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: true,
+                                 interfaces: ifaces)
     output = {}
     action.stubs(:output).returns(output)
 

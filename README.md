@@ -185,6 +185,31 @@ adapter to synthetic.
   proof verifies no unsafe entries remain, so a destroy can keep a folder
   while unregistering the VM.
 
+### SCVMM management mode: asynchronous provisioning
+
+When the compute resource runs in SCVMM management mode, machine creation is
+**asynchronous**: the SCVMM server answers the create immediately and
+materializes the machine's hardware — network adapters, pool-allocated MACs and
+IPs — only after its clone job completes. Foreman therefore defers NIC matching
+and pool grants while the machine is `UnderCreation`, and a **"Wait for the
+SCVMM job to finish"** task reconciles the machine's UUID, executes the deferred
+grants, maps the materialized adapters onto the host's interfaces, and powers
+the machine on (when power-on was requested) once the job completes. Power-on
+after an SCVMM create is owned by that job wait, not by host creation.
+
+A machine with no adapters — a template that carries no NIC — reconciles
+cleanly: there is nothing to map and nothing to refuse.
+
+**Managed PXE/DHCP builds need an explicit MAC.** `provision_method: 'build'`
+hosts on a subnet with a DHCP or TFTP proxy run `setDHCP`/`setTFTP`
+synchronously during host creation (priority 10), before SCVMM has
+materialized a pool-allocated MAC. Name an explicit MAC address at create time
+for those hosts. Image/template, unmanaged, static-IP, and boot-disk flows work
+with deferred NIC matching and need no explicit MAC.
+
+See the project's architecture decision record for the async create boundary
+(ADR 0002 — SCVMM async create vs Foreman core's synchronous NIC matching).
+
 ### Slow links and WAN links
 
 * `hyperv_operation_timeout` (90 s default) bounds one WinRM command;

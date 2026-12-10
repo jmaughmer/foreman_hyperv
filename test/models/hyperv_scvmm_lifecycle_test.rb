@@ -148,7 +148,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
                                         job: { id: JOB_ID, name: 'clone', status: 'Running' },
                                         completed: false })
     cr.stubs(:scvmm_clouds).returns([cloud_row])
-    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, cr.id, SCVMM_ID, JOB_ID, false)
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, cr.id, SCVMM_ID, JOB_ID, false, [])
 
     server = cr.create_vm(create_attrs)
 
@@ -162,7 +162,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
                                         job: { id: JOB_ID, name: 'clone', status: 'Running' },
                                         completed: false })
     cr.stubs(:scvmm_clouds).returns([cloud_row])
-    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, cr.id, SCVMM_ID, JOB_ID, true)
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, cr.id, SCVMM_ID, JOB_ID, true, [])
 
     cr.create_vm(create_attrs(start: true))
   end
@@ -467,5 +467,67 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     Host::Managed.stubs(:where).returns(mock('relation', first: host))
 
     cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+  end
+
+  # ---- the job wait's deferred grants + NIC reconciliation --------------------
+
+  # The create's pool grants and NIC map ride the job wait: the machine is
+  # UnderCreation and carries no adapters until the job completes, so the
+  # grants execute on Completed and the materialized adapters land on the
+  # host's physical interfaces. A NIC-less template (zero adapters) answers
+  # cleanly — nothing to map, nothing to refuse.
+  def test_the_job_wait_executes_the_deferred_pool_grants_on_completion
+    cr = build_scvmm_cr(
+      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1' }] }
+    )
+    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+
+    assert_equal :completed,
+                 cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false,
+                                                            interfaces: [{ mac_address_pool_id: 'pool-1' }])
+
+    kwargs = cr.client.last_kwargs(:grant_scvmm_mac_address)
+    assert_equal VM_GUID, kwargs[:id]
+    assert_equal 'adapter-1', kwargs[:network_adapter_id]
+    assert_equal 'pool-1', kwargs[:mac_address_pool]
+  end
+
+  def test_the_job_wait_maps_materialized_adapters_onto_the_host_interfaces
+    cr = build_scvmm_cr(
+      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1', mac_address: '00155D0A0B0C' }] }
+    )
+    nic = mock('nic')
+    nic.stubs(:physical?).returns(true)
+    nic.stubs(:compute_attributes).returns(nil)
+    nic.expects(:compute_attributes=).with('identity' => 'adapter-1')
+    nic.expects(:mac=).with('00155D0A0B0C')
+    nic.expects(:save!)
+    host = mock('host')
+    host.stubs(:uuid).returns(VM_GUID)
+    host.stubs(:interfaces).returns([nic])
+    Host::Managed.stubs(:where).returns(mock('relation', first: host))
+
+    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+  end
+
+  def test_a_nic_less_template_reconciles_cleanly_and_powers_on
+    cr = build_scvmm_cr(
+      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      get_scvmm_vm_display_summary: { network_adapters: [] }
+    )
+    nic = mock('nic')
+    nic.stubs(:physical?).returns(true)
+    host = mock('host')
+    host.stubs(:uuid).returns(VM_GUID)
+    host.stubs(:interfaces).returns([nic])
+    Host::Managed.stubs(:where).returns(mock('relation', first: host))
+
+    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
+    assert_equal 1, cr.client.call_count(:start_scvmm_vm)
   end
 end

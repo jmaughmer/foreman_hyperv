@@ -4,19 +4,37 @@ require 'test_helper'
 require 'active_support/test_case'
 require 'logger'
 
-# The Host::Managed-side compute-update contract, pinned on a plain double:
-# core's orchestration acts on exactly the return values these methods
-# answer, so a falsy super must propagate and a raising interface sync must
-# answer false — the old code filed the failure and then answered true, and
-# orchestration committed the next task on an update that never finished.
+# The Host::Managed-side compute-orchestration contract, pinned on a plain
+# double: core's orchestration acts on exactly the return values these methods
+# answer, so a falsy super must propagate, a raising interface sync must answer
+# false — the old code filed the failure and then answered true, and
+# orchestration committed the next task on an update that never finished — and
+# the SCVMM async create must defer core's synchronous NIC match and premature
+# power-on until the job wait reconciles the machine.
 #
 # The concern is PREPENDED onto the double, exactly as the engine prepends
 # it onto Host::Managed: `super` inside the concern reaches the double's own
 # methods, and the test sets what core would answer.
 class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   class FakeComputeResource
+    attr_writer :scvmm
+
     def to_s
       'test-cr'
+    end
+
+    def scvmm_management?
+      @scvmm == true
+    end
+  end
+
+  # The create answer's fog object as the deferral gate sees it: the transient
+  # job id is what separates an async create from a synchronous one.
+  class FakeScvmmServer
+    attr_reader :scvmm_job_id
+
+    def initialize(job_id)
+      @scvmm_job_id = job_id
     end
   end
 
@@ -38,18 +56,33 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   class FakeHost
     prepend ForemanHyperv::HostManagedExtensions
 
-    attr_accessor :provider, :compute_resource, :name, :sync_error
+    attr_accessor :provider, :compute_resource, :name, :sync_error, :vm
     attr_writer :interfaces, :super_answer
-    attr_reader :failures, :updated
+    attr_reader :failures, :updated, :mac_match_ran, :power_up_ran
 
     def initialize
       @failures = []
       @super_answer = true
+      @mac_match_ran = false
+      @power_up_ran = false
     end
 
     # Core's setComputeUpdate stand-in: the answer the double is set to.
     # rubocop:disable-next Naming/MethodName
     def setComputeUpdate
+      @super_answer
+    end
+
+    # Core's create-path hooks as stand-ins: the deferral tests assert which
+    # side — the override or core's super — actually answered.
+    def match_macs_to_nics(*)
+      @mac_match_ran = true
+      @super_answer
+    end
+
+    # rubocop:disable-next Naming/MethodName
+    def setComputePowerUp
+      @power_up_ran = true
       @super_answer
     end
 
@@ -207,5 +240,66 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
 
     assert_equal({ 0 => { 'type' => 'Nic::Managed' } }, attributes['compute_attributes']['interfaces_attributes'],
                  'the API posts an array; the compute side still sees indexed rows')
+  end
+
+  # ---- the SCVMM async-create deferral: match + power-on ride the job wait ----
+
+  # The SCVMM create is asynchronous: core reuses the create answer's fog
+  # object (carrying the transient job id) from setCompute through
+  # setComputeDetails and setComputePowerUp, so the deferral gate sees it at
+  # both. While the job runs the machine has no hardware — core's synchronous
+  # NIC match and premature power-on must defer; every other shape takes super.
+  def build_deferral_host(scvmm:, job_id:, provider: 'Hyper-V')
+    host = build_host(provider: provider)
+    host.compute_resource.scvmm = scvmm
+    host.vm = FakeScvmmServer.new(job_id)
+    host
+  end
+
+  def test_an_async_scvmm_create_defers_the_nic_match
+    host = build_deferral_host(scvmm: true, job_id: 'job-1')
+
+    assert_equal true, host.match_macs_to_nics(:mac)
+    refute host.mac_match_ran, "the deferral must keep core's synchronous match from running"
+  end
+
+  def test_an_async_scvmm_create_defers_the_power_on
+    host = build_deferral_host(scvmm: true, job_id: 'job-1')
+
+    assert_equal true, host.setComputePowerUp
+    refute host.power_up_ran, 'the job wait owns the post-create start; core must not race it'
+  end
+
+  def test_a_synchronous_create_matches_and_powers_up_through_core
+    host = build_deferral_host(scvmm: true, job_id: nil)
+
+    assert_equal true, host.match_macs_to_nics(:mac)
+    assert host.mac_match_ran
+    assert_equal true, host.setComputePowerUp
+    assert host.power_up_ran
+  end
+
+  def test_direct_mode_defers_nothing
+    host = build_deferral_host(scvmm: false, job_id: 'job-1')
+
+    assert_equal true, host.match_macs_to_nics(:mac)
+    assert host.mac_match_ran
+    assert_equal true, host.setComputePowerUp
+    assert host.power_up_ran
+  end
+
+  def test_a_non_hyper_v_host_defers_nothing
+    host = build_deferral_host(scvmm: true, job_id: 'job-1', provider: 'Libvirt')
+
+    assert_equal true, host.match_macs_to_nics(:mac)
+    assert host.mac_match_ran
+  end
+
+  def test_a_reloaded_machine_with_no_live_job_id_matches_through_core
+    host = build_deferral_host(scvmm: true, job_id: 'job-1')
+    host.vm = nil
+
+    assert_equal true, host.match_macs_to_nics(:mac)
+    assert host.mac_match_ran
   end
 end

@@ -1,5 +1,13 @@
 ## v0.3.0
 
+- Resolve the SCVMM async-create boundary in-gem: host-create orchestration
+  defers core's synchronous NIC match and premature power-on while an SCVMM
+  create job runs (the machine is `UnderCreation` and carries no hardware yet),
+  and the "Wait for the SCVMM job to finish" task now owns the deferred pool
+  grants, the UUID reconciliation, the NIC/MAC mapping onto the host's
+  interfaces, and the post-create power-on. A NIC-less template reconciles
+  cleanly. Managed PXE/DHCP builds (synchronous `setDHCP`/`setTFTP`) require an
+  explicit MAC at create time — documented in the Operator Guide (ADR 0002).
 - Give the SCVMM management mode its Web UI surface: the compute-resource
   form gains the management-mode selector and the server/port/job-timeout
   fields (the model's refuse-don't-repair bounds — 5..55 and strictly below

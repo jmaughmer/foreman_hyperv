@@ -32,6 +32,32 @@ module ForemanHyperv
       end
     end
 
+    # The job wait's NIC reconciliation: materialized adapters land on the
+    # host's physical interfaces (identity + MAC). A NIC-less template answers
+    # cleanly; a count mismatch maps what pairs and logs the rest, never refuses.
+    def scvmm_reconcile_host_nics(host, server)
+      return nil unless host
+
+      adapters = Array(client.get_scvmm_vm_display_summary(id: scvmm_wire_id(server))[:network_adapters])
+      return nil if adapters.empty?
+
+      nics = host.interfaces.select(&:physical?)
+      if nics.empty?
+        logger.warn "Hyperv #{name}: the machine carries #{adapters.size} adapter(s) but the host has none"
+        return nil
+      end
+
+      adapters.first(nics.size).each_with_index do |adapter, index|
+        nic = nics[index]
+        nic.compute_attributes = (nic.compute_attributes || {}).merge('identity' => adapter[:id].to_s)
+        nic.mac = adapter[:mac_address]
+        nic.save!
+      end
+      return nil if adapters.size == nics.size
+
+      logger.warn "Hyperv #{name}: #{adapters.size} adapter(s) != #{nics.size} interface(s); extras unmapped"
+    end
+
     # The save-path NIC edit: removals revoke their granted IP first, updates
     # re-gate and re-pool, new rows add-then-grant. One adapter read serves
     # every row that names an existing identity.

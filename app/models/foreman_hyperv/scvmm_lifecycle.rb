@@ -55,16 +55,18 @@ module ForemanHyperv
          'job\'s outcome is the operator\'s to check.')
 
     # The job wait's finisher (the Dynflow action calls it across objects, so
-    # it is public): the terminal status decides — completion reconciles and
-    # (when asked) powers on, a failed or cancelled job fails the task loudly,
-    # and the ceiling answers indeterminate. Nothing here tears anything down.
-    def scvmm_finish_job_wait(scvmm_id, job_id, start_after:)
+    # it is public): completion reconciles the uuid, runs the deferred grants,
+    # maps the NICs, and powers on; failure fails loudly, ceiling indeterminate.
+    def scvmm_finish_job_wait(scvmm_id, job_id, start_after:, interfaces: [])
       status = scvmm_poll_job(job_id)
       return :indeterminate if status.nil?
       raise Foreman::Exception, format(_(JOB_FAILED_REFUSAL), status: status) unless status.match?(/Completed/i)
 
       row = client.get_scvmm_vm(id: scvmm_id)
-      scvmm_reconcile_host_uuid(row)
+      host = scvmm_reconcile_host_uuid(row)
+      server = client.servers.new(row)
+      scvmm_materialize_created_nics(server, Array(interfaces).map(&:deep_symbolize_keys))
+      scvmm_reconcile_host_nics(host, server)
       client.start_scvmm_vm(id: row[:id].presence || scvmm_id) if start_after
       :completed
     end
@@ -301,12 +303,11 @@ module ForemanHyperv
       server = client.servers.new(row)
       server.scvmm_job_id = job[:id] if job
       server.scvmm_status = job[:status] if job
-      scvmm_materialize_created_nics(server, interfaces)
       if job
-        ForemanTasks.async_task(ForemanHyperv::ScvmmJobWait, id, row[:scvmm_id], job[:id], start)
+        # The grants and NIC map ride the job wait — no adapters until it completes.
+        ForemanTasks.async_task(ForemanHyperv::ScvmmJobWait, id, row[:scvmm_id], job[:id], start, interfaces)
       else
-        # The seam never captured a job: the machine is materialized, but
-        # there is nothing to poll — the grants rode, the power waits.
+        # No job captured: nothing to poll and nothing to defer to.
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
       end
       server
@@ -380,16 +381,19 @@ module ForemanHyperv
     # The finding-5 safety net: the host's uuid is corrected when the
     # reconciled row disagrees with it. The machine was created through
     # SCVMM; its VMId is the identity every later read rides.
+    # It answers the resolved host for the job wait's NIC map.
     def scvmm_reconcile_host_uuid(row)
       vmid = row[:id].presence
-      return unless vmid
+      return nil unless vmid
 
       host = Host::Managed.where(compute_resource_id: id, uuid: [vmid, row[:scvmm_id].to_s]).first
-      return unless host && !host.uuid.to_s.casecmp(vmid.to_s).zero?
+      return nil unless host
+      return host if host.uuid.to_s.casecmp(vmid.to_s).zero?
 
       # Surgical: the uuid joins the materialized identity, validations have no say.
       host.update_column(:uuid, vmid) # rubocop:disable Rails/SkipsModelValidations -- the identity correction
       logger.info "Hyperv #{name}: reconciled a machine's uuid to its materialized VMId after the job wait"
+      host
     end
 
     # The D3 wire identity: the VMId when the machine carries one, the SCVMM

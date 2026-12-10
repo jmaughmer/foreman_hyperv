@@ -29,6 +29,24 @@ module ForemanHyperv
                      compute_resource: compute_resource, name: name, e: e), e
     end
 
+    # SCVMM creates are asynchronous: while the job runs the machine is
+    # UnderCreation, so core's sync NIC match and power-on defer to the job
+    # wait. Direct/synchronous/reloaded shapes take super untouched.
+    def match_macs_to_nics(*args)
+      return super unless scvmm_async_nic_deferral?
+
+      logger.info "Deferring NIC matching for #{name}: the SCVMM create job is still running"
+      true
+    end
+
+    # rubocop:disable-next Naming/MethodName
+    def setComputePowerUp
+      return super unless scvmm_async_nic_deferral?
+
+      logger.info "Deferring power-on for #{name}: the SCVMM job wait owns it"
+      true
+    end
+
     # Light mode renders bootdisk-scope templates so the ISO carries only boot
     # bits; the machine fetches its kernel from the smart proxy. It stays an
     # explicit opt-in: unstated firmware IS bios for this provider (bootdisk with
@@ -55,6 +73,13 @@ module ForemanHyperv
     end
 
     private
+
+    # The deferral gate: an SCVMM-mode create whose job has not finished. The
+    # job id rides the transient create-answer fog object core reuses throughout.
+    def scvmm_async_nic_deferral?
+      provider == 'Hyper-V' && compute_resource&.scvmm_management? &&
+        vm.present? && vm.scvmm_job_id.present?
+    end
 
     def hyperv_sync_interfaces
       unmapped_ifaces = interfaces.select { |iface| iface.physical? && iface.compute_attributes['identity'].blank? }
