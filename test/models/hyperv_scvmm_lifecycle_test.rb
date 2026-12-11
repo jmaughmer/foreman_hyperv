@@ -206,6 +206,22 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_includes error.message, 'the wire dropped', 'the capture keeps the real error message'
   end
 
+  # The capture interpolates the raw error into the refusal, and Foreman's
+  # Exception#message runs that message through `% @params` — a stray % or a
+  # control character in the raw error crashes the read. Sanitize first.
+  def test_the_transport_capture_sanitizes_the_raw_error_message
+    malicious = StandardError.new("wire dropped\x00 with %s and %<evil>s tokens")
+    cr = build_scvmm_cr(new_scvmm_vm: malicious)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    error = assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
+
+    assert_includes error.message, 'wire dropped', 'the sanitized capture keeps the readable core'
+    refute_includes error.message, "\x00"
+    refute_includes error.message, '%s'
+    refute_includes error.message, '%<evil>s'
+  end
+
   def test_a_refusal_or_a_kwarg_guard_re_raises_without_indeterminate
     cr = build_scvmm_cr(new_scvmm_vm: Fog::Hyperv::Errors::OperationRefused.new('refused'))
     cr.stubs(:scvmm_clouds).returns([cloud_row])
