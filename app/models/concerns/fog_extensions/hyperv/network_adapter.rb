@@ -110,6 +110,8 @@ module FogExtensions
       end
 
       def compute_attributes
+        return scvmm_compute_attributes if service&.scvmm?
+
         attributes
           .slice(
             :id,
@@ -175,6 +177,26 @@ module FogExtensions
       end
 
       private
+
+      # The SCVMM adapter's change-detect row: the fabric keys are the adapter's
+      # identity here, and a nil is the honest "unbound" fact — compacting it would
+      # hide a nil-to-bind change, leaving the edit seam's logical-switch refusal
+      # unreachable. The VLAN readers ride a wire read this channel never answers.
+      def scvmm_compute_attributes
+        attributes
+          .slice(
+            :id,
+            :vm_network_id, :vm_network_name,
+            :vm_subnet_id, :vm_subnet_name,
+            :logical_switch_id, :logical_switch_name,
+            :port_classification_id, :port_classification_name,
+            :mac_address_type, :mac_address_pool_id,
+            :ipv4_address_type, :ipv4_address_pool_id,
+            :ipv6_address_type, :ipv6_address_pool_id,
+            :vlan_enabled, :vlan_id
+          )
+          .merge(identity: id)
+      end
 
       def parse_vlan_list(list)
         FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(list)

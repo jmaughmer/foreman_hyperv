@@ -35,7 +35,13 @@ module FogExtensions
         vhd.basename = new_basename
       end
 
+      # SCVMM: a persisted disk row is immutable across edits (the form disables
+      # its knobs; the save surface no-ops a row that carries its identity), and
+      # the VHD-file pair reads through a cmdlet the SCVMM client is not admitted
+      # to — so identity alone is the honest change-detect fact on this channel.
       def compute_attributes
+        return attributes.slice(:id) if service&.scvmm?
+
         attributes
           .slice(:id)
           .merge(
