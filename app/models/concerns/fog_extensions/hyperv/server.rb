@@ -92,6 +92,10 @@ module FogExtensions
       # Boot-disk media mode for the generator: 'light' or 'full'.
       attr_accessor :bootdisk_mode
 
+      # SCVMM create-form placement/image state: read by _base_scvmm and
+      # round-tripped through scvmm_preview_vm; fog never persists these.
+      attr_accessor :vm_host, :vm_template_id, :hardware_profile_id, :storage_classification_id
+
       # The create's default boot rung: the new-machine preview answers it for
       # the form's boot-device select (select_f reads the object's value), and
       # the create defaults the same rung when the submitted key is absent.
