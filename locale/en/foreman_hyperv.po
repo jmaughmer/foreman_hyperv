@@ -1552,9 +1552,7 @@ msgid "VM Network"
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:45
-msgid ""
-"The fabric VM network the adapter attaches to; a cloud-scoped create accepts "
-"only the cloud's networks."
+msgid "The fabric VM network the adapter attaches to."
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_network_scvmm.html.erb:49

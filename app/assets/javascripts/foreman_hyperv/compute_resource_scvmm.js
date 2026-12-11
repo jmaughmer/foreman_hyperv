@@ -102,7 +102,8 @@ function hypervScvmmFindFabric(rows, id) {
 
 // The placement scope is one-or-the-other: naming one clears and dims the
 // other (the create gate refuses both — the UI never submits the pair). A
-// cloud also sweeps the networks and storage classifications it names.
+// cloud sweeps the storage classifications it names; the VM networks stay
+// whole — SCVMM 2025 models no cloud-to-network relation to sweep by.
 function hypervScvmmPlacementScopeChange(item, kind) {
   var form = $(item).closest('form');
   var otherName = kind === 'cloud' ? 'host_group_id' : 'cloud_id';
@@ -121,16 +122,14 @@ function hypervScvmmPlacementScopeChange(item, kind) {
     var cloud = hypervScvmmFindFabric(fabric.clouds || [], $(item).val());
     var networks = form.find('select[name$="[vm_network_id]"]');
     var classifications = form.find('select[name$="[storage_classification_id]"]');
-    if (!cloud) {
-      hypervScvmmFillOptions(networks, fabric.vm_networks || []);
+    // SCVMM 2025 models no cloud<->VM-network relation (vm_network_ids is null),
+    // so every fabric VM network stays selectable regardless of cloud scope.
+    hypervScvmmFillOptions(networks, fabric.vm_networks || []);
+    if (!cloud || !cloud.storage_classification_ids) {
       hypervScvmmFillOptions(classifications, fabric.storage_classifications || []);
       return;
     }
-    var networkIds = (cloud.vm_network_ids || []).map(String);
     var storageIds = (cloud.storage_classification_ids || []).map(String);
-    hypervScvmmFillOptions(networks, (fabric.vm_networks || []).filter(function (row) {
-      return networkIds.indexOf(String(row.id)) !== -1;
-    }));
     hypervScvmmFillOptions(classifications, (fabric.storage_classifications || []).filter(function (row) {
       return storageIds.indexOf(String(row.id)) !== -1;
     }));

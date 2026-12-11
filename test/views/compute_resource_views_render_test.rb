@@ -373,6 +373,17 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_not_includes base, 'hypervScvmm', 'the direct base never loads the SCVMM cascade'
   end
 
+  # The cascade once filtered the VM Network dropdown by cloud.vm_network_ids —
+  # a key SCVMM 2025 never answers (always a phantom null), so selecting any
+  # Cloud blanked the dropdown. The source-level guard pins the deletion; the
+  # live option-count leg rides the ui-smoke script's SCVMM arm.
+  test 'the scvmm cascade keeps the phantom cloud-network filter deleted' do
+    js = File.read(ForemanHyperv::Engine.root.join('app/assets/javascripts/foreman_hyperv/compute_resource_scvmm.js'))
+
+    assert_no_match(/cloud\.vm_network_ids/, js,
+                    'the phantom cloud.vm_network_ids filter blanks VM Network on every cloud selection')
+  end
+
   test 'the scvmm form renders degraded through a failed fabric read' do
     scvmm_cr = build_scvmm_cr
     scvmm_cr.stubs(:scvmm_fabric).raises(Fog::Hyperv::Errors::ServiceError, 'the fabric read dropped')

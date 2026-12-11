@@ -46,7 +46,7 @@
 <%= select_f f, :vm_network_id, network_choices, :first, :last, { include_blank: true },
              label: _('VM Network'), onchange: 'hypervScvmmNetworkChange(this);',
              data: { hyperv_scvmm_fabric_url: fabric_url },
-             help_inline: _('The fabric VM network the adapter attaches to; a cloud-scoped create accepts only the cloud\'s networks.') %>
+             help_inline: _('The fabric VM network the adapter attaches to.') %>
 <span class="label label-info hyperv-scvmm-isolation" data-hyperv-scvmm-isolation aria-live="polite"><%= isolation.presence || '' %></span>
 
 <%= select_f f, :vm_subnet_id, subnet_choices, :first, :last, { include_blank: true },
