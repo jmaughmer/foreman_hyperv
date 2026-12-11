@@ -477,6 +477,40 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
       job: nil, completed: true }
   end
 
+  # ADR 0003 §11.6 — the cross-mode invariant: every provider partial renders
+  # against a real fog object in BOTH modes. The render IS the reader check —
+  # Tags::Base#value public_sends every form-read key, so a key the model
+  # lacks is a 500 here by construction; the stub legs green no matter what
+  # ships, this leg fails on exactly the "form reads key X, model lacks it"
+  # regression class.
+  test 'every provider partial renders against a real fog object in both modes' do
+    @cr.stubs(:test_connection).returns(true)
+    @cr.stubs(:bootdisk_storage_roots).returns(['C:\\VMs'])
+    scvmm_cr = build_scvmm_cr
+    scvmm_cr.stubs(:test_connection).returns(true)
+
+    modes = {
+      'direct' => [@cr, @cr.new_vm, @cr.new_interface, @cr.new_volume],
+      'scvmm' => [scvmm_cr, scvmm_cr.new_vm, scvmm_cr.new_interface, scvmm_cr.new_volume]
+    }
+    modes.each do |mode, (cr, vm, nic, hdd)|
+      assert_kind_of Fog::Hyperv::Compute::Server, vm, "#{mode} preview"
+      base_f = ActionView::Helpers::FormBuilder.new('vm', vm, @view, {})
+      network_f = ActionView::Helpers::FormBuilder.new('vm[interfaces_attributes][0]', nic, @view, {})
+      volume_f = ActionView::Helpers::FormBuilder.new('vm[volumes_attributes][0]', hdd, @view, {})
+      base = render_partial('compute_resources_vms/form/hyperv/base',
+                            locals: { f: base_f, compute_resource: cr, new_host: true, new_vm: true })
+      network = render_partial('compute_resources_vms/form/hyperv/network',
+                               locals: { f: network_f, compute_resource: cr, new_host: true, new_vm: true })
+      volume = render_partial('compute_resources_vms/form/hyperv/volume',
+                              locals: { f: volume_f, compute_resource: cr, new_host: true, new_vm: true })
+      [base, network, volume].each_with_index do |html, index|
+        assert_kind_of String, html, "#{mode} partial #{index}"
+        assert_not_includes html, 'undefined method', "#{mode} partial #{index} rendered an error string"
+      end
+    end
+  end
+
   test 'the scvmm partials never render on a direct resource' do
     attrs = OpenStruct.new(memory_startup: 2.gigabytes, processor_count: 2)
     f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
