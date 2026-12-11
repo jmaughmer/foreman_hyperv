@@ -438,7 +438,9 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     cr.stubs(:sleep)
-    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+    relation = mock('relation')
+    relation.stubs(:first).returns(nil)
+    Host::Managed.stubs(:where).returns(relation)
 
     assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
     assert_equal 1, cr.client.call_count(:start_scvmm_vm)
@@ -460,7 +462,9 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     cr.stubs(:sleep)
-    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+    relation = mock('relation')
+    relation.stubs(:first).returns(nil)
+    Host::Managed.stubs(:where).returns(relation)
 
     assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
   end
@@ -480,7 +484,9 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     cr.stubs(:sleep)
-    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+    relation = mock('relation')
+    relation.stubs(:first).returns(nil)
+    Host::Managed.stubs(:where).returns(relation)
 
     assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
   end
@@ -532,7 +538,9 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
-    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+    relation = mock('relation')
+    relation.stubs(:first).returns(nil)
+    Host::Managed.stubs(:where).returns(relation)
     cr.stubs(:sleep)
     logger = mock('logger')
     logger.expects(:warn).with { |message| message.to_s.include?('no committed host matched') }
@@ -555,7 +563,9 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1' }] }
     )
     cr.stubs(:sleep)
-    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+    relation = mock('relation')
+    relation.stubs(:first).returns(nil)
+    Host::Managed.stubs(:where).returns(relation)
 
     assert_equal :completed,
                  cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false,
