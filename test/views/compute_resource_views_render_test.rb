@@ -2,6 +2,7 @@
 
 require 'test_helper'
 require 'ostruct'
+require_relative '../support/scvmm_lifecycle_double'
 
 # Real ERB rendering — the deploy scripts' `ERB.new(...).src | ruby -c`
 # "test" only syntax-checked the compiled source and NEVER executed it against a
@@ -282,14 +283,20 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
   # cached read the API endpoint answers (the Fog.mock! fixtures), and a
   # failed read rides the warning banner — never a 500 mid-form.
 
+  CLOUD_ID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+  NETWORK_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
+  SUBNET_ID = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
+
   def build_scvmm_cr
     cr = ForemanHyperv::Hyperv.new(
       name: 'scvmm-cr', url: 'http://vmm.example:5985/wsman', user: 'svc', password: 'x'
     )
     cr.hyperv_management_mode = 'scvmm'
+    # The mock client carries the management mode too: client.scvmm? is the
+    # seam the fog collections and the SCVMM preview answer through.
     cr.stubs(:client).returns(
       Fog::Compute.new(provider: :HyperV, hyperv_endpoint: 'http://vmm.example:5985/wsman',
-                       hyperv_username: 'svc', hyperv_password: 'x')
+                       hyperv_username: 'svc', hyperv_password: 'x', hyperv_management_mode: :scvmm)
     )
     # The member-route path helper needs the persisted id the real pages carry.
     cr.stubs(:id).returns(7)
@@ -355,6 +362,117 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     %w[name bus lun path size].each do |key|
       assert_includes volume, "host_compute_attributes_#{key}", "the SCVMM disk row renders #{key}"
     end
+  end
+
+  # The OpenStruct leg above answers every method — the shape that hid the
+  # form-seam 500. These legs render the same partials against the REAL fog
+  # objects the page carries: the preview the SCVMM new_vm answers, the NIC
+  # and disk rows the preview children build. A missing reader is a 500 here
+  # by construction — Tags::Base#value public_sends the form object without
+  # a respond_to? guard.
+  test 'the scvmm base partial renders against the real preview object and round-trips placement' do
+    scvmm_cr = build_scvmm_cr
+    scvmm_cr.stubs(:test_connection).returns(true)
+    vm = scvmm_cr.new_vm(
+      vm_host: 'node1.example.com',
+      vm_template_id: '4c5d6e7f-8091-4a2b-3c4d-5e6f708192a3',
+      hardware_profile_id: '5d6e7f80-91a2-4b3c-4d5e-6f708192a3b4',
+      storage_classification_id: '6e7f8091-a2b3-4c4d-5e6f-708192a3b4c5'
+    )
+    refute_nil vm, 'the preview builds under the mocked client'
+    assert_kind_of Fog::Hyperv::Compute::Server, vm
+    assert_equal 'node1.example.com', vm.vm_host, 'the named placement round-trips the form object'
+
+    f = ActionView::Helpers::FormBuilder.new('vm', vm, @view, {})
+    html = render_partial('compute_resources_vms/form/hyperv/base',
+                          locals: { f: f, compute_resource: scvmm_cr, new_host: true, new_vm: true })
+    %w[vm_cloud_id vm_host_group_id vm_vm_host vm_placement_path vm_vm_template_id
+       vm_hardware_profile_id vm_storage_classification_id vm_iso_upload_storage
+       vm_bootdisk_mode].each do |id|
+      assert_includes html, id
+    end
+  end
+
+  test 'the scvmm network and volume partials render against real fog child objects' do
+    scvmm_cr = build_scvmm_cr
+    nic = scvmm_cr.new_interface(vm_network_id: NETWORK_ID, vlan_id: 100)
+    assert_kind_of Fog::Hyperv::Compute::NetworkAdapter, nic
+    # The shadow guard (ADR 0003 §3.3): the NIC-row keys ride as FOG
+    # attributes — a prepend attr_accessor would strand them in ivars and
+    # break compute_attributes, change-detect, and the integer coercion.
+    assert_equal NETWORK_ID, nic.compute_attributes[:vm_network_id]
+    assert_equal 100, nic.compute_attributes[:vlan_id]
+
+    nic_f = ActionView::Helpers::FormBuilder.new('vm[interfaces_attributes][new_interfaces]', nic, @view, {})
+    nic_html = render_partial('compute_resources_vms/form/hyperv/network',
+                              locals: { f: nic_f, compute_resource: scvmm_cr, new_host: true, new_vm: true })
+    %w[vm_network_id vm_subnet_id logical_switch_id port_classification_id mac_address_type
+       mac_address mac_address_pool_id ipv4_address_type ipv4_address_pool_id
+       ipv6_address_type ipv6_address_pool_id vlan_id].each do |key|
+      assert_includes nic_html, "vm_interfaces_attributes_new_interfaces_#{key}"
+    end
+
+    hdd = scvmm_cr.new_volume
+    assert_kind_of Fog::Hyperv::Compute::HardDrive, hdd
+    hdd_f = ActionView::Helpers::FormBuilder.new('vm[volumes_attributes][new_volumes]', hdd, @view, {})
+    hdd_html = render_partial('compute_resources_vms/form/hyperv/volume',
+                              locals: { f: hdd_f, compute_resource: scvmm_cr, new_host: true, new_vm: true })
+    %w[name bus lun path size].each do |key|
+      assert_includes hdd_html, "vm_volumes_attributes_new_volumes_#{key}"
+    end
+  end
+
+  # The form-to-create leg: the only one that crosses the view-to-create seam
+  # end to end. The emitted name attributes — the wrapper's nesting, the
+  # partials' keys — parse into the params the create gate reads, and the
+  # composed NIC children prove the intent rode the whole way. The row key
+  # rides the submission's shape: the wrapper's template row (new_interfaces)
+  # is the gate's own delete-a-template key; a real row rides its index.
+  test 'the rendered form names parse into the create the wrapper composes' do
+    scvmm_cr = build_scvmm_cr
+    scvmm_cr.stubs(:test_connection).returns(true)
+    vm = scvmm_cr.new_vm
+
+    base_f = ActionView::Helpers::FormBuilder.new('vm', vm, @view, {})
+    base_html = render_partial('compute_resources_vms/form/hyperv/base',
+                               locals: { f: base_f, compute_resource: scvmm_cr, new_host: true, new_vm: true })
+    nic = scvmm_cr.new_interface
+    row_f = ActionView::Helpers::FormBuilder.new('vm[interfaces_attributes][0]', nic, @view, {})
+    row_html = render_partial('compute_resources_vms/form/hyperv/network',
+                              locals: { f: row_f, compute_resource: scvmm_cr, new_host: true, new_vm: true })
+
+    emitted = (base_html + row_html).scan(/name="([^"]+)"/).flatten
+    values = { '[cloud_id]' => CLOUD_ID, '[placement_path]' => 'C:\\VMs\\vm-form',
+               '[processor_count]' => '2', '[memory_startup]' => '2147483648',
+               '[vm_network_id]' => NETWORK_ID, '[vm_subnet_id]' => SUBNET_ID }
+    query = values.map do |suffix, value|
+      name = emitted.find { |emitted_name| emitted_name.end_with?(suffix) }
+      refute_nil name, "the rendered form emits no name ending #{suffix}"
+      "#{name}=#{value}"
+    end.join('&')
+
+    attrs = Rack::Utils.parse_nested_query(query).fetch('vm').merge('name' => 'vm-from-form')
+
+    # The create leg rides the lifecycle double: the fabric named, the
+    # compound create recorded — the same gates the API path rides.
+    scvmm_cr.stubs(:client).returns(TestSupport::ScvmmLifecycleFogDouble.new(new_scvmm_vm: completed_answer))
+    scvmm_cr.stubs(:scvmm_clouds).returns([{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [] }])
+    scvmm_cr.stubs(:scvmm_vm_networks).returns([{ id: NETWORK_ID, name: 'net-1', isolation_type: 'NoIsolation' }])
+    scvmm_cr.stubs(:scvmm_vm_subnets).returns([{ id: SUBNET_ID, name: 'subnet-1', vm_network_id: NETWORK_ID,
+                                                 subnet_vlans: [100] }])
+
+    scvmm_cr.create_vm(attrs)
+
+    intent = scvmm_cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal 'vm-from-form', intent[:name]
+    assert_equal CLOUD_ID, intent[:cloud]
+    assert_equal [{ vm_network: NETWORK_ID, vm_subnet: SUBNET_ID }], intent[:network_adapters]
+  end
+
+  def completed_answer
+    { vm: { id: '6cc7ff7b-2d34-4b52-8f97-5f0fef77e04e', scvmm_id: '0f9e8d7c-6b5a-4938-2c1b-0a9f8e7d6c5b',
+            name: 'vm-from-form', state: :Running },
+      job: nil, completed: true }
   end
 
   test 'the scvmm partials never render on a direct resource' do
