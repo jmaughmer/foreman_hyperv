@@ -57,8 +57,8 @@ claim; a fresh fabric might allow the subnet seed — unverified).
 
 ## Cross-references
 
-- This README — "SCVMM management mode: asynchronous provisioning" +
+- README.md — "SCVMM management mode: asynchronous provisioning" +
   "Refusals and what they mean".
-- Lab evidence: `../hyperv-sandbox/docs/evidence/scvmm-phase-7/phase-7.2b-gem-fix/`
-  — 25 (the fabric execution round + the seed measurements) and 26 (the 7.3
-  closure record).
+- Lab evidence (phase 7): the 7.2b gem-fix record — evidence 25 (the fabric
+  execution round + the seed measurements) and evidence 26 (the 7.3 closure
+  record).

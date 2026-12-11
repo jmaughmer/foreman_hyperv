@@ -15,7 +15,8 @@ Gem::Specification.new do |spec|
   spec.homepage      = 'https://github.com/ananace/foreman_hyperv'
   spec.license       = 'GPL-3.0'
 
-  spec.files         = Dir['{app,config,lib,locale}/**/*'] + %w[LICENSE.txt Rakefile README.md]
+  spec.files         = Dir['{app,config,lib,locale}/**/*'] +
+                       %w[LICENSE.txt Rakefile README.md docs/scvmm-addressing-boundary.md]
   spec.require_paths = ['lib']
 
   spec.required_ruby_version = '>= 3.0'
