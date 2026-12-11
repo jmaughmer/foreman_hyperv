@@ -17,6 +17,9 @@ module ForemanHyperv
     SCVMM_JOB_POLL_INTERVAL = 5
     SCVMM_JOB_WAIT_CEILING = 30 * 60
 
+    SCVMM_HOST_COMMIT_ATTEMPTS = 5
+    SCVMM_HOST_COMMIT_INTERVAL = 1
+
     # The Secure Boot template value the contract names (the Gen-1 guard stays
     # fog's; the plugin only rides the template on a Gen 2 machine).
     SCVMM_SECURE_BOOT_TEMPLATE = 'MicrosoftUEFICertificateAuthority'
@@ -407,14 +410,30 @@ module ForemanHyperv
       vmid = row[:id].presence
       return nil unless vmid
 
-      host = Host::Managed.where(compute_resource_id: id, uuid: [vmid, row[:scvmm_id].to_s]).first
-      return nil unless host
+      host = scvmm_find_committed_host(vmid, row[:scvmm_id].to_s)
+      if host.nil?
+        logger.warn "Hyperv #{name}: no committed host matched #{vmid} after SCVMM job wait; " \
+                    'UUID/NIC reconciliation skipped'
+        return nil
+      end
       return host if host.uuid.to_s.casecmp(vmid.to_s).zero?
 
       # Surgical: the uuid joins the materialized identity, validations have no say.
       host.update_column(:uuid, vmid) # rubocop:disable Rails/SkipsModelValidations -- the identity correction
       logger.info "Hyperv #{name}: reconciled a machine's uuid to its materialized VMId after the job wait"
       host
+    end
+
+    # Bounded retry: the host row can commit after a fast job's completion read.
+    def scvmm_find_committed_host(vmid, scvmm_id)
+      SCVMM_HOST_COMMIT_ATTEMPTS.times do |attempt|
+        host = Host::Managed.where(compute_resource_id: id, uuid: [vmid, scvmm_id]).first
+        return host if host
+        break if attempt + 1 >= SCVMM_HOST_COMMIT_ATTEMPTS
+
+        sleep SCVMM_HOST_COMMIT_INTERVAL
+      end
+      nil
     end
 
     # The D3 wire identity: the VMId when the machine carries one, the SCVMM

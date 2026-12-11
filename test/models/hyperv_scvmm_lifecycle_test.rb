@@ -437,6 +437,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
+    cr.stubs(:sleep)
     Host::Managed.stubs(:where).returns(mock('relation', first: nil))
 
     assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
@@ -458,6 +459,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       get_scvmm_job: { id: JOB_ID, name: 'create', status: 'SucceedWithInfo' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
+    cr.stubs(:sleep)
     Host::Managed.stubs(:where).returns(mock('relation', first: nil))
 
     assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
@@ -507,6 +509,38 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
   end
 
+  # The job-wait vs commit race: a fast job can finish before the host-create
+  # transaction commits. The bounded retry finds the host once it lands; a host
+  # that never commits completes the wait — but the skip is a visible warning.
+  def test_a_host_committing_after_the_job_wait_is_found_on_retry
+    cr = build_scvmm_cr(
+      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    host = mock('host')
+    host.stubs(:uuid).returns(VM_GUID)
+    relation = mock('relation')
+    relation.stubs(:first).returns(nil, host)
+    Host::Managed.stubs(:where).returns(relation)
+    cr.stubs(:sleep)
+
+    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+  end
+
+  def test_a_host_that_never_commits_warns_instead_of_skipping_silently
+    cr = build_scvmm_cr(
+      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+    cr.stubs(:sleep)
+    logger = mock('logger')
+    logger.expects(:warn).with { |message| message.to_s.include?('no committed host matched') }
+    cr.stubs(:logger).returns(logger)
+
+    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+  end
+
   # ---- the job wait's deferred grants + NIC reconciliation --------------------
 
   # The create's pool grants and NIC map ride the job wait: the machine is
@@ -520,6 +554,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
       get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1' }] }
     )
+    cr.stubs(:sleep)
     Host::Managed.stubs(:where).returns(mock('relation', first: nil))
 
     assert_equal :completed,
