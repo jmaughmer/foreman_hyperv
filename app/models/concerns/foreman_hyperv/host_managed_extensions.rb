@@ -41,7 +41,7 @@ module ForemanHyperv
 
     # rubocop:disable-next Naming/MethodName
     def setComputePowerUp
-      return super unless scvmm_async_nic_deferral?
+      return super unless scvmm_async_power_deferral?
 
       logger.info "Deferring power-on for #{name}: the SCVMM job wait owns it"
       true
@@ -79,6 +79,13 @@ module ForemanHyperv
     def scvmm_async_nic_deferral?
       provider == 'Hyper-V' && compute_resource&.scvmm_management? &&
         vm.present? && vm.scvmm_job_id.present?
+    end
+
+    # Bootdisk creates pass start_after: false to ScvmmJobWait and rely on
+    # core's setComputePowerUp (or BootdiskPull's deferred power step) after
+    # the ISO attaches — deferring it here would leave the machine off.
+    def scvmm_async_power_deferral?
+      scvmm_async_nic_deferral? && provision_method.to_s != 'bootdisk'
     end
 
     def hyperv_sync_interfaces

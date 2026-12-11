@@ -56,7 +56,7 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   class FakeHost
     prepend ForemanHyperv::HostManagedExtensions
 
-    attr_accessor :provider, :compute_resource, :name, :sync_error, :vm
+    attr_accessor :provider, :compute_resource, :name, :sync_error, :vm, :provision_method
     attr_writer :interfaces, :super_answer
     attr_reader :failures, :updated, :mac_match_ran, :power_up_ran
 
@@ -268,6 +268,20 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
 
     assert_equal true, host.setComputePowerUp
     refute host.power_up_ran, 'the job wait owns the post-create start; core must not race it'
+  end
+
+  # The bootdisk create passes start_after: false to the job wait — core's
+  # power-on (or BootdiskPull's deferred step after the ISO attaches) owns
+  # it. Deferring power-on here as well left the machine off: neither path
+  # powered it on.
+  def test_a_bootdisk_scvmm_create_defers_the_nic_match_but_not_the_power_on
+    host = build_deferral_host(scvmm: true, job_id: 'job-1')
+    host.provision_method = 'bootdisk'
+
+    assert_equal true, host.match_macs_to_nics(:mac)
+    refute host.mac_match_ran, 'the machine has no hardware until the job completes'
+    assert_equal true, host.setComputePowerUp
+    assert host.power_up_ran, 'the bootdisk create relies on this path to power the machine on'
   end
 
   def test_a_synchronous_create_matches_and_powers_up_through_core
