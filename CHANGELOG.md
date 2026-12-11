@@ -208,6 +208,26 @@
   the characters a real name has, placement is answered from listings the
   endpoint itself reported, and nothing the operator types is ever asked of
   the host as a filter
+- Fix the SCVMM create + grant seams against the measured live surface
+  (7.2b/7.3): the NIC children compose under the JobGroup spine without
+  `-VMHost`; the submitted Secure-Boot and job-status strings are cast to the
+  shapes the cmdlets answer; and the pool-family grant/revoke paths are
+  rewired to the live `Grant-SCIPAddress` / `Revoke-SCIPAddress` surface
+  (the grant names the adapter by object type + id, the revoke resolves the
+  allocation by address and returns it) — the create-time NIC child carries
+  no pool parameter; the pools ride the post-create grants
+- Delete the unsatisfiable `:cloud_scope` create branch (7.3): the phantom
+  gate refused every cloud-named create the fabric could not satisfy; the
+  refusal and the NIC-less cloud-named create are both live-proven through
+  the phase's first fully-green chain
+- Document the SCVMM addressing boundary for operators
+  (`docs/scvmm-addressing-boundary.md`): MAC-grant addressing
+  (explicit static MAC + the pool grant coupling) is live-proven to Running
+  with its NIC reconciled; address-from-pool needs a VM Subnet tie the
+  headless SCVMM 2025 PowerShell surface cannot seed (measured: every
+  `New-SCVMSubnet` shape refused; the subnet space is global; every
+  `New-SCStaticIPAddressPool` parameter set is anchored) — a real limitation,
+  at least headless, partly lab-specific; the README cross-references it
 
 ## v0.2.2 2026-11-16
 
