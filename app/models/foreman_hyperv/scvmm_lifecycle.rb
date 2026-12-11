@@ -8,10 +8,12 @@ module ForemanHyperv
   module ScvmmLifecycle
     extend ActiveSupport::Concern
 
-    # The terminal job vocabulary is the create poll's own (fog's bounded sync
-    # poll breaks on it); the wait mirrors it so both ends of the handoff
-    # agree on what "done" means.
-    SCVMM_JOB_TERMINAL = /Completed|Failed|Cancelled/i
+    # The wait owns the whole wait — fog's create answers immediately (an
+    # in-window job-status read kills the process, measured). Measured enum
+    # (TaskUIState): the wait ends on Completed, SucceedWithInfo, Failed, or
+    # Canceled — the wire spells it with ONE l, and a create can end SucceedWithInfo.
+    SCVMM_JOB_TERMINAL = /Completed|SucceedWithInfo|Failed|Canceled/i
+    SCVMM_JOB_SUCCESS = /Completed|SucceedWithInfo/i
     SCVMM_JOB_POLL_INTERVAL = 5
     SCVMM_JOB_WAIT_CEILING = 30 * 60
 
@@ -60,7 +62,7 @@ module ForemanHyperv
     def scvmm_finish_job_wait(scvmm_id, job_id, start_after:, interfaces: [])
       status = scvmm_poll_job(job_id)
       return :indeterminate if status.nil?
-      raise Foreman::Exception, format(_(JOB_FAILED_REFUSAL), status: status) unless status.match?(/Completed/i)
+      raise Foreman::Exception, format(_(JOB_FAILED_REFUSAL), status: status) unless status.match?(SCVMM_JOB_SUCCESS)
 
       row = client.get_scvmm_vm(id: scvmm_id)
       host = scvmm_reconcile_host_uuid(row)

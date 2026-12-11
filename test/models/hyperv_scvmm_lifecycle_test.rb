@@ -436,6 +436,24 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:start_scvmm_vm)
   end
 
+  def test_a_succeed_with_info_job_completes_the_wait
+    cr = build_scvmm_cr(
+      get_scvmm_job: { id: JOB_ID, name: 'create', status: 'SucceedWithInfo' },
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    Host::Managed.stubs(:where).returns(mock('relation', first: nil))
+
+    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+  end
+
+  def test_a_canceled_job_is_terminal_and_fails_loudly
+    cr = build_scvmm_cr(get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Canceled' })
+
+    error = assert_raises(Foreman::Exception) { cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false) }
+
+    assert_includes error.message, 'Canceled'
+  end
+
   def test_one_failed_poll_does_not_kill_the_wait
     cr = build_scvmm_cr(
       get_scvmm_job: [Fog::Hyperv::Errors::ServiceError.new('the wire dropped'),
