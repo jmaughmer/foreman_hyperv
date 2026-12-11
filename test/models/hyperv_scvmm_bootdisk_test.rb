@@ -448,7 +448,61 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_empty node.calls, 'the multi-minute pull lives in the task, not in the build queue'
   end
 
+  # ---- the SCVMM ride gate: the bounded wait for the async create ---------------
+  #
+  # fog's create answers immediately and the machine materializes when the create
+  # job lands, so the ISO step can meet a machine that is not there yet or still
+  # UnderCreation (a state VM_STATE_MAP does not name). The gate waits, bounded.
+
+  def test_the_scvmm_ride_gate_proceeds_when_the_machine_is_already_off
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    cr.stubs(:sleep)
+
+    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+  end
+
+  def test_the_scvmm_ride_gate_waits_for_the_machine_to_settle_before_riding
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
+    # Two reads answer nothing (the create job has not landed the machine), the
+    # third answers Off — the gate polls through the wait instead of refusing.
+    cr.stubs(:find_real_vm_by_uuid).returns(nil, nil, machine)
+    cr.stubs(:sleep)
+
+    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+  end
+
+  def test_the_scvmm_ride_gate_refuses_a_machine_that_is_not_off
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Running)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+
+    err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
+    assert_match(/cannot be attached while the machine/, err.message)
+  end
+
+  def test_the_scvmm_ride_gate_refuses_honestly_when_the_create_never_settles
+    cr, = build_cr
+    cr.stubs(:find_real_vm_by_uuid).returns(nil)
+    cr.stubs(:sleep)
+    t0 = Time.now.utc
+    Time.stubs(:now).returns(t0, t0 + 200, t0 + 400, t0 + 600, t0 + 800, t0 + 1000)
+
+    err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
+    assert_match(/waited for the machine to settle/, err.message)
+  end
+
   # ---- direct mode never takes an SCVMM arm ------------------------------------
+
+  def test_a_direct_resource_refuses_at_the_ride_gate_without_waiting
+    cr = ForemanHyperv::Hyperv.new(name: 'direct-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(:find_real_vm_by_uuid).returns(nil)
+
+    err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
+    assert_match(/no virtual machine/, err.message)
+  end
 
   def test_a_direct_resource_answers_its_own_storage_roots
     cr = ForemanHyperv::Hyperv.new(name: 'direct-cr', url: CR_URL, user: 'u', password: 'p')

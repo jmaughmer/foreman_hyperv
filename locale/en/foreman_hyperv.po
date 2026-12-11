@@ -95,7 +95,7 @@ msgid ""
 "between 1 and 4094"
 msgstr ""
 
-#: app/models/concerns/fog_extensions/hyperv/server.rb:75
+#: app/models/concerns/fog_extensions/hyperv/server.rb:88
 msgid "%<cpus>s CPUs and %<ram>s memory"
 msgstr ""
 
@@ -702,6 +702,14 @@ msgid ""
 "The boot disk attached, but the SCVMM control plane could not re-read the "
 "machine to sync its model (%<error>s): SCVMM may still read the machine as "
 "having no media. The build retries rather than ride on a drifted model."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_bootdisk.rb:40
+msgid ""
+"The boot disk ride waited for the machine to settle after its SCVMM create, "
+"but it did not reach a powered-off state within %<ceiling>s. The create job "
+"may still be running or may have failed; its outcome is for the operator to "
+"check. Nothing was attached or changed."
 msgstr ""
 
 #: app/models/foreman_hyperv/scvmm_entry.rb:16

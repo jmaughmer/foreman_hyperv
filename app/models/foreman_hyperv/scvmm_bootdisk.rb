@@ -31,7 +31,49 @@ module ForemanHyperv
          'still read the machine as having no media. The build retries ' \
          'rather than ride on a drifted model.')
 
+    # The create is async — fog answers immediately and the machine materializes
+    # when the create job lands — so the ISO step can meet a machine not there yet
+    # or still UnderCreation. The wait is bounded by the measured create-job span.
+    SCVMM_BOOTDISK_RIDE_WAIT_CEILING = 600
+
+    SCVMM_BOOTDISK_SETTLE_REFUSAL =
+      N_('The boot disk ride waited for the machine to settle after its SCVMM ' \
+         'create, but it did not reach a powered-off state within %<ceiling>s. ' \
+         'The create job may still be running or may have failed; its outcome is ' \
+         'for the operator to check. Nothing was attached or changed.')
+
+    # The SCVMM ride gate: poll until the machine reports Off, refuse one already
+    # powered, and answer an honest refusal if the create never settles. Direct
+    # mode answers super untouched.
+    def bootdisk_ride_check!(vm_id)
+      return super unless scvmm_management?
+
+      deadline = Time.now.utc + SCVMM_BOOTDISK_RIDE_WAIT_CEILING
+      loop do
+        server = scvmm_bootdisk_probe_machine(vm_id)
+        return server if server&.state == :Off
+        if server&.state
+          raise ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_POWER_REFUSAL,
+                                                    state: sanitize_text(server.state.inspect))
+        end
+        break if Time.now.utc >= deadline
+
+        sleep ScvmmLifecycle::SCVMM_JOB_POLL_INTERVAL
+      end
+      raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL,
+                                                ceiling: SCVMM_BOOTDISK_RIDE_WAIT_CEILING)
+    end
+
     private
+
+    # One probe of the wait: a read that cannot answer — the machine not there
+    # yet, or a transient fabric error — is "not settled yet", never a failed ride.
+    def scvmm_bootdisk_probe_machine(vm_id)
+      bootdisk_find_machine(vm_id)
+    rescue StandardError => e
+      logger.warn "Hyperv #{name}: the SCVMM bootdisk wait could not read the machine (#{e.class}); keeps waiting"
+      nil
+    end
 
     # The node-addressing arm (master-plan finding 6): the operator override
     # map first — the same parsing direct mode rides — then the owning
