@@ -45,6 +45,9 @@ class GemspecDependenciesTest < ActiveSupport::TestCase
     assert requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a0d94d1c')),
            'a sha led by 0 canonicalizes to a lone 0 segment; an over-tight floor refuses it ' \
            'and foreman will not boot on the conflict'
+    assert requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a0a0b123')),
+           'the hex suffix splits at digit/letter boundaries; an over-tight floor loses to the ' \
+           'mixed-corner sha and foreman refuses to boot on the conflict'
     assert requirement.satisfied_by?(Gem::Version.new('0.3.0'))
     refute requirement.satisfied_by?(Gem::Version.new('0.2.2')), 'the 0.2.x era lacks the contract these fixes ride'
     refute requirement.satisfied_by?(Gem::Version.new('0.4.0'))
