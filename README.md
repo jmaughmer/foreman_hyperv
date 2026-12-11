@@ -210,6 +210,12 @@ with deferred NIC matching and need no explicit MAC.
 See the project's architecture decision record for the async create boundary
 (ADR 0002 — SCVMM async create vs Foreman core's synchronous NIC matching).
 
+The addressing depth is bounded: MAC-grant addressing (explicit static MAC +
+the pool grant coupling) is live-proven; **address-from-pool is a documented
+headless-infeasible boundary** on SCVMM 2025's PowerShell surface — see
+`docs/scvmm-addressing-boundary.md` for the measured shapes and the operator
+decision.
+
 ### Slow links and WAN links
 
 * `hyperv_operation_timeout` (90 s default) bounds one WinRM command;
