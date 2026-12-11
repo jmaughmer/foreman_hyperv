@@ -65,7 +65,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   end
 
   def cloud_row
-    { id: CLOUD_ID, name: 'cloud-1', host_group_ids: [GROUP_ID], vm_network_ids: [] }
+    { id: CLOUD_ID, name: 'cloud-1', host_group_ids: [GROUP_ID] }
   end
 
   def create_attrs(overrides = {})

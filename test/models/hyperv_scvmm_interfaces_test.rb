@@ -59,7 +59,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.hyperv_management_mode = 'scvmm'
     cr.stubs(:client).returns(TestSupport::ScvmmLifecycleFogDouble.new(answers))
     fabric_defaults = {
-      scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [], vm_network_ids: [NETWORK_ID] }],
+      scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [] }],
       scvmm_vm_networks: [{ id: NETWORK_ID, name: 'net-1', isolation_type: 'NoIsolation' }],
       scvmm_vm_subnets: [{ id: SUBNET_ID, name: 'subnet-1', vm_network_id: NETWORK_ID, subnet_vlans: [100] }],
       scvmm_logical_switches: [{ id: SWITCH_ID, name: 'switch-1', host_ids: [],
@@ -134,11 +134,26 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
   end
 
-  def test_a_network_outside_the_named_cloud_refuses
-    cr = build_scvmm_cr({}, scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [],
-                                             vm_network_ids: [] }])
+  # SCVMM 2025 models NO cloud↔VM-network relation (measured: no property, no
+  # cmdlet, no relation table), so the gate checks existence only — a cloud-
+  # named create with a network rides it and proceeds.
+  def test_a_network_under_a_named_cloud_passes_the_membership_free_gate
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [] }])
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(vm_network_id: NETWORK_ID)) }
+    cr.create_vm(create_attrs(vm_network_id: NETWORK_ID))
+
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_cloud_the_fabric_does_not_name_refuses
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs({ vm_network_id: NETWORK_ID }, cloud_id: '11111111-2222-3333-4444-555555555555'))
+    end
+
+    assert_includes error.message, 'cloud'
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
   end
 
@@ -199,7 +214,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   def test_a_switch_not_deployed_on_the_named_host_refuses
     cr = build_scvmm_cr(
       {},
-      scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: ['grp-1'], vm_network_ids: [NETWORK_ID] }],
+      scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: ['grp-1'] }],
       scvmm_hosts: [{ id: 'host-id-1', name: 'node1', host_group_id: 'grp-1' }],
       scvmm_logical_switches: [{ id: SWITCH_ID, name: 'switch-1', host_ids: ['other-host'],
                                  port_classification_ids: [PORT_CLASS_ID] }]

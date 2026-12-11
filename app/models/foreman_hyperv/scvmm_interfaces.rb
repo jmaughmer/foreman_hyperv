@@ -17,7 +17,6 @@ module ForemanHyperv
       network: N_('The VM network %<value>s is not one of this fabric\'s VM networks; nothing was attached'),
       host_missing: N_('The host %<value>s is not one of this fabric\'s hosts; nothing was asked of the server'),
       cloud_missing: N_('The cloud %<value>s is not one of this fabric\'s clouds; nothing was attached'),
-      cloud_scope: N_('The VM network %<value>s does not belong to the cloud named for placement'),
       host_group_missing: N_('The host group %<value>s is not one of this fabric\'s host groups'),
       template_missing: N_('The VM template %<value>s is not one of this fabric\'s VM templates; nothing ' \
                            'was created'),
@@ -91,8 +90,11 @@ module ForemanHyperv
       end
     end
 
-    # Gate 1 — the VM Network exists in the fabric, and belongs to the cloud
-    # when the placement names one.
+    # Gate 1 — the VM Network exists in the fabric; a named cloud must exist
+    # too. SCVMM 2025 models NO cloud↔VM-network relation (measured: no
+    # property, no cmdlet, no relation table — the fabric projection's
+    # vm_network_ids is a phantom null), so membership is not checkable and
+    # the existence check is the whole check.
     def scvmm_gate_vm_network(compute, cloud_ref)
       ref = compute[:vm_network_id].presence
       return nil unless ref
@@ -103,9 +105,6 @@ module ForemanHyperv
 
       cloud = scvmm_find(scvmm_clouds, cloud_ref)
       raise scvmm_refusal(:cloud_missing, value: cloud_ref) unless cloud
-      unless scvmm_ids(cloud[:vm_network_ids]).include?(network[:id].to_s.downcase)
-        raise scvmm_refusal(:cloud_scope, value: ref)
-      end
 
       network
     end
