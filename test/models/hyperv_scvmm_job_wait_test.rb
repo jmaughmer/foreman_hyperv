@@ -40,6 +40,14 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     action.plan(7, SCVMM_ID, JOB_ID, true, [{ mac_address_pool_id: 'pool-1' }])
   end
 
+  def test_plan_defaults_the_interfaces_to_the_empty_list
+    action = ForemanHyperv::ScvmmJobWait.allocate
+    action.expects(:plan_self).with(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: true,
+                                    interfaces: [])
+
+    action.plan(7, SCVMM_ID, JOB_ID, true)
+  end
+
   def test_run_delegates_to_the_resource_and_closes_the_clients
     compute = mock('compute')
     ifaces = [{ mac_address_pool_id: 'pool-1' }]
