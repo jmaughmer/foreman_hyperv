@@ -441,9 +441,11 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     row_html = render_partial('compute_resources_vms/form/hyperv/network',
                               locals: { f: row_f, compute_resource: scvmm_cr, new_host: true, new_vm: true })
 
+    # The plain-input names only: the CPU/memory rows ride React inputs whose
+    # names live in the component props, not in name attributes — and the
+    # create gate reads them from vm_instance_defaults, not from this form.
     emitted = (base_html + row_html).scan(/name="([^"]+)"/).flatten
     values = { '[cloud_id]' => CLOUD_ID, '[placement_path]' => 'C:\\VMs\\vm-form',
-               '[processor_count]' => '2', '[memory_startup]' => '2147483648',
                '[vm_network_id]' => NETWORK_ID, '[vm_subnet_id]' => SUBNET_ID }
     query = values.map do |suffix, value|
       name = emitted.find { |emitted_name| emitted_name.end_with?(suffix) }
