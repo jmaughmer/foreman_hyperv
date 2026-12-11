@@ -35,6 +35,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   SUBNET_ID = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
   OTHER_SUBNET_ID = '2c4d6e8f-0a1b-4c3d-2e5f-7a9b1c3d5e7f'
   SWITCH_ID = '3c4d5e6f-7a8b-4c9d-0e1f-2a3b4c5d6e7f'
+  OTHER_SWITCH_ID = '4d5e6f7a-8b9c-4a2b-9c3d-5e6f708192a3'
   PORT_CLASS_ID = '4d5e6f7a-8b9c-4d0e-1f2a-3b4c5d6e7f80'
   OTHER_PORT_CLASS_ID = '4e6f8a0b-9c1d-4e2f-3a4b-5c6d7e8f9012'
   MAC_POOL_ID = '5e6f7a8b-9c0d-4e1f-2a3b-4c5d6e7f8091'
@@ -490,5 +491,116 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
                                                             vm_network_id: unknown_network } })
     end
     assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  # ---- the edit seam's LS immutability: a bind/rebind/unbind refuses, the
+  # same-binding edit rides (Set- carries no logical-switch parameter) --------
+
+  def saved_ls_cr(current = SWITCH_ID)
+    adapters = [{ id: ADAPTER_ID }]
+    adapters.first[:logical_switch_id] = current if current
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: adapters })
+    cr.stubs(:scvmm_logical_switches).returns(
+      [{ id: SWITCH_ID, name: 'switch-1', host_ids: [], port_classification_ids: [PORT_CLASS_ID] },
+       { id: OTHER_SWITCH_ID, name: 'switch-2', host_ids: [], port_classification_ids: [] }]
+    )
+    cr
+  end
+
+  def test_an_edit_that_rebinds_the_logical_switch_refuses_before_any_wire
+    cr = saved_ls_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                            logical_switch_id: OTHER_SWITCH_ID } })
+    end
+
+    assert_includes error.message, 'cannot be changed'
+    assert_includes error.message, 'recreate'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:revoke_scvmm_ip_address)
+  end
+
+  def test_an_edit_in_the_compute_attributes_shape_refuses_the_same_rebind
+    cr = saved_ls_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { compute_attributes:
+        { identity: ADAPTER_ID, logical_switch_id: OTHER_SWITCH_ID } } })
+    end
+
+    assert_includes error.message, 'cannot be changed'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  def test_an_edit_that_clears_the_logical_switch_refuses_the_unbind
+    cr = saved_ls_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, logical_switch_id: '' } })
+    end
+
+    assert_includes error.message, 'cannot be changed'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  def test_an_edit_that_names_a_switch_the_adapter_does_not_have_refuses_the_bind
+    cr = saved_ls_cr(nil)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                            logical_switch_id: SWITCH_ID } })
+    end
+
+    assert_includes error.message, 'cannot be changed'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  def test_an_edit_against_an_unanswered_adapter_row_refuses_the_ls_ask_fail_closed
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                            logical_switch_id: SWITCH_ID } })
+    end
+
+    assert_includes error.message, 'cannot be changed'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  def test_an_edit_that_names_the_binding_the_adapter_already_carries_proceeds
+    cr = saved_ls_cr
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          logical_switch_id: SWITCH_ID } })
+
+    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_not kwargs.key?(:logical_switch), 'the same binding rides no LS parameter — Set- has none'
+    assert_not kwargs.key?(:logical_network), 'and never the logical-network mispass'
+  end
+
+  def test_an_edit_that_names_no_logical_switch_rides_without_touching_the_binding
+    cr = saved_ls_cr
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          vm_network_id: NETWORK_ID } })
+
+    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_not kwargs.key?(:logical_switch)
+    assert_not kwargs.key?(:logical_network)
+  end
+
+  def test_a_new_nic_row_on_the_save_path_passes_the_logical_switch_to_the_add
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
+                  add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { logical_switch_id: SWITCH_ID } })
+
+    assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
+    kwargs = cr.client.last_kwargs(:add_scvmm_vm_network_adapter)
+    assert_equal SWITCH_ID, kwargs[:logical_switch], 'the ADD verb carries the logical switch'
+    assert_not kwargs.key?(:logical_network), 'the mispass is removed, not renamed'
   end
 end

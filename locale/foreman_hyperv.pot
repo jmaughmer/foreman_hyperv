@@ -125,7 +125,7 @@ msgid ""
 "Failed to update a compute %<compute_resource>s instance %<name>s: %<e>s"
 msgstr ""
 
-#: app/models/concerns/foreman_hyperv/host_managed_extensions.rb:99
+#: app/models/concerns/foreman_hyperv/host_managed_extensions.rb:106
 msgid "Could not find virtual machine network interface matching %s"
 msgstr ""
 
@@ -860,72 +860,81 @@ msgid ""
 "requested NICs); nothing was granted and the machine stays for the operator"
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:38
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:41
 msgid ""
 "Creating through an SCVMM-managed compute resource takes ONE placement "
 "scope: a cloud xor a host group. Both were named; nothing was asked of the "
 "SCVMM server and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:41
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:44
 msgid ""
 "Creating through an SCVMM-managed compute resource needs a placement: a "
 "cloud, a host group, or an explicit host. None was named; nothing was asked "
 "of the SCVMM server and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:44
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:47
 msgid ""
 "The host %<value>s does not belong to the placement scope named for the "
 "create; nothing was asked of the SCVMM server and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:47
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:50
 msgid ""
 "An SCVMM disk for the create must name the bus, the lun, and the path "
 "(missing: %<keys>s); nothing was asked of the SCVMM server and nothing was "
 "created."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:50
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:53
 msgid ""
 "The SCVMM control plane cannot carry %<key>s for a virtual machine on this "
 "compute resource; the setting was refused, not dropped, and nothing was "
 "changed."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:53
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:56
 msgid ""
 "SCVMM network adapter setting %<key>s must be nested under "
 "interfaces_attributes, not at the top level of the VM payload; the request "
 "was refused so nothing is silently dropped."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:56
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:59
 msgid ""
 "The SCVMM create ended indeterminate: the job %<job>s outlived the sync "
 "window and no virtual machine has materialized. Nothing was torn down — the "
 "job's outcome is the operator's to check."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:59
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:62
 msgid ""
 "The SCVMM create ended indeterminate: the sync window closed with neither a "
 "virtual machine nor a job to track. Nothing was torn down — the SCVMM "
 "server's state is the operator's to check."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:62
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:65
 msgid ""
 "The SCVMM create ended indeterminate: the connection failed mid-create "
 "(%<error>s) and the SCVMM server's state is unknown. Nothing was torn down — "
 "the server's state is the operator's to check."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:66
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:69
 msgid ""
 "The SCVMM job ended %<status>s; the machine was not powered on and nothing "
 "was torn down — the job's outcome is the operator's to check."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_nic_writes.rb:18
+msgid ""
+"An SCVMM network adapter's logical switch binding cannot be changed on an "
+"existing adapter: the SCVMM Set-SCVirtualNetworkAdapter verb carries no "
+"logical-switch parameter. The requested change was refused, not dropped, and "
+"the adapter keeps its current binding — recreate the adapter with the switch "
+"named, or change the binding in the VMM console."
 msgstr ""
 
 #: app/models/foreman_hyperv/scvmm_settings.rb:95
