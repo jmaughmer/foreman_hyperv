@@ -533,23 +533,54 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   end
 
   def test_the_job_wait_maps_materialized_adapters_onto_the_host_interfaces
-    cr = build_scvmm_cr(
-      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
-      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
-      get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1', mac_address: '00155D0A0B0C' }] }
-    )
-    nic = mock('nic')
-    nic.stubs(:physical?).returns(true)
-    nic.stubs(:compute_attributes).returns(nil)
-    nic.expects(:compute_attributes=).with('identity' => 'adapter-1')
-    nic.expects(:mac=).with('00155D0A0B0C')
-    nic.expects(:save!)
-    host = mock('host')
-    host.stubs(:uuid).returns(VM_GUID)
-    host.stubs(:interfaces).returns([nic])
-    Host::Managed.stubs(:where).returns(mock('relation', first: host))
+    # All three wire spellings normalize to Foreman's canonical colon form.
+    ['00155D0A0B0C', '00-15-5D-0A-0B-0C', '00:15:5D:0A:0B:0C'].each do |raw|
+      cr = build_scvmm_cr(
+        get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+        get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+        get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1', mac_address: raw }] }
+      )
+      nic = mock('nic')
+      nic.stubs(:physical?).returns(true)
+      nic.stubs(:compute_attributes).returns(nil)
+      nic.expects(:compute_attributes=).with('identity' => 'adapter-1')
+      nic.expects(:mac=).with('00:15:5d:0a:0b:0c')
+      nic.expects(:save!)
+      host = mock('host')
+      host.stubs(:uuid).returns(VM_GUID)
+      host.stubs(:interfaces).returns([nic])
+      Host::Managed.stubs(:where).returns(mock('relation', first: host))
 
-    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+      assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+    end
+  end
+
+  # A powered-off dynamic-MAC adapter reports nil, "", or all-zero: writing
+  # that onto the NIC clobbers its MAC or aborts the job wait before power-on.
+  # The guard preserves the MAC; only the identity rides the row, and the wait
+  # still reaches power-on.
+  def test_a_blank_or_all_zero_adapter_mac_preserves_the_nic_mac
+    [nil, '', '00:00:00:00:00:00'].each do |raw|
+      cr = build_scvmm_cr(
+        get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
+        get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+        get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1', mac_address: raw }] }
+      )
+      nic = mock('nic')
+      nic.stubs(:physical?).returns(true)
+      nic.stubs(:compute_attributes).returns(nil)
+      nic.expects(:compute_attributes=).with('identity' => 'adapter-1')
+      nic.expects(:mac=).never
+      nic.expects(:save!)
+      host = mock('host')
+      host.stubs(:uuid).returns(VM_GUID)
+      host.stubs(:interfaces).returns([nic])
+      Host::Managed.stubs(:where).returns(mock('relation', first: host))
+
+      assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
+      assert_equal 1, cr.client.call_count(:start_scvmm_vm),
+                   'the wait must reach power-on even when the adapter MAC was blank'
+    end
   end
 
   def test_a_nic_less_template_reconciles_cleanly_and_powers_on

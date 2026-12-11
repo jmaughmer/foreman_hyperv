@@ -50,7 +50,10 @@ module ForemanHyperv
       adapters.first(nics.size).each_with_index do |adapter, index|
         nic = nics[index]
         nic.compute_attributes = (nic.compute_attributes || {}).merge('identity' => adapter[:id].to_s)
-        nic.mac = adapter[:mac_address]
+        # A powered-off dynamic-MAC adapter reports nil, "", or all-zero: the
+        # guard preserves the NIC's MAC, and only the identity rides the row.
+        mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(adapter[:mac_address].to_s.delete(':-'))
+        nic.mac = mac if mac.present?
         nic.save!
       end
       return nil if adapters.size == nics.size
