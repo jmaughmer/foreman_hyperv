@@ -5,7 +5,7 @@ require 'test_helper'
 # The gemspec is the deployment contract, and two of its bounds decide what a
 # bare Foreman can boot and what fog a deploy resolves: BootdiskPull <
 # ::Actions::Base is eager-loaded, so an undeclared foreman-tasks is a
-# NameError at boot; the fog bound must accept the lab's letter-led SHA
+# NameError at boot; the fog bound must accept the lab's SHA
 # prereleases and refuse both the 0.2.x era and any future 1.x. These pin
 # what the constraints ACCEPT and REFUSE, not the version numbers — the
 # numbers move, the shapes are the contract.
@@ -41,7 +41,10 @@ class GemspecDependenciesTest < ActiveSupport::TestCase
     requirement = dependency('fog-hyperv').requirement
 
     assert requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a1b2c3d')),
-           'the lab serves letter-led SHA prereleases; a bound that refuses them unresolves every deploy'
+           'the lab serves SHA prereleases; a bound that refuses them unresolves every deploy'
+    assert requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a0d94d1c')),
+           'a sha led by 0 canonicalizes to a lone 0 segment; an over-tight floor refuses it ' \
+           'and foreman will not boot on the conflict'
     assert requirement.satisfied_by?(Gem::Version.new('0.3.0'))
     refute requirement.satisfied_by?(Gem::Version.new('0.2.2')), 'the 0.2.x era lacks the contract these fixes ride'
     refute requirement.satisfied_by?(Gem::Version.new('0.4.0'))

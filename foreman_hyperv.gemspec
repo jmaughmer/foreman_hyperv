@@ -21,12 +21,13 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = '>= 3.0'
 
   # Pre-release floor for 0.3.x lab builds; switch to '~> 0.3' for the final release PR.
-  # Interim floor: 0.3.x is not published to rubygems yet, and the lab serves
-  # letter-led SHA prereleases ('0.3.0.pre.a<sha>') that a bare '~> 0.3' would
-  # refuse — RubyGems matches a prerelease only to a requirement that names one.
-  # The '< 0.4' bound keeps a future 1.x from resolving; the release PR swaps
-  # this for the plain '~> 0.3' the versioning rule describes.
-  spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre.a', '< 0.4'
+  # The floor must be prerelease-aware AND sort at-or-below every '0.3.0.pre.a<sha>' tag:
+  # canonical segments split the hex suffix at digit/letter boundaries, so an 'a'-ending
+  # floor loses to a sha led by 0 (its lone 0 segment ties the floor's padding, then the
+  # next letter segment beats it — measured, foreman refused to boot on it). 'a0a' is the
+  # minimal robust bound: 'a' is the least letter, '0' the least digit. '< 0.4' keeps 1.x
+  # out; the bundler.d pin names the exact version loaded.
+  spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre.a0a', '< 0.4'
 
   # BootdiskPull < ::Actions::Base is eager-loaded, so a Foreman without
   # foreman-tasks dies at boot (NameError on Actions); the light-mode ISO path
