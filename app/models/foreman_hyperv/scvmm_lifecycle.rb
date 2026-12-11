@@ -26,6 +26,13 @@ module ForemanHyperv
     # Keys the frozen SCVMM verb surface cannot carry: naming one is refused,
     # never silently dropped — a dropped dynamic-memory or TPM ask is drift.
     SCVMM_UNSUPPORTED_VM_KEYS = %i[dynamic_memory_enabled tpm_enabled preferred_owners].freeze
+    # Keys the create reads ONLY nested (interfaces_attributes rows): a flat
+    # top-level row key is refused naming the nesting, never dropped.
+    SCVMM_FLAT_NIC_KEYS = %i[
+      vm_network_id vm_subnet_id logical_switch_id port_classification_id
+      mac_address_type mac_address_pool_id ipv4_address_type ipv4_address_pool_id
+      ipv6_address_type ipv6_address_pool_id vlan_enabled vlan_id
+    ].freeze
 
     PLACEMENT_BOTH_REFUSAL =
       N_('Creating through an SCVMM-managed compute resource takes ONE placement scope: a cloud xor a host ' \
@@ -42,6 +49,9 @@ module ForemanHyperv
     UNSUPPORTED_KEY_REFUSAL =
       N_('The SCVMM control plane cannot carry %<key>s for a virtual machine on this compute resource; ' \
          'the setting was refused, not dropped, and nothing was changed.')
+    FLAT_NIC_KEY_REFUSAL =
+      N_('SCVMM network adapter setting %<key>s must be nested under interfaces_attributes, not at the ' \
+         'top level of the VM payload; the request was refused so nothing is silently dropped.')
     INDETERMINATE_REFUSAL =
       N_('The SCVMM create ended indeterminate: the job %<job>s outlived the sync window and no virtual ' \
          'machine has materialized. Nothing was torn down — the job\'s outcome is the operator\'s to check.')
@@ -90,6 +100,7 @@ module ForemanHyperv
 
       apply_firmware_attributes(attr)
       scvmm_refuse_unsupported_vm_keys!(attr)
+      scvmm_refuse_flat_nic_keys!(attr)
       # The direct twin's completeness check — an explicit zero refuses here
       # instead of falling to the SCVMM server's own defaults.
       validate_vm(attr)
@@ -230,6 +241,17 @@ module ForemanHyperv
       return unless key
 
       raise ForemanHyperv::OperationRefused, format(_(UNSUPPORTED_KEY_REFUSAL), key: key)
+    end
+
+    # A dedicated refusal, not UNSUPPORTED_KEY_REFUSAL: SCVMM DOES carry these
+    # keys — nested. The form nests (the core wrapper owns the shape); only a
+    # hand-built flat payload lands here, and its NIC intent must not drop
+    # silently at the nested-reading gate.
+    def scvmm_refuse_flat_nic_keys!(attr)
+      key = SCVMM_FLAT_NIC_KEYS.find { |k| !attr[k].nil? && attr[k] != '' }
+      return unless key
+
+      raise ForemanHyperv::OperationRefused, format(_(FLAT_NIC_KEY_REFUSAL), key: key)
     end
 
     # ONE shell: the compound create. A sentinel refusal or a miss re-raises

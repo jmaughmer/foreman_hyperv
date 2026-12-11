@@ -36,6 +36,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   TEMPLATE_ID = '9c0d1e2f-3a4b-4c5d-6e7f-8091a2b3c4d5'
   PROFILE_ID = '0d1e2f3a-4b5c-4d6e-7f80-91a2b3c4d5e6'
   STORAGE_ID = '1e2f3a4b-5c6d-4e7f-8091-a2b3c4d5e6f7'
+  NETWORK_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
   JOB_ID = '2f3a4b5c-6d7e-4f80-91a2-b3c4d5e6f708'
 
   def setup
@@ -301,6 +302,22 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'dynamic_memory_enabled'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # The create gate reads NIC intent nested; a hand-built FLAT row key would
+  # drop silently. The refusal names the key AND the nesting it belongs under —
+  # SCVMM carries these keys, just not at the top level.
+  def test_a_flat_nic_key_is_refused_naming_the_nesting_it_belongs_under
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_network_id: NETWORK_ID))
+    end
+
+    assert_includes error.message, 'vm_network_id'
+    assert_includes error.message, 'interfaces_attributes'
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
   end
 
