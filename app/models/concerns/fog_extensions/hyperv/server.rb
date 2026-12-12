@@ -159,6 +159,8 @@ module FogExtensions
 
       # The networking rung: narrow to identical switch and VLAN configuration, then take the first.
       def network_match(fog_nics, nic_attrs)
+        return scvmm_network_match(fog_nics, nic_attrs) if service&.scvmm?
+
         # Limit potentials down to identical configuration, then pick the first.
         endpoint_name = switch_name_resolver&.call(nic_attrs['switch_id'].presence)
         potential = fog_nics.select do |fn|
@@ -195,6 +197,34 @@ module FogExtensions
           elsif nic_attrs['secondary_vlan_id'].present?
             potential.select! { |fn| fn.secondary_vlan_id.to_s == nic_attrs['secondary_vlan_id'].to_s }
           end
+        end
+        potential.first
+      end
+
+      # The SCVMM networking rung (ADR 0003 §7 decision 17): the narrowing
+      # answers from the facts the channel carries. The display summary's NIC
+      # rows natively carry the VM network + the VLAN (vlan_enabled/vlan_id)
+      # — the match's facts ride the rows in hand, so the direct rung's
+      # separate narrowing reads (fog's vlan_setting family — the host-side
+      # Get-VMNetworkAdapterVlan compound, no SCVMM counterpart) never run
+      # here and the addressing boundary stays un-crossed (evidence 37 §7a's
+      # measured refusal). The operation-mode vocabulary (Untagged/Access/
+      # Trunk/Private + native/allowed/secondary) is a direct-mode shape: the
+      # SCVMM adapter surface carries no modes and the SCVMM NIC write surface
+      # accepts none (measured: vlans_enabled + vlan_id only). Each rung
+      # narrows only what the ask states — a blank VLAN ask is the gate's own
+      # "no VLAN intent" vocabulary: it narrows nothing, never demands
+      # "untagged" (a subnet-carried VLAN is a fabric fact the ask does not
+      # state). Ids compare the fabric's case-insensitive way.
+      def scvmm_network_match(fog_nics, nic_attrs)
+        potential = fog_nics
+        network_id = nic_attrs['vm_network_id'].presence
+        if network_id
+          potential = potential.select { |fn| fn.vm_network_id.to_s.casecmp(network_id.to_s).zero? }
+        end
+        vlan_id = nic_attrs['vlan_id'].presence
+        if vlan_id
+          potential = potential.select { |fn| fn.vlan_enabled && fn.vlan_id.to_s == vlan_id.to_s }
         end
         potential.first
       end

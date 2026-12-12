@@ -53,7 +53,10 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
   end
 
   def vm_model
-    Fog::Hyperv::Compute::Server.new(service: stub('service'))
+    # The service answers the mode question the narrowing asks (the SCVMM
+    # branch checks it first); this is the direct resource — the direct rung
+    # rides, byte-unchanged.
+    Fog::Hyperv::Compute::Server.new(service: stub('service', scvmm?: false))
   end
 
   # ---- the cross-node rung: the endpoint GUID names the shared switch ----
