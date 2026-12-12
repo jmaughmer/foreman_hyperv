@@ -219,13 +219,9 @@ module FogExtensions
       def scvmm_network_match(fog_nics, nic_attrs)
         potential = fog_nics
         network_id = nic_attrs['vm_network_id'].presence
-        if network_id
-          potential = potential.select { |fn| fn.vm_network_id.to_s.casecmp(network_id.to_s).zero? }
-        end
         vlan_id = nic_attrs['vlan_id'].presence
-        if vlan_id
-          potential = potential.select { |fn| fn.vlan_enabled && fn.vlan_id.to_s == vlan_id.to_s }
-        end
+        potential = potential.select { |fn| fn.vm_network_id.to_s.casecmp(network_id.to_s).zero? } if network_id
+        potential = potential.select { |fn| fn.vlan_enabled && fn.vlan_id.to_s == vlan_id.to_s } if vlan_id
         potential.first
       end
     end
