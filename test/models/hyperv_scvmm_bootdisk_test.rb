@@ -58,6 +58,15 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}".freeze
   ATTACH_KEY = "foreman_hyperv/bootdisk_attach/#{UUID}".freeze
 
+  # The identity seam (ADR 0003 §7 decision 20): the BootdiskPull ticket froze
+  # the create-recorded SCVMM .Id (SCVMM_ID) while the machine's current
+  # identity is the Hyper-V VMId (UUID). The pull attaches under the resolved
+  # id; the claim retires under the frozen one.
+  SCVMM_ID = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
+  STALE_TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{SCVMM_ID}".freeze
+  STALE_POWER_KEY = "foreman_hyperv/bootdisk_power/#{SCVMM_ID}".freeze
+  STALE_TASK_KEY = "foreman_hyperv/bootdisk_task/#{SCVMM_ID}".freeze
+
   def setup
     unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
       skip 'Needs a booted Foreman (rake test:plugins): these cover the SCVMM hybrid bootdisk.'
@@ -79,7 +88,8 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   teardown do
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
-    [TICKET_KEY, POWER_KEY, TASK_KEY, ATTACH_KEY].each { |key| Rails.cache.delete(key) }
+    [TICKET_KEY, POWER_KEY, TASK_KEY, ATTACH_KEY, STALE_TICKET_KEY, STALE_POWER_KEY,
+     STALE_TASK_KEY].each { |key| Rails.cache.delete(key) }
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
     FileUtils.remove_entry(@staging) if @staging && File.directory?(@staging)
   end
@@ -452,6 +462,41 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal 1, machine.starts
     assert_nil Rails.cache.read(TICKET_KEY), 'the claim retires once the media is mounted'
     assert_nil Rails.cache.read(POWER_KEY), 'the power mark is spent whatever the start does'
+  end
+
+  # The identity seam (ADR 0003 §7 decision 20): the ticket froze the
+  # create-recorded SCVMM .Id, but by the pull the machine has materialized and
+  # its current identity is the Hyper-V VMId. The attach must address the
+  # resolved id (the direct-mode verbs take it); the claim retires under the
+  # frozen id capture wrote it under.
+  def test_the_pull_attaches_under_the_resolved_identity_and_retires_the_claim_under_the_frozen_one
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
+    node = build_ride(cr)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
+    File.binwrite(iso, 'ISO-PAYLOAD')
+    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: SCVMM_ID)
+    Rails.cache.write(STALE_TICKET_KEY, { vm_id: SCVMM_ID, url: staged.url, nonce: staged.nonce,
+                                          sha256: staged.sha256, bytes: staged.bytes,
+                                          target: "#{CSV_ROOT}\\#{ISO_NAME}", root: CSV_ROOT, node: NODE },
+                      expires_in: 60)
+    Rails.cache.write(STALE_POWER_KEY, true, expires_in: 60)
+    Rails.cache.write(STALE_TASK_KEY, 'ep-stale', expires_in: 60)
+
+    assert cr.bootdisk_finish_pull(STALE_TICKET_KEY)
+
+    assert_equal 1, node.call_count(:attach_vm_boot_dvd)
+    attach = node.calls.find { |call| call.first == :attach_vm_boot_dvd }
+    assert_equal UUID, attach[1], 'the attach addresses the resolved identity, not the frozen ticket id'
+    assert_equal({ id: UUID }, control.last_kwargs(:refresh_scvmm_vm))
+    assert_equal({ id: UUID }, control.last_kwargs(:start_scvmm_vm))
+    assert_equal 1, machine.starts, 'the deferred power-on rode once the media was mounted'
+    assert_equal "#{CSV_ROOT}\\#{ISO_NAME}", Rails.cache.read(ATTACH_KEY),
+                 'the attach path is recorded under the resolved id; the eject reads it under the host uuid'
+    assert_nil Rails.cache.read(STALE_TICKET_KEY), 'the claim retires under the frozen id'
+    assert_nil Rails.cache.read(STALE_POWER_KEY), 'the power mark is spent whatever the start does'
+    assert_nil Rails.cache.read(STALE_TASK_KEY), 'the task id retires under the frozen id, not the resolved one'
   end
 
   def test_the_ride_dials_the_owning_node_never_the_endpoint

@@ -93,12 +93,19 @@ module ForemanHyperv
       return bootdisk_refuse_missing_machine!(ticket) if server.nil?
 
       vm_id = ticket[:vm_id]
+      # The ticket froze the create-time identity (the SCVMM .Id — the VM is
+      # unplaced at staging). By the pull the machine has materialized and its
+      # current identity is the Hyper-V VMId, which the direct-mode attach verbs
+      # address and under which the recorded attach path and cluster route are
+      # read back; the resolved server carries it (fog: VMId IS #id). The claim
+      # keys below stay on the frozen id — capture wrote them under it.
+      attach_vm_id = server.id
       disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
       begin
         bootdisk_pull_staged!(server, ticket)
         # The claim stays live through the attach: a power step landing now
         # defers and marks, and the mark is honoured by the read below.
-        server = attach_bootdisk_iso(disk_name, vm_id, storage_id: ticket[:root])
+        server = attach_bootdisk_iso(disk_name, attach_vm_id, storage_id: ticket[:root])
         # The deferral window closes only once the media is mounted: from here
         # a power step finds no live claim and powers on for real. The ticket
         # and task id retire FIRST, so the power mark read below is the last
