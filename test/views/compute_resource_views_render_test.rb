@@ -358,7 +358,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     # (scvmm_clouds over the recorded fixture), never a hardcoded name — so a
     # fixture re-record changes the names, not the invariant the test names. An
     # empty fabric would pass the loop vacuously, so the naming itself is asserted.
-    cloud_names = scvmm_cr.scvmm_clouds.map { |row| row[:name] }
+    cloud_names = scvmm_cr.scvmm_clouds.pluck(:name)
     refute_empty cloud_names, 'the recorded fabric names the clouds; the guard would be vacuous'
     cloud_select = select_for(base, 'host_compute_attributes_cloud_id')
     refute_nil cloud_select, 'the base renders the cloud select the choices ride'
@@ -376,7 +376,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     # names the VM networks, and the row must render them (the re-record
     # replaced the old hardcoded network name the same way it replaced the
     # cloud's — the masked half of the same pairing delta).
-    network_names = scvmm_cr.scvmm_vm_networks.map { |row| row[:name] }
+    network_names = scvmm_cr.scvmm_vm_networks.pluck(:name)
     refute_empty network_names, 'the recorded fabric names the VM networks; the guard would be vacuous'
     network_select = select_for(network, 'host_compute_attributes_vm_network_id')
     refute_nil network_select, 'the NIC row renders the VM Network select the choices ride'
