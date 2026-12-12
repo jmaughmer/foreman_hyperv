@@ -30,9 +30,15 @@ module ForemanHyperv
     end
 
     # One section of the cached fabric. A section the answer omits decodes to
-    # its empty shape (fog's slice_fabric), never a crash.
-    def scvmm_fabric_section(name)
-      scvmm_fabric.fetch(name) { name == :server ? {} : [] }
+    # its empty shape (fog's slice_fabric), never a crash — and the decode
+    # names itself in the log: a silent empty answering for a section the
+    # answer never carried masks a fabric mismatch downstream.
+    def scvmm_fabric_section(section)
+      scvmm_fabric.fetch(section) do
+        logger.warn "Hyperv #{name}: the SCVMM fabric answer named no #{section} section; " \
+                    'it decoded to the empty default'
+        section == :server ? {} : []
+      end
     end
 
     # The typed readers, one per contract section.

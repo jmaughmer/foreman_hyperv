@@ -63,6 +63,20 @@ class FabricFog
   end
 end
 
+# A logger double that records the warnings, so the section decode's
+# self-naming is asserted, not inferred.
+class WarningRecorder
+  attr_reader :warnings
+
+  def initialize
+    @warnings = []
+  end
+
+  def warn(message)
+    @warnings << message.to_s
+  end
+end
+
 class HypervScvmmFabricTest < ActiveSupport::TestCase
   alias assert_not refute
 
@@ -163,6 +177,21 @@ class HypervScvmmFabricTest < ActiveSupport::TestCase
     assert_empty cr.scvmm_csvs
     assert_empty cr.scvmm_vm_networks
     assert_empty cr.scvmm_hosts
+  end
+
+  def test_a_section_the_answer_omits_names_itself_in_the_log
+    cr = build_scvmm_cr
+    recorder = WarningRecorder.new
+    cr.stubs(:logger).returns(recorder)
+    cr.stubs(:scvmm_fabric).returns(server: {}, clusters: [])
+
+    assert_empty cr.scvmm_csvs
+    assert_empty cr.scvmm_vm_networks
+
+    assert_equal 2, recorder.warnings.size, 'every omitted section names itself — the silent empty masked one'
+    assert(recorder.warnings.all? { |w| w.include?('scvmm-cr') }, 'the warning names the resource')
+    assert(recorder.warnings.any? { |w| w.include?('csvs') })
+    assert(recorder.warnings.any? { |w| w.include?('vm_networks') })
   end
 
   # ---- available_clusters -------------------------------------------------------

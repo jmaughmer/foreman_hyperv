@@ -549,6 +549,36 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_equal "C:\\ClusterStorage\\Volume1\\#{File.basename(iso)}", pull[2]
   end
 
+  test 'iso_upload accepts a storage_id under a reported root and writes where the transfer lands' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+
+    cr.iso_upload(iso, UUID, storage_id: 'C:\\ClusterStorage\\Volume1\\VirtualMachines\\tag-dir')
+
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert_equal "C:\\ClusterStorage\\Volume1\\VirtualMachines\\tag-dir\\#{File.basename(iso)}", pull[2]
+  end
+
+  test 'iso_upload refuses a sibling spelling the separator boundary rules out' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+
+    # C:\VMsx starts with the string C:\VMs — the boundary (root + separator)
+    # is what keeps the sibling from answering for the reported root.
+    assert_raises(ArgumentError) { cr.iso_upload(iso, UUID, storage_id: 'C:\\VMsx\\sub') }
+    assert_empty fog.calls
+  end
+
+  test 'iso_upload containment is case- and separator-insensitive on both sides' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new, roots: ['c:\\vms\\'])
+
+    cr.iso_upload(iso, UUID, storage_id: 'C:\\VMS\\sub\\')
+
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert_equal "C:\\VMS\\sub\\#{File.basename(iso)}", pull[2]
+  end
+
   test 'iso_upload refuses missing inputs with ArgumentError and touches nothing' do
     iso = make_iso(Dir.mktmpdir('bd-iso'))
     cr, fog = build_cr(FogBootdisk.new)
@@ -575,6 +605,15 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_nil cr.cluster_route_identity(UUID),
                'the route cache is a cluster mechanism: a stand-alone attach has no role ladder ' \
                'behind the name, and caching one there would dial through it'
+  end
+
+  test 'iso_attach contains a storage_id under a reported root and mounts where the transfer lands' do
+    cr, fog = build_cr(FogBootdisk.new)
+
+    assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\\VMs\\sub')
+
+    assert_equal [[:attach_vm_boot_dvd, UUID, 'C:\\VMs\\sub\\host.example.com.iso', nil,
+                   { computer_name: 'NODE1' }]], fog.calls
   end
 
   test 'iso_attach refuses a machine that is not powered off, rendering the state fog answered' do

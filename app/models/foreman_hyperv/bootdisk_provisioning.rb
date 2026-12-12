@@ -326,20 +326,27 @@ module ForemanHyperv
       server.foreman_firmware_type == 'uefi_secure_boot' ? 'MicrosoftUEFICertificateAuthority' : nil
     end
 
-    # The storage_id must be a root the HOST reported (fail-closed, matched
-    # case- and trailing-separator-insensitively); the host's spelling is what
-    # downstream joins use.
+    # The storage_id must sit within storage the HOST reported — a root it
+    # named exactly, or a path under one it named (fail-closed, matched
+    # case- and trailing-separator-insensitively; the separator boundary is
+    # load-bearing). An exact match answers the host's spelling; a contained
+    # path answers its own — the transfer already landed the media there.
     def bootdisk_storage_root!(storage_id, step, phase, roots)
       asked = storage_id.to_s.strip.chomp('\\')
-      match = roots.to_a.find { |root| root.to_s.chomp('\\').casecmp(asked).zero? }
-      unless match
-        raise ArgumentError, format(
-          _('%<step>s: storage_id %<storage_id>s is not a storage root the host reported %<roots>s. ' \
-            'Nothing was %<phase>s.'),
-          step: step, storage_id: storage_id.inspect, roots: roots.to_a.inspect, phase: phase
-        )
+      reported = roots.to_a
+      exact = reported.find { |root| root.to_s.chomp('\\').casecmp(asked).zero? }
+      return exact.to_s.chomp('\\') if exact
+      # Containment: the asked path sits under a reported root — root plus a
+      # separator, so a sibling spelling (Volume1x) never matches (Volume1).
+      return asked if reported.any? do |root|
+        asked.downcase.start_with?("#{root.to_s.chomp('\\').downcase}\\")
       end
-      match.to_s.chomp('\\')
+
+      raise ArgumentError, format(
+        _('%<step>s: storage_id %<storage_id>s is not a storage root the host reported %<roots>s. ' \
+          'Nothing was %<phase>s.'),
+        step: step, storage_id: storage_id.inspect, roots: reported.inspect, phase: phase
+      )
     end
 
     # Blank storage_id rides the machine's own placement: the longest
