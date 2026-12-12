@@ -363,8 +363,15 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     cloud_select = select_for(base, 'host_compute_attributes_cloud_id')
     refute_nil cloud_select, 'the base renders the cloud select the choices ride'
     cloud_names.each { |name| assert_includes cloud_select, name, 'the fabric clouds are the choices' }
-    assert_includes base, 'C:\\ClusterStorage\\Volume1',
-                    'the bootdisk writer rides the derived CSV roots'
+    # The same guard for the bootdisk writer's choices: the fabric's CSV rows
+    # name the roots the select renders (the derivation rides the rows), so the
+    # loop tracks a re-record; scoped to the select — a root string could ride
+    # another field's text.
+    csv_names = scvmm_cr.scvmm_csvs.pluck(:name)
+    refute_empty csv_names, 'the recorded fabric names the CSVs; the guard would be vacuous'
+    csv_select = select_for(base, 'host_compute_attributes_iso_upload_storage')
+    refute_nil csv_select, 'the base renders the bootdisk-storage select the choices ride'
+    csv_names.each { |name| assert_includes csv_select, name, 'the bootdisk writer rides the derived CSV roots' }
 
     network = render_partial('compute_resources_vms/form/hyperv/network', locals: locals)
     %w[vm_network_id vm_subnet_id logical_switch_id port_classification_id mac_address_type
