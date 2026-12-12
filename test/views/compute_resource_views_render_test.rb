@@ -335,17 +335,34 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_includes scvmm_html, "#{ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT}</td>"
   end
 
+  # One rendered <select> block by field id. The choices guards scope to it
+  # instead of the whole page: the recorded fabric can name the same string in
+  # two selects (the cloud's name is also a host group's), where a whole-page
+  # inclusion would pass on an empty select.
+  def select_for(html, field_id)
+    html[%r{<select[^>]*id="#{field_id}"[^>]*>.*?</select>}m]
+  end
+
   test 'the vm form partials render the scvmm surface the mock fabric names' do
     attrs = OpenStruct.new(memory_startup: 2.gigabytes, processor_count: 2)
     f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
-    locals = { f: f, compute_resource: build_scvmm_cr, new_host: true, new_vm: true }
+    scvmm_cr = build_scvmm_cr
+    locals = { f: f, compute_resource: scvmm_cr, new_host: true, new_vm: true }
 
     base = render_partial('compute_resources_vms/form/hyperv/base', locals: locals)
     %w[cloud_id host_group_id vm_host placement_path vm_template_id hardware_profile_id
        storage_classification_id iso_upload_storage bootdisk_mode].each do |key|
       assert_includes base, "host_compute_attributes_#{key}", "the SCVMM base renders #{key}"
     end
-    assert_includes base, 'lab-cloud.example.com', 'the fabric clouds are the choices'
+    # The choices guard reads the fabric the partial reads — the same projection
+    # (scvmm_clouds over the recorded fixture), never a hardcoded name — so a
+    # fixture re-record changes the names, not the invariant the test names. An
+    # empty fabric would pass the loop vacuously, so the naming itself is asserted.
+    cloud_names = scvmm_cr.scvmm_clouds.map { |row| row[:name] }
+    refute_empty cloud_names, 'the recorded fabric names the clouds; the guard would be vacuous'
+    cloud_select = select_for(base, 'host_compute_attributes_cloud_id')
+    refute_nil cloud_select, 'the base renders the cloud select the choices ride'
+    cloud_names.each { |name| assert_includes cloud_select, name, 'the fabric clouds are the choices' }
     assert_includes base, 'C:\\ClusterStorage\\Volume1',
                     'the bootdisk writer rides the derived CSV roots'
 
@@ -355,7 +372,15 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
        ipv6_address_pool_id vlan_id].each do |key|
       assert_includes network, "host_compute_attributes_#{key}", "the SCVMM NIC row renders #{key}"
     end
-    assert_includes network, 'lab-vlan-network', 'the fabric VM networks are the choices'
+    # The same fixture-independent guard for the NIC row's choices: the fabric
+    # names the VM networks, and the row must render them (the re-record
+    # replaced the old hardcoded network name the same way it replaced the
+    # cloud's — the masked half of the same pairing delta).
+    network_names = scvmm_cr.scvmm_vm_networks.map { |row| row[:name] }
+    refute_empty network_names, 'the recorded fabric names the VM networks; the guard would be vacuous'
+    network_select = select_for(network, 'host_compute_attributes_vm_network_id')
+    refute_nil network_select, 'the NIC row renders the VM Network select the choices ride'
+    network_names.each { |name| assert_includes network_select, name, 'the fabric VM networks are the choices' }
     assert_includes network, 'data-hyperv-scvmm-isolation', 'the isolation badge rides the row'
 
     volume = render_partial('compute_resources_vms/form/hyperv/volume', locals: locals)
