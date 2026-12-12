@@ -21,6 +21,18 @@ module ForemanHyperv
          'current binding — recreate the adapter with the switch named, or change the binding ' \
          'in the VMM console.')
 
+    # The add seam's mirror of the edit seam's refusal: no parameter set binds
+    # a machine with a logical switch (measured), so a post-create add can
+    # never carry one — the ask refuses, never drops. The logical switch is a
+    # create-time fact on this fabric: the create rides the JobGroup spine,
+    # which carries the switch; the add verb rides the VM set, which cannot.
+    SCVMM_LOGICAL_SWITCH_ADD_REFUSAL =
+      N_('An SCVMM network adapter cannot be added with a logical switch binding: no SCVMM ' \
+         'New-SCVirtualNetworkAdapter parameter set carries a machine together with a logical ' \
+         'switch (measured), so the add cannot carry one. The requested change was refused, not ' \
+         'dropped — the logical switch is a create-time fact on this fabric: name the switch on ' \
+         'the machine\'s create, or bind it in the VMM console after the add.')
+
     protected
 
     # The probe's post-create coupling: one compound read answers the adapter
@@ -149,8 +161,8 @@ module ForemanHyperv
 
     def scvmm_add_nic(vm, compute)
       scvmm_gate_nic(compute)
-      adapter = client.add_scvmm_vm_network_adapter(id: scvmm_wire_id(vm), **scvmm_nic_edits(compute),
-                                                    logical_switch: compute[:logical_switch_id].presence)
+      scvmm_refuse_logical_switch_add!(compute)
+      adapter = client.add_scvmm_vm_network_adapter(id: scvmm_wire_id(vm), **scvmm_nic_edits(compute))
       scvmm_apply_nic_grants(vm, adapter, compute) if scvmm_nic_needs_grant?(compute)
     end
 
@@ -172,12 +184,23 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, format(_(SCVMM_LOGICAL_SWITCH_EDIT_REFUSAL))
     end
 
+    # The add seam's LS refusal (the mirror of the edit seam's above): the
+    # add verb cannot carry a switch at all (measured: no parameter set binds
+    # a machine with one), so an add naming a switch refuses before any wire.
+    # A blank ask names no switch — it rides, carrying nothing.
+    def scvmm_refuse_logical_switch_add!(compute)
+      return if compute[:logical_switch_id].blank?
+
+      raise ForemanHyperv::OperationRefused, format(_(SCVMM_LOGICAL_SWITCH_ADD_REFUSAL))
+    end
+
     # The fog NIC verbs' common edit parameters: the wire takes vlans_enabled
-    # where the model carries vlan_enabled. The ADD verb alone takes the
-    # logical switch (Set- has no such parameter, measured) — the add path
-    # forwards it; the edit seam refuses an LS change. An empty-string VLAN
-    # key is the gate's own "no VLAN intent" vocabulary — normalized to
-    # absence here, so an empty form field never reaches the wire as a value.
+    # where the model carries vlan_enabled. Neither NIC verb takes the logical
+    # switch (measured: Set- has no such parameter, and no set binds the add
+    # verb's machine with one) — both seams refuse an LS ask; the create path
+    # is the switch's only ride. An empty-string VLAN key is the gate's own
+    # "no VLAN intent" vocabulary — normalized to absence here, so an empty
+    # form field never reaches the wire as a value.
     def scvmm_nic_edits(compute)
       {
         vm_network: compute[:vm_network_id].presence,

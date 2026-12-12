@@ -592,15 +592,53 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_not kwargs.key?(:logical_network)
   end
 
-  def test_a_new_nic_row_on_the_save_path_passes_the_logical_switch_to_the_add
+  # ---- the add seam's LS refusal: an add naming a switch refuses before any
+  # wire (no parameter set binds a machine with one); a blank ask rides ----
+
+  def test_a_new_nic_row_that_names_a_logical_switch_refuses_before_any_wire
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { logical_switch_id: SWITCH_ID } })
+    end
+
+    assert_includes error.message, 'cannot be added'
+    assert_includes error.message, 'refused, not dropped'
+    assert_equal 0, cr.client.call_count(:add_scvmm_vm_network_adapter)
+  end
+
+  def test_a_new_nic_row_in_the_compute_attributes_shape_refuses_the_same_ask
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { compute_attributes:
+        { logical_switch_id: SWITCH_ID } } })
+    end
+
+    assert_includes error.message, 'cannot be added'
+    assert_equal 0, cr.client.call_count(:add_scvmm_vm_network_adapter)
+  end
+
+  def test_a_new_nic_row_without_a_logical_switch_rides_without_the_carry
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
                   add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
 
-    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { logical_switch_id: SWITCH_ID } })
+    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { vm_network_id: NETWORK_ID } })
 
     assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
     kwargs = cr.client.last_kwargs(:add_scvmm_vm_network_adapter)
-    assert_equal SWITCH_ID, kwargs[:logical_switch], 'the ADD verb carries the logical switch'
-    assert_not kwargs.key?(:logical_network), 'the mispass is removed, not renamed'
+    assert_not kwargs.key?(:logical_switch), 'the wire-dead carry is deleted, not renamed'
+    assert_not kwargs.key?(:logical_network)
+  end
+
+  def test_a_new_nic_row_with_a_blank_logical_switch_asks_nothing_and_rides
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
+                  add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { logical_switch_id: '' } })
+
+    assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
+    kwargs = cr.client.last_kwargs(:add_scvmm_vm_network_adapter)
+    assert_not kwargs.key?(:logical_switch)
   end
 end

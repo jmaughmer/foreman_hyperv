@@ -2,8 +2,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: foreman_hyperv 0.2.2\n"
 "Report-Msgid-Bugs-To: https://github.com/ananace/foreman_hyperv/issues\n"
-"POT-Creation-Date: 2026-12-11 00:00+0000\n"
-"PO-Revision-Date: 2026-12-11 00:00+0000\n"
+"POT-Creation-Date: 2026-12-12 00:00+0000\n"
+"PO-Revision-Date: 2026-12-12 00:00+0000\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: English <kde-i18n-doc@kde.org>\n"
 "Language: en\n"
@@ -124,12 +124,12 @@ msgid ""
 "%<name>s: %<e>s"
 msgstr ""
 
-#: app/models/concerns/foreman_hyperv/host_managed_extensions.rb:28
+#: app/models/concerns/foreman_hyperv/host_managed_extensions.rb:39
 msgid ""
 "Failed to update a compute %<compute_resource>s instance %<name>s: %<e>s"
 msgstr ""
 
-#: app/models/concerns/foreman_hyperv/host_managed_extensions.rb:106
+#: app/models/concerns/foreman_hyperv/host_managed_extensions.rb:117
 msgid "Could not find virtual machine network interface matching %s"
 msgstr ""
 
@@ -278,24 +278,24 @@ msgstr ""
 msgid "iso_delete requires a virtual machine id"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:337
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:346
 msgid ""
 "%<step>s: storage_id %<storage_id>s is not a storage root the host reported "
 "%<roots>s. Nothing was %<phase>s."
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:361
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:368
 msgid ""
 "%<step>s: no storage id was given, the machine path %<path>s sits under no "
 "reported root, and the endpoint default %<default>s is not one of %<roots>s. "
 "Nothing was %<phase>s."
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:383
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:390
 msgid "%<step>s requires a filename"
 msgstr ""
 
-#: app/models/foreman_hyperv/bootdisk_provisioning.rb:386
+#: app/models/foreman_hyperv/bootdisk_provisioning.rb:393
 msgid "%<step>s received %<name>s, which is not a bare filename"
 msgstr ""
 
@@ -947,6 +947,16 @@ msgid ""
 "logical-switch parameter. The requested change was refused, not dropped, and "
 "the adapter keeps its current binding — recreate the adapter with the switch "
 "named, or change the binding in the VMM console."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_nic_writes.rb:30
+msgid ""
+"An SCVMM network adapter cannot be added with a logical switch binding: no "
+"SCVMM New-SCVirtualNetworkAdapter parameter set carries a machine together "
+"with a logical switch (measured), so the add cannot carry one. The requested "
+"change was refused, not dropped — the logical switch is a create-time fact "
+"on this fabric: name the switch on the machine's create, or bind it in the "
+"VMM console after the add."
 msgstr ""
 
 #: app/models/foreman_hyperv/scvmm_settings.rb:95
