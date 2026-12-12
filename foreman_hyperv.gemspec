@@ -37,6 +37,10 @@ Gem::Specification.new do |spec|
   spec.add_development_dependency 'bundler'
   spec.add_development_dependency 'minitest'
   spec.add_development_dependency 'rake'
+  # The SCVMM coverage gate (ADR 0003 §11.5) measures with it; the lab runner
+  # carries the gem system-wide the way fog's runner does, and the helper
+  # degrades to measured-nothing where no environment provides it.
+  spec.add_development_dependency 'simplecov'
   # Pinned to the verified minor: `# rubocop:disable-next` is statement-scoped
   # only on rubocop >= 1.90, and NewCops: enable makes the cop set version-sensitive.
   spec.add_development_dependency 'rubocop', '~> 1.93.0'
