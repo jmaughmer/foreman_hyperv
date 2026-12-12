@@ -180,10 +180,12 @@ module ForemanHyperv
       value == asked || value.split('.').first == asked.split('.').first
     end
 
-    # The canonical cluster mount form for every CSV the fabric names —
-    # the platform's own convention for a CSV mount, and the probe's
-    # canonical-shape candidate. Phase 7's re-capture swaps this seam for
-    # a reported path if the fabric's SharedVolumes proves one.
+    # Every CSV the fabric names, in the shape it answers (D-P5-1): the
+    # SharedVolumes arm proves FULL PATHS on the measured fabric
+    # (C:\ClusterStorage\Volume1/2/3) — a drive-rooted name rides as the
+    # root; a bare name keeps the canonical-form construction (the
+    # platform's own convention for a CSV mount). This is the swap the
+    # canonical-form comment anticipated (ADR 0003 §7 decision 16).
     def scvmm_storage_roots
       scvmm_csvs.filter_map { |csv| scvmm_csv_root(csv) }
                 .map { |root| normalize_windows_path(root) }
@@ -195,14 +197,32 @@ module ForemanHyperv
       []
     end
 
-    # A CSV name the canonical form cannot carry (a path separator, a
-    # traversal segment) names no root: it is dropped, never guessed.
+    # A CSV name that names no root drops — and WARNS, naming itself with
+    # the reason: the silent drop was the trap (evidence 37 §7b — the
+    # path-shaped names dropped here answered roots=[] all the way to the
+    # attach). The guards stay: an empty name or a traversal segment names
+    # no root; so does a shape the gate cannot carry (a UNC share, a
+    # drive-relative spelling) — dropped, never guessed.
     def scvmm_csv_root(csv)
       csv_name = csv[:name].to_s.strip
-      return nil if csv_name.empty? || csv_name == '.' || csv_name.include?('..')
-      return nil unless csv_name.match?(/\A[A-Za-z0-9._\- ]+\z/)
+      return scvmm_dropped_csv_root(csv_name, 'empty') if csv_name.empty? || csv_name == '.'
+      return scvmm_dropped_csv_root(csv_name, 'traversal') if csv_name.include?('..')
 
-      "C:\\ClusterStorage\\#{csv_name}"
+      if csv_name.match?(/\A[A-Za-z]:\\/)
+        csv_name
+      elsif csv_name.match?(/\A[A-Za-z0-9._\- ]+\z/)
+        "C:\\ClusterStorage\\#{csv_name}"
+      else
+        scvmm_dropped_csv_root(csv_name, 'shape')
+      end
+    end
+
+    # The drop's self-naming — an operator-facing log line, not localized
+    # (the section decode's own idiom): the name + the reason, every time.
+    def scvmm_dropped_csv_root(csv_name, reason)
+      logger.warn "Hyperv #{name}: the SCVMM fabric named a CSV root the gate dropped (#{reason}): " \
+                  "#{csv_name.inspect} — it names no storage root"
+      nil
     end
 
     # The drive-rooted shape gate: a Location without one is not a storage

@@ -29,6 +29,20 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
+# A logger double that records the warnings, so a dropped CSV root's
+# self-naming is asserted, not inferred (the section decode's own idiom).
+class CsvDropRecorder
+  attr_reader :warnings
+
+  def initialize
+    @warnings = []
+  end
+
+  def warn(message)
+    @warnings << message.to_s
+  end
+end
+
 class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   alias assert_not refute
 
@@ -227,6 +241,72 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal [CSV_ROOT, 'C:\\ClusterStorage\\Volume2'], domains.map(&:id)
     # The round-trip the form rides: a pick from the dropdown validates
     # against the roots the bootdisk seam answers.
+    assert_equal domains.map(&:id), cr.bootdisk_storage_roots
+  end
+
+  # ---- the seam swap (ADR 0003 §7 decision 16): the fabric's reported paths ----
+
+  # The measured fabric answers FULL PATHS (C:\ClusterStorage\Volume1/2/3):
+  # a drive-rooted name rides as the root; a bare name keeps the canonical
+  # construction — both shapes in one answer.
+  def test_a_drive_rooted_csv_name_rides_as_the_root_and_a_bare_name_keeps_the_canonical_form
+    cr, = build_cr(csvs: [{ cluster_name: 'cluster-a.example.com', name: 'C:\\ClusterStorage\\Volume1',
+                            capacity: 1, free_space: 1 },
+                          { cluster_name: 'cluster-a.example.com', name: 'Volume2',
+                            capacity: 1, free_space: 1 }])
+
+    assert_equal [CSV_ROOT, 'C:\\ClusterStorage\\Volume2'], cr.bootdisk_storage_roots
+  end
+
+  # A name the gate drops names itself in the log — the silence was the trap
+  # (evidence 37 §7b: the path-shaped names dropped here answered roots=[]
+  # all the way to the attach). The guards stay: empty, traversal, shape.
+  def test_a_dropped_csv_root_names_itself_with_its_reason
+    cr, = build_cr(csvs: [{ cluster_name: 'cluster-a.example.com', name: '', capacity: 1, free_space: 1 },
+                          { cluster_name: 'cluster-a.example.com', name: 'Volume..1', capacity: 1, free_space: 1 },
+                          { cluster_name: 'cluster-a.example.com', name: '\\\\fileserver\\share',
+                            capacity: 1, free_space: 1 }])
+    recorder = CsvDropRecorder.new
+    cr.stubs(:logger).returns(recorder)
+
+    assert_empty cr.bootdisk_storage_roots, 'a name that names no root names no root'
+    assert_equal 3, recorder.warnings.size, 'every drop names itself — the silent drop was the trap'
+    assert(recorder.warnings.all? { |w| w.include?('scvmm-cr') }, 'the warning names the resource')
+    assert(recorder.warnings.any? { |w| w.include?('empty') }, 'the empty reason rides')
+    assert(recorder.warnings.any? { |w| w.include?('traversal') }, 'the traversal reason rides')
+    assert(recorder.warnings.any? { |w| w.include?('shape') }, 'the shape reason rides')
+    assert(recorder.warnings.any? { |w| w.include?('fileserver') }, 'the dropped name itself rides')
+  end
+
+  # The ride's tag-dir scenario (decision 15's containment over the swapped
+  # seam): the transfer lands the media in a tag dir UNDER the reported root
+  # — the attach validation contains it and the ISO mounts where it landed
+  # (the contained path answers its own spelling).
+  def test_a_tag_dir_under_a_reported_path_root_passes_the_validation_and_mounts
+    cr, control = build_cr(csvs: [{ cluster_name: 'cluster-a.example.com',
+                                    name: 'C:\\ClusterStorage\\Volume1', capacity: 1, free_space: 1 }])
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
+    node = build_ride(cr)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    tag_dir = "#{CSV_ROOT}\\VirtualMachines\\sbx-acc-example"
+
+    assert cr.iso_attach(ISO_NAME, UUID, storage_id: tag_dir)
+
+    attach = node.calls.find { |call| call.first == :attach_vm_boot_dvd }
+    assert_equal "#{tag_dir}\\#{ISO_NAME}", attach[2],
+                 'the ISO mounts where the transfer landed it'
+    assert_equal NODE, attach[4], 'the attach names the owning node'
+  end
+
+  # The domains arm rides the swap too: the fabric's CSVs are offered (the
+  # silent drop had answered an empty list), and the round-trip holds — the
+  # domain id IS a storage root.
+  def test_a_drive_rooted_csv_names_a_storage_domain_and_the_round_trip_holds
+    cr, = build_cr(csvs: [{ cluster_name: 'cluster-a.example.com',
+                            name: 'C:\\ClusterStorage\\Volume1', capacity: 1, free_space: 1 }])
+    domains = cr.available_storage_domains('cluster-a.example.com')
+
+    assert_equal [CSV_ROOT], domains.map(&:id)
     assert_equal domains.map(&:id), cr.bootdisk_storage_roots
   end
 
