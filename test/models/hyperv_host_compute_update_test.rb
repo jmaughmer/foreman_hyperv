@@ -4,6 +4,14 @@ require 'test_helper'
 require 'active_support/test_case'
 require 'logger'
 
+# The gate raises the app's error class; the test harness loads the plugin lib
+# only, so the constant is stubbed when the app class is not loaded (the same
+# guard input_validation_test.rb carries — the raise and the assertion read the
+# same constant, whichever definition is live).
+unless ForemanHyperv.const_defined?(:UnsafeIdentifier)
+  ForemanHyperv.const_set(:UnsafeIdentifier, Class.new(StandardError))
+end
+
 # The Host::Managed-side compute-orchestration contract, pinned on a plain
 # double: core's orchestration acts on exactly the return values these methods
 # answer, so a falsy super must propagate, a raising interface sync must answer
@@ -247,14 +255,18 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   def test_an_array_submission_is_copied_under_string_indexes
     host = build_host
     attributes = { 'compute_attributes' => {},
-                   'interfaces_attributes' => [{ 'type' => 'Nic::Managed' }, { 'type' => 'Nic::BMC' }] }
+                   'interfaces_attributes' => [{ 'type' => 'Nic::Managed',
+                                                 'compute_attributes' => { 'switch_name' => 'vSwitch0' } },
+                                               { 'type' => 'Nic::BMC' }] }
 
     host.update(attributes)
 
-    assert_equal({ '0' => { 'type' => 'Nic::Managed' } }, attributes['compute_attributes']['interfaces_attributes'],
+    assert_equal({ '0' => { 'compute_attributes' => { 'switch_name' => 'vSwitch0' } } },
+                 attributes['compute_attributes']['interfaces_attributes'],
                  'the API posts an array; the rows ride under STRING indexes — fog keys its ' \
                  'rows with index.to_s and change-detect matches keys exactly, so an integer ' \
-                 'index would strand the row from the fog side and hide the edit from it')
+                 'index would strand the row from the fog side and hide the edit from it — ' \
+                 'and the form-facing STI key is stripped from the compute side')
   end
 
   # ---- the REST path (attributes=): the same copy, on the same guard ---------
@@ -277,7 +289,7 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   end
 
   def test_the_rest_and_ui_paths_normalize_the_same_payload_identically
-    row = { 'id' => 'nic-1', 'compute_attributes' => { 'logical_switch_id' => 'switch-1' } }
+    row = { 'id' => 'nic-1', 'type' => 'Nic::Managed', 'compute_attributes' => { 'logical_switch_id' => 'switch-1' } }
     rest = build_host
     rest.interfaces = [FakeNicRecord.new('nic-1')]
     rest_payload = { 'compute_attributes' => {}, 'interfaces_attributes' => { '0' => row } }
@@ -352,6 +364,73 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     bare = { 'interfaces_attributes' => { '0' => { 'id' => 'nic-1' } } }
     compute_less.attributes = bare
     assert_nil bare['compute_attributes'], 'no compute side was asked for; none is invented'
+  end
+
+  # ---- the copy strips the form-facing STI key (the shared normalization) ----
+
+  # Core's API controller injects the STI discriminator (type) into every
+  # id-less row, and the form's row partials emit it for every row; the wire
+  # has no -Type parameter and the input gate is strict by design. The shared
+  # copy strips the key from the COMPUTE side — the submitted row keeps it for
+  # nested-attributes assignment — so both entry points normalize identically.
+  def test_the_copy_strips_the_form_facing_sti_key_on_the_rest_path
+    host = build_host
+    row = { 'type' => 'Nic::Managed',
+            'compute_attributes' => { 'vm_network_id' => 'net-1' } }
+    attributes = { 'compute_attributes' => {}, 'interfaces_attributes' => [row] }
+
+    host.attributes = attributes
+
+    copied = attributes['compute_attributes']['interfaces_attributes']['0']
+    refute copied.key?('type'), 'the compute side must not carry the form-facing STI key'
+    assert row.key?('type'), 'the submitted row keeps its type for nested-attributes assignment'
+    assert_equal({ 'vm_network_id' => 'net-1' }, copied['compute_attributes'])
+  end
+
+  def test_the_ui_path_strips_the_same_key_the_rest_path_strips
+    host = build_host
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'type' => 'Nic::Managed',
+                                                         'compute_attributes' => { 'vm_network_id' => 'net-1' } } } }
+
+    host.update(attributes)
+
+    copied = attributes['compute_attributes']['interfaces_attributes']['0']
+    refute copied.key?('type'), 'the shared copy strips on the UI path exactly as on the REST path'
+    assert_equal({ 'vm_network_id' => 'net-1' }, copied['compute_attributes'])
+  end
+
+  def test_the_strip_keeps_the_logical_switch_keys_the_refusal_reads
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1')]
+    row = { 'id' => 'nic-1', 'type' => 'Nic::Managed',
+            'compute_attributes' => { 'identity' => 'nic-1', 'vm_network_id' => 'net-1',
+                                      'logical_switch_id' => 'switch-1' } }
+    attributes = { 'compute_attributes' => {}, 'interfaces_attributes' => { '0' => row } }
+
+    host.attributes = attributes
+
+    copied = attributes['compute_attributes']['interfaces_attributes']['0']
+    refute copied.key?('type')
+    assert_equal({ 'identity' => 'nic-1', 'vm_network_id' => 'net-1', 'logical_switch_id' => 'switch-1' },
+                 copied['compute_attributes'],
+                 'the nested wire block survives the strip — the LS-edit refusal reads logical_switch_id')
+  end
+
+  def test_the_strip_does_not_weaken_the_input_gate
+    host = build_host
+    clean = { 'compute_attributes' => {},
+              'interfaces_attributes' => [{ 'type' => 'Nic::Managed',
+                                            'compute_attributes' => { 'switch_name' => 'vSwitch0' } }] }
+    host.attributes = clean
+    ForemanHyperv::InputValidation.validate_hash!(clean['compute_attributes'], context: :vm)
+
+    bogus = { 'compute_attributes' => {},
+              'interfaces_attributes' => [{ 'type' => 'Nic::Managed', 'scvmm_bogus' => 'x' }] }
+    host.attributes = bogus
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      ForemanHyperv::InputValidation.validate_hash!(bogus['compute_attributes'], context: :vm)
+    end
   end
 
   # ---- the SCVMM async-create deferral: match + power-on ride the job wait ----

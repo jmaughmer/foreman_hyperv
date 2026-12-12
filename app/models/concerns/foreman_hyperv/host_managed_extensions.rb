@@ -141,7 +141,7 @@ module ForemanHyperv
       indexed_interface_rows(ifaces).each do |(idx, interface)|
         next unless hyperv_adapter_row?(interface)
 
-        compute['interfaces_attributes'][idx] = interface
+        compute['interfaces_attributes'][idx] = wire_row(interface)
       end
     end
 
@@ -171,6 +171,16 @@ module ForemanHyperv
       type = entry['type'] || entry[:type]
       (type.blank? || type == 'Nic::Managed') &&
         !Foreman::Cast.to_bool(entry['virtual'] || entry[:virtual])
+    end
+
+    # Core's API controller injects the STI discriminator (type) into every
+    # id-less row, and the form's row partials emit it for every row; the wire
+    # has no -Type parameter and the input gate is strict by design. The
+    # compute-side copy drops the form-facing key — the submitted row keeps it
+    # for nested-attributes assignment. Rows are Hash-like by here (the
+    # admission filter rejects anything else), so except never meets raw params.
+    def wire_row(interface)
+      interface.except('type', :type)
     end
   end
 end
