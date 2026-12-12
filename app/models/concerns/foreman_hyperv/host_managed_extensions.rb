@@ -13,6 +13,17 @@ module ForemanHyperv
       super
     end
 
+    # The REST update assigns through `attributes=` (ActiveModel's alias), never
+    # `update`, so the copy above never runs on the API path — change-detect
+    # compares an empty compute side and the edit seam's refusal stays
+    # unreachable. `!new_record?` keeps the certified create path unchanged.
+    def attributes=(new_attributes)
+      compute_asked = new_attributes.key?('compute_attributes') || new_attributes.key?(:compute_attributes)
+      hyperv_add_attributes(new_attributes) if provider == 'Hyper-V' && compute_asked && !new_record?
+
+      super
+    end
+
     # Foreman core names this hook camelCase; renaming would orphan the override.
     # rubocop:disable-next Naming/MethodName
     def setComputeUpdate
@@ -134,12 +145,14 @@ module ForemanHyperv
       end
     end
 
-    # The web form posts an indexed hash; the Foreman API posts an array.
+    # The web form posts an indexed hash; the Foreman API posts an array. Both
+    # key the rows by STRING index: fog builds its rows with index.to_s, and
+    # change-detect merges the two sides on exact keys.
     def indexed_interface_rows(ifaces)
       if ifaces.is_a?(Hash)
-        ifaces.map { |idx, interface| [idx, interface] }
+        ifaces.map { |idx, interface| [idx.to_s, interface] }
       else
-        ifaces.each_with_index.map { |interface, idx| [idx, interface] }
+        ifaces.each_with_index.map { |interface, idx| [idx.to_s, interface] }
       end
     end
 

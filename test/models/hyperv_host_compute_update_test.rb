@@ -57,14 +57,15 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     prepend ForemanHyperv::HostManagedExtensions
 
     attr_accessor :provider, :compute_resource, :name, :sync_error, :vm, :provision_method
-    attr_writer :interfaces, :super_answer
-    attr_reader :failures, :updated, :mac_match_ran, :power_up_ran
+    attr_writer :interfaces, :super_answer, :new_record
+    attr_reader :failures, :updated, :assigned, :mac_match_ran, :power_up_ran
 
     def initialize
       @failures = []
       @super_answer = true
       @mac_match_ran = false
       @power_up_ran = false
+      @new_record = false
     end
 
     # Core's setComputeUpdate stand-in: the answer the double is set to.
@@ -97,6 +98,18 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     def update(attributes = {})
       @updated = attributes
       true
+    end
+
+    # ActiveRecord's attributes= stand-in — the REST update's entry point (the
+    # API assigns through the alias, never through update). The concern's
+    # attributes= override runs before this and records what super receives.
+    def attributes=(attrs)
+      @assigned = attrs
+    end
+
+    # ActiveRecord's new_record?: the create guard reads it.
+    def new_record?
+      @new_record
     end
 
     # The concern's sync and the row filter both read the host's interfaces;
@@ -231,15 +244,114 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
                  'BMC, bond, virtual alias, and the unresolvable id stay out'
   end
 
-  def test_an_array_submission_is_copied_with_its_indexes
+  def test_an_array_submission_is_copied_under_string_indexes
     host = build_host
     attributes = { 'compute_attributes' => {},
                    'interfaces_attributes' => [{ 'type' => 'Nic::Managed' }, { 'type' => 'Nic::BMC' }] }
 
     host.update(attributes)
 
-    assert_equal({ 0 => { 'type' => 'Nic::Managed' } }, attributes['compute_attributes']['interfaces_attributes'],
-                 'the API posts an array; the compute side still sees indexed rows')
+    assert_equal({ '0' => { 'type' => 'Nic::Managed' } }, attributes['compute_attributes']['interfaces_attributes'],
+                 'the API posts an array; the rows ride under STRING indexes — fog keys its ' \
+                 'rows with index.to_s and change-detect matches keys exactly, so an integer ' \
+                 'index would strand the row from the fog side and hide the edit from it')
+  end
+
+  # ---- the REST path (attributes=): the same copy, on the same guard ---------
+
+  # The REST update assigns through `attributes=` (ActiveModel's alias), never
+  # through `update` — so without its own override the API path handed
+  # change-detect an empty compute side and the edit seam's refusal stayed
+  # unreachable. The override runs the same copy; these pin the parity, the
+  # create guard, and the no-op guards.
+  def test_the_rest_path_copies_the_interface_rows_into_the_compute_side
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1')]
+    row = { 'id' => 'nic-1', 'compute_attributes' => { 'logical_switch_id' => 'switch-1' } }
+    attributes = { 'compute_attributes' => {}, 'interfaces_attributes' => { '0' => row } }
+
+    host.attributes = attributes
+
+    assert_equal({ '0' => row }, attributes['compute_attributes']['interfaces_attributes'],
+                 'the REST payload must reach change-detect carrying the rows the form posted')
+  end
+
+  def test_the_rest_and_ui_paths_normalize_the_same_payload_identically
+    row = { 'id' => 'nic-1', 'compute_attributes' => { 'logical_switch_id' => 'switch-1' } }
+    rest = build_host
+    rest.interfaces = [FakeNicRecord.new('nic-1')]
+    rest_payload = { 'compute_attributes' => {}, 'interfaces_attributes' => { '0' => row } }
+    rest.attributes = rest_payload
+
+    ui = build_host
+    ui.interfaces = [FakeNicRecord.new('nic-1')]
+    ui_payload = { 'compute_attributes' => {}, 'interfaces_attributes' => { '0' => row } }
+    ui.update(ui_payload)
+
+    assert_equal ui_payload['compute_attributes'], rest_payload['compute_attributes'],
+                 'both entry points must hand change-detect the very same rows'
+  end
+
+  def test_the_rest_copy_carries_only_physical_rows
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1'), FakeNicRecord.new('bmc-1', physical: false)]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1' },
+                                                '1' => { 'id' => 'bmc-1', 'type' => 'Nic::BMC' } } }
+
+    host.attributes = attributes
+
+    assert_equal ['0'], attributes['compute_attributes']['interfaces_attributes'].keys,
+                 'the physical row rides; the BMC row stays out on the REST path too'
+  end
+
+  # The API controller's host_attributes() converts the posted interfaces hash
+  # to an ARRAY before assigning, so the REST path always rides the array
+  # branch; the rows must land under the SAME string indexes the web form's
+  # hash branch produces, or change-detect cannot match them against fog.
+  def test_the_rest_array_shape_converges_on_the_ui_hash_shape
+    row = { 'id' => 'nic-1', 'compute_attributes' => { 'logical_switch_id' => 'switch-1' } }
+    rest = build_host
+    rest.interfaces = [FakeNicRecord.new('nic-1')]
+    rest_payload = { 'compute_attributes' => {}, 'interfaces_attributes' => [row] }
+    rest.attributes = rest_payload
+
+    ui = build_host
+    ui.interfaces = [FakeNicRecord.new('nic-1')]
+    ui_payload = { 'compute_attributes' => {}, 'interfaces_attributes' => { '0' => row } }
+    ui.update(ui_payload)
+
+    assert_equal ui_payload['compute_attributes'], rest_payload['compute_attributes'],
+                 'the REST array shape and the UI hash shape must hand change-detect the very same rows'
+  end
+
+  def test_a_new_record_leaves_the_create_path_byte_unchanged
+    host = build_host
+    host.new_record = true
+    host.interfaces = [FakeNicRecord.new('nic-1')]
+    row = { 'id' => 'nic-1', 'compute_attributes' => { 'logical_switch_id' => 'switch-1' } }
+    attributes = { 'compute_attributes' => {}, 'interfaces_attributes' => { '0' => row } }
+
+    host.attributes = attributes
+
+    assert_equal({}, attributes['compute_attributes'],
+                 'a new record copies nothing; the create path assigns through assign_attributes')
+  end
+
+  def test_non_hyper_v_and_compute_less_payloads_skip_the_rest_copy
+    other = build_host(provider: 'Libvirt')
+    other.interfaces = [FakeNicRecord.new('nic-1')]
+    attributes = { 'compute_attributes' => { 'memory_startup' => 1 },
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1' } } }
+    other.attributes = attributes
+    assert_equal({ 'memory_startup' => 1 }, attributes['compute_attributes'],
+                 "another provider's payload stays theirs")
+
+    compute_less = build_host
+    compute_less.interfaces = [FakeNicRecord.new('nic-1')]
+    bare = { 'interfaces_attributes' => { '0' => { 'id' => 'nic-1' } } }
+    compute_less.attributes = bare
+    assert_nil bare['compute_attributes'], 'no compute side was asked for; none is invented'
   end
 
   # ---- the SCVMM async-create deferral: match + power-on ride the job wait ----
