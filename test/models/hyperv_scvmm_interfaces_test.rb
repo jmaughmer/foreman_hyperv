@@ -627,8 +627,25 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
     kwargs = cr.client.last_kwargs(:add_scvmm_vm_network_adapter)
+    assert_equal NETWORK_ID, kwargs[:vm_network], 'the network ask rides the add verb'
     assert_not kwargs.key?(:logical_switch), 'the wire-dead carry is deleted, not renamed'
     assert_not kwargs.key?(:logical_network)
+  end
+
+  # The host-update's own row shape — STRING keys with the ask nested under
+  # compute_attributes, exactly what the host hook copies and core hands
+  # save_vm. The flat row above pins the LS absence; this pins the network
+  # RIDE through the production shape end-to-end.
+  def test_a_host_update_row_in_its_production_shape_carries_the_network_to_the_add_verb
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
+                  add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
+
+    cr.save_vm(VM_GUID, 'interfaces_attributes' => { '1' =>
+      { 'compute_attributes' => { 'vm_network_id' => NETWORK_ID } } })
+
+    assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
+    kwargs = cr.client.last_kwargs(:add_scvmm_vm_network_adapter)
+    assert_equal NETWORK_ID, kwargs[:vm_network], 'the network ask reaches the verb'
   end
 
   def test_a_new_nic_row_with_a_blank_logical_switch_asks_nothing_and_rides
