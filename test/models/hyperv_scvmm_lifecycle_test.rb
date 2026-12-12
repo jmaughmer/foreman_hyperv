@@ -534,6 +534,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   # The job-wait vs commit race: a fast job can finish before the host-create
   # transaction commits. The bounded retry finds the host once it lands; a host
   # that never commits completes the wait — but the skip is a visible warning.
+  # The expectation pins the retry itself: the pre-fix single lookup queries
+  # once, finds nothing, and completes silently (§11.7's weak-guard finding).
   def test_a_host_committing_after_the_job_wait_is_found_on_retry
     cr = build_scvmm_cr(
       get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
@@ -542,7 +544,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     host = mock('host')
     host.stubs(:uuid).returns(VM_GUID)
     relation = mock('relation')
-    relation.stubs(:first).returns(nil, host)
+    relation.expects(:first).twice.returns(nil, host)
     Host::Managed.stubs(:where).returns(relation)
     cr.stubs(:sleep)
 
