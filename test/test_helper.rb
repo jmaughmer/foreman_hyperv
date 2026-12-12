@@ -91,9 +91,8 @@ if defined?(SimpleCov)
       puts "SCVMM coverage floor: #{percent.round(2)}% is BELOW the #{SCVMM_COVERAGE_FLOOR}% floor"
       exit(1) if SCVMM_COVERAGE_GATE
     else
-      summary = "SCVMM coverage floor: #{percent.round(2)}% over #{files.size} files" \
-                " — at or above the #{SCVMM_COVERAGE_FLOOR}% floor"
-      puts summary
+      puts format('SCVMM coverage floor: %<pct>.2f%% over %<n>d files — at or above the %<floor>d%% floor',
+                  pct: percent, n: files.size, floor: SCVMM_COVERAGE_FLOOR)
     end
     begin
       result.format!
