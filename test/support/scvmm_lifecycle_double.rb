@@ -29,6 +29,13 @@ module TestSupport
       define_method(field) { row[field] }
     end
 
+    # The save's merge: the edit's own answer updates the row the comparison
+    # fields read — the reload it replaced.
+    def merge_attributes(reply)
+      @row = @row.merge(reply || {})
+      self
+    end
+
     def start
       @starts += 1
       self
@@ -52,7 +59,7 @@ module TestSupport
   class ScvmmLifecycleFogDouble
     REQUESTS = %i[
       new_scvmm_vm set_scvmm_vm remove_scvmm_vm start_scvmm_vm
-      get_scvmm_vm get_scvmm_vm_display_summary get_scvmm_job
+      get_scvmm_vm get_scvmm_vm_display_summary get_scvmm_job get_scvmm_fabric
       add_scvmm_vm_network_adapter set_scvmm_vm_network_adapter remove_scvmm_vm_network_adapter
       grant_scvmm_mac_address grant_scvmm_ip_address revoke_scvmm_ip_address
       add_scvmm_vm_hard_disk_drive remove_scvmm_vm_hard_disk_drive expand_scvmm_vm_hard_disk_drive
@@ -94,8 +101,10 @@ module TestSupport
     end
 
     # The D3 lookup: a Hash of id=>row answers, a miss raises the sentinel.
-    def get_scvmm_vm(id: nil)
-      @calls << [:get_scvmm_vm, { id: id }]
+    # The cached-SCVMM-ID hint rides the request (the plugin passes it);
+    # the double answers by VMId either way.
+    def get_scvmm_vm(id: nil, scvmm_id: nil)
+      @calls << [:get_scvmm_vm, { id: id, scvmm_id: scvmm_id }]
       rows = @answers[:get_scvmm_vm] || {}
       return rows unless id
 

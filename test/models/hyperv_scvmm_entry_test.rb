@@ -3,6 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 require 'ostruct'
+require_relative '../support/fake_cache_store'
 
 # The SCVMM entry branches, via the module PREPENDED onto the resource. Every
 # branch answers super in direct mode (the existing suite is the direct-mode
@@ -33,7 +34,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 # answers, and the model builder, so the one-shell budget and the route warm
 # are counted, not inferred.
 class ScvmmFogDouble
-  attr_reader :listing_calls
+  attr_reader :listing_calls, :last_scvmm_id
 
   def initialize(rows:, servers:)
     @rows = rows
@@ -41,8 +42,9 @@ class ScvmmFogDouble
     @listing_calls = 0
   end
 
-  def get_scvmm_vm(id: nil)
+  def get_scvmm_vm(id: nil, scvmm_id: nil)
     @listing_calls += 1
+    @last_scvmm_id = scvmm_id
     return @rows unless id
 
     row = @rows[id]
@@ -261,16 +263,32 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
 
   # ---- the find-by-uuid read: D3 lookup, route warm, miss contract --------------
 
-  def test_find_vm_by_uuid_resolves_and_warms_the_route_with_the_owning_fqdn
+  def test_find_vm_by_uuid_resolves_and_warms_the_route_from_the_warm_fabric
     cr = build_scvmm_cr
     guid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
     row = { id: guid, scvmm_id: 'scvmm-1', name: 'vm-1', computer_name: 'node1', state: :Running }
     fog = ScvmmFogDouble.new(rows: { guid => row }, servers: ScvmmServersDouble.new)
     cr.stubs(:client).returns(fog)
-    cr.stubs(:scvmm_hosts).returns([{ computer_name: 'node1', fqdn: 'node1.example.com' }])
+    cache = TestSupport::FakeCacheStore.new
+    cache.store['fabric-fast'] = { fetched_at: Time.now.utc.to_f, scope: 's',
+                                   data: { hosts: [{ computer_name: 'node1', fqdn: 'node1.example.com' }] } }
+    cr.stubs(:scvmm_fabric_cache).returns(cache)
     cr.expects(:cache_cluster_route).with(guid, 'node1.example.com')
 
     assert_equal 'vm-1', cr.find_vm_by_uuid(guid).name
+  end
+
+  def test_the_route_warm_reads_only_the_warm_fabric_and_falls_back_to_the_machines_name
+    cr = build_scvmm_cr
+    guid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5e'
+    row = { id: guid, scvmm_id: 'scvmm-1', name: 'vm-1', computer_name: 'node1' }
+    fog = ScvmmFogDouble.new(rows: { guid => row }, servers: ScvmmServersDouble.new)
+    # A cold fabric never rides a find — the route answers the machine's own name.
+    fog.expects(:get_scvmm_fabric).never
+    cr.stubs(:client).returns(fog)
+    cr.expects(:cache_cluster_route).with(guid, 'node1')
+
+    cr.find_vm_by_uuid(guid)
   end
 
   def test_find_vm_by_uuid_answers_record_not_found_on_a_miss
@@ -286,7 +304,7 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
 
   def test_find_vm_by_uuid_answers_a_live_ride_with_the_ride_proxy
     cr = build_scvmm_cr
-    guid = 'c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e'
+    guid = 'c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e7f'
     fog = ScvmmFogDouble.new(rows: {}, servers: ScvmmServersDouble.new)
     cr.stubs(:client).returns(fog)
     cr.stubs(:live_bootdisk_ticket).with(guid).returns({ 'storage_id' => nil })
@@ -331,5 +349,77 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
 
     assert_raises(ActiveRecord::RecordNotFound) { cr.find_real_vm_by_uuid('f6a7b8c9-d0e5-4f2a-9c3d-4e5f6a7b8c9d') }
     assert_raises(ActiveRecord::RecordNotFound) { cr.find_vm_for_change('f6a7b8c9-d0e5-4f2a-9c3d-4e5f6a7b8c9d') }
+  end
+
+  # ---- the connection probe: a warm fabric already proved the control plane -----
+
+  def test_connection_error_answers_nil_when_the_fabric_is_warm
+    cr = build_scvmm_cr
+    fog = mock('fog')
+    fog.expects(:get_scvmm_server_info).never
+    cr.stubs(:client).returns(fog)
+    cr.stubs(:scvmm_fabric_warm?).returns(true)
+
+    assert_nil cr.connection_error, 'a warm fabric answers the probe without a second dial'
+  end
+
+  # ---- the status window: the badge's timeout answers the stand-in, never a dial -
+
+  def test_the_status_window_answers_the_power_machine_before_any_dial
+    cr = build_scvmm_cr
+    guid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c60'
+    fog = mock('fog')
+    fog.expects(:get_scvmm_vm).never
+    cr.stubs(:client).returns(fog)
+
+    machine = nil
+    ForemanHyperv::StatusWindow.open { machine = cr.find_vm_by_uuid(guid) }
+
+    assert_instance_of ForemanHyperv::ScvmmStatusMachine, machine,
+                       'the badge\'s timeout answers the window stand-in, never a per-VM dial'
+  end
+
+  # ---- the cached-SCVMM-ID hint: fills from every read, rides every lookup ------
+
+  def test_the_lookup_passes_the_cached_hint_and_the_read_remembers_the_answer
+    previous_cache = Rails.cache
+    Rails.cache = TestSupport::FakeCacheStore.new
+    begin
+      cr = build_scvmm_cr
+      guid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5f'
+      row = { id: guid, scvmm_id: 'scvmm-9', name: 'vm-9' }
+      fog = ScvmmFogDouble.new(rows: { guid => row }, servers: ScvmmServersDouble.new)
+      cr.stubs(:client).returns(fog)
+
+      cr.find_vm_by_uuid(guid)
+      assert_nil fog.last_scvmm_id, 'the cold lookup carries no hint'
+
+      cr.find_vm_by_uuid(guid)
+      assert_equal 'scvmm-9', fog.last_scvmm_id, 'the remembered answer rides the next lookup'
+    ensure
+      Rails.cache = previous_cache
+    end
+  end
+
+  # ---- the compute attributes: the owners read the machine's own row --------------
+
+  def test_the_compute_attributes_read_the_scvmm_owners_from_the_machine_s_own_row
+    cr = build_scvmm_cr
+    cr.stubs(:client).returns(mock('fog'))
+    # The cluster's role listing is the direct mechanism this path never dials.
+    cr.expects(:cluster_preferred_owners_for).never
+    vm = stub('vm', id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c61', name: 'vm-1', computer_name: 'node1',
+                    attributes: { id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c61', name: 'vm-1',
+                                  computer_name: 'node1', generation: 2, dynamic_memory_enabled: false,
+                                  memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,
+                                  memory_startup: 536_870_912, notes: 'owners', processor_count: 1 },
+                    hard_drives: [], interfaces: [],
+                    foreman_firmware_type: 'uefi', tpm_enabled: false,
+                    preferred_owners: %w[node1 node2])
+    vm.expects(:load_display_summary!).once.returns(false)
+
+    attrs = cr.vm_compute_attributes(vm)
+
+    assert_equal %w[node1 node2], attrs[:preferred_owners]
   end
 end

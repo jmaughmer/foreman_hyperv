@@ -1,0 +1,27 @@
+# frozen_string_literal: true
+
+module TestSupport
+  # A Rails.cache stand-in: a deterministic hash store honoring the
+  # single-flight write, so the cache budgets (cold/warm/invalidated) are
+  # counted, not inferred from the environment's own store.
+  class FakeCacheStore
+    attr_reader :store
+
+    delegate :delete, to: :store
+
+    def initialize
+      @store = {}
+    end
+
+    def read(key)
+      @store[key]
+    end
+
+    def write(key, value, unless_exist: false, **_opts)
+      return false if unless_exist && @store.key?(key)
+
+      @store[key] = value
+      true
+    end
+  end
+end

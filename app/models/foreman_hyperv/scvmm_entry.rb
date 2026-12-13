@@ -15,11 +15,19 @@ module ForemanHyperv
     SCVMM_NO_SERVER_REFUSAL =
       N_('%<url>s did not answer as an SCVMM management server.')
 
+    # The VMId -> SCVMM-id hint cache's lifetime: the identities are stable
+    # for a machine's life, so the hint rides hours — a stale hint fog falls
+    # back from (the full scan), never a wrong machine.
+    SCVMM_ID_CACHE_TTL = 4.hours
+
     # The SCVMM connect probe: get_scvmm_server_info, never the Get-VMHost WQL
     # the direct arm dials. One light shell, read live — the fabric (the
-    # expensive read) carries its own cache.
+    # expensive read) carries its own cache. A warm fabric already proved the
+    # control plane answers: the probe rides only an explicit (fresh) test or
+    # a cold resource.
     def connection_error(fresh: false)
       return super unless scvmm_management?
+      return nil if !fresh && scvmm_fabric_warm?
 
       info = client.get_scvmm_server_info
       info.blank? ? format(_(SCVMM_NO_SERVER_REFUSAL), url: url) : nil
@@ -28,11 +36,15 @@ module ForemanHyperv
     end
 
     # The create/edit/destroy branches delegate to the SCVMM lifecycle
-    # concern; the direct arm answers super untouched.
+    # concern; the direct arm answers super untouched. A create or destroy
+    # invalidates the power window: the snapshot predates the machine's
+    # arrival or departure.
     def create_vm(attr = {})
       return super unless scvmm_management?
 
-      scvmm_create_vm(attr)
+      result = scvmm_create_vm(attr)
+      invalidate_scvmm_power_window
+      result
     end
 
     def save_vm(uuid, web_attr)
@@ -44,7 +56,9 @@ module ForemanHyperv
     def destroy_vm(uuid)
       return super unless scvmm_management?
 
-      scvmm_destroy_vm(uuid)
+      result = scvmm_destroy_vm(uuid)
+      invalidate_scvmm_power_window
+      result
     end
 
     # The new-machine preview: core's contract — the connection probe plus an
@@ -74,10 +88,14 @@ module ForemanHyperv
     # the data plane (the bootdisk node dial) can find the node. A live
     # ride answers before any dial — the machine may not have materialized
     # yet, and the ride knows the machine's power state without asking.
+    # The status-only span (the Hosts-page badge) answers the window's
+    # stand-in instead — one fleet read, never a per-VM dial storm.
     def find_vm_by_uuid(uuid)
       return super unless scvmm_management?
 
+      ForemanHyperv::InputValidation.validate_id!(uuid)
       return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
+      return ForemanHyperv::ScvmmStatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
 
       scvmm_find_vm_row(uuid)
     end
@@ -101,7 +119,8 @@ module ForemanHyperv
 
     def scvmm_find_vm_row(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      row = client.get_scvmm_vm(id: uuid)
+      row = client.get_scvmm_vm(id: uuid, scvmm_id: cached_scvmm_id(uuid))
+      scvmm_remember_ids([row])
       warm_scvmm_cluster_route(uuid, row)
       client.servers.new(row)
     rescue Fog::Errors::NotFound
@@ -156,11 +175,54 @@ module ForemanHyperv
       cache_cluster_route(uuid, scvmm_owner_fqdn(host_name))
     end
 
+    # The route's FQDN reads the WARM hosts section only: a find inside a
+    # power-status span must never pay a cold fabric read — the machine's own
+    # HostName answers when the cache is cold (the node dial re-resolves it).
     def scvmm_owner_fqdn(host_name)
-      host = scvmm_hosts.find { |h| h[:computer_name].to_s.casecmp(host_name).zero? }
+      host = scvmm_warm_hosts.find { |h| h[:computer_name].to_s.casecmp(host_name).zero? }
       host&.fetch(:fqdn, nil).presence || host_name
     rescue StandardError
       host_name
+    end
+
+    def scvmm_warm_hosts
+      data = scvmm_fabric_group_read(:fast)&.fetch(:data) || {}
+      data[:hosts] || []
+    rescue StandardError
+      []
+    end
+
+    # The VMId -> SCVMM-id hint cache: every read that names both identities
+    # fills it (the power window's fleet read fills the whole fleet in one
+    # pass); every VM-targeted lookup passes the hint, so fog resolves through
+    # the indexed -ID fast path instead of the full scan.
+    def scvmm_remember_ids(rows)
+      entries = Array(rows).filter_map do |row|
+        next unless row.is_a?(Hash)
+
+        vmid = row[:id].to_s.strip.downcase
+        scvmm_id = row[:scvmm_id].to_s.strip
+        next if vmid.empty? || scvmm_id.empty?
+
+        [scvmm_id_cache_key(vmid), scvmm_id]
+      end
+      return if entries.empty?
+
+      entries.each { |key, value| Rails.cache.write(key, value, expires_in: SCVMM_ID_CACHE_TTL) }
+    end
+
+    def cached_scvmm_id(vmid)
+      Rails.cache.read(scvmm_id_cache_key(vmid.to_s.downcase))
+    end
+
+    # The hint dies with the machine: a destroyed VMId must never ride a
+    # later lookup's request.
+    def forget_scvmm_id(vmid)
+      Rails.cache.delete(scvmm_id_cache_key(vmid.to_s.downcase))
+    end
+
+    def scvmm_id_cache_key(vmid)
+      "foreman_hyperv/scvmm-id/#{id}/#{connection_fingerprint}/#{vmid}"
     end
   end
 end

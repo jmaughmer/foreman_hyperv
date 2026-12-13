@@ -3,6 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 require_relative '../support/scvmm_lifecycle_double'
+require_relative '../support/fake_cache_store'
 
 # The SCVMM lifecycle, driven through the prepended entry's branches: the
 # compound create's two-way answer map (ScvmmJobWait handoff,
@@ -547,15 +548,17 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:set_scvmm_vm)
   end
 
-  def test_the_save_reloads_the_row_after_the_writes
+  def test_the_save_merges_the_rows_reply_without_a_reload
     cr = build_scvmm_cr(
       get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
-      set_scvmm_vm: { id: VM_GUID, name: 'vm-1' }
+      set_scvmm_vm: { id: VM_GUID, name: 'vm-1', processor_count: 4 }
     )
 
-    server = cr.save_vm(VM_GUID, name: 'vm-1')
+    server = cr.save_vm(VM_GUID, name: 'vm-1', processor_count: 4)
 
-    assert_equal 1, server.reloads
+    assert_equal 0, server.reloads,
+                 'the edit\'s own answer rides back — the trailing reload never pays a second shell'
+    assert_equal 4, server.processor_count
   end
 
   def test_the_save_removes_a_marked_disk
@@ -675,30 +678,22 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   # ---- the destroy ----------------------------------------------------------------
 
-  def test_a_checkpointed_machine_refuses_before_any_mutation
+  def test_a_checkpointed_machine_refuses_through_the_removals_own_guard
     cr = build_scvmm_cr(
-      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', has_checkpoints: true } }
+      remove_scvmm_vm: Fog::Hyperv::Errors::OperationRefused.new(
+        'the virtual machine carries checkpoints; force the removal or take the checkpoints first'
+      )
     )
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
 
     assert_includes error.message, 'checkpoints'
-    assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
-  end
-
-  def test_an_unanswered_checkpoint_read_refuses_fail_closed
-    cr = build_scvmm_cr(
-      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', has_checkpoints: nil } }
-    )
-
-    assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
-    assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
+    assert_equal 1, cr.client.call_count(:remove_scvmm_vm),
+                 'the guard IS the removal — it refuses before any mutation, no pre-read pays a shell'
   end
 
   def test_a_clean_machine_is_removed_with_the_route_and_ride_cleaned
-    cr = build_scvmm_cr(
-      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', has_checkpoints: false } }
-    )
+    cr = build_scvmm_cr
     cr.expects(:drop_cluster_route).with(VM_GUID)
     cr.expects(:abandon_bootdisk_ride).with(VM_GUID)
 
@@ -708,15 +703,36 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal VM_GUID, kwargs[:id]
     assert_equal false, kwargs[:force]
     assert_equal true, kwargs[:delete_vhd]
+    assert_equal 0, cr.client.call_count(:get_scvmm_vm), 'the pre-read is gone — the wire guard answers what it knows'
   end
 
   def test_a_missing_machine_answers_the_direct_miss_contract
-    cr = build_scvmm_cr(get_scvmm_vm: {})
+    cr = build_scvmm_cr(remove_scvmm_vm: Fog::Errors::NotFound.new('no virtual machine matches'))
     cr.expects(:drop_cluster_route).with(VM_GUID)
     cr.expects(:abandon_bootdisk_ride).with(VM_GUID)
 
     assert cr.destroy_vm(VM_GUID)
-    assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
+  end
+
+  def test_the_destroy_forgets_the_machine_s_hint
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    previous_cache = Rails.cache
+    Rails.cache = TestSupport::FakeCacheStore.new
+    begin
+      cr.find_vm_by_uuid(VM_GUID)
+      cache = Rails.cache
+      assert cache.store.keys.any? { |key| key.include?(VM_GUID.downcase) },
+             'the read that named both identities filled the hint cache'
+
+      cr.destroy_vm(VM_GUID)
+
+      assert cache.store.keys.none? { |key| key.include?(VM_GUID.downcase) },
+             "the destroyed machine's hint never rides a later lookup"
+    ensure
+      Rails.cache = previous_cache
+    end
   end
 
   # ---- the finisher: reconcile, grants, deferred power ------------------------------
@@ -741,6 +757,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal VM_GUID, vm_id
     assert_equal 1, cr.client.call_count(:start_scvmm_vm)
     assert_equal VM_GUID, cr.client.last_kwargs(:start_scvmm_vm)[:id]
+    assert_equal SCVMM_ID, cr.client.last_kwargs(:start_scvmm_vm)[:scvmm_id],
+                 'the deferred power-on carries the frozen identity as its hint'
   end
 
   def test_the_finisher_answers_the_frozen_id_when_no_row_materialized

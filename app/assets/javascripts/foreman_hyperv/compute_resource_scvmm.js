@@ -207,18 +207,27 @@ function hypervScvmmAddressTypeChange(item, family) {
   hypervScvmmToggle(row.find('[data-hyperv-scvmm-' + family + '-static]'), $(item).val() === 'Static');
 }
 
-// The selects never fire onload: the first-load pass runs every cascade from
-// the server-rendered selections, so an edit form renders consistently before
-// anyone touches it. The one fabric fetch serves them all — in-flight callers
+// The selects never fire onload: the first-load pass runs every cascade that
+// has a preselected value to cascade from, so an edit form renders
+// consistently before anyone touches it. The fetch cascades stay silent
+// where their select is empty — nothing to cascade, and the
+// server-rendered choices stand instead of being wiped by an empty pass.
+// The one fabric fetch serves every cascade that fires — in-flight callers
 // queue behind it.
 $(document).ready(function () {
   $('select[name$="[cloud_id]"], select[name$="[host_group_id]"]').each(function () {
     var kind = String($(this).attr('name')).indexOf('host_group_id') !== -1 ? 'host_group' : 'cloud';
     hypervScvmmPlacementScopeChange(this, kind);
   });
-  $('select[name$="[vm_network_id]"]').each(function () { hypervScvmmNetworkChange(this); });
-  $('select[name$="[vm_subnet_id]"]').each(function () { hypervScvmmSubnetChange(this); });
-  $('select[name$="[logical_switch_id]"]').each(function () { hypervScvmmSwitchChange(this); });
+  $('select[name$="[vm_network_id]"]').each(function () {
+    if (String($(this).val() || '') !== '') { hypervScvmmNetworkChange(this); }
+  });
+  $('select[name$="[vm_subnet_id]"]').each(function () {
+    if (String($(this).val() || '') !== '') { hypervScvmmSubnetChange(this); }
+  });
+  $('select[name$="[logical_switch_id]"]').each(function () {
+    if (String($(this).val() || '') !== '') { hypervScvmmSwitchChange(this); }
+  });
   $('select[name$="[ipv4_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv4'); });
   $('select[name$="[ipv6_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv6'); });
 });

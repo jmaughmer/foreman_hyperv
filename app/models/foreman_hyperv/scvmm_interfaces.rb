@@ -112,11 +112,11 @@ module ForemanHyperv
       ref = compute[:vm_network_id].presence
       return nil unless ref
 
-      network = scvmm_find(scvmm_vm_networks, ref)
+      network = scvmm_find_fabric(scvmm_vm_networks, :vm_networks, ref)
       raise scvmm_refusal(:network, value: ref) unless network
       return network unless cloud_ref
 
-      cloud = scvmm_find(scvmm_clouds, cloud_ref)
+      cloud = scvmm_find_fabric(scvmm_clouds, :clouds, cloud_ref)
       raise scvmm_refusal(:cloud_missing, value: cloud_ref) unless cloud
 
       network
@@ -136,7 +136,7 @@ module ForemanHyperv
         return nil
       end
 
-      subnet = scvmm_find(scvmm_vm_subnets, ref)
+      subnet = scvmm_find_fabric(scvmm_vm_subnets, :vm_subnets, ref)
       raise scvmm_refusal(:subnet_missing, value: ref) unless subnet
       raise scvmm_refusal(:subnet_membership, value: ref) if network && !scvmm_subnet_of?(subnet, network)
 
@@ -148,7 +148,7 @@ module ForemanHyperv
     def scvmm_gate_logical_switch(compute, target_host_id)
       logical_switch = nil
       if (ref = compute[:logical_switch_id].presence)
-        logical_switch = scvmm_find(scvmm_logical_switches, ref)
+        logical_switch = scvmm_find_fabric(scvmm_logical_switches, :logical_switches, ref)
         raise scvmm_refusal(:switch_missing, value: ref) unless logical_switch
 
         if target_host_id && scvmm_ids(logical_switch[:host_ids]).exclude?(target_host_id.to_s.downcase)
@@ -158,7 +158,7 @@ module ForemanHyperv
 
       return unless (pc_ref = compute[:port_classification_id].presence)
 
-      classification = scvmm_find(scvmm_port_classifications, pc_ref)
+      classification = scvmm_find_fabric(scvmm_port_classifications, :port_classifications, pc_ref)
       raise scvmm_refusal(:port_classification_missing, value: pc_ref) unless classification
       return unless logical_switch
       return if scvmm_ids(logical_switch[:port_classification_ids]).include?(classification[:id].to_s.downcase)
@@ -194,7 +194,7 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, format(_(REFUSAL[:mac_mutual])) if explicit && pool
       return unless pool
 
-      mac_pool = scvmm_find(scvmm_mac_pools, pool)
+      mac_pool = scvmm_find_fabric(scvmm_mac_pools, :mac_pools, pool)
       raise scvmm_refusal(:mac_pool_missing, value: pool) unless mac_pool
       raise scvmm_refusal(:mac_pool_exhausted, value: pool) if scvmm_pool_exhausted?(mac_pool)
     end
@@ -239,7 +239,7 @@ module ForemanHyperv
       ref = attr[:vm_host].presence
       return nil unless ref
 
-      host = scvmm_find(scvmm_hosts, ref)
+      host = scvmm_find_fabric(scvmm_hosts, :hosts, ref)
       raise scvmm_refusal(:host_missing, value: ref) unless host
 
       host[:id]
@@ -312,7 +312,7 @@ module ForemanHyperv
       ref = compute[key].presence
       return unless ref
 
-      pool = scvmm_find(scvmm_ip_pools, ref)
+      pool = scvmm_find_fabric(scvmm_ip_pools, :ip_pools, ref)
       raise scvmm_refusal(:ip_pool_missing, value: ref) unless pool
       raise scvmm_refusal(:ip_pool_subnet_unnamed) unless subnet
       raise scvmm_refusal(:ip_pool_subnet, value: ref) unless scvmm_pool_in_subnet?(pool, subnet)

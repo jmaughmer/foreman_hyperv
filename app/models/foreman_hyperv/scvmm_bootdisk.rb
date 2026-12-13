@@ -264,13 +264,14 @@ module ForemanHyperv
     # After the attach the control plane re-reads the machine: SCVMM never
     # drifts silently. MANDATORY — a failed refresh re-raises naming the
     # step; the media is mounted, the claim releases through the caller's
-    # ensure, and the build retries.
-    def attach_bootdisk_iso(disk_name, vm_id, storage_id:)
-      server = super
-      return server unless scvmm_management?
+    # ensure, and the build retries. The machine the caller already read
+    # rides through to the base gate.
+    def attach_bootdisk_iso(disk_name, vm_id, storage_id:, server: nil)
+      attached = super
+      return attached unless scvmm_management?
 
       scvmm_refresh_after_attach(vm_id)
-      server
+      attached
     end
 
     # After the eject the control plane re-reads the machine — BEST-EFFORT:
@@ -339,28 +340,6 @@ module ForemanHyperv
     # attach). The guards stay: an empty name or a traversal segment names
     # no root; so does a shape the gate cannot carry (a UNC share, a
     # drive-relative spelling) — dropped, never guessed.
-    def scvmm_csv_root(csv)
-      csv_name = csv[:name].to_s.strip
-      return scvmm_dropped_csv_root(csv_name, 'empty') if csv_name.empty? || csv_name == '.'
-      return scvmm_dropped_csv_root(csv_name, 'traversal') if csv_name.include?('..')
-
-      if csv_name.match?(/\A[A-Za-z]:\\/)
-        csv_name
-      elsif csv_name.match?(/\A[A-Za-z0-9._\- ]+\z/)
-        "C:\\ClusterStorage\\#{csv_name}"
-      else
-        scvmm_dropped_csv_root(csv_name, 'shape')
-      end
-    end
-
-    # The drop's self-naming — an operator-facing log line, not localized
-    # (the section decode's own idiom): the name + the reason, every time.
-    def scvmm_dropped_csv_root(csv_name, reason)
-      logger.warn "Hyperv #{name}: the SCVMM fabric named a CSV root the gate dropped (#{reason}): " \
-                  "#{csv_name.inspect} — it names no storage root"
-      nil
-    end
-
     # The drive-rooted shape gate: a Location without one is not a storage
     # root, and the refusal lands before any staging.
     def scvmm_hosting_root!(server, step, phase)

@@ -402,13 +402,15 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     # joins make. A real fog Server cannot be built bare — its hard_drives
     # key builds a service-backed collection — so the shape is stubbed, the
     # way every other suite here stubs a listed machine.
-    stub('vm', id: VM_ID, name: VM_NAME, computer_name: 'node1',
-               attributes: { id: VM_ID, name: VM_NAME, computer_name: 'node1',
-                             generation: 2, dynamic_memory_enabled: false,
-                             memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,
-                             memory_startup: 536_870_912, notes: 'owners', processor_count: 1 },
-               hard_drives: [], interfaces: [],
-               foreman_firmware_type: 'uefi', tpm_enabled: false)
+    vm = stub('vm', id: VM_ID, name: VM_NAME, computer_name: 'node1',
+                    attributes: { id: VM_ID, name: VM_NAME, computer_name: 'node1',
+                                  generation: 2, dynamic_memory_enabled: false,
+                                  memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,
+                                  memory_startup: 536_870_912, notes: 'owners', processor_count: 1 },
+                    hard_drives: [], interfaces: [],
+                    foreman_firmware_type: 'uefi', tpm_enabled: false)
+    vm.stubs(:load_display_summary!)
+    vm
   end
 
   # The unbatched TPM read's accepted cost, pinned per call: the attribute

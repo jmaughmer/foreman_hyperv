@@ -41,6 +41,8 @@ module ForemanHyperv
     # match a listed machine. A batch that raises warns and answers nil — the
     # per-machine read then covers the node.
     def node_adapter_macs(vm)
+      return scvmm_node_adapter_macs if scvmm_management?
+
       raw = vm.service.get_vm_network_adapter(all: true, computer_name: vm.computer_name,
                                               _return_fields: %i[vm_id mac_address])
       rows = raw.is_a?(Array) ? raw : [raw].compact
@@ -56,6 +58,33 @@ module ForemanHyperv
       Rails.logger.warn "Hyper-V adapter batch for node #{vm.computer_name} of cluster #{name} " \
                         "could not be read: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
+    end
+
+    # The SCVMM batch: ONE shell answers EVERY machine's adapter MACs, so the
+    # association walk never fans out per node or per machine — the rows name
+    # the machine by both identity shapes and the MACs ride through the one
+    # normalizing path. The read memoizes ONCE, the failure included: a batch
+    # that raises warns and answers nil, and the per-machine read then covers
+    # the walk without re-running the batch per machine.
+    def scvmm_node_adapter_macs
+      return @scvmm_node_adapter_macs if instance_variable_defined?(:@scvmm_node_adapter_macs)
+
+      @scvmm_node_adapter_macs = begin
+        raw = client.get_scvmm_vm_network_adapters
+        rows = raw.is_a?(Array) ? raw : [raw].compact
+        rows.each_with_object({}) do |row, grouped|
+          next unless row.is_a?(Hash) && row[:vm_id].present?
+
+          mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(row[:mac_address])
+          next if mac.nil?
+
+          (grouped[row[:vm_id].to_s.downcase] ||= []) << mac
+        end
+      rescue StandardError => e
+        Rails.logger.warn('The SCVMM adapter batch could not be read: ' \
+                          "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}")
+        nil
+      end
     end
   end
 end

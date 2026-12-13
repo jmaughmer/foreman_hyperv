@@ -113,9 +113,10 @@ module ForemanHyperv
       disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
       begin
         bootdisk_pull_staged!(server, ticket)
-        # The claim stays live through the attach: a power step landing now
-        # defers and marks, and the mark is honoured by the read below.
-        server = attach_bootdisk_iso(disk_name, attach_vm_id, storage_id: ticket[:root])
+        # The claim stays live through the attach. The SCVMM pull's resolve
+        # already ran the ride's gate; the direct pull's gate rides the attach.
+        gated = scvmm_management? ? server : nil
+        server = attach_bootdisk_iso(disk_name, attach_vm_id, storage_id: ticket[:root], server: gated)
         # The deferral window closes only once the media is mounted: from here
         # a power step finds no live claim and powers on for real. The ticket
         # and task id retire FIRST, so the power mark read below is the last
@@ -285,12 +286,10 @@ module ForemanHyperv
       nil
     end
 
-    # The attach's machine-facing half: gate the machine, resolve the root the
-    # HOST reported, mount the ISO and move the DVD first through the holding
-    # node's client. Answers the read server so a caller needing the machine
-    # afterwards never re-reads it.
-    def attach_bootdisk_iso(disk_name, vm_id, storage_id:)
-      server = bootdisk_ride_check!(vm_id)
+    # The attach's machine-facing half: gate the machine (or take the caller's
+    # gated machine), resolve the root, mount the ISO, move the DVD.
+    def attach_bootdisk_iso(disk_name, vm_id, storage_id:, server: nil)
+      server ||= bootdisk_ride_check!(vm_id)
       roots = storage_roots
       root = if storage_id.blank?
                bootdisk_placement_root!(server, 'iso_attach', 'attached', roots)
@@ -311,8 +310,8 @@ module ForemanHyperv
       # The ride just proved this node serves the machine; power requests
       # after the ride reach it without paying the endpoint-read dead end.
       # The route is a cluster mechanism — a stand-alone resource has no role
-      # ladder behind the name, and caching there would dial through one.
-      cache_cluster_route(vm_id, node) if node.present? && cluster_endpoint?
+      # ladder behind the name to dial; SCVMM's control plane names it instead.
+      cache_cluster_route(vm_id, node) if node.present? && !scvmm_management? && cluster_endpoint?
       server
     end
 

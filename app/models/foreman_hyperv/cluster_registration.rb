@@ -34,6 +34,8 @@ module ForemanHyperv
 
     # No id, a raising cluster, or an unaskable fog answer :unknown — never a stand-alone verdict.
     def vm_registration(vm)
+      return scvmm_registration(vm) if scvmm_management?
+
       return Registration.new(state: :unknown) if vm.id.blank?
 
       roles = cluster_role_index
@@ -51,6 +53,24 @@ module ForemanHyperv
         Registration.new(state: :clustered_storage_without_role, owner_node: reading_node(vm))
       else
         Registration.new(state: :standalone, owner_node: reading_node(vm))
+      end
+    end
+
+    # The SCVMM verdict: the machine's own row answers clustered or not, and
+    # the cached fabric names the cluster and the hosting node — zero extra
+    # reads, the direct role listing never rides this page. A machine the
+    # fabric cannot place answers the bare stand-alone, never a guessed node.
+    def scvmm_registration(vm)
+      return Registration.new(state: :unknown) if vm.id.blank?
+
+      host = scvmm_host_row_for_vm(vm)
+      node = host&.fetch(:computer_name, nil).presence
+      if vm.is_clustered
+        Registration.new(state: :clustered, owner_node: node, cluster_name: scvmm_cluster_name_for_host(host))
+      elsif node
+        Registration.new(state: :standalone, owner_node: node)
+      else
+        Registration.new(state: :standalone_no_cluster)
       end
     end
 

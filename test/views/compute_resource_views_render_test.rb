@@ -203,6 +203,31 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_includes html, 'SecureBoot'
   end
 
+  test 'the vm show partial answers the SCVMM machine from the control plane row' do
+    scvmm_cr = build_scvmm_cr
+    scvmm_cr.stubs(:scvmm_cluster_name_for_vm).returns('hv-cluster.example.com')
+    nic = stub(mac_address: '00:15:5d:aa:0b:0c', vm_network_name: 'lab-vlan-network',
+               logical_switch_name: 'lab-switch')
+    disk = stub(name: 'vm-1', path: 'C:\ClusterStorage\Volume1\vm-1.vhdx', size: 32 * 1_073_741_824)
+    vm = stub(
+      name: 'web1', id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
+      generation: :UEFI, generation_num: 2,
+      processor_count: 2, memory_startup: 2.gigabytes, dynamic_memory_enabled: false,
+      network_adapters: [nic], hard_drives: [disk],
+      computer_name: 'NODE1', state: 'Running', status: 'Ok', notes: ''
+    )
+    vm.stubs(:load_display_summary!).returns(true)
+
+    html = render_partial('compute_resources_vms/show/hyperv',
+                          assigns: { vm: vm, compute_resource: scvmm_cr })
+
+    assert_includes html, 'hv-cluster.example.com', 'the cluster names itself through the cached fabric'
+    assert_includes html, 'lab-vlan-network', 'the NICs answer as the fabric names them'
+    assert_includes html, 'C:\ClusterStorage\Volume1\vm-1.vhdx', 'the disks ride path + size, never a VHD object'
+    assert_no_match(/SecureBoot/, html, 'the firmware read is direct-only')
+    assert_no_match(/Failover priority/, html, 'the direct role listing never rides the SCVMM page')
+  end
+
   # The compute-resource show partial shows the non-secret transport settings
   # with their honest defaults, and never renders the key passphrase (or the
   # password) — the show page is a display surface, not a secrets reader.

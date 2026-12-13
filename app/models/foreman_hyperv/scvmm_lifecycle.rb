@@ -60,6 +60,10 @@ module ForemanHyperv
     # the compound create's intent, then route the answer — handoff, or
     # indeterminate.
     def scvmm_create_vm(attr)
+      # The create-time fabric grace: a gate reference the cached fabric does
+      # not name re-reads its group live at most once before the refusal
+      # stands (the tracking hash arms the grace for this create).
+      @scvmm_fabric_reread = {}
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       attr = vm_instance_defaults.merge(attr)
@@ -104,29 +108,39 @@ module ForemanHyperv
 
       vm = find_vm_by_uuid(uuid)
       changes = scvmm_vm_changes(vm, attr)
-      client.set_scvmm_vm(id: scvmm_wire_id(vm), **changes) if changes.any?
+      # The edit's own answer merges into the model: the mapped row after the
+      # edit rides back, so the trailing reload never pays a second shell.
+      # The machine's own SCVMM-id hint rides the verb: the row answers the
+      # indexed -ID fast path instead of the full scan.
+      reply = nil
+      reply = client.set_scvmm_vm(id: scvmm_wire_id(vm), scvmm_id: vm.scvmm_id.presence, **changes) if changes.any?
       scvmm_update_interfaces(vm, attr) if attr.key?(:interfaces_attributes)
       scvmm_update_volumes(vm, attr) if attr.key?(:volumes_attributes)
-      vm.reload
+      if reply
+        scvmm_remember_ids([reply])
+        vm.merge_attributes(reply)
+      end
+      vm
     end
 
-    # The destroy: the checkpoint guard runs on the raw D3 row BEFORE any
-    # mutation — a chain that cannot be seen cannot be proven absent — then
-    # the removal (which releases the cluster role, the machine's own disks,
-    # and the Static MAC/IP pool grants), then the route and the ride.
+    # The destroy: the checkpoint guard is the removal's own atomic step — it
+    # refuses BEFORE any mutation when the machine carries checkpoints, so no
+    # pre-read pays a shell to answer what the wire already knows — then the
+    # removal (which releases the cluster role, the machine's own disks, and
+    # the Static MAC/IP pool grants), then the hint, the route and the ride.
     def scvmm_destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      row = client.get_scvmm_vm(id: uuid)
-      case row[:has_checkpoints]
-      when true then raise ForemanHyperv::OperationRefused, Hyperv::DESTROY_CHECKPOINTED_REFUSAL
-      when false then nil
-      else raise ForemanHyperv::OperationRefused, Hyperv::DESTROY_CHECKPOINT_UNKNOWN_REFUSAL
-      end
-      client.remove_scvmm_vm(id: uuid, force: false, delete_vhd: true)
+      client.remove_scvmm_vm(id: uuid, scvmm_id: cached_scvmm_id(uuid), force: false, delete_vhd: true)
+      forget_scvmm_id(uuid)
       drop_cluster_route(uuid)
       abandon_bootdisk_ride(uuid)
       true
+    rescue Fog::Hyperv::Errors::OperationRefused => e
+      # The removal's own guard refuses (the machine carries checkpoints):
+      # fog's text rides as-is, sanitized — the machine stays untouched.
+      raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
+      forget_scvmm_id(uuid)
       drop_cluster_route(uuid)
       abandon_bootdisk_ride(uuid)
       true
@@ -160,7 +174,7 @@ module ForemanHyperv
       return nil if ref.blank?
 
       rows = section == :clouds ? scvmm_clouds : scvmm_host_groups
-      row = scvmm_find(rows, ref)
+      row = scvmm_find_fabric(rows, section, ref)
       refusal = section == :clouds ? :cloud_missing : :host_group_missing
       raise scvmm_refusal(refusal, value: ref) unless row
 
@@ -171,7 +185,7 @@ module ForemanHyperv
       ref = attr[:vm_host].presence
       return unless ref
 
-      host = scvmm_find(scvmm_hosts, ref)
+      host = scvmm_find_fabric(scvmm_hosts, :hosts, ref)
       raise scvmm_refusal(:host_missing, value: ref) unless host
       return if cloud_row.nil? && group_row.nil?
 
@@ -206,7 +220,7 @@ module ForemanHyperv
              when :hardware_profiles then scvmm_hardware_profiles
              else scvmm_storage_classifications
              end
-      scvmm_find(rows, ref)
+      scvmm_find_fabric(rows, section, ref)
     end
 
     def scvmm_refuse_unsupported_vm_keys!(attr)

@@ -114,6 +114,9 @@ module ForemanHyperv
       # The power window's contract — core's hard 15 s constructor Timeout — lives in PowerWindow.
       PowerManager::Virt.prepend ::ForemanHyperv::PowerManagerVirtExtension if defined?(PowerManager::Virt)
 
+      # The status window's contract — the Hosts-page badge's timeout — lives in StatusWindow.
+      PowerManager::PowerStatus.prepend ::ForemanHyperv::PowerStatusExtension if defined?(PowerManager::PowerStatus)
+
       # switch_hosts API: prepend for authorization, include for the action body.
       Api::V2::ComputeResourcesController.prepend Api::V2::ComputeResourcesControllerHyperv
       Api::V2::ComputeResourcesController.include ForemanHyperv::SwitchHostsAction
@@ -137,6 +140,9 @@ module ForemanHyperv
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmJobReconciliation
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmInterfaces
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmNicWrites
+      # The power window's fleet snapshot: the status machine's tri-state
+      # lookup and the mutation invalidations ride it.
+      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmPowerStates
       # The hybrid bootdisk arms ride LAST: they override seams owned by the
       # class body's own concerns (node addressing, safe destroy, the bootdisk
       # provisioning/eject machinery), so they must sit above all of them.

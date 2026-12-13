@@ -371,4 +371,54 @@ class HypervRegistrationColumnTest < ActiveSupport::TestCase
     assert_equal 1, fog.probe_calls, 'a yes is never re-asked: the healthy page costs what it cost before'
     assert_equal 1, roles.calls, 'and the one-read-per-page guarantee stands untouched'
   end
+
+  # ---- the SCVMM verdict: the machine's own row, the cached fabric --------------
+
+  def build_scvmm_cr
+    cr = ForemanHyperv::Hyperv.new(name: 'scvmm-cr', url: 'http://vmm.example:5985/wsman',
+                                   user: 'u', password: 'p')
+    cr.hyperv_management_mode = 'scvmm'
+    cr
+  end
+
+  def scvmm_vm(is_clustered:, computer_name: 'node1', id: VM_WEB01)
+    stub('vm', id: id, computer_name: computer_name, is_clustered: is_clustered)
+  end
+
+  def test_an_scvmm_machine_the_row_calls_clustered_carries_the_fabric_cluster
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_host_row_for_vm).returns(computer_name: 'node1', host_cluster_id: 'cluster-1')
+    cr.stubs(:scvmm_cluster_name_for_host).returns('hv-cluster.example.com')
+
+    registration = cr.vm_registration(scvmm_vm(is_clustered: true))
+
+    assert_equal :clustered, registration.state
+    assert_equal 'hv-cluster.example.com', registration.cluster_name
+    assert_equal 'node1', registration.owner_node
+  end
+
+  def test_an_scvmm_machine_the_row_calls_bare_is_stand_alone_on_its_node
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_host_row_for_vm).returns(computer_name: 'node1')
+
+    registration = cr.vm_registration(scvmm_vm(is_clustered: false))
+
+    assert_equal :standalone, registration.state
+    assert_equal 'node1', registration.owner_node
+  end
+
+  def test_an_scvmm_machine_the_fabric_cannot_place_is_bare_stand_alone
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_host_row_for_vm).returns(nil)
+
+    registration = cr.vm_registration(scvmm_vm(is_clustered: false))
+
+    assert_equal :standalone_no_cluster, registration.state
+  end
+
+  def test_an_scvmm_machine_with_no_id_cannot_be_asked_about
+    cr = build_scvmm_cr
+
+    assert_equal :unknown, cr.vm_registration(scvmm_vm(is_clustered: true, id: nil)).state
+  end
 end

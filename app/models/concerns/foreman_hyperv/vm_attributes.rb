@@ -34,6 +34,10 @@ module ForemanHyperv
     end
 
     def vm_compute_attributes(vm)
+      # One display-summary read hydrates the rows this projection compares
+      # against (memoized per model state — the next caller rides the answer;
+      # both modes answer it, and it fails open).
+      vm.load_display_summary!
       attr = super.slice(
         :computer_name, :name, :generation,
         :dynamic_memory_enabled,
@@ -48,7 +52,9 @@ module ForemanHyperv
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
       # The current preferred-owners list, when it can be honestly offered.
-      owners = cluster_preferred_owners_for(vm)
+      # SCVMM reads the owners from the machine's own row — the cluster's
+      # role listing is the direct mechanism this path never dials.
+      owners = scvmm_management? ? vm.preferred_owners : cluster_preferred_owners_for(vm)
       attr[:preferred_owners] = owners if owners
 
       attr

@@ -51,10 +51,13 @@ module ForemanHyperv
       row = client.get_scvmm_vm(id: scvmm_id)
       host = scvmm_reconcile_host_uuid(row, host_expected: host_expected, vm_name: vm_name)
       result = client.finish_scvmm_vm(**scvmm_finish_payload(row, scvmm_id, interfaces, cloud))
+      # The finish answer names both identities for the materialized machine:
+      # the hint cache fills from it like every other read that does.
+      scvmm_remember_ids([result[:vm]])
       scvmm_refuse_incomplete_finish!(scvmm_id, result)
       scvmm_reconcile_host_nics(host, result)
       vm_id = result.dig(:vm, :id).presence || row[:id].presence || scvmm_id
-      client.start_scvmm_vm(id: vm_id) if start_after
+      client.start_scvmm_vm(id: vm_id, scvmm_id: scvmm_id) if start_after
       vm_id
     end
 

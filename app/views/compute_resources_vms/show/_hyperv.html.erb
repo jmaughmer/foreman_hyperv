@@ -3,6 +3,11 @@
 <div class='col-md-12'>
   <%# One shell for every read below. %>
   <% @vm.load_display_summary! %>
+  <%# The SCVMM show answers from the control plane's own row: no firmware
+      read (direct-only), the disks as path + size (no VHD object), the NICs
+      as the fabric names them, and the cluster from the cached fabric — the
+      direct cluster mechanism (roles, HA settings) never rides it. %>
+  <% scvmm = @compute_resource.scvmm_management? -%>
   <table class="<%= table_css_classes %>">
     <thead>
       <tr><th colspan="2"><%=_('Properties') %></th></tr>
@@ -15,11 +20,13 @@
         <td><%= format(_('Generation %<number>s (%<firmware>s)'),
                        number: @vm.generation_num, firmware: @vm.generation) %></td>
       </tr>
-      <% if @vm.generation == :UEFI %>
-        <tr>
-          <td><%= _('SecureBoot') %></td>
-          <td><%= @vm.firmware.secure_boot %></td>
-        </tr>
+      <% unless scvmm %>
+        <% if @vm.generation == :UEFI %>
+          <tr>
+            <td><%= _('SecureBoot') %></td>
+            <td><%= @vm.firmware.secure_boot %></td>
+          </tr>
+        <% end %>
       <% end %>
       <%= prop :processor_count %>
       <%= hyperv_memory_prop @vm, :memory_startup %>
@@ -30,18 +37,25 @@
       <% @vm.network_adapters.each do |nic| %>
         <tr>
           <td><%= _('NIC') %></td>
-          <td><%= nic.name %> - <%= nic.mac %> (<% if nic.connected %><%= nic.switch_name %><% end %>)</td>
+          <% if scvmm %>
+            <td><%= nic.mac_address %> (<%= nic.vm_network_name %><%= " - #{nic.logical_switch_name}" if nic.logical_switch_name.present? %>)</td>
+          <% else %>
+            <td><%= nic.name %> - <%= nic.mac %> (<% if nic.connected %><%= nic.switch_name %><% end %>)</td>
+          <% end %>
         </tr>
       <% end %>
       <% @vm.hard_drives.each do |hdd| %>
         <tr>
           <td><%= _('Disk') %></td>
-          <% if hdd.vhd? %>
-          <td><%= format(_('%<name>s - VHD (%<file>s %<size>s)'), name: hdd.name, file: hdd.vhd.basename,
-                          size: number_to_human_size(hdd.size_bytes)) %></td>
+          <% if scvmm %>
+            <td><%= format(_('%<name>s - VHD (%<file>s %<size>s)'), name: hdd.name, file: hdd.path,
+                           size: number_to_human_size(hdd.size)) %></td>
+          <% elsif hdd.vhd? %>
+            <td><%= format(_('%<name>s - VHD (%<file>s %<size>s)'), name: hdd.name, file: hdd.vhd.basename,
+                            size: number_to_human_size(hdd.size_bytes)) %></td>
           <% else %>
-          <td><%= format(_('%<name>s - Physical (%<controller>s)'), name: hdd.name,
-                          controller: hdd.controller_type) %></td>
+            <td><%= format(_('%<name>s - Physical (%<controller>s)'), name: hdd.name,
+                            controller: hdd.controller_type) %></td>
           <% end %>
         </tr>
       <% end %>
@@ -49,31 +63,40 @@
       <%= prop :state %>
       <%= prop :status %>
       <%= prop :notes %>
-      <%# The HA rows ride the cluster's role listing, read live once on this
-          page (a resource already known stand-alone answers without it). The
-          preferred owners are edited on the Edit Host form; the other knobs
-          change in Failover Cluster Manager. %>
-      <% ha = @compute_resource.cluster_ha_settings(@vm) -%>
-      <% if ha.found? -%>
+      <% if scvmm -%>
+        <%# The cluster names itself through the cached fabric — the direct
+            role/HA listing is the direct mechanism this page never rides. -%>
         <tr>
-          <td><%= _('Failover priority') %></td>
-          <td><%= ha.priority_label %></td>
+          <td><%= _('Cluster') %></td>
+          <td><%= @compute_resource.scvmm_cluster_name_for_vm(@vm) %></td>
         </tr>
-        <% unless ha.auto_failback_label.nil? -%>
+      <% else -%>
+        <%# The HA rows ride the cluster's role listing, read live once on this
+            page (a resource already known stand-alone answers without it). The
+            preferred owners are edited on the Edit Host form; the other knobs
+            change in Failover Cluster Manager. %>
+        <% ha = @compute_resource.cluster_ha_settings(@vm) -%>
+        <% if ha.found? -%>
           <tr>
-            <td><%= _('Cluster auto failback') %></td>
-            <td><%= ha.auto_failback_label %></td>
+            <td><%= _('Failover priority') %></td>
+            <td><%= ha.priority_label %></td>
           </tr>
-          <tr>
-            <td><%= _('Failback window') %></td>
-            <td><%= ha.failback_window_label %></td>
-          </tr>
-        <% end -%>
-        <% unless ha.preferred_owners_label.nil? -%>
-          <tr>
-            <td><%= _('Preferred owners') %></td>
-            <td><%= ha.preferred_owners_label %></td>
-          </tr>
+          <% unless ha.auto_failback_label.nil? -%>
+            <tr>
+              <td><%= _('Cluster auto failback') %></td>
+              <td><%= ha.auto_failback_label %></td>
+            </tr>
+            <tr>
+              <td><%= _('Failback window') %></td>
+              <td><%= ha.failback_window_label %></td>
+            </tr>
+          <% end -%>
+          <% unless ha.preferred_owners_label.nil? -%>
+            <tr>
+              <td><%= _('Preferred owners') %></td>
+              <td><%= ha.preferred_owners_label %></td>
+            </tr>
+          <% end -%>
         <% end -%>
       <% end -%>
       <tr>
