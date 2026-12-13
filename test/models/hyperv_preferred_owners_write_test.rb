@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'fog/hyperv/compute/models/network_adapter_vlan'
 
 # preferred owners get their WRITE surface. The write is real on the wire:
 # Set-ClusterOwnerNode -Owners sticks; the clear is -Owners '' because @()
@@ -426,6 +427,42 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     vm.expects(:tpm_enabled).once.returns(false)
 
     cr.vm_compute_attributes(vm)
+  end
+
+  # A real fog adapter with its VLAN row already hydrated — the shape the
+  # display summary leaves behind — and NO service: a projection read that
+  # ever slipped to the wire would raise here (nil service) instead of paying
+  # a shell on the page.
+  def hydrated_adapter(index, access_vlan)
+    nic = Fog::Hyperv::Compute::NetworkAdapter.new(id: "nic-#{index}", switch_name: 'LAN')
+    nic.vlan_setting = Fog::Hyperv::Compute::NetworkAdapterVlan.new(
+      operation_mode: :Access, private_vlan_mode: :Unknown, access_vlan_id: access_vlan
+    )
+    nic
+  end
+
+  # The 1-RTT Edit Host doctrine, pinned per call: the projection's ONE
+  # display-summary read hydrates the rows it compares against — the per-NIC
+  # VLAN rows ride the hydrated associations and the TPM seam rides the same
+  # answer — so direct Edit Host pays the summary shell and nothing else. The
+  # summary seam is read exactly once (never per row or per section).
+  def test_compute_attributes_hydrate_the_projection_rows_in_one_display_read
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr = build_cr(fog)
+    vm = server_vm
+    vm.stubs(:interfaces).returns([hydrated_adapter(1, 5), hydrated_adapter(2, 0), hydrated_adapter(3, 12)])
+    vm.expects(:load_display_summary!).once
+    vm.expects(:tpm_enabled).once.returns(false)
+
+    attrs = cr.vm_compute_attributes(vm)
+
+    rows = attrs[:interfaces_attributes].values
+    assert_equal 3, rows.size, 'every adapter projects'
+    assert_equal 5, rows[0][:compute_attributes][:access_vlan_id],
+                 'the VLAN row the display summary hydrated answers the projection'
+    assert_not_includes rows[1][:compute_attributes], :access_vlan_id,
+                        'a zero access VLAN projects as no row, like the wire answer'
+    assert_equal 12, rows[2][:compute_attributes][:access_vlan_id]
   end
 
   def test_compute_attributes_carry_the_current_list_for_change_detect

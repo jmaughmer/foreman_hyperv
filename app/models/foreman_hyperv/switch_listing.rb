@@ -89,7 +89,7 @@ module ForemanHyperv
           work << [index, host]
         end
       end
-      return answers if work.empty?
+      return hosts.each_with_index.to_h { |host, index| [host.name, answers[index]] } if work.empty?
 
       queue = Queue.new
       work.each { |item| queue << item }

@@ -660,9 +660,14 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
     assert_equal true, pipeline.take_probe
-    # The gate opens all three hops; every hop — including the one whose read
-    # fails — closes its own client on the way out.
-    3.times { assert_equal :closed, Timeout.timeout(5) { closed.pop } }
+    # The gate opens the node hop; the failing hop still closes its own client
+    # on the way out. The rows hop stays unopened until a consumer asks — a
+    # speculative shell nothing walks is the leak this pipeline exists to kill.
+    2.times { assert_equal :closed, Timeout.timeout(5) { closed.pop } }
+
+    assert_empty pipeline.take_rows, 'the lazy rows hop answers on demand'
+    assert_equal :closed, Timeout.timeout(5) { closed.pop },
+                 'and the taken hop closes its own client'
   end
 
   # ---- 6: the frozen wire budget ----

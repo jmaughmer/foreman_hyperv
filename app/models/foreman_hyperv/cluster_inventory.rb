@@ -228,10 +228,27 @@ module ForemanHyperv
       host = node_client.hosts.first
       attributes = host&.attributes
       cache.write(node_hosts_cache_key(node.name, fingerprint), attributes) if attributes && cache.cache_enabled?
+      piggyback_switch_cache(host)
       host
     rescue StandardError => e
       Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
                         "but not reachable over WinRM: #{e.message.lines.first}"
+      nil
+    end
+
+    # The switch piggyback: the cold pass already rides the node's own client,
+    # so filling the switch cache here costs the later switch listing its
+    # whole node walk — a warm render makes zero extra switch calls. An
+    # already-warm entry stays, and a failed switch read costs nothing: the
+    # listing re-reads it cold.
+    def piggyback_switch_cache(host)
+      return unless host && cache.cache_enabled?
+
+      key = switches_cache_key(host)
+      return unless cache.read(key).nil?
+
+      cache.write(key, host.switches.all.map(&:attributes))
+    rescue StandardError
       nil
     end
 

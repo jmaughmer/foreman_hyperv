@@ -113,7 +113,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   # so a test can say "the lane landed while the listing still ran" without
   # racing the clock.
   class EndpointFog
-    attr_reader :probe_calls, :nodes_calls, :rows_calls, :roles_calls
+    attr_reader :probe_calls, :nodes_calls, :rows_calls, :roles_calls, :role_filters
 
     def initialize(overlap:, machines:, node_names:, roles:, sleep_s: 0.15, roles_sleep: 0.01,
                    supports: true, roles_error: nil)
@@ -129,6 +129,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
       @nodes_calls = 0
       @rows_calls = 0
       @roles_calls = 0
+      @role_filters = []
       @servers = ServersCollection.new(self)
       @clusters = [ClusterDouble.new(id: 'mock-cluster', name: 'mock-cluster')]
     end
@@ -223,7 +224,11 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
         @fog = fog
       end
 
-      def all(_filters = nil)
+      # The Index's membership walk records what it asked for: the per-group
+      # owner read is skipped there, and the reads that need owners carry the
+      # default — the pin tells the two paths apart.
+      def all(filters = {})
+        @fog.role_filters << filters
         @fog.all_roles
       end
     end
@@ -321,6 +326,8 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     assert_equal 0, @client_fog.probe_calls,
                  'and never re-probed either: the gate that started the lane IS the membership ' \
                  'answer '
+    assert_includes @pipeline_fog.role_filters, { include_owners: false },
+                    'the Index walks the roles for MEMBERSHIP: the per-group owner read is skipped'
   end
 
   def test_the_listing_pays_nothing_for_a_registration_read_nobody_walks
@@ -388,6 +395,8 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                  "the failed lane is named exactly once, before the fallback; got: #{warns.inspect}"
     assert_equal 1, @client_fog.probe_calls, 'the sequential path ran VERBATIM: the contract probe...'
     assert_equal 1, @client_fog.roles_calls, '...and the contract read-retry read, on the resource client'
+    assert_includes @client_fog.role_filters, { include_owners: false },
+                    'the sequential Index walk skips the owner read exactly like the lane'
   end
 
   # ---- 5: stand-alone is honored ----

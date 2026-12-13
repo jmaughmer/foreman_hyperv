@@ -165,8 +165,11 @@ module ForemanHyperv
 
     # The lane's read body, on the pipeline's own fresh client (the
     # one-client-one-thread WinRM rule), normalized like the sequential read.
+    # The Index walks the roles for MEMBERSHIP, not owners: the per-group
+    # owner read is skipped (preferred names answer empty), and Show/Edit's
+    # per-machine reads — the ones that need owners — carry the default.
     def pipelined_role_read(roles_client)
-      Array(roles_client.cluster_virtual_machine_roles.all).flatten.compact
+      Array(roles_client.cluster_virtual_machine_roles.all(include_owners: false)).flatten.compact
     end
 
     # Roles keyed by BOTH identities that name a machine — the shared body of
@@ -194,9 +197,11 @@ module ForemanHyperv
 
     # The roles listing retried once on a raise — the same flap, the same
     # pause. A read that raises through the retry re-raises the original error.
+    # The Index's membership walk skips the per-group owner read; the
+    # per-machine reads that need owners carry the default.
     def read_cluster_roles
       read_through_flap(FLAP_READ_ATTEMPTS) do
-        Array(client.cluster_virtual_machine_roles.all).flatten.compact
+        Array(client.cluster_virtual_machine_roles.all(include_owners: false)).flatten.compact
       end
     end
 

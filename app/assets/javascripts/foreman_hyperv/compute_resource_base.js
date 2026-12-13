@@ -8,6 +8,11 @@ $(document).ready(function () {
   $('#host_compute_attributes_computer_name, #compute_attribute_vm_attrs_computer_name')
     .each(function () {
       if ($(this).prop('disabled')) { return; }
+      // A blank select fires nothing: the first-load pass re-asserts the
+      // server-rendered state for a PRESELECTED host only — a blank one has
+      // nothing to assert, and its switch_hosts read would answer a question
+      // nobody asked. The user's pick fires the onchange handler instead.
+      if (!String($(this).val() || '')) { return; }
       hypervHostChange(this);
     });
   // The CR form's mode select: the server rendered the SCVMM fieldset's initial
