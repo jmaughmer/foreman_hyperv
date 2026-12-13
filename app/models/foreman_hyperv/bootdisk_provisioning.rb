@@ -332,8 +332,9 @@ module ForemanHyperv
     # staged source is consumed on both outcomes.
     def bootdisk_pull_staged!(server, ticket)
       node_client = bootdisk_node_client(server)
-      received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target], sha256: ticket[:sha256],
-                                               size: ticket[:bytes], computer_name: reading_node(server).presence || ticket[:node],
+      received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target],
+                                               sha256: ticket[:sha256], size: ticket[:bytes],
+                                               computer_name: reading_node(server).presence || ticket[:node],
                                                ca_thumbprint: ForemanHyperv::BootdiskTransfer.ca_thumbprint!)
       return if received == ticket[:bytes].to_i
 

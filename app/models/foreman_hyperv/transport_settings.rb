@@ -10,7 +10,9 @@ module ForemanHyperv
     WINRM_RECEIVE_TIMEOUT = 120
 
     # One `NODE = host[:port]` override line: bare host names, never a scheme, path or whitespace.
-    NODE_OVERRIDE_HOST = /\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])\z/
+    # A name is one DNS label; the override host is a dotted name OR a bracketed IPv6 literal.
+    NODE_OVERRIDE_LABEL = /[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/
+    NODE_OVERRIDE_HOST = /\A(?:#{NODE_OVERRIDE_LABEL}(?:\.#{NODE_OVERRIDE_LABEL})*|\[[0-9A-Fa-f:]+\])\z/
     NODE_OVERRIDE_PORT = /\A[1-9][0-9]{0,4}\z/
     # The CA file (and a certificate transport's pair) read on the Foreman host: an absolute POSIX path.
     CA_TRUST_PATH_SHAPE = %r{\A/[A-Za-z0-9._\-/]+\z}

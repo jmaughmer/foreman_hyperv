@@ -264,9 +264,7 @@ module ForemanHyperv
     # no failback setting to change — the ask refuses there.
     def apply_auto_failback(vm, value)
       registration = scvmm_management? ? nil : vm_registration(vm)
-      unless registration&.state == :clustered
-        raise ForemanHyperv::OperationRefused, FAILBACK_EDIT_REFUSAL
-      end
+      raise ForemanHyperv::OperationRefused, FAILBACK_EDIT_REFUSAL unless registration&.state == :clustered
 
       asked = Foreman::Cast.to_bool(value)
       return if registration.auto_failback == asked

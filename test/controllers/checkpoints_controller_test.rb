@@ -92,7 +92,7 @@ class CheckpointsControllerTest < ActiveSupport::TestCase
     controller.destroy
   end
 
-  def test_a_machine_the_endpoint_does_not_answer_is_a_404
+  def test_a_machine_the_endpoint_does_not_answer_is_not_found
     controller = controller_for
     cr = stub('cr')
     cr.expects(:find_vm_by_uuid).with(VM_UUID).raises(ActiveRecord::RecordNotFound)
@@ -102,7 +102,7 @@ class CheckpointsControllerTest < ActiveSupport::TestCase
     controller.send(:find_vm)
   end
 
-  def test_an_identifier_the_door_refused_is_a_404_not_a_500
+  def test_an_identifier_the_door_refused_is_not_found_not_a_server_error
     controller = controller_for
     cr = stub('cr')
     cr.expects(:find_vm_by_uuid).raises(ForemanHyperv::UnsafeIdentifier.new('not a guid'))

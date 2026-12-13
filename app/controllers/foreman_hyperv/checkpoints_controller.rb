@@ -11,15 +11,14 @@ module ForemanHyperv
 
     def destroy
       @compute_resource.remove_vm_checkpoint(params[:id], params[:checkpoint_id])
-      success _('The checkpoint was removed from %{vm}.') % { vm: @vm.name }
+      success format(_('The checkpoint was removed from %{vm}.'), vm: @vm.name)
       redirect_to compute_resource_vm_path(compute_resource_id: params[:compute_resource_id],
                                            id: @vm.identity)
     rescue StandardError => e
       # The raw wire words can name paths, accounts, and internals the
       # browser must not see: the flash rides the sanitized message only.
-      error _('The checkpoint could not be removed: %{message}') % {
-        message: ForemanHyperv::Text.sanitize(e.message)
-      }
+      error format(_('The checkpoint could not be removed: %{message}'),
+                   message: ForemanHyperv::Text.sanitize(e.message))
       redirect_to compute_resource_vm_path(compute_resource_id: params[:compute_resource_id],
                                            id: params[:id])
     end
