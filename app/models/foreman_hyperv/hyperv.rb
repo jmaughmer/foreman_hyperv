@@ -26,6 +26,7 @@ module ForemanHyperv
     include ForemanHyperv::VMInterfaces
     include ForemanHyperv::VMVolumes
     include ForemanHyperv::VMCreation
+    include ForemanHyperv::VMCompoundCreate
     include ForemanHyperv::ScvmmSettings
     include ForemanHyperv::ScvmmVMSettings
     include ForemanHyperv::ScvmmFabric
@@ -214,9 +215,6 @@ module ForemanHyperv
     # Assembled here and nowhere else: every key fog is handed arrives through this one contract.
     # rubocop:disable-next Metrics/MethodLength
     def create_vm(attr = {})
-      # The VHDs this call creates, so the rollback can delete exactly its own
-      # files: New-VHD creates a new file or fails — it never adopts.
-      created_vhds = []
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
@@ -260,24 +258,9 @@ module ForemanHyperv
         routed_via_node = true
       end
 
-      # The placement folder is the placed volume's mount plus a machine folder.
-      placement_path = [storage.id, attr[:name]].join('\\') if storage
-
-      vm = build_client.servers.new(
-        name: attr[:name],
-        computer_name: computer || hypervisor.name,
-        placement_path: placement_path,
-        generation: attr[:generation],
-        dynamic_memory_enabled: Foreman::Cast.to_bool(attr[:dynamic_memory_enabled]),
-        memory_startup: attr[:memory_startup].to_i,
-        memory_minimum: attr[:memory_minimum].to_i,
-        memory_maximum: attr[:memory_maximum].to_i,
-        processor_count: attr[:processor_count].to_i,
-        notes: attr[:notes]
-      )
       # A self-rung machine must carry the name the endpoint gives itself.
       raise ForemanHyperv::OperationRefused.new(SELF_RUNG_REFUSAL, SELF_RUNG_CREATE) \
-        unless routed_via_node || self_rung?(vm)
+        unless routed_via_node || self_rung_name?(computer || hypervisor.name)
 
       # The config root is named by the machine's own host.
       config_root = if storage
@@ -288,18 +271,14 @@ module ForemanHyperv
                       hypervisor.virtual_machine_path
                     end
 
-      vm.create(
-        # TODO: should be :VHD if image build - when image build support exists
-        boot_device: attr[:boot_device].present? ? attr[:boot_device].to_sym : :NetworkAdapter,
-        path: config_root
-      )
-      # The host's create answer erases placement; re-assert it before disks build.
-      vm.placement_path = placement_path if placement_path
-
-      apply_creation_security(vm, attr)
-
-      create_interfaces(vm, attr)
-      create_volumes(vm, attr, created_vhds)
+      # ONE script composes the machine, its settings, firmware, adapters
+      # (pre-assigned static MACs), disks and the start — the answer drives the
+      # rollback without guessing. The role stays a follow-up: its proof needs
+      # the machine's settled storage.
+      created_vhd_paths = compound_disk_rows(attr, config_root)
+      vm = create_machine_compound(attr, build_client: build_client, computer: computer,
+                                         config_root: config_root, start: start,
+                                         created_vhd_paths: created_vhd_paths)
 
       # The role goes on last, once storage is where every node can reach it.
       # Success is proven by reading the role back, not by the Add's exception.
@@ -311,8 +290,6 @@ module ForemanHyperv
       end
 
       wire_switch_name_resolver(vm)
-
-      vm.start if start
       vm
     rescue StrandIndeterminate
       # Neither success nor failure is established: no teardown, leave all untouched.
@@ -320,7 +297,7 @@ module ForemanHyperv
                   "at #{sanitize_text(vm&.path)} were left untouched"
       raise
     rescue StandardError
-      rollback_failed_create(vm, created_vhds: created_vhds, role_added: role_added)
+      rollback_failed_create(vm, created_vhd_paths: created_vhd_paths, role_added: role_added)
       raise
     end
 
@@ -370,19 +347,19 @@ module ForemanHyperv
         drive_deletes << [hdd, delete_file]
       end
 
-      # Saved holds its state in a file: the teardown discards it with
-      # Remove-VMSavedState — the stop verb is for the live states. Every
-      # other state but Off stops hard before the removal.
-      vm.stop(turn_off: true) unless %i[Off Saved].include?(vm.state)
-      # The role is released only when the cluster answered one for this machine.
-      remove_cluster_role(vm) if role_answer
+      # Saved holds its state in a file and every other state but Off stops
+      # hard — the fused teardown does both inside its one script, after the
+      # role it releases first (only when the cluster answered one for this
+      # machine).
       delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
       begin
-        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: folder_delete)
+        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: folder_delete,
+                    remove_cluster_role: role_answer)
       rescue Fog::Hyperv::Errors::UnsafeDeletion => e
         # The fog-side attribution read kept the config folder: keep every file.
         logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
-        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false)
+        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false,
+                    remove_cluster_role: role_answer)
       end
       # The machine is gone; a route naming the node that held it would only
       # send the next lookup on a doomed dial, and a ride claim for a machine

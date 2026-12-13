@@ -37,27 +37,9 @@ module ForemanHyperv
         basename.exclude?('..') && !basename.match?(/[. ]\z/)
     end
 
-    def create_volumes(vm, attr, created_vhds)
-      volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
-      # Rows the UI marked for removal before the machine existed never join it.
-      volumes.reject! { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
-      logger.debug "Creating volumes with: #{volumes}"
-      volumes.each do |vol|
-        # vm.vhds is bound to THIS machine, so fog composes the disk folder from it.
-        vhd_attrs = { basename: vol[:basename], size: vol[:size_bytes].to_i }
-        storage = volume_storage(attr, vol)
-        # The row's own CSV, not the machine folder's: volume 2+ may place
-        # on a different shared volume than the first.
-        vhd_attrs[:path] = [storage.id, vm.name, "#{vol[:basename]}.vhdx"].join('\\') if storage
-        vhd = vm.vhds.create(vhd_attrs)
-        created_vhds << vhd
-        vm.hard_drives.create vhd: vhd
-      end
-    end
-
     # Delete one VHD this call created. A failure warns with the path and
-    # answers false, so the caller keeps the file OUT of the folder verdict's
-    # exclusion list — the file still lives, and the folder must keep itself.
+    # answers false — the file still lives, and the caller's verdict must
+    # account for it staying.
     def destroy_created_vhd(vhd)
       vhd.destroy
       true

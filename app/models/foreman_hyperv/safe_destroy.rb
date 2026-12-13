@@ -106,25 +106,6 @@ module ForemanHyperv
 
     # exclude_paths: files this rollback just deleted — the cached drive rows
     # still name them, and a deleted file must not keep the folder alive.
-    def rollback_folder_delete?(vm, exclude_paths: [])
-      machine_folder = folder_deletion_path(vm)
-      return false unless machine_folder
-
-      deleted = exclude_paths.map { |path| normalize_windows_path(path).downcase }
-      survivor = vm.hard_drives.any? do |hdd|
-        next false if deleted.include?(normalize_windows_path(hdd.path).downcase)
-
-        file_lives_in?(hdd, machine_folder)
-      end
-      if survivor
-        logger.warn "The config folder of #{vm.name} keeps itself: a disk file still lives in it, " \
-                    'and the rollback detached rather than decided it'
-        false
-      else
-        true
-      end
-    end
-
     # Containment counts at any depth, because the folder delete RECURSES; a
     # sibling folder spelled alike does not count. Normalize BEFORE splitting so a
     # slash-spelled disk is not mistaken for one element.

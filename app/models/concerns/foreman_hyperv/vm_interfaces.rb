@@ -68,32 +68,6 @@ module ForemanHyperv
       iface.merge(switch_name: shared.name).except(:switch_id)
     end
 
-    def create_interfaces(vm, attr)
-      interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      # Rows the UI marked for removal before the machine existed never join it.
-      interfaces.reject! { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
-      logger.debug "Creating interfaces with: #{interfaces}"
-      media_boot = attr[:provision_method].to_s == 'bootdisk'
-      switch_host = switch_host_for(vm)
-      first_provisioned = false
-      interfaces.each do |iface|
-        # The VM is pre-created with one NIC regardless of given creation options, so configure that one first
-        nic = first_provisioned ? nil : vm.network_adapters.first
-        first_provisioned = true
-        configure_created_nic(nic || vm.network_adapters.new, iface, media_boot, switch_host)
-      end
-      # ONE full-field read for the gate, the taken set and the walk: a
-      # projected read carries no id, and the models must stay writable.
-      adapters = vm.network_adapters.all
-      assign_static_macs(vm, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
-    end
-
-    def configure_created_nic(nic, iface, media_boot, switch_host = nil)
-      apply_nic_writes(nic, resolve_nic_switch(iface.except(:identity, :ip, :ip6, :is_legacy), switch_host))
-      apply_create_legacy_shape(nic, iface, media_boot)
-      nic.save
-    end
-
     def update_interfaces(vm, attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       logger.debug "Updating interfaces with: #{interfaces}"
@@ -159,23 +133,6 @@ module ForemanHyperv
       end
     end
 
-    # New-VM's automatic generation 1 NIC is a legacy adapter, and its driver
-    # (the tulip family) is gone from enterprise Linux installers: the machine
-    # boots its media blind to the network. An explicit intent always wins;
-    # otherwise only the boot disk converts the pre-created NIC, because it is
-    # the only build whose media must see the network. The fog update composes
-    # the compound for a legacy→synthetic change and the answer's identity
-    # merges through the model's own save path, so this write lands on live
-    # hardware.
-    def apply_create_legacy_shape(nic, iface, media_boot)
-      legacy_asked = explicit_legacy(iface)
-      if !legacy_asked.nil?
-        nic.is_legacy = legacy_asked
-      elsif nic.persisted? && nic.is_legacy && media_boot
-        nic.is_legacy = false
-      end
-    end
-
     def apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
       return if legacy_asked.nil?
 
@@ -238,7 +195,13 @@ module ForemanHyperv
     # read that fails degrades the walk to this machine plus Foreman's
     # inventory — the walk still runs.
     def in_use_macs_on_this_host(vm)
-      raw = vm.service.get_vm_network_adapter(all: true, _return_fields: %i[mac_address])
+      mac_inventory_on(vm.service)
+    end
+
+    # The same read over an arbitrary client — the compound create asks it
+    # ahead of the machine, on the client that builds it.
+    def mac_inventory_on(service)
+      raw = service.get_vm_network_adapter(all: true, _return_fields: %i[mac_address])
       rows = raw.is_a?(Array) ? raw : [raw].compact
       rows.filter_map do |row|
         row.is_a?(Hash) ? row[:mac_address].to_s.delete(':').upcase.presence : nil

@@ -10,10 +10,6 @@ module ForemanHyperv
   module ClusterRoles
     include ForemanHyperv::FlapRetry
 
-    # A node-identity name is passed to the cluster's removal guard only in
-    # this shape; a name outside it is refused before anything is sent.
-    NODE_NAME_SHAPE = /\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z/
-
     # A cached cluster route names the endpoint identity that served a machine
     # last; owners move only through live migration or failover, and every
     # refused cached read re-routes through the role, so the TTL only bounds
@@ -310,38 +306,6 @@ module ForemanHyperv
     # for the modules included into Hyperv, where refusals are raised from.
     def sanitize_text(text)
       ForemanHyperv::Text.sanitize(text)
-    end
-
-    # Takes the clustered role off a machine, leaving the machine alone. A role
-    # the cluster will not give up stops the teardown. The node-identity
-    # candidates are validated against NODE_NAME_SHAPE before anything is sent;
-    # fog's own removal performs the server-side guard and readback.
-    def remove_cluster_role(vm)
-      node = (vm.owner_node.presence || vm.computer_name).to_s.strip
-      service = vm.service || client
-
-      ForemanHyperv::InputValidation.validate_id!(vm.id)
-
-      identity = node_override(node).to_s.split(':', 2).first.to_s
-      # An IPv4 override is an address, not a name: splitting it on the dot
-      # would hand the removal guard a fragment ("192") as a node name.
-      host = plain_ipv4?(identity) ? nil : identity.split('.').first
-      candidates = [node, host].reject { |c| c.to_s.empty? }
-      candidates.each do |candidate|
-        unless candidate.match?(NODE_NAME_SHAPE)
-          raise ForemanHyperv::OperationRefused,
-                _('Refusing to remove a cluster role while the target node name is not a name this ' \
-                  'plugin can put through its identity guard; nothing was asked of the host with that name')
-        end
-      end
-
-      begin
-        service.remove_cluster_virtual_machine_role(id: vm.id, computer_name: node, expected_node: candidates)
-      rescue StandardError => e
-        logger.warn "The Hyper-V cluster would not release the role: #{e.class}"
-        raise Foreman::Exception,
-              _('Refusing to delete a clustered virtual machine while the cluster still holds its role')
-      end
     end
 
     # The machine as the node that owns it right now sees it, or nil when no
