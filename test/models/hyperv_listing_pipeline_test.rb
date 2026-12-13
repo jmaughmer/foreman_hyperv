@@ -397,7 +397,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   def test_the_row_list_crosses_the_future_as_plain_attributes
     overlap = Overlap.new
     cr = build_cr(overlap: overlap)
-    pipeline = ForemanHyperv::ListingPipeline.start(cr)
+    pipeline = ForemanHyperv::ListingPipeline.start(cr, verdict: true)
 
     rows = pipeline.take_rows
 

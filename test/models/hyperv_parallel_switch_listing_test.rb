@@ -444,10 +444,12 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
 
   # The warm/cold partition: a host the switch cache already answers resolves
   # inline — no worker slot, no fresh client, no WinRM shell — and only the
-  # cold nodes fan out.
+  # cold nodes fan out. The staging binds the hosts to the shared endpoint
+  # client (the binding own_client_host swaps the cold reads off of) and warms
+  # the switch cache per node.
   class WarmSwitchCache
-    def initialize(warm)
-      @warm = warm
+    def initialize(switches)
+      @switches = switches
     end
 
     def cache_enabled?
@@ -455,42 +457,60 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     end
 
     def read(key)
-      @warm[key.to_s.split('-switches-').first]
+      @switches[key.to_s.split('-switches-').first]
+    end
+
+    # The read-through the cold workers ride: the fake answers no write-back,
+    # so a miss dials exactly once — the worker's own read.
+    def cache(_key)
+      raise ArgumentError, 'a cache read-through needs a block' unless block_given?
+
+      yield
+    end
+
+    def write(_key, _value)
+      nil
     end
   end
 
-  def cached_switch_attributes(node_name)
-    node_switch_answers[node_name].map(&:attributes)
+  def warm_switch_staging(overlap, warm_nodes)
+    answers = node_switch_answers
+    shared = MainFog.new(endpoint_reads: answers, overlap: overlap)
+    cr = base_cr
+    cr.stubs(:client).returns(shared)
+    cr.stubs(:cluster_named).returns(ClusterDouble.new(CLUSTER, []))
+    hosts = answers.keys.map { |name| shared.hosts.new(name: name) }
+    cr.stubs(:cluster_backed_hosts).returns(hosts)
+    warm = {}
+    warm_nodes.each { |name| warm[name.downcase] = answers[name].map(&:attributes) }
+    cr.stubs(:cache).returns(WarmSwitchCache.new(warm))
+    [cr, shared]
   end
 
   def test_a_fully_warm_listing_resolves_inline_and_dials_nothing
     overlap = Overlap.new
-    cr, trackers = three_node_cluster(overlap)
-    warm = { 'node1' => cached_switch_attributes('NODE1'),
-             'node2' => cached_switch_attributes('NODE2'),
-             'node3' => cached_switch_attributes('NODE3') }
-    cr.stubs(:cache).returns(WarmSwitchCache.new(warm))
+    cr, shared = warm_switch_staging(overlap, %w[NODE1 NODE2 NODE3])
 
     names = cr.available_networks(CLUSTER).map(&:name)
 
     assert_equal 0, overlap.max_active, 'a fully warm listing opens no WinRM shell at all'
-    assert_equal [0, 0, 0], trackers.values.map(&:calls), 'not one node read is re-dialed'
-    assert_includes names, 'LAN'
-    assert_includes names, 'SRV-1'
+    assert_equal [], shared.dialled, 'not one node read is re-dialed'
+    assert_equal %w[LAN SRV-1 SRV-2 SRV-3], names.sort,
+                 'the warm answers form the union: one LAN choice, every node switch'
   end
 
   def test_a_warm_node_answers_from_cache_while_the_cold_nodes_fan_out
     overlap = Overlap.new
-    cr, trackers = three_node_cluster(overlap)
-    cr.stubs(:cache).returns(WarmSwitchCache.new('node1' => cached_switch_attributes('NODE1')))
+    cr, = warm_switch_staging(overlap, %w[NODE1])
+    fresh = Array.new(2) { MainFog.new(endpoint_reads: node_switch_answers, overlap: overlap) }
+    cr.stubs(:fresh_endpoint_client).returns(fresh[0], fresh[1])
 
     names = cr.available_networks(CLUSTER).map(&:name)
 
-    assert_equal 0, trackers['NODE1'].calls, 'the warm node never dials'
-    assert_equal [1, 1], [trackers['NODE2'].calls, trackers['NODE3'].calls],
-                 'the cold nodes fan out as before'
-    assert_includes names, 'SRV-1', 'the warm node\'s switches join the union'
-    assert_operator overlap.max_active, :>, 0, 'the cold nodes still read concurrently'
+    assert_equal %w[NODE2 NODE3], fresh.flat_map(&:dialled).sort,
+                 'only the cold nodes dial: the warm node never leaves the cache'
+    assert_equal %w[LAN SRV-1 SRV-2 SRV-3], names.sort,
+                 "the warm node's switches join the union"
   end
 
   def test_the_same_switch_name_on_two_nodes_is_one_choice_and_the_first_node_wins

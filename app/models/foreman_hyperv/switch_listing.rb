@@ -109,7 +109,8 @@ module ForemanHyperv
 
     # The cold read on the worker's own client: the fresh client is composed
     # inside the begin, so the ensure's close contains its whole lifetime — a
-    # worker that dies mid-item leaks no client.
+    # worker that dies mid-item leaks no client. A client that refuses the
+    # close is noise, not a read failure: the read already answered.
     def cold_node_switches(host)
       worker_host = own_client_host(host)
       begin
@@ -119,7 +120,13 @@ module ForemanHyperv
                           "#{e.message.lines.first}"
         nil
       ensure
-        worker_host.service.close unless worker_host.equal?(host)
+        unless worker_host.equal?(host)
+          begin
+            worker_host.service.close
+          rescue StandardError
+            nil
+          end
+        end
       end
     end
 

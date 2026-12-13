@@ -270,15 +270,19 @@ module ForemanHyperv
     # raised or a cluster listing that failed to answer must not pin the
     # listings under either shape.
     def hyperv_cache_scope
-      return @hyperv_cache_scope if defined?(@hyperv_cache_scope)
+      fingerprint = connection_fingerprint(hyperv_node_overrides)
+      return @hyperv_cache_scope if defined?(@hyperv_cache_scope) && @hyperv_cache_scope_fingerprint == fingerprint
 
-      @hyperv_cache_scope = compute_hyperv_cache_scope
+      @hyperv_cache_scope_fingerprint = fingerprint
+      @hyperv_cache_scope = compute_hyperv_cache_scope(fingerprint)
     end
 
-    # The scope's own walk: a probe that raised pins nil for the instance (a
-    # flapped verdict reads live and caches nothing), and the fingerprint
-    # rides any connection edit.
-    def compute_hyperv_cache_scope
+    # The scope's own walk, memoized per connection: a probe that raised pins
+    # nil for the instance (a flapped verdict reads live and caches nothing),
+    # and any connection edit — the fingerprint changing — re-scopes, so no
+    # pre-edit answer survives an edit. The fingerprint itself is a cheap
+    # local digest; what the memo spares is the cluster walk.
+    def compute_hyperv_cache_scope(fingerprint)
       verdict = cluster_endpoint?
       return nil if @cluster_probe_raised
 
@@ -289,7 +293,7 @@ module ForemanHyperv
         else
           'standalone'
         end
-      shape && "#{shape}-#{connection_fingerprint(hyperv_node_overrides)}"
+      shape && "#{shape}-#{fingerprint}"
     end
 
     def hypervisors_cache_key

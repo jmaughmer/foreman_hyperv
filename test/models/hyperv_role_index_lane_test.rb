@@ -323,15 +323,14 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                  'answer '
   end
 
-  def test_the_lane_has_landed_by_the_time_the_listing_returns
+  def test_the_listing_pays_nothing_for_a_registration_read_nobody_walks
     overlap = Overlap.new
     cr = build_cr(overlap: overlap)
 
-    cr.vms.all # the FULL listing: fan-out runs while the 0.01 s lane read completes
+    cr.vms.all # the FULL listing: the rows walk, the lane stays unstarted
 
-    assert_equal 1, @pipeline_fog.roles_calls,
-                 'the prefetch is the point: by the end of the listing the answer is HOME, ' \
-                 'and render waits for nothing'
+    assert_equal 0, @pipeline_fog.roles_calls,
+                 'the lazy lane: a listing that never reads registration data pays no fourth client'
   end
 
   def test_the_full_page_reads_the_clusters_roles_exactly_once_across_every_client
@@ -422,23 +421,22 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                  'no listing, no pipeline traffic at all'
   end
 
-  # ---- 7: the lane starts on demand and is claimed once, like every hop ----
+  # ---- 7: the lane starts on demand, gated by the confirmed verdict ----
 
   def test_the_role_lane_starts_on_demand_and_is_taken_once
     overlap = Overlap.new
-    # The confident stand-alone keeps the cold probe's false answer chained to
-    # nothing. The reader is injected at construction — a start with no reader
-    # allocates no slot at all — so the lane below is the take's own doing.
-    cr = build_cr(overlap: overlap, supports: false)
+    # The cold pipeline gates the lane on the membership answer: the take
+    # waits the probe's confirmed CLUSTER verdict instead of dialling roles
+    # through an unconfirmed gate. The reader is injected at construction — a
+    # start with no reader allocates no slot at all.
+    cr = build_cr(overlap: overlap, supports: true)
     reads = 0
     pipeline = ForemanHyperv::ListingPipeline.new(cr) do |_client|
       reads += 1
       %w[first]
     end
 
-    # The take is the caller's cue to start: a listing that never reads
-    # registration data pays no fourth client for the lane.
-    assert_equal %w[first], pipeline.take_role_lane, 'the first take starts the lane and receives it'
+    assert_equal %w[first], pipeline.take_role_lane, 'the first take waits the gate, starts the lane and receives it'
     assert_nil pipeline.take_role_lane, 'the answer is claimed once; a later consumer re-reads live'
 
     # A re-evaluated start cannot double-dial the lane that already answered.
