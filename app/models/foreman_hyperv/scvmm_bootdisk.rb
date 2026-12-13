@@ -50,6 +50,16 @@ module ForemanHyperv
          'still be running or may have failed; its outcome is for the operator ' \
          'to check. Nothing was attached or changed.')
 
+    # The machine's raw status decides — the states the control plane
+    # reports for a machine that never materialized or is gone fail the ride at
+    # once, naming the status, instead of riding the settle ceiling.
+    SCVMM_UNUSABLE_MACHINE_STATUSES = %w[creationfailed missing unsupported].freeze
+
+    SCVMM_MACHINE_STATUS_REFUSAL =
+      N_('The boot disk ride refused the machine: the SCVMM server reports the machine %<vm_id>s ' \
+         'status as %<status>s — a machine in that state cannot carry a build. Nothing was ' \
+         'attached or changed.')
+
     # The dispatch refusal: the SCVMM handoff has no inline fallback —
     # the machine may not have materialized — so a task that cannot start
     # refuses naming the retry.
@@ -71,6 +81,7 @@ module ForemanHyperv
                                                   vm_id: sanitize_text(vm_id))
       end
 
+      scvmm_refuse_unusable_machine!(vm_id, server)
       return server if server.state == :Off
       if server.state
         raise ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_POWER_REFUSAL,
@@ -79,6 +90,15 @@ module ForemanHyperv
 
       raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL,
                                                 ceiling: effective_scvmm_job_timeout + SCVMM_FINISH_WAIT_SLACK)
+    end
+
+    def scvmm_refuse_unusable_machine!(vm_id, server)
+      status = server.scvmm_status.to_s.strip.downcase
+      return unless SCVMM_UNUSABLE_MACHINE_STATUSES.include?(status)
+
+      raise ForemanHyperv::OperationRefused.new(SCVMM_MACHINE_STATUS_REFUSAL,
+                                                vm_id: sanitize_text(vm_id),
+                                                status: sanitize_text(server.scvmm_status))
     end
 
     # The pull's resolution arm: the request that staged the bytes never

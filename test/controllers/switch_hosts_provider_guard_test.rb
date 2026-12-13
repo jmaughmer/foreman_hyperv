@@ -64,6 +64,25 @@ class SwitchHostsProviderGuardTest < ActiveSupport::TestCase
     controller.send(:switch_hosts)
   end
 
+  def test_an_scvmm_resource_is_answered_unprocessable
+    cr = ForemanHyperv::Hyperv.new(name: 'scvmm-cr', url: 'http://vmm.example:5985/wsman',
+                                   user: 'u', password: 'p')
+    cr.hyperv_management_mode = 'scvmm'
+    cr.expects(:switch_hosts_map).never
+
+    controller = controller_for(cr)
+    controller.expects(:render_error).with(
+      :custom_error,
+      status: :unprocessable_entity,
+      locals: { message: 'scvmm-cr is an SCVMM-managed compute resource: the switch map answers ' \
+                         'direct-mode nodes, and an SCVMM resource places its machines through the ' \
+                         'SCVMM server — its fabric answers the host list.' }
+    )
+    controller.expects(:render).never
+
+    controller.send(:switch_hosts)
+  end
+
   def test_a_hyperv_resource_still_walks_the_map
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
     cr.stubs(:switch_hosts_map).with(nil).returns({ 'NODE1' => ['LAN'] })

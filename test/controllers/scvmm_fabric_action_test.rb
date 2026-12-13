@@ -100,6 +100,13 @@ class ScvmmFabricActionTest < ActiveSupport::TestCase
     cr = build_scvmm_cr
     cr.stubs(:scvmm_fabric).raises(Fog::Hyperv::Errors::ServiceError, 'no answer')
 
+    # The log carries the class AND the sanitized first line of the message.
+    logger = mock('logger')
+    logger.expects(:warn).with do |message|
+      message.include?('ServiceError') && message.include?('no answer')
+    end
+    Rails.stubs(:logger).returns(logger)
+
     controller = controller_for(cr)
     controller.stubs(:params).returns({})
     controller.expects(:render_error).with(

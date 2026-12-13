@@ -20,7 +20,7 @@ module ForemanHyperv
         N_('Read the SCVMM fabric — clusters, hosts, clouds, networks, pools, templates — ' \
            'of an SCVMM-managed Hyper-V compute resource')
     param :id, :number, desc: N_('ID of a compute resource')
-    param :fresh, [TrueClass, FalseClass],
+    param :fresh, :bool,
           desc: N_('Read the fabric live instead of riding the cached answer.'),
           allow_nil: true
 
@@ -43,7 +43,12 @@ module ForemanHyperv
     def read_scvmm_fabric
       @scvmm_fabric = @compute_resource.scvmm_fabric(fresh: Foreman::Cast.to_bool(params[:fresh]))
     rescue StandardError => e
-      Rails.logger.warn "The SCVMM fabric for #{@compute_resource.name} could not be read: #{e.class}"
+      # The sanitized first line of the message rides beside the class: the
+      # operator reads the reason in the log, and a stray % or control
+      # character never joins it.
+      detail = ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
+      Rails.logger.warn "The SCVMM fabric for #{@compute_resource.name} could not be read: " \
+                        "#{e.class}: #{detail}"
       message = format(_('%{name} did not answer its SCVMM fabric.'), name: @compute_resource.name)
       render_error :custom_error, status: :unprocessable_entity, locals: { message: message }
       nil

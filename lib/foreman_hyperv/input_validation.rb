@@ -16,9 +16,12 @@ module ForemanHyperv
     # Keys whose value addresses a machine or switch on the wire; GUID-shaped
     # only. The SCVMM fabric references join: fog resolves them name-or-GUID,
     # the plugin's gate is stricter — the form answers ids from the fabric API.
+    # The create-time references (template, hardware profile, storage
+    # classification, guest OS profile) ride the same GUID-only contract.
     GUID_KEYS = %i[
       vm_id switch_id
       cloud_id host_group_id
+      vm_template_id hardware_profile_id storage_classification_id guest_os_profile_id
       vm_network_id vm_subnet_id logical_switch_id port_classification_id
       mac_address_pool_id ipv4_address_pool_id ipv6_address_pool_id
     ].freeze
@@ -37,7 +40,7 @@ module ForemanHyperv
     # attached through VM Network / VM Subnet / Logical Switch / Port
     # Classification and its addresses come from the MAC / Static IP pools.
     NIC_KEYS = %i[
-      _destroy _delete id identity mac mac_address name switch_name switch_id
+      _destroy _delete id identity mac mac_address registered_mac name switch_name switch_id
       ip ip6
       identifier domain_id subnet_id managed primary provision execution
       tag attached_to

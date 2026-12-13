@@ -46,6 +46,9 @@ module ForemanHyperv
       mac_pool_missing: N_('The MAC address pool %<value>s is not one of this fabric\'s MAC address pools'),
       mac_pool_exhausted: N_('The MAC address pool %<value>s has no addresses left; the pool was not touched'),
       ip_pool_missing: N_('The Static IP pool %<value>s is not one of this fabric\'s Static IP pools'),
+      ip_static_no_pool: N_('A Static %<family>s address needs the Static IP pool the address is granted ' \
+                            'from: the type names Static but no pool was named, and the adapter would ' \
+                            'silently stay dynamic. Name the pool or choose Dynamic.'),
       ip_pool_subnet_unnamed: N_('A Static IP pool requires the adapter to name the VM Subnet the pool ' \
                                  'belongs to'),
       ip_pool_subnet: N_('The Static IP pool %<value>s belongs to a different VM Subnet than the adapter\'s'),
@@ -83,7 +86,11 @@ module ForemanHyperv
           vm_network: compute[:vm_network_id].presence,
           vm_subnet: compute[:vm_subnet_id].presence,
           logical_switch: compute[:logical_switch_id].presence,
-          port_classification: compute[:port_classification_id].presence
+          port_classification: compute[:port_classification_id].presence,
+          # The create-time VLAN rides the child — fog composes
+          # -VLanEnabled $true with the id (the gate has already validated the
+          # range and the isolation). A VLAN-less NIC skips the child.
+          vlan_id: compute[:vlan_id].presence
         }.compact
         child if child.any?
       end
@@ -186,6 +193,8 @@ module ForemanHyperv
     # availability. The Foreman-IP-first grant (D7) rides the grant step,
     # which carries the NIC's own address when Foreman allocated one.
     def scvmm_gate_ip_pools(compute, subnet)
+      scvmm_gate_static_family!(compute, :ipv4_address_type, :ipv4_address_pool_id, 'IPv4')
+      scvmm_gate_static_family!(compute, :ipv6_address_type, :ipv6_address_pool_id, 'IPv6')
       scvmm_gate_ip_pool(compute, subnet, :ipv4_address_pool_id, false)
       scvmm_gate_ip_pool(compute, subnet, :ipv6_address_pool_id, true)
     end
@@ -201,8 +210,17 @@ module ForemanHyperv
       scvmm_gate_ip_pools(compute, subnet)
     end
 
+    # The row's own Foreman answers ride the merge — the compute
+    # attributes carry the form's fabric intent, and the interface's ip/ip6
+    # (Foreman's addresses, the D7 grant's) and registered_mac must not drop
+    # with it. The registered MAC rides strictly as :registered_mac — never
+    # :mac — so a pool adapter's known MAC never trips Gate 5's mutual
+    # exclusion.
     def scvmm_nic_compute(iface)
-      iface[:compute_attributes] || iface
+      attrs = iface[:compute_attributes]
+      return iface unless attrs.is_a?(Hash)
+
+      iface.slice(:ip, :ip6, :registered_mac).merge(attrs)
     end
 
     # The explicitly named host, as the fabric knows it — the switch-deployment
@@ -280,6 +298,15 @@ module ForemanHyperv
       raise scvmm_refusal(:ip_pool_subnet, value: ref) unless scvmm_pool_in_subnet?(pool, subnet)
       raise scvmm_refusal(:ip_pool_family, value: ref) if scvmm_wrong_family?(pool, ipv6)
       raise scvmm_refusal(:ip_pool_exhausted, value: ref) if scvmm_pool_exhausted?(pool)
+    end
+
+    # A Static type WITHOUT a pool silently becomes dynamic — the type ask and the
+    # pool answer are one decision; naming one without the other refuses.
+    def scvmm_gate_static_family!(compute, type_key, pool_key, family)
+      return unless compute[type_key].to_s.casecmp('static').zero?
+      return if compute[pool_key].present?
+
+      raise scvmm_refusal(:ip_static_no_pool, family: family)
     end
 
     def scvmm_pool_in_subnet?(pool, subnet)

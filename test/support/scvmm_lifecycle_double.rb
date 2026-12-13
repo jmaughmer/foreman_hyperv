@@ -8,15 +8,25 @@
 # those suites need on top of the same request names.
 module TestSupport
   class ScvmmLifecycleServerDouble
-    attr_reader :row, :id, :scvmm_id, :starts, :reloads
+    attr_reader :row, :id, :scvmm_id, :starts, :reloads, :hard_drives
     attr_accessor :scvmm_job_id, :scvmm_status
 
-    def initialize(row)
+    def initialize(row, hard_drives: nil)
       @row = row
       @id = row[:id]
       @scvmm_id = row[:scvmm_id]
+      # The scripted row may carry the machine's drives (the double answers
+      # the child collection the resize comparison reads); an explicit list
+      # wins over the row's.
+      @hard_drives = hard_drives || row[:hard_drives] || []
       @starts = 0
       @reloads = 0
+    end
+
+    # The fog row's comparison fields (the named-change diff reads them): the
+    # row answers them exactly as the mapped row carries them.
+    %i[name notes memory_startup processor_count generation].each do |field|
+      define_method(field) { row[field] }
     end
 
     def start
@@ -30,13 +40,22 @@ module TestSupport
     end
   end
 
+  class ScvmmLifecycleDriveDouble
+    attr_reader :id, :size
+
+    def initialize(id, size:)
+      @id = id
+      @size = size
+    end
+  end
+
   class ScvmmLifecycleFogDouble
     REQUESTS = %i[
       new_scvmm_vm set_scvmm_vm remove_scvmm_vm start_scvmm_vm
       get_scvmm_vm get_scvmm_vm_display_summary get_scvmm_job
       add_scvmm_vm_network_adapter set_scvmm_vm_network_adapter remove_scvmm_vm_network_adapter
       grant_scvmm_mac_address grant_scvmm_ip_address revoke_scvmm_ip_address
-      add_scvmm_vm_hard_disk_drive remove_scvmm_vm_hard_disk_drive
+      add_scvmm_vm_hard_disk_drive remove_scvmm_vm_hard_disk_drive expand_scvmm_vm_hard_disk_drive
     ].freeze
 
     attr_reader :calls

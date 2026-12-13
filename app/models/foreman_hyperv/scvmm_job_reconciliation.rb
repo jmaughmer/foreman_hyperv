@@ -60,11 +60,12 @@ module ForemanHyperv
       if host.nil?
         if host_expected
           raise Foreman::Exception,
-                format(_(HOST_MISSING_REFUSAL), name: vm_name, scvmm_id: row[:scvmm_id])
+                format(_(HOST_MISSING_REFUSAL), name: ForemanHyperv::Text.sanitize(vm_name),
+                                                scvmm_id: ForemanHyperv::Text.sanitize(row[:scvmm_id]))
         end
 
-        logger.warn "Hyperv #{name}: no committed host matched #{vmid} after SCVMM job wait; " \
-                    'UUID/NIC reconciliation skipped'
+        logger.warn "Hyperv #{name}: no committed host matched #{ForemanHyperv::Text.sanitize(vmid)} " \
+                    'after SCVMM job wait; UUID/NIC reconciliation skipped'
         return nil
       end
       # The ride's ticket is keyed by the frozen SCVMM id; the reconciled VMId
@@ -79,9 +80,15 @@ module ForemanHyperv
     end
 
     # Bounded retry: the host row can commit after a fast job's completion read.
+    # The identities are case-insensitive GUIDs — the wire answers them in its
+    # own casing and the row stores Foreman's — so LOWER(uuid) IN matches both
+    # sides, and a blank identity is no candidate at all.
     def scvmm_find_committed_host(vmid, scvmm_id)
+      candidates = scvmm_host_uuid_candidates(vmid, scvmm_id)
+      return nil if candidates.empty?
+
       SCVMM_HOST_COMMIT_ATTEMPTS.times do |attempt|
-        host = Host::Managed.where(compute_resource_id: id, uuid: [vmid, scvmm_id]).first
+        host = scvmm_find_host_by_uuid(candidates)
         return host if host
         break if attempt + 1 >= SCVMM_HOST_COMMIT_ATTEMPTS
 
@@ -94,7 +101,20 @@ module ForemanHyperv
     # the host row's uuid is the SCVMM id until the finisher corrects it, so
     # the poll asks by that identity.
     def scvmm_host_for_wait(scvmm_id)
-      Host::Managed.where(compute_resource_id: id, uuid: scvmm_id.to_s).first
+      candidates = scvmm_host_uuid_candidates(nil, scvmm_id)
+      return nil if candidates.empty?
+
+      scvmm_find_host_by_uuid(candidates)
+    end
+
+    # The query rides ONE where (the suites' host stubs answer a single call):
+    # the tenant scope and the case-insensitive identity list together.
+    def scvmm_find_host_by_uuid(candidates)
+      Host::Managed.where('compute_resource_id = ? AND LOWER(uuid) IN (?)', id, candidates).first
+    end
+
+    def scvmm_host_uuid_candidates(*identities)
+      identities.filter_map { |value| value.to_s.strip.downcase.presence }
     end
 
     # The finish-ready marker's key and reads.
@@ -135,13 +155,18 @@ module ForemanHyperv
 
     # The wait's scheduling: the deadline rides the resource's configured job
     # wait, and a host create says so — the wait reconciles against the host's
-    # committed row, while a bare resource create has none to wait for.
-    def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected)
+    # committed row, while a bare resource create has none to wait for. The
+    # chosen cloud rides the post-create payload: the create rates with it but
+    # cannot assign it (no New-SCVirtualMachine set carries -Cloud), so the
+    # finisher's Set- step does the assignment.
+    # rubocop:disable-next Metrics/ParameterLists -- the wait's frozen input vocabulary names each field
+    def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, cloud)
       ForemanTasks.async_task(
         ForemanHyperv::ScvmmJobWait,
         compute_resource_id: id, job_id: job[:id], scvmm_id: row[:scvmm_id].presence || row[:id],
         vm_name: row[:name], deadline_at: Time.now.to_i + effective_scvmm_job_timeout,
-        host_expected: host_expected, start_after: start, interfaces: interfaces
+        host_expected: host_expected, start_after: start, interfaces: interfaces,
+        post_create_payload: { cloud: cloud.presence }
       )
     end
 

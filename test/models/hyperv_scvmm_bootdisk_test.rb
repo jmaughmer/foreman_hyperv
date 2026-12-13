@@ -683,6 +683,22 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_match(/did not reach a usable state/, err.message)
   end
 
+  # The machine's raw status decides — the states the control plane
+  # reports for a machine that never materialized or is gone fail the ride at
+  # once, naming the status, instead of riding the settle ceiling.
+  def test_the_scvmm_ride_gate_fails_fast_on_the_statuses_that_carry_a_build
+    %w[CreationFailed Missing Unsupported].each do |status|
+      cr, control = build_cr
+      machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: nil,
+                                                                  scvmm_status: status)
+      cr.stubs(:find_real_vm_by_uuid).returns(machine)
+
+      err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
+      assert_match(/cannot carry a build/, err.message)
+      assert_includes err.message, status
+    end
+  end
+
   def test_the_scvmm_ride_gate_refuses_honestly_when_the_marker_never_comes
     cr, = build_cr
     cr.stubs(:find_real_vm_by_uuid).returns(nil)

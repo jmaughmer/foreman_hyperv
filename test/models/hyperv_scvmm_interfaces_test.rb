@@ -443,6 +443,28 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal '192.0.2.10', kwargs[:ip_address]
   end
 
+  # The row's own answers ride the compute-attributes merge — the
+  # fabric intent merges, the Foreman addresses and the registered MAC do not
+  # drop with it, and the registered MAC never trips Gate 5's mutual exclusion
+  # (it is carried strictly as :registered_mac, never :mac).
+  def test_the_compute_attributes_shape_keeps_the_row_answers_and_the_registered_mac
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        **materialize_answers,
+                        get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+    nic = { compute_attributes: { mac_address_pool_id: MAC_POOL_ID, vm_network_id: NETWORK_ID,
+                                  vm_subnet_id: SUBNET_ID, ipv4_address_pool_id: IP_POOL_ID },
+            ip: '192.0.2.11', ip6: '2001:db8::11', registered_mac: '00-16-D3-CC-00-1B' }
+    interfaces = handoff_interfaces(cr, create_attrs(nic))
+    stub_uncommitted_host(cr)
+
+    finish_wait(cr, interfaces)
+
+    assert_equal 1, cr.client.call_count(:grant_scvmm_mac_address), 'the pool grant rides the merge'
+    kwargs = cr.client.last_kwargs(:grant_scvmm_ip_address)
+    assert_equal IP_POOL_ID, kwargs[:ip_address_pool]
+    assert_equal '192.0.2.11', kwargs[:ip_address], "the row's Foreman address rides the grant"
+  end
+
   def test_an_unpairable_adapter_count_refuses_the_materialization
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
                         **materialize_answers,
@@ -494,17 +516,16 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   end
 
   # The form's empty VLAN vocabulary is the gate's own "no VLAN intent": an
-  # empty field never reaches the wire as a value, and a filled one rides.
+  # empty field never reaches the wire as a value — and an edit that carries
+  # nothing else composes no Set- at all (the grant-only edit never does).
   def test_an_empty_manual_vlan_from_the_form_never_reaches_the_wire
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
 
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vlan_id: '',
                                                           vlan_enabled: '' } })
 
-    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
-    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
-    assert_not kwargs.key?(:vlan_id), 'an empty VLAN field is absence, not a value'
-    assert_not kwargs.key?(:vlans_enabled)
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter),
+                 'an edit that carries no change composes no empty Set-'
   end
 
   def test_a_filled_manual_vlan_rides_the_edit
@@ -516,6 +537,150 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
     assert_equal '100', kwargs[:vlan_id]
+    assert_equal true, kwargs[:vlans_enabled], 'a VLAN id without the flag rides the flag'
+  end
+
+  # A named-blank VLAN on an adapter that carries one is a clear ask —
+  # it rides vlans_enabled false instead of being stripped by .compact.
+  def test_a_blanked_vlan_on_an_adapter_that_carries_one_clears_it
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID, vlan_enabled: true,
+                                                                       vlan_id: '100' }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vlan_id: '' } })
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_equal false, kwargs[:vlans_enabled]
+    assert_not kwargs.key?(:vlan_id)
+  end
+
+  # The wire carries no unbind — a blanked VM network refuses instead of
+  # being silently ignored.
+  def test_a_blanked_vm_network_on_an_bound_adapter_refuses_the_unbind
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       vm_network_id: NETWORK_ID }] })
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: '' } })
+    end
+
+    assert_includes error.message, 'cannot be cleared'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  # An adapter already holding the family on the SAME pool keeps
+  # its allocation — a retry never double-allocates. The form re-submits the
+  # subnet alongside the pool (the pool gate demands it), so the Set- rides
+  # for the subnet alone — a pool never rides a Set- — and neither the
+  # revoke nor the grant leg fires.
+  def test_an_edit_that_changes_no_pool_re_grants_nothing
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       ipv4_address_pool_id: IP_POOL_ID,
+                                                                       ipv4_addresses: ['192.0.2.10'] }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          vm_subnet_id: SUBNET_ID,
+                                                          ipv4_address_pool_id: IP_POOL_ID } })
+
+    assert_equal 0, cr.client.call_count(:revoke_scvmm_ip_address)
+    assert_equal 0, cr.client.call_count(:grant_scvmm_ip_address)
+    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  # A repool revokes ONLY the changed family — the untouched family
+  # keeps its allocation.
+  def test_a_repooled_family_revokes_only_its_own_addresses
+    ipv6_pool = '8b9c0d1e-2f3a-4b4c-5d6e-7f8091a2b3c4'
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       ipv4_address_pool_id: IP_POOL_ID,
+                                                                       ipv4_addresses: ['192.0.2.10'],
+                                                                       ipv6_address_pool_id: ipv6_pool,
+                                                                       ipv6_addresses: ['2001:db8::10'] }] })
+    cr.stubs(:scvmm_ip_pools).returns(
+      [{ id: IP_POOL_ID, name: 'ip-pool-1', vm_subnet_id: SUBNET_ID, available_addresses: 10, is_ipv6: false },
+       { id: IP_POOL_2_ID, name: 'ip-pool-2', vm_subnet_id: SUBNET_ID, available_addresses: 5, is_ipv6: false }]
+    )
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_subnet_id: SUBNET_ID,
+                                                          ipv4_address_pool_id: IP_POOL_2_ID } })
+
+    revocations = cr.client.kwargs_for(:revoke_scvmm_ip_address)
+    assert_equal 1, revocations.size, 'only the changed family is revoked'
+    assert_equal '192.0.2.10', revocations.first[:ip_address]
+    assert_equal 1, cr.client.call_count(:grant_scvmm_ip_address)
+  end
+
+  # A MAC grant the row already answers is held, never re-granted: the
+  # adapter carries the explicit address, or the pool the edit names already
+  # granted it. A retry never double-allocates the pool.
+  def test_an_edit_naming_the_mac_the_adapter_already_carries_grants_nothing
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       mac_address: '00-16-D3-CC-00-1A' }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          mac_address: EXPLICIT_MAC } })
+
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
+  end
+
+  def test_an_edit_naming_the_mac_pool_the_adapter_was_already_granted_from_grants_nothing
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       mac_address_pool_id: MAC_POOL_ID,
+                                                                       mac_address: '0016D3CC001A' }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          mac_address_pool_id: MAC_POOL_ID } })
+
+    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  # An edit naming a DIFFERENT static MAC rides the set verbs' path (the
+  # adapter's MAC changes; the running-machine refusal rides a later commit).
+  def test_an_edit_naming_a_different_static_mac_sets_it
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       mac_address: '00-16-D3-CC-00-1A' }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          mac_address: '00-16-D3-CC-00-2B' } })
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_equal '00-16-D3-CC-00-2B', kwargs[:mac_address]
+    assert_equal 'Static', kwargs[:mac_address_type]
+  end
+
+  # A Static type WITHOUT a pool silently becomes dynamic — the type ask and the
+  # pool answer are one decision, per family.
+  def test_a_static_ipv4_without_a_pool_refuses
+    cr = build_scvmm_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(ipv4_address_type: 'Static'))
+    end
+
+    assert_includes error.message, 'IPv4'
+    assert_includes error.message, 'Static IP pool'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_static_ipv6_without_a_pool_refuses
+    cr = build_scvmm_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(ipv6_address_type: 'Static'))
+    end
+
+    assert_includes error.message, 'IPv6'
+    assert_includes error.message, 'Static IP pool'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_dynamic_address_type_without_a_pool_rides
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    cr.create_vm(create_attrs(ipv4_address_type: 'Dynamic', ipv6_address_type: 'Dynamic'))
+
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
   def test_a_new_nic_row_adds_then_grants
@@ -622,10 +787,11 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           logical_switch_id: SWITCH_ID } })
 
-    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
-    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
-    assert_not kwargs.key?(:logical_switch), 'the same binding rides no LS parameter — Set- has none'
-    assert_not kwargs.key?(:logical_network), 'and never the logical-network mispass'
+    # The same binding is no rebind: no refusal. And a binding-only edit
+    # composes no Set- at all — Set- carries no LS parameter, so the edit
+    # rides no wire. The test below pins that a Set- riding a real edit
+    # still never mispasses a binding.
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
   end
 
   def test_an_edit_that_names_no_logical_switch_rides_without_touching_the_binding

@@ -5,19 +5,26 @@ module ForemanHyperv
   # The plugin owns the placement scope, the fabric membership gates, the
   # {vm, job, indeterminate} answer map, and the post-create NIC
   # materialization; nothing is torn down blindly. The job wait's polling and
-  # its post-job reconciliation ride ScvmmJobWait and ScvmmJobReconciliation.
+  # its post-job reconciliation ride ScvmmJobWait and ScvmmJobReconciliation,
+  # and the disk composition rides ScvmmDisks.
   module ScvmmLifecycle
     extend ActiveSupport::Concern
 
-    # The Secure Boot template value the contract names (the Gen-1 guard stays
-    # fog's; the plugin only rides the template on a Gen 2 machine).
+    # The Secure Boot template value the contract names. The plugin rides the
+    # template on Gen 2 machines only, and refuses the ask on Gen 1.
     SCVMM_SECURE_BOOT_TEMPLATE = 'MicrosoftUEFICertificateAuthority'
+
+    SECURE_BOOT_GENERATION_REFUSAL =
+      N_('Secure Boot is a Generation 2 machine setting: the machine is a Generation 1 machine, so the ' \
+         'secure boot change was refused, not dropped, and nothing was changed.')
 
     BYTES_PER_MB = 1_048_576
 
     # Keys the frozen SCVMM verb surface cannot carry: naming one is refused,
     # never silently dropped — a dropped dynamic-memory or TPM ask is drift.
     SCVMM_UNSUPPORTED_VM_KEYS = %i[dynamic_memory_enabled tpm_enabled preferred_owners].freeze
+    # The unsupported keys whose ask is a boolean: only a TRUE ask refuses; the false form replays.
+    SCVMM_BOOLEAN_UNSUPPORTED_KEYS = %i[dynamic_memory_enabled tpm_enabled].freeze
     # Keys the create reads ONLY nested (interfaces_attributes rows): a flat
     # top-level row key is refused naming the nesting, never dropped.
     SCVMM_FLAT_NIC_KEYS = %i[
@@ -30,14 +37,12 @@ module ForemanHyperv
       N_('Creating through an SCVMM-managed compute resource takes ONE placement scope: a cloud xor a host ' \
          'group. Both were named; nothing was asked of the SCVMM server and nothing was created.')
     PLACEMENT_NONE_REFUSAL =
-      N_('Creating through an SCVMM-managed compute resource needs a placement: a cloud, a host group, or ' \
-         'an explicit host. None was named; nothing was asked of the SCVMM server and nothing was created.')
+      N_('Creating through an SCVMM-managed compute resource needs a placement: a cloud, a host group, an ' \
+         'explicit host, or a VM template for SCVMM to rate and pick a host from. None was named; nothing ' \
+         'was asked of the SCVMM server and nothing was created.')
     HOST_SCOPE_REFUSAL =
       N_('The host %<value>s does not belong to the placement scope named for the create; nothing was ' \
          'asked of the SCVMM server and nothing was created.')
-    VOLUME_REFUSAL =
-      N_('An SCVMM disk for the create must name the bus, the lun, and the path (missing: %<keys>s); ' \
-         'nothing was asked of the SCVMM server and nothing was created.')
     UNSUPPORTED_KEY_REFUSAL =
       N_('The SCVMM control plane cannot carry %<key>s for a virtual machine on this compute resource; ' \
          'the setting was refused, not dropped, and nothing was changed.')
@@ -69,6 +74,7 @@ module ForemanHyperv
       host_expected = attr[:provision_method].present? || attr.key?(:provision_method)
 
       apply_firmware_attributes(attr)
+      scvmm_refuse_secure_boot_generation!(attr[:generation].to_i) if attr.key?(:secure_boot_enabled)
       scvmm_refuse_unsupported_vm_keys!(attr)
       scvmm_refuse_flat_nic_keys!(attr)
       # The direct twin's completeness check — an explicit zero refuses here
@@ -79,7 +85,7 @@ module ForemanHyperv
       volumes = scvmm_validate_volumes(attr)
 
       answer = scvmm_compound_create(attr, interfaces, volumes)
-      scvmm_route_create_answer(answer, start, interfaces, host_expected)
+      scvmm_route_create_answer(answer, start, interfaces, host_expected, attr[:cloud_id])
     end
 
     # The save: named edits ride the frozen verb's parameters; the NIC and
@@ -89,11 +95,15 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      # The firmware merge rides the edit WITHOUT the generation: a machine's
+      # generation is a create-time fact the verb cannot carry.
+      attr = apply_firmware_attributes(attr, set_generation: false) if attr[:foreman_firmware].present?
       scvmm_refuse_unsupported_vm_keys!(attr)
+      scvmm_refuse_flat_nic_keys!(attr)
       attr.delete :start
 
       vm = find_vm_by_uuid(uuid)
-      changes = scvmm_vm_changes(attr)
+      changes = scvmm_vm_changes(vm, attr)
       client.set_scvmm_vm(id: scvmm_wire_id(vm), **changes) if changes.any?
       scvmm_update_interfaces(vm, attr) if attr.key?(:interfaces_attributes)
       scvmm_update_volumes(vm, attr) if attr.key?(:volumes_attributes)
@@ -133,7 +143,11 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, format(_(PLACEMENT_BOTH_REFUSAL)) if cloud && group
 
       if cloud.blank? && group.blank?
-        raise ForemanHyperv::OperationRefused, format(_(PLACEMENT_NONE_REFUSAL)) if attr[:vm_host].blank?
+        # A template (or an image) IS a placement: SCVMM rates and picks a host
+        # from it. Nothing at all is the only refusal.
+        if attr[:vm_host].blank? && attr[:vm_template_id].blank? && attr[:image_id].blank?
+          raise ForemanHyperv::OperationRefused, format(_(PLACEMENT_NONE_REFUSAL))
+        end
 
         scvmm_validate_host_scope!(attr, nil, nil)
       else
@@ -166,7 +180,10 @@ module ForemanHyperv
                  else
                    host[:host_group_id].to_s.casecmp(group_row[:id].to_s).zero?
                  end
-      raise ForemanHyperv::OperationRefused, format(_(HOST_SCOPE_REFUSAL), value: ref) unless in_scope
+      # The echoed value rides Text.sanitize: the refusal reaches Foreman's
+      # sprintf, and a stray % or control character in a value must not join it.
+      safe_ref = ForemanHyperv::Text.sanitize(ref)
+      raise ForemanHyperv::OperationRefused, format(_(HOST_SCOPE_REFUSAL), value: safe_ref) unless in_scope
     end
 
     # Template, hardware profile, and storage classification: named means
@@ -192,25 +209,22 @@ module ForemanHyperv
       scvmm_find(rows, ref)
     end
 
-    # The create's disk children: a row must name the bus, lun, and path the
-    # wire demands — a half-composed disk is refused, not invented.
-    def scvmm_validate_volumes(attr)
-      volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
-      volumes.reject! { |volume| volume[:_destroy] == '1' || volume[:_delete] == '1' }
-      volumes.each do |volume|
-        missing = %i[bus lun path].reject { |key| volume[key].present? }
-        next if missing.empty?
-
-        raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', '))
-      end
-      volumes
-    end
-
     def scvmm_refuse_unsupported_vm_keys!(attr)
-      key = SCVMM_UNSUPPORTED_VM_KEYS.find { |k| !attr[k].nil? && attr[k] != '' }
+      key = SCVMM_UNSUPPORTED_VM_KEYS.find { |k| scvmm_unsupported_key_asked?(attr, k) }
       return unless key
 
       raise ForemanHyperv::OperationRefused, format(_(UNSUPPORTED_KEY_REFUSAL), key: key)
+    end
+
+    # A boolean ask refuses only when it is TRUE: core's rollback replay carries
+    # the setting's false form, and refusing that would make the replay itself
+    # fail. A non-blank list still refuses.
+    def scvmm_unsupported_key_asked?(attr, key)
+      value = attr[key]
+      return false if value.nil? || value == ''
+      return Foreman::Cast.to_bool(value) if SCVMM_BOOLEAN_UNSUPPORTED_KEYS.include?(key)
+
+      true
     end
 
     # A dedicated refusal, not UNSUPPORTED_KEY_REFUSAL: SCVMM DOES carry these
@@ -251,21 +265,35 @@ module ForemanHyperv
         hardware_profile: attr[:hardware_profile_id].presence,
         # A clone's generation comes from its template (the probe's record).
         generation: attr[:vm_template_id].presence ? nil : attr[:generation],
+        secure_boot_enabled: scvmm_secure_boot_enabled(attr),
         secure_boot_template: scvmm_secure_boot_template(attr),
         description: attr[:notes].presence,
         memory: scvmm_memory_mb(attr),
         cpu_count: scvmm_cpu_count(attr),
         network_adapters: scvmm_compose_nic_children(interfaces),
-        hard_drives: scvmm_compose_disk_children(volumes)
+        hard_drives: scvmm_compose_disk_children(volumes, attr)
       }
     end
 
-    # The Secure Boot template rides Gen 2 only (the Gen-1 guard stays fog's).
+    # The Secure Boot template rides Gen 2 only; the strict boolean rides every
+    # named ask (a plain false is no longer dropped), and Gen 1 refuses.
     def scvmm_secure_boot_template(attr)
       return unless Foreman::Cast.to_bool(attr[:secure_boot_enabled])
       return unless attr[:generation].to_i == 2
 
       SCVMM_SECURE_BOOT_TEMPLATE
+    end
+
+    def scvmm_secure_boot_enabled(attr)
+      return nil unless attr.key?(:secure_boot_enabled)
+
+      Foreman::Cast.to_bool(attr[:secure_boot_enabled])
+    end
+
+    def scvmm_refuse_secure_boot_generation!(generation)
+      return unless generation == 1
+
+      raise ForemanHyperv::OperationRefused, _(SECURE_BOOT_GENERATION_REFUSAL)
     end
 
     def scvmm_memory_mb(attr)
@@ -278,17 +306,10 @@ module ForemanHyperv
       count.positive? ? count : nil
     end
 
-    def scvmm_compose_disk_children(volumes)
-      volumes.map do |volume|
-        { path: volume[:path].presence, size: volume[:size].presence }.compact
-      end
-    end
-
-    # The three-way answer map: ready, handoff, or indeterminate.
     # The two-way answer map: handoff, or indeterminate. The create answers
     # immediately — no sync window rides it — so a job means the wait, and no
     # job and no row is the indeterminate refusal.
-    def scvmm_route_create_answer(answer, start, interfaces, host_expected)
+    def scvmm_route_create_answer(answer, start, interfaces, host_expected, cloud)
       row = answer[:vm]
       job = answer[:job]
       return scvmm_indeterminate_create(job) if row.nil?
@@ -297,7 +318,7 @@ module ForemanHyperv
       server.scvmm_job_id = job[:id] if job
       if job
         # The grants and NIC map ride the job wait — no adapters until it completes.
-        scvmm_schedule_job_wait(row, job, start, interfaces, host_expected)
+        scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, cloud)
       else
         # No job captured: nothing to poll and nothing to defer to.
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
@@ -306,38 +327,64 @@ module ForemanHyperv
     end
 
     # The frozen verb carries only the named changes; every unnamed parameter
-    # is an absent one, never a nil write.
-    def scvmm_vm_changes(attr)
+    # is an absent one, never a nil write. A named change equal to the
+    # machine's current value is absent too — the write it would compose is a
+    # no-op the wire pays for anyway.
+    def scvmm_vm_changes(vm, attr)
+      scvmm_refuse_nonpositive_sizes!(attr)
       changes = {}
-      changes[:name] = attr[:name] if attr.key?(:name) && attr[:name].present?
-      changes[:description] = attr[:description] if attr.key?(:description) && attr[:description].present?
-      changes[:notes] = attr[:notes].presence if attr.key?(:notes)
-      changes[:memory] = scvmm_memory_mb(attr) if attr.key?(:memory_startup) && scvmm_memory_mb(attr)
-      changes[:cpu_count] = scvmm_cpu_count(attr) if attr.key?(:processor_count) && scvmm_cpu_count(attr)
-      changes[:secure_boot_template] = SCVMM_SECURE_BOOT_TEMPLATE if Foreman::Cast.to_bool(attr[:secure_boot_enabled])
+      changes[:name] = attr[:name] if attr.key?(:name) && attr[:name].present? && attr[:name] != vm.name
+      scvmm_description_change(changes, vm, attr)
+      scvmm_memory_change(changes, vm, attr)
+      scvmm_cpu_change(changes, vm, attr)
+      scvmm_secure_boot_changes(changes, vm, attr)
       changes
     end
 
-    # The save-path disk edit: removals take the drive by its SCVMM identity;
-    # new rows carry the bus/lun/path the wire demands. A resize is not on the
-    # frozen Phase 4 surface (the expand rides Phase 5) and stays a no-op.
-    def scvmm_update_volumes(vm, attr)
-      volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
-      volumes.each do |volume|
-        identity = volume[:identity].presence || volume[:id]
-        if volume[:_destroy] == '1' || volume[:_delete] == '1'
-          client.remove_scvmm_vm_hard_disk_drive(id: scvmm_wire_id(vm), hard_disk_drive_id: identity) if identity
-          next
-        end
-        next if identity.present?
+    # Foreman's notes ARE the wire's Description — one vocabulary in both
+    # directions, and a blank clears (fog accepts the empty string).
+    def scvmm_description_change(changes, vm, attr)
+      description = attr.key?(:description) ? attr[:description] : attr[:notes]
+      return if description.nil? || description.to_s == vm.notes.to_s
 
-        missing = %i[bus lun path].reject { |key| volume[key].present? }
-        raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
+      changes[:description] = description.to_s
+    end
 
-        client.add_scvmm_vm_hard_disk_drive(id: scvmm_wire_id(vm), bus: volume[:bus], lun: volume[:lun],
-                                            path: volume[:path], size: volume[:size],
-                                            controller_type: volume[:controller_type], name: volume[:name])
+    def scvmm_memory_change(changes, vm, attr)
+      return unless attr.key?(:memory_startup)
+
+      mb = attr[:memory_startup].to_i / BYTES_PER_MB
+      changes[:memory] = mb if mb != vm.memory_startup.to_i / BYTES_PER_MB
+    end
+
+    def scvmm_cpu_change(changes, vm, attr)
+      return unless attr.key?(:processor_count)
+
+      count = attr[:processor_count].to_i
+      changes[:cpu_count] = count if count != vm.processor_count.to_i
+    end
+
+    # The secure-boot boolean rides whenever named (the SCVMM row carries
+    # no current state to diff), the template rides only with the true form,
+    # and a Generation 1 machine refuses the ask.
+    def scvmm_secure_boot_changes(changes, vm, attr)
+      return unless attr.key?(:secure_boot_enabled)
+
+      scvmm_refuse_secure_boot_generation!(vm.generation == :BIOS ? 1 : 2)
+      enabled = Foreman::Cast.to_bool(attr[:secure_boot_enabled])
+      changes[:secure_boot_enabled] = enabled
+      changes[:secure_boot_template] = SCVMM_SECURE_BOOT_TEMPLATE if enabled
+    end
+
+    # An explicit zero refuses pre-wire — the direct twin's own gate;
+    # the create rides validate_vm's, the edit rides this one.
+    def scvmm_refuse_nonpositive_sizes!(attr)
+      if attr.key?(:memory_startup) && !attr[:memory_startup].to_i.positive?
+        raise Foreman::Exception, _('VM lacks memory')
       end
+      return unless attr.key?(:processor_count) && !attr[:processor_count].to_i.positive?
+
+      raise Foreman::Exception, _('VM lacks CPUs')
     end
 
     # The D3 wire identity: the VMId when the machine carries one, the SCVMM

@@ -33,6 +33,21 @@ module ForemanHyperv
         return
       end
 
+      # The SCVMM mode's nodes are not addressed for the direct switch map:
+      # the resource places its machines through the SCVMM server, and its
+      # fabric answers the host list — the map refuses 422, never an empty walk.
+      if @compute_resource.scvmm_management?
+        render_error :custom_error,
+                     status: :unprocessable_entity,
+                     locals: {
+                       message: format(_('%<name>s is an SCVMM-managed compute resource: the switch map answers ' \
+                                         'direct-mode nodes, and an SCVMM resource places its machines through the ' \
+                                         'SCVMM server — its fabric answers the host list.'),
+                                       name: @compute_resource.name)
+                     }
+        return
+      end
+
       @switch_hosts = @compute_resource.switch_hosts_map(params[:cluster_name].presence)
       @endpoint_switches = @compute_resource.endpoint_switch_list
       render :switch_hosts, layout: false

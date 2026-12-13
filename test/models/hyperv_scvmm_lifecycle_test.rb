@@ -100,7 +100,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     Time.stubs(:now).returns(t0)
     cr.stubs(:effective_scvmm_job_timeout).returns(1800)
     wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
-                   deadline_at: t0.to_i + 1800, host_expected: false, start_after: true, interfaces: [] }
+                   deadline_at: t0.to_i + 1800, host_expected: false, start_after: true, interfaces: [],
+                   post_create_payload: { cloud: CLOUD_ID } }
     ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     server = cr.create_vm(create_attrs(start: true))
@@ -146,11 +147,17 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
     cr.create_vm(create_attrs(secure_boot_enabled: true))
     assert_equal 'MicrosoftUEFICertificateAuthority', cr.client.last_kwargs(:new_scvmm_vm)[:secure_boot_template]
+    assert_equal true, cr.client.last_kwargs(:new_scvmm_vm)[:secure_boot_enabled],
+                 'the strict boolean rides every named ask — a plain false is no longer dropped'
 
+    # A Generation 1 machine refuses the ask instead of dropping it.
     cr2 = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr2.stubs(:scvmm_clouds).returns([cloud_row])
-    cr2.create_vm(create_attrs(secure_boot_enabled: true, generation: 1))
-    assert_nil cr2.client.last_kwargs(:new_scvmm_vm)[:secure_boot_template]
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr2.create_vm(create_attrs(secure_boot_enabled: true, generation: 1))
+    end
+    assert_includes error.message, 'Generation 1'
+    assert_equal 0, cr2.client.call_count(:new_scvmm_vm)
   end
 
   # ---- the compound create: handoff and indeterminate --------------------------
@@ -164,7 +171,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     Time.stubs(:now).returns(t0)
     cr.stubs(:effective_scvmm_job_timeout).returns(1800)
     wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
-                   deadline_at: t0.to_i + 1800, host_expected: false, start_after: false, interfaces: [] }
+                   deadline_at: t0.to_i + 1800, host_expected: false, start_after: false, interfaces: [],
+                   post_create_payload: { cloud: CLOUD_ID } }
     ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     server = cr.create_vm(create_attrs)
@@ -185,7 +193,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     # A host create names a provision method — the wait reconciles against the
     # host's committed row; the deferred power rides the handoff.
     wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
-                   deadline_at: t0.to_i + 1800, host_expected: true, start_after: true, interfaces: [] }
+                   deadline_at: t0.to_i + 1800, host_expected: true, start_after: true, interfaces: [],
+                   post_create_payload: { cloud: CLOUD_ID } }
     ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     cr.create_vm(create_attrs(start: true, provision_method: 'pxe'))
@@ -369,7 +378,138 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'path'
+    assert_includes error.message, 'name'
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  # ---- the disk surface: the create's children, the save walk, the expand ----
+
+  GIB = 1024 * 1024 * 1024
+  DRIVE_ID = '3a4b5c6d-7e8f-4091-a2b3-c4d5e6f70819'
+
+  def test_the_creates_disk_children_ride_the_wires_full_composition
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    volumes = { '0' => { bus: '0', lun: '1', path: 'C:\\ClusterStorage\\Volume1\\vm-1\\data1',
+                         name: 'data1', size: 32 * GIB } }
+
+    cr.create_vm(create_attrs(volumes_attributes: volumes))
+
+    drives = cr.client.last_kwargs(:new_scvmm_vm)[:hard_drives]
+    assert_equal 1, drives.size
+    assert_equal 'C:\\ClusterStorage\\Volume1\\vm-1\\data1', drives.first[:path]
+    assert_equal '0', drives.first[:bus]
+    assert_equal '1', drives.first[:lun]
+    assert_equal 'data1', drives.first[:file_name]
+    assert_equal 32 * GIB, drives.first[:size]
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_storage_classification_rides_the_disks_and_refuses_without_them
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_storage_classifications).returns([{ id: STORAGE_ID, name: 'sc-1' }])
+
+    # A classification with no disk to govern refuses before any wire.
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(storage_classification_id: STORAGE_ID))
+    end
+    assert_includes error.message, 'storage classification'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+
+    cr2 = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr2.stubs(:scvmm_clouds).returns([cloud_row])
+    cr2.stubs(:scvmm_storage_classifications).returns([{ id: STORAGE_ID, name: 'sc-1' }])
+    cr2.create_vm(create_attrs(storage_classification_id: STORAGE_ID,
+                               volumes_attributes: { '0' => { bus: '0', lun: '0',
+                                                              path: 'C:\\ClusterStorage\\Volume1\\vm-1\\d',
+                                                              name: 'd', size: 1 * GIB } }))
+    drives = cr2.client.last_kwargs(:new_scvmm_vm)[:hard_drives]
+    assert_equal STORAGE_ID, drives.first[:storage_classification]
+  end
+
+  def test_the_save_time_disk_add_carries_the_wires_full_composition
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+
+    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { bus: '0', lun: '1', name: 'data1',
+                                                       path: 'C:\\ClusterStorage\\Volume1\\vm-1\\data1',
+                                                       size: 32 * GIB } })
+
+    kwargs = cr.client.last_kwargs(:add_scvmm_vm_hard_disk_drive)
+    assert_equal VM_GUID, kwargs[:id]
+    assert_equal 'data1', kwargs[:file_name]
+    assert_equal '0', kwargs[:bus]
+    assert_equal '1', kwargs[:lun]
+    assert_equal 'C:\\ClusterStorage\\Volume1\\vm-1\\data1', kwargs[:path]
+    assert_equal 32 * GIB, kwargs[:size]
+    assert_not kwargs.key?(:name), 'the add verb carries no name parameter — the file name rides it'
+  end
+
+  def test_an_expanded_disk_rides_the_expand_verb
+    cr = saved_drive_cr(32 * GIB)
+
+    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, size: 64 * GIB } })
+
+    kwargs = cr.client.last_kwargs(:expand_scvmm_vm_hard_disk_drive)
+    assert_equal VM_GUID, kwargs[:id]
+    assert_equal SCVMM_ID, kwargs[:scvmm_id]
+    assert_equal DRIVE_ID, kwargs[:hard_disk_drive_id]
+    assert_equal 64 * GIB, kwargs[:size]
+  end
+
+  def test_a_shrinking_disk_refuses_before_any_wire
+    cr = saved_drive_cr(32 * GIB)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, size: 16 * GIB } })
+    end
+
+    assert_includes error.message, 'Shrinking'
+    assert_equal 0, cr.client.call_count(:expand_scvmm_vm_hard_disk_drive)
+  end
+
+  def test_a_fractional_disk_expansion_refuses_before_any_wire
+    cr = saved_drive_cr(32 * GIB)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, size: (64 * GIB) + (512 * 1024 * 1024) } })
+    end
+
+    assert_includes error.message, 'whole GiB'
+    assert_equal 0, cr.client.call_count(:expand_scvmm_vm_hard_disk_drive)
+  end
+
+  def test_an_unchanged_disk_size_makes_no_wire_call
+    cr = saved_drive_cr(32 * GIB)
+
+    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, size: 32 * GIB } })
+
+    assert_equal 0, cr.client.call_count(:expand_scvmm_vm_hard_disk_drive)
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_a_disk_the_machine_does_not_carry_refuses_the_resize
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', hard_drives: [] } }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, size: 64 * GIB } })
+    end
+
+    assert_includes error.message, 'not on the machine'
+    assert_equal 0, cr.client.call_count(:expand_scvmm_vm_hard_disk_drive)
+  end
+
+  # The machine carrying the one drive the resize comparison reads.
+  def saved_drive_cr(current_bytes)
+    build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1',
+                                   hard_drives: [TestSupport::ScvmmLifecycleDriveDouble.new(DRIVE_ID,
+                                                                                            size: current_bytes)] } }
+    )
   end
 
   # ---- the save ------------------------------------------------------------------
@@ -421,6 +561,110 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: drive_id, _delete: '1' } })
 
     assert_equal drive_id, cr.client.last_kwargs(:remove_scvmm_vm_hard_disk_drive)[:hard_disk_drive_id]
+  end
+
+  # ---- the edit's named changes: the diff, the notes, the secure boot, the gates ----
+
+  def test_an_edit_that_changes_nothing_composes_no_write
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', notes: 'lab machine',
+                                   memory_startup: 2 * 1024 * 1024 * 1024, processor_count: 2 } }
+    )
+
+    cr.save_vm(VM_GUID, name: 'vm-1', notes: 'lab machine',
+                        memory_startup: 2 * 1024 * 1024 * 1024, processor_count: 2)
+
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm), 'a named change equal to the row is absence, not a write'
+  end
+
+  def test_the_edit_maps_notes_to_the_wires_description_and_clears_it
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', notes: 'old' } },
+      set_scvmm_vm: { id: VM_GUID }
+    )
+
+    cr.save_vm(VM_GUID, notes: 'new')
+    assert_equal 'new', cr.client.last_kwargs(:set_scvmm_vm)[:description]
+    assert_not cr.client.last_kwargs(:set_scvmm_vm).key?(:notes), 'fog carries no notes parameter'
+
+    cr.save_vm(VM_GUID, notes: '')
+    assert_equal '', cr.client.last_kwargs(:set_scvmm_vm)[:description], 'a blank clears the description'
+  end
+
+  def test_the_rollback_replays_false_and_the_nonblank_list_still_refuses
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+
+    # Core's rollback replay carries the setting's false form: it rides through.
+    cr.save_vm(VM_GUID, dynamic_memory_enabled: false)
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+
+    # The true form and a non-blank list still refuse.
+    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, tpm_enabled: true) }
+    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, preferred_owners: ['operator']) }
+  end
+
+  def test_the_edit_gates_secure_boot_on_the_machines_generation
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', generation: :UEFI } },
+      set_scvmm_vm: { id: VM_GUID }
+    )
+
+    cr.save_vm(VM_GUID, secure_boot_enabled: true)
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm)
+    assert_equal true, kwargs[:secure_boot_enabled]
+    assert_equal 'MicrosoftUEFICertificateAuthority', kwargs[:secure_boot_template]
+
+    cr2 = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', generation: :BIOS } }
+    )
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr2.save_vm(VM_GUID, secure_boot_enabled: true) }
+    assert_includes error.message, 'Generation 1'
+    assert_equal 0, cr2.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_the_edit_refuses_zero_memory_and_cpu
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+
+    error = assert_raises(Foreman::Exception) { cr.save_vm(VM_GUID, memory_startup: 0) }
+    assert_includes error.message, 'memory'
+
+    error = assert_raises(Foreman::Exception) { cr.save_vm(VM_GUID, processor_count: 0) }
+    assert_includes error.message, 'CPUs'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_a_template_is_a_placement_for_the_create
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'template-1' }])
+
+    cr.create_vm(create_attrs(cloud_id: nil, host_group_id: nil, vm_host: nil, vm_template_id: TEMPLATE_ID))
+    assert_equal TEMPLATE_ID, cr.client.last_kwargs(:new_scvmm_vm)[:vm_template]
+
+    # Nothing at all refuses — naming the template is the only way past.
+    cr2 = build_scvmm_cr
+    cr2.stubs(:scvmm_clouds).returns([cloud_row])
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr2.create_vm(create_attrs(cloud_id: nil, host_group_id: nil, vm_host: nil))
+    end
+    assert_includes error.message, 'VM template'
+    assert_equal 0, cr2.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_host_scope_refusal_sanitizes_the_echoed_host
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [GROUP_ID] }])
+    cr.stubs(:scvmm_hosts).returns([{ id: HOST_ID, name: 'node%1', host_group_id: 'other-group' }])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_host: 'node%1'))
+    end
+
+    assert_includes error.message, 'node1', 'the echoed host rides Text.sanitize — the % never joins it'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
   end
 
   # ---- the destroy ----------------------------------------------------------------

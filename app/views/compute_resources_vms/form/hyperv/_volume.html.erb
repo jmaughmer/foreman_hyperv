@@ -1,22 +1,24 @@
 <%= javascript_tag("tfm.numFields.initByte()") %>
 
 <% if compute_resource.scvmm_management? -%>
-  <%# The SCVMM mode's disk row: the create's disk children ride bus/lun/path/
-      size (the gate refuses a row missing bus, lun, or path); a persisted row
-      rides its row id for the save surface's removal, disabled — editing a
-      disk never moves or resizes one. The storage placement is the path the
-      operator names; the storage classification governs the machine above
-      the row. %>
+  <%# The SCVMM mode's disk row: the create's disk children ride the bus/lun/
+      path/name/size the wire demands (the gate refuses a row missing any); a
+      persisted row rides its row id for the save surface's removal, and its
+      knobs stay disabled — a disk is immutable except its size, which only
+      grows (the online expand; a shrink refuses). The storage placement is
+      the path the operator names; the storage classification governs the
+      machine above the row. %>
   <% if f.object.persisted? -%>
   <%= f.hidden_field :id %>
   <% end -%>
-  <%= text_f f, :name, label: _('Name'), disabled: f.object.persisted?,
+  <%= text_f f, :name, label: _('Name'), required: true, disabled: f.object.persisted?,
              help_block: _('The disk\'s name; it rides a disk added to an existing machine.') %>
   <%= number_f f, :bus, label: _('Bus'), required: true, disabled: f.object.persisted? %>
   <%= number_f f, :lun, label: _('LUN'), required: true, disabled: f.object.persisted? %>
   <%= text_f f, :path, label: _('Path'), required: true, disabled: f.object.persisted?,
              help_block: _('The VHD path the disk lands on — the storage placement the create carries.') %>
-  <%= byte_size_f f, :size, label: _('Size'), disabled: f.object.persisted? %>
+  <%= byte_size_f f, :size, label: _('Size'),
+           help_inline: _('Enter a whole GiB size larger than the current disk to expand.') %>
 <% else -%>
 <% if f.object.persisted? -%>
 <%= f.hidden_field :id %>

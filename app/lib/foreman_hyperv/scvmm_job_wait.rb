@@ -138,7 +138,7 @@ module ForemanHyperv
     def job_missing_state
       details = format(_('The SCVMM job %<job>s is no longer on the server; the create\'s outcome cannot ' \
                          'be tracked, and the task fails rather than poll a job that is gone.'),
-                       job: input[:job_id])
+                       job: safe_input(:job_id))
       compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
       { 'state' => 'failed', 'reason' => 'job_missing', 'error' => details }
     end
@@ -147,7 +147,7 @@ module ForemanHyperv
       details = format(_('The SCVMM create job finished, but no Foreman host for the machine %<name>s ' \
                          '(SCVMM id %<scvmm_id>s) committed after %<ticks>s checks; the machine is not ' \
                          'powered on, and the task fails rather than reconcile an orphan.'),
-                       name: input[:vm_name], scvmm_id: input[:scvmm_id], ticks: ticks)
+                       name: safe_input(:vm_name), scvmm_id: safe_input(:scvmm_id), ticks: ticks)
       compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
       { 'state' => 'failed', 'reason' => 'host_missing', 'error' => details }
     end
@@ -155,7 +155,7 @@ module ForemanHyperv
     def timed_out_state
       details = format(_('The SCVMM job %<job>s did not reach a terminal state within the resource\'s ' \
                          'job wait; the task fails rather than report an indeterminate success.'),
-                       job: input[:job_id])
+                       job: safe_input(:job_id))
       compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
       { 'state' => 'timed_out', 'error' => details }
     end
@@ -185,6 +185,14 @@ module ForemanHyperv
     # for the whole execution (run resets the memo between ticks).
     def compute_resource
       @compute_resource ||= ::ComputeResource.unscoped.find(input[:compute_resource_id])
+    end
+
+    # The task input's own values ride Text.sanitize into every refusal the
+    # wait composes: the machine name and identities answer from the SCVMM
+    # server, and a refusal reaches Foreman's sprintf (a stray % or control
+    # character in a value must not join it).
+    def safe_input(key)
+      ForemanHyperv::Text.sanitize(input[key])
     end
   end
 end

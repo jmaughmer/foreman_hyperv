@@ -91,10 +91,11 @@ module TestSupport
   # mirroring fog's model dispatch (service.scvmm? routes start to
   # start_scvmm_vm), which is the route the suite pins.
   class ScvmmBootdiskMachineDouble
-    attr_reader :id, :state, :computer_name, :path, :generation, :starts
+    attr_reader :id, :state, :computer_name, :path, :generation, :starts, :scvmm_status
 
     def initialize(id, control:, state: :Off, computer_name: 'node-a1',
-                   path: 'C:\\ClusterStorage\\Volume1\\web1', generation: :UEFI, secure_boot: false)
+                   path: 'C:\\ClusterStorage\\Volume1\\web1', generation: :UEFI, secure_boot: false,
+                   scvmm_status: nil)
       @id = id
       @control = control
       @state = state
@@ -102,6 +103,7 @@ module TestSupport
       @path = path
       @generation = generation
       @secure_boot = secure_boot
+      @scvmm_status = scvmm_status
       @starts = 0
     end
 
