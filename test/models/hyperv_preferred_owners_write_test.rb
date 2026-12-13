@@ -39,7 +39,8 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
 
   # A role exactly as the installed fog's model answers it, carrying the
   # the contract preferred_node_names field the write's change-detect reads.
-  OwnersRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :attributes, keyword_init: true) do
+  OwnersRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :auto_failback, :attributes,
+                                keyword_init: true) do
     def auto_failback_type
       attributes[:auto_failback_type]
     end
@@ -113,7 +114,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   end
 
   def owners_role(preferred: [], id: VM_ID)
-    OwnersRoleDouble.new(name: VM_NAME, virtual_machine_id: id, owner_node: 'NODE1',
+    OwnersRoleDouble.new(name: VM_NAME, virtual_machine_id: id, owner_node: 'NODE1', auto_failback: false,
                          attributes: { name: VM_NAME, owner_node: 'NODE1', priority: 2000,
                                        auto_failback_type: 1, failback_window_start: nil,
                                        failback_window_end: nil, preferred_node_names: preferred })
@@ -400,10 +401,11 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   def server_vm
     # A machine as core hands it to vm_compute_attributes: the attributes
     # hash the form is sliced from, plus the readers core's volume/interface
-    # joins make. A real fog Server cannot be built bare — its hard_drives
-    # key builds a service-backed collection — so the shape is stubbed, the
-    # way every other suite here stubs a listed machine.
-    vm = stub('vm', id: VM_ID, name: VM_NAME, computer_name: 'node1',
+    # joins make — and the path the registration fallback reads when the
+    # cluster reports no role. A real fog Server cannot be built bare — its
+    # hard_drives key builds a service-backed collection — so the shape is
+    # stubbed, the way every other suite here stubs a listed machine.
+    vm = stub('vm', id: VM_ID, name: VM_NAME, computer_name: 'node1', path: '',
                     attributes: { id: VM_ID, name: VM_NAME, computer_name: 'node1',
                                   generation: 2, dynamic_memory_enabled: false,
                                   memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,

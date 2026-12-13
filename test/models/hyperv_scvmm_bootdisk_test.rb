@@ -92,6 +92,10 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     ForemanHyperv::BootdiskTransfer.staging_root = @staging
     Setting.stubs(:[]).returns('http://foreman.test')
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns('')
+    # The thumbprint key answers blank (the shipped default): the catch-all
+    # would hand the pin gate a string that is not a SHA-256 thumbprint, and
+    # every pull in the suite would refuse.
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('')
     ForemanHyperv::BootdiskTransfer.stubs(:pull_url_reachable?).returns(true)
   end
 
