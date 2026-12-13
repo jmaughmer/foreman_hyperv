@@ -567,11 +567,11 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
   # The compound-era identity ladder: a named target that is not the endpoint
   # itself routes through the node ladder (override or cluster discovery) —
-  # and a name the ladder cannot route is refused BEFORE the compound, with
-  # nothing sent. (The old self-rung check read the built machine's own
-  # identity; the compound names the machine itself, so the refusal's home is
-  # the route, not the answer.)
-  def test_a_target_that_cannot_be_routed_to_a_node_is_refused_before_anything_is_sent
+  # and a computer the endpoint has not seen is refused BEFORE anything is
+  # sent: the placement gate answers first, the compound never runs. (The old
+  # self-rung check read the built machine's own identity; the compound names
+  # the machine itself, so the refusal's home is the gate, not the answer.)
+  def test_a_target_the_endpoint_has_not_seen_is_refused_before_anything_is_sent
     fog = allow_standalone(GateFog.new)
     cr, fog, _vm = build_cr(fog: fog)
 
@@ -579,10 +579,11 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
       cr.create_vm(create_attrs(computer_name: 'node2.lab.example.com'))
     end
 
-    assert_includes error.message, 'node2.lab.example.com', 'the refusal names the node it cannot route'
-    assert_includes error.message, 'No node operation was attempted',
-                    'the refusal lands before the compound: the node ladder cannot route the name'
-    assert_empty fog.compound_calls, 'nothing reached the host: the route refused first'
+    assert_includes error.message, 'Refusing to place a machine',
+                    'the placement gate refuses a computer the endpoint has not seen'
+    assert_includes error.message, 'nothing was asked of the host',
+                    'the refusal lands before the compound: nothing was sent'
+    assert_empty fog.compound_calls, 'nothing reached the host: the gate refused first'
   end
 
   # A create that asks no identity rides the name the endpoint gives itself:

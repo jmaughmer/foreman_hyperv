@@ -123,8 +123,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments; the
     # ride stand-in's method_missing must forward them as keywords: a folded
     # positional hash kills host delete with ArgumentError.
-    def teardown(delete_vhd_paths: [], underlying: false)
-      @teardowns = (@teardowns || []) << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
+    def teardown(delete_vhd_paths: [], underlying: false, remove_cluster_role: false)
+      @teardowns = (@teardowns || []) << { delete_vhd_paths: delete_vhd_paths, underlying: underlying,
+                                           remove_cluster_role: remove_cluster_role }
       true
     end
   end
@@ -861,7 +862,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal true, cr.find_vm_by_uuid(UUID).teardown(delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true)
 
-    assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true }], machine.teardowns,
+    assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true, remove_cluster_role: false }],
+                 machine.teardowns,
                  'fog teardown accepts only keywords; a stand-in that folds them into a ' \
                  'positional hash dies mid-destroy as ArgumentError'
   end

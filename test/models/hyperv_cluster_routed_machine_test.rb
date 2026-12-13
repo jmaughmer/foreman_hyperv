@@ -110,11 +110,13 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     end
 
     # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments
-    # (delete_vhd_paths:, underlying:); a proxy that folds them into a
-    # positional hash dies as ArgumentError "given 1, expected 0" — a host
-    # delete destroyed through a cluster-routed machine raised exactly that.
-    def teardown(delete_vhd_paths: [], underlying: false)
-      @teardowns << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
+    # (delete_vhd_paths:, underlying:, remove_cluster_role:); a proxy that
+    # folds them into a positional hash dies as ArgumentError "given 1,
+    # expected 0" — a host delete destroyed through a cluster-routed machine
+    # raised exactly that.
+    def teardown(delete_vhd_paths: [], underlying: false, remove_cluster_role: false)
+      @teardowns << { delete_vhd_paths: delete_vhd_paths, underlying: underlying,
+                      remove_cluster_role: remove_cluster_role }
       true
     end
   end
@@ -382,7 +384,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
     assert_nil @cr.cluster_route_identity(VM_GUID)
     refute_kind_of ForemanHyperv::ClusterRoutedMachine, @cr.find_vm_by_uuid(VM_GUID)
-    assert_equal [{ delete_vhd_paths: [], underlying: false }], @vm.teardowns,
+    assert_equal [{ delete_vhd_paths: [], underlying: false, remove_cluster_role: false }], @vm.teardowns,
                  'the destroy ran exactly one routed teardown before dropping the route'
   end
 end
