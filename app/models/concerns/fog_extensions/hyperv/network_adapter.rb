@@ -11,7 +11,7 @@ module FogExtensions
       VLAN_TOKEN = /\A\d+(?:-\d+)?\z/
       VLAN_RANGE = 1..4094
       VLAN_TOKEN_REFUSAL =
-        N_('Refusing the VLAN list: %<token>s is not a range of one or two numbers between 1 and 4094')
+        N_('Refusing the VLAN list: %{token} is not a range of one or two numbers between 1 and 4094')
 
       # One MAC reading for every path that needs one — the model's reader
       # and the association's batch rows answer identically: nil for an

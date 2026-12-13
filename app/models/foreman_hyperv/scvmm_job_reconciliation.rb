@@ -21,7 +21,7 @@ module ForemanHyperv
     # create that answered neither. Nothing was torn down — the server's state
     # is the operator's to check.
     INDETERMINATE_REFUSAL =
-      N_('The SCVMM create ended indeterminate: the job %<job>s is tracked but no virtual ' \
+      N_('The SCVMM create ended indeterminate: the job %{job} is tracked but no virtual ' \
          'machine has materialized. Nothing was torn down — the job\'s outcome is the operator\'s to check.')
     INDETERMINATE_NO_JOB_REFUSAL =
       N_('The SCVMM create ended indeterminate: the create answered neither a virtual machine nor ' \
@@ -30,15 +30,15 @@ module ForemanHyperv
     # A host create whose committed row never appears does not power an orphan
     # the task fails naming the machine, and the operator owns the rest.
     HOST_MISSING_REFUSAL =
-      N_('The SCVMM create job finished, but no Foreman host for the machine %<name>s ' \
-         '(SCVMM id %<scvmm_id>s) could be found to reconcile its identity and network. ' \
+      N_('The SCVMM create job finished, but no Foreman host for the machine %{name} ' \
+         '(SCVMM id %{scvmm_id}) could be found to reconcile its identity and network. ' \
          'The machine was not powered on; the job\'s outcome and the host record are ' \
          'the operator\'s to check.')
 
     # The failed step's own account rides the refusal — sanitized and capped,
     # never a raw PowerShell trace; the marker says 'failed' so a pull stops.
     SCVMM_FINISH_INCOMPLETE_REFUSAL =
-      N_('The SCVMM post-create finish did not complete: %<details>s. Whatever succeeded ' \
+      N_('The SCVMM post-create finish did not complete: %{details}. Whatever succeeded ' \
          'before the failed step is already on the machine; the host\'s edit or the VMM ' \
          'console finishes the rest.')
 

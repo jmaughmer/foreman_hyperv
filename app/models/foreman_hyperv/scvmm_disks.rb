@@ -13,7 +13,7 @@ module ForemanHyperv
     BYTES_PER_GIB = 1_073_741_824
 
     VOLUME_REFUSAL =
-      N_('An SCVMM disk must name the bus, the lun, and the disk\'s name (missing: %<keys>s); ' \
+      N_('An SCVMM disk must name the bus, the lun, and the disk\'s name (missing: %{keys}); ' \
          'nothing was asked of the SCVMM server and nothing was created.')
     STORAGE_CLASSIFICATION_NO_DISK_REFUSAL =
       N_('A storage classification governs the machine\'s disks: the create named one but carries no ' \

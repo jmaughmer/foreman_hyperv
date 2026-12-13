@@ -99,7 +99,7 @@ module ForemanHyperv
     def grow_volume(drive, volume, current_sizes)
       if drive.nil?
         raise ForemanHyperv::OperationRefused.new(
-          _('Volume %<volume>s is not on the machine: a drive the endpoint does not ' \
+          _('Volume %{volume} is not on the machine: a drive the endpoint does not ' \
             'carry cannot be resized or updated'),
           volume: sanitize_text(volume[:id])
         )

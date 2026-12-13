@@ -12,21 +12,21 @@ module ForemanHyperv
 
     # A volume the cluster answers but does not offer gets its exclusion named.
     STORAGE_EXCLUDED_REFUSAL =
-      N_('Refusing to place a disk on the shared volume %<volume>s: %<reason>s. ' \
+      N_('Refusing to place a disk on the shared volume %{volume}: %{reason}. ' \
          'It is a volume of this cluster but not placement storage; nothing was ' \
          'asked of the host.')
     # The chosen storage answering no mount path: neither a guessed path nor a relative disk folder.
     STORAGE_BLANK_PATH_REFUSAL =
       N_('Refusing to place the virtual machine on the shared volume ' \
-         '%<volume>s: the volume answers no mount path, and no config path ' \
+         '%{volume}: the volume answers no mount path, and no config path ' \
          'or disk folder may be guessed from its name — a guessed path lands ' \
          'the files on one node’s local disk, off the cluster. Nothing was ' \
          'asked of the host and nothing was created.')
     # A switch the owning node cannot deliver, refused before the machine exists.
     NIC_SWITCH_NOT_ON_NODE_REFUSAL =
-      N_('Refusing to attach the virtual machine to the switch %<switch>s: ' \
-         'the node %<node>s answers a completed switch read that does not ' \
-         'include it (that node answers: %<present>s). Nothing was asked of ' \
+      N_('Refusing to attach the virtual machine to the switch %{switch}: ' \
+         'the node %{node} answers a completed switch read that does not ' \
+         'include it (that node answers: %{present}). Nothing was asked of ' \
          'the host and nothing was created.')
 
     # The disk form's shared-volume sweep, once per request: the form renders
@@ -153,7 +153,7 @@ module ForemanHyperv
       offered, excluded = placement_storage_domains(cluster)
       if offered.empty?
         if excluded.empty?
-          raise Foreman::Exception.new(_('Cluster %<cluster>s has no shared volumes to place a virtual machine on'),
+          raise Foreman::Exception.new(_('Cluster %{cluster} has no shared volumes to place a virtual machine on'),
                                        cluster: sanitize_text(cluster.name))
         end
 
@@ -184,7 +184,7 @@ module ForemanHyperv
                                      reason: sanitize_text(hit.last))
       end
 
-      raise Foreman::Exception.new(_('Cluster %<cluster>s has no shared volume named %<volume>s'),
+      raise Foreman::Exception.new(_('Cluster %{cluster} has no shared volume named %{volume}'),
                                    cluster: sanitize_text(cluster.name), volume: sanitize_text(asked))
     end
 

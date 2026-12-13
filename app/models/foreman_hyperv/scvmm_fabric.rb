@@ -187,7 +187,7 @@ module ForemanHyperv
     end
 
     # SCVMM networks are the fabric's VM networks; cloud/host-group scoping of
-    # them is a lifecycle concern (Phase 4), so the read-only answer is the
+    # them is a lifecycle concern, so the read-only answer is the
     # whole fabric's set.
     def available_networks(_cluster_id = nil)
       return super unless scvmm_management?
@@ -197,8 +197,8 @@ module ForemanHyperv
 
     # The id round-trip (core passes the ids available_clusters emitted into
     # here): resolve the cluster by id OR name, then answer its CSVs. The id
-    # a storage domain carries is the DERIVED storage root (D-P5-1 — the
-    # canonical CSV mount form), so a form pick validates against the roots
+    # a storage domain carries is the DERIVED storage root — the
+    # canonical CSV mount form — so a form pick validates against the roots
     # the bootdisk seam answers.
     def available_storage_domains(cluster_id = nil)
       return super unless scvmm_management?

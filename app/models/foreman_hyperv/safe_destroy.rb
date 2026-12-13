@@ -11,7 +11,7 @@ module ForemanHyperv
     # -ErrorAction Stop inside the try sends a failing read to the catch, so an
     # unreadable chain answers UNKNOWN rather than ABSENT. Get-VMSnapshot has no
     # -VMId parameter, so resolve the VM by GUID first.
-    CHECKPOINT_PREFLIGHT_SCRIPT = 'try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; ' \
+    CHECKPOINT_PREFLIGHT_SCRIPT = 'try { $hvVm = Get-VM -Id %{id} -ErrorAction Stop; ' \
                                   '$hvSnaps = @(Get-VMSnapshot -VM $hvVm -ErrorAction Stop); ' \
                                   "if ($hvSnaps.Count -gt 0) { \"PRESENT:$($hvSnaps.Count)\" } else { 'ABSENT' } } " \
                                   "catch { 'UNKNOWN' }"

@@ -170,7 +170,7 @@ module ForemanHyperv
         field = key.to_s
         field = 'an unrecognised field' unless field.match?(/\A[A-Za-z0-9_]+\z/)
         message = _('Refusing to send this to the Hyper-V host: the value for ' \
-                    '\'%<field>s\' is not text that field is allowed to carry')
+                    '\'%{field}\' is not text that field is allowed to carry')
 
         ForemanHyperv::UnsafeIdentifier.new(message, field: ForemanHyperv::Text.sanitize(field))
       end

@@ -523,7 +523,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     scvmm_cr = build_scvmm_cr
     nic = scvmm_cr.new_interface(vm_network_id: NETWORK_ID, vlan_id: 100)
     assert_kind_of Fog::Hyperv::Compute::NetworkAdapter, nic
-    # The shadow guard (ADR 0003 §3.3): the NIC-row keys ride as FOG
+    # The shadow guard: the NIC-row keys ride as FOG
     # attributes — a prepend attr_accessor would strand them in ivars and
     # break compute_attributes, change-detect, and the integer coercion.
     assert_equal NETWORK_ID, nic.compute_attributes[:vm_network_id]
@@ -605,7 +605,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
       job: nil, completed: true }
   end
 
-  # ADR 0003 §11.6 — the cross-mode invariant: every provider partial renders
+  # The cross-mode invariant: every provider partial renders
   # against a real fog object in BOTH modes. The render IS the reader check —
   # Tags::Base#value public_sends every form-read key, so a key the model
   # lacks is a 500 here by construction; the stub legs green no matter what

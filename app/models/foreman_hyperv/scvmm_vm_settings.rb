@@ -18,27 +18,27 @@ module ForemanHyperv
     ].freeze
 
     DYNAMIC_MEMORY_BOUNDS_REFUSAL =
-      N_('Dynamic memory needs the startup memory between its minimum and maximum (%<minimum>s MB .. ' \
-         '%<maximum>s MB); the machine\'s startup memory is %<startup>s MB. Nothing was asked of the ' \
+      N_('Dynamic memory needs the startup memory between its minimum and maximum (%{minimum} MB .. ' \
+         '%{maximum} MB); the machine\'s startup memory is %{startup} MB. Nothing was asked of the ' \
          'SCVMM server and nothing was changed.')
     HA_CLUSTER_REFUSAL =
-      N_('A highly-available machine needs a failover cluster: %<value>s places the machine on no ' \
+      N_('A highly-available machine needs a failover cluster: %{value} places the machine on no ' \
          'host the fabric names in any cluster. Nothing was asked of the SCVMM server and nothing ' \
          'was changed.')
     HA_CSV_REFUSAL =
       N_('A highly-available machine needs shared cluster storage for its configuration: the named ' \
-         'placement path %<value>s is not on a cluster shared volume the fabric names. Nothing was ' \
+         'placement path %{value} is not on a cluster shared volume the fabric names. Nothing was ' \
          'asked of the SCVMM server and nothing was changed.')
     OWNERS_CLUSTER_REFUSAL =
-      N_('Preferred owners must be hosts of the cluster the machine belongs to: %<value>s name no ' \
+      N_('Preferred owners must be hosts of the cluster the machine belongs to: %{value} name no ' \
          'host the fabric places in it. Nothing was asked of the SCVMM server and nothing was ' \
          'changed.')
     OWNERS_DUPLICATE_REFUSAL =
-      N_('Preferred owners name the same host more than once (%<value>s) — the cluster keeps one ' \
+      N_('Preferred owners name the same host more than once (%{value}) — the cluster keeps one ' \
          'entry per host, so list each owner once. Nothing was asked of the SCVMM server and ' \
          'nothing was changed.')
     VM_OFF_RUNNING_REFUSAL =
-      N_('The settings %<keys>s apply only while the machine is off; it is running, and the edit is ' \
+      N_('The settings %{keys} apply only while the machine is off; it is running, and the edit is ' \
          'refused rather than auto-stopping it. Stop the machine, then edit it.')
 
     # The form's three-state ask (blank is Automatic): nil for the absent

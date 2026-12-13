@@ -8,14 +8,14 @@ module ForemanHyperv
   # read — never a guess. The transport matrix is enforced on the COMPOSED endpoint.
   module NodeAddressing
     NODE_ENDPOINT_REFUSAL =
-      N_('Refusing to reach a cluster node through %<endpoint>s: the composed ' \
+      N_('Refusing to reach a cluster node through %{endpoint}: the composed ' \
          'per-node endpoint uses a transport this plugin has not validated. Only ' \
          'http, and https with a certificate-verifiable name and a ' \
          'hyperv_ca_trust_path or the hyperv_ssl_verify opt-out, are composed. ' \
          'No node operation was attempted.')
 
     NODE_TLS_IP_REFUSAL =
-      N_('Refusing to reach %<endpoint>s over https: an IPv4 identity gives the ' \
+      N_('Refusing to reach %{endpoint} over https: an IPv4 identity gives the ' \
          'certificate no hostname to verify against (no hostname-verified path ' \
          'exists for an IP endpoint). A hyperv_node_overrides ' \
          'entry naming the node with a verifiable hostname composes, or the ' \
@@ -24,7 +24,7 @@ module ForemanHyperv
          'was attempted.')
 
     NODE_TLS_TRUST_REFUSAL =
-      N_('Refusing to reach %<endpoint>s over https: hyperv_ca_trust_path is ' \
+      N_('Refusing to reach %{endpoint} over https: hyperv_ca_trust_path is ' \
          'not set on this compute resource, so the node certificate has nothing ' \
          'to verify against — https is composed only with an explicit CA trust. ' \
          'Either name the CA file, or take the ' \
@@ -33,7 +33,7 @@ module ForemanHyperv
          'attempted.')
 
     NODE_ADDRESS_REFUSAL =
-      N_('Refusing to address cluster node %<node>s: %<reason>s ' \
+      N_('Refusing to address cluster node %{node}: %{reason} ' \
          'No node operation was attempted.')
     NODE_ADDRESS_NO_ROWS =
       N_('the cluster’s network-interface read names no interface for it, so it ' \
@@ -44,16 +44,16 @@ module ForemanHyperv
          'cluster — a hyperv_node_overrides entry naming the node carries ' \
          'placement traffic there.')
     NODE_ADDRESS_AMBIGUOUS =
-      N_('more than one client-role address answered for it (%<candidates>s) — ' \
+      N_('more than one client-role address answered for it (%{candidates}) — ' \
          'refusing to pick between them; a hyperv_node_overrides entry states ' \
          'the operator’s choice.')
     NODE_ADDRESS_NOT_IPV4 =
-      N_('its client-role address %<address>s is not a plain IPv4 address, and ' \
+      N_('its client-role address %{address} is not a plain IPv4 address, and ' \
          'this plugin dials discovered nodes by IPv4 only.')
 
     ROUTED_CONFIG_ROOT_REFUSAL =
       N_('Refusing to create the virtual machine on the routed node ' \
-         '%<node>s: the node answers no virtual machine config root, and the ' \
+         '%{node}: the node answers no virtual machine config root, and the ' \
          'compute resource’s endpoint answers a different machine’s root — a ' \
          'guessed root lands the config files on one machine’s local disk, off ' \
          'the node that owns the machine. Nothing was asked of the host and ' \
@@ -142,15 +142,15 @@ module ForemanHyperv
     # The composition half of node_endpoint: the CR's scheme/port wrap the
     # resolved identity, and the transport ladder runs on the composed
     # endpoint. The SCVMM arm resolves its identity from the fabric and
-    # rides this same ladder (finding 6: overrides first, then the fabric's
-    # node identity; direct-mode addressing rides it untouched).
+    # rides this same ladder: overrides first, then the fabric's
+    # node identity; direct-mode addressing rides it untouched.
     def compose_node_endpoint(identity_host, identity_port)
       base = begin
         URI.parse(url.to_s)
       rescue URI::Error
         nil
       end
-      composed = format('%<scheme>s://%<host>s:%<port>s/wsman',
+      composed = format('%{scheme}://%{host}:%{port}/wsman',
                         scheme: base&.scheme,
                         host: identity_host,
                         port: identity_port || base&.port)
@@ -320,7 +320,7 @@ module ForemanHyperv
           client.run_cmd(cluster_node_address_script, _skip_json: true).stdout.to_s.strip
         rescue StandardError => e
           raise NodeAddressesUnreadable,
-                sanitize_text(format(_('the cluster address read did not answer (%<error>s).'), error: e.class))
+                sanitize_text(format(_('the cluster address read did not answer (%{error}).'), error: e.class))
         end
       parsed =
         begin

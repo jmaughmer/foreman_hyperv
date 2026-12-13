@@ -14,47 +14,47 @@ module ForemanHyperv
     VLAN_RANGE = 1..4094
 
     REFUSAL = {
-      network: N_('The VM network %<value>s is not one of this fabric\'s VM networks; nothing was attached'),
-      host_missing: N_('The host %<value>s is not one of this fabric\'s hosts; nothing was asked of the server'),
-      cloud_missing: N_('The cloud %<value>s is not one of this fabric\'s clouds; nothing was attached'),
-      host_group_missing: N_('The host group %<value>s is not one of this fabric\'s host groups'),
-      template_missing: N_('The VM template %<value>s is not one of this fabric\'s VM templates; nothing ' \
+      network: N_('The VM network %{value} is not one of this fabric\'s VM networks; nothing was attached'),
+      host_missing: N_('The host %{value} is not one of this fabric\'s hosts; nothing was asked of the server'),
+      cloud_missing: N_('The cloud %{value} is not one of this fabric\'s clouds; nothing was attached'),
+      host_group_missing: N_('The host group %{value} is not one of this fabric\'s host groups'),
+      template_missing: N_('The VM template %{value} is not one of this fabric\'s VM templates; nothing ' \
                            'was created'),
-      hardware_profile_missing: N_('The hardware profile %<value>s is not one of this fabric\'s hardware ' \
+      hardware_profile_missing: N_('The hardware profile %{value} is not one of this fabric\'s hardware ' \
                                    'profiles; nothing was created'),
-      storage_missing: N_('The storage classification %<value>s is not one of this fabric\'s storage ' \
+      storage_missing: N_('The storage classification %{value} is not one of this fabric\'s storage ' \
                           'classifications; nothing was created'),
-      subnet_required: N_('The VM network %<value>s leaves its addressing to the fabric and carries more ' \
+      subnet_required: N_('The VM network %{value} leaves its addressing to the fabric and carries more ' \
                           'than one VM Subnet (or is software-defined); a VM Subnet must be named'),
-      subnet_missing: N_('The VM Subnet %<value>s is not one of this fabric\'s VM Subnets; nothing was attached'),
-      subnet_membership: N_('The VM Subnet %<value>s belongs to a different VM network than the adapter\'s'),
-      switch_missing: N_('The logical switch %<value>s is not one of this fabric\'s logical switches'),
-      switch_host: N_('The logical switch %<value>s is not deployed on the host named for placement'),
-      port_classification_missing: N_('The port classification %<value>s is not one of this fabric\'s port ' \
+      subnet_missing: N_('The VM Subnet %{value} is not one of this fabric\'s VM Subnets; nothing was attached'),
+      subnet_membership: N_('The VM Subnet %{value} belongs to a different VM network than the adapter\'s'),
+      switch_missing: N_('The logical switch %{value} is not one of this fabric\'s logical switches'),
+      switch_host: N_('The logical switch %{value} is not deployed on the host named for placement'),
+      port_classification_missing: N_('The port classification %{value} is not one of this fabric\'s port ' \
                                       'classifications'),
-      port_classification_attachment: N_('The port classification %<value>s is not attached to the logical ' \
+      port_classification_attachment: N_('The port classification %{value} is not attached to the logical ' \
                                          'switch named for the adapter'),
       vlan_range: N_('A manual VLAN must be a number between 1 and 4094'),
-      vlan_isolation: N_('A manual 802.1Q VLAN is refused on a %<isolation>s VM network: the fabric owns ' \
+      vlan_isolation: N_('A manual 802.1Q VLAN is refused on a %{isolation} VM network: the fabric owns ' \
                          'the VLAN there and a manual override drifts the machine out of SCVMM\'s model'),
       vlan_no_id: N_('On a VLAN-backed VM network the VLAN comes from the chosen VM Subnet; a manual VLAN ' \
                      'must carry the id the subnet rides'),
-      vlan_from_subnet: N_('The manual VLAN %<value>s is not the one the subnet %<subnet>s carries'),
+      vlan_from_subnet: N_('The manual VLAN %{value} is not the one the subnet %{subnet} carries'),
       vlan_subnet_unnamed: N_('On a VLAN-backed VM network a manual VLAN must name the VM Subnet it rides'),
       mac_dynamic: N_('Dynamic MAC addresses are not supported on SCVMM; static MACs are required.'),
       mac_mutual: N_('An explicit MAC address and a MAC address pool are two ways to answer the same ' \
                      'question; name one or the other'),
-      mac_pool_missing: N_('The MAC address pool %<value>s is not one of this fabric\'s MAC address pools'),
-      mac_pool_exhausted: N_('The MAC address pool %<value>s has no addresses left; the pool was not touched'),
-      ip_pool_missing: N_('The Static IP pool %<value>s is not one of this fabric\'s Static IP pools'),
-      ip_static_no_pool: N_('A Static %<family>s address needs the Static IP pool the address is granted ' \
+      mac_pool_missing: N_('The MAC address pool %{value} is not one of this fabric\'s MAC address pools'),
+      mac_pool_exhausted: N_('The MAC address pool %{value} has no addresses left; the pool was not touched'),
+      ip_pool_missing: N_('The Static IP pool %{value} is not one of this fabric\'s Static IP pools'),
+      ip_static_no_pool: N_('A Static %{family} address needs the Static IP pool the address is granted ' \
                             'from: the type names Static but no pool was named, and the adapter would ' \
                             'silently stay dynamic. Name the pool or choose Dynamic.'),
       ip_pool_subnet_unnamed: N_('A Static IP pool requires the adapter to name the VM Subnet the pool ' \
                                  'belongs to'),
-      ip_pool_subnet: N_('The Static IP pool %<value>s belongs to a different VM Subnet than the adapter\'s'),
-      ip_pool_family: N_('The Static IP pool %<value>s does not answer the address family the adapter names'),
-      ip_pool_exhausted: N_('The Static IP pool %<value>s has no addresses left; the pool was not touched')
+      ip_pool_subnet: N_('The Static IP pool %{value} belongs to a different VM Subnet than the adapter\'s'),
+      ip_pool_family: N_('The Static IP pool %{value} does not answer the address family the adapter names'),
+      ip_pool_exhausted: N_('The Static IP pool %{value} has no addresses left; the pool was not touched')
     }.freeze
 
     protected
@@ -334,7 +334,7 @@ module ForemanHyperv
     end
 
     # A pool whose family the fabric did not answer degrades to allowed —
-    # the Phase 7 re-capture names the real shape; a pool that answers the
+    # a live re-capture names the real shape; a pool that answers the
     # WRONG family is refused.
     def scvmm_wrong_family?(pool, ipv6)
       return false if pool[:is_ipv6].nil?

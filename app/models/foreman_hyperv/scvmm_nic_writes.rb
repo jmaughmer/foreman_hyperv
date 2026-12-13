@@ -22,14 +22,14 @@ module ForemanHyperv
          'in the VMM console.')
 
     # The add seam's mirror of the edit seam's refusal: no parameter set binds
-    # a machine with a logical switch (measured), so a post-create add can
+    # a machine with a logical switch — the wire's own surface proves it — so a post-create add can
     # never carry one — the ask refuses, never drops. The logical switch is a
     # create-time fact on this fabric: the create rides the JobGroup spine,
     # which carries the switch; the add verb rides the VM set, which cannot.
     SCVMM_LOGICAL_SWITCH_ADD_REFUSAL =
       N_('An SCVMM network adapter cannot be added with a logical switch binding: no SCVMM ' \
          'New-SCVirtualNetworkAdapter parameter set carries a machine together with a logical ' \
-         'switch (measured), so the add cannot carry one. The requested change was refused, not ' \
+         'switch, so the add cannot carry one. The requested change was refused, not ' \
          'dropped — the logical switch is a create-time fact on this fabric: name the switch on ' \
          'the machine\'s create, or bind it in the VMM console after the add.')
 

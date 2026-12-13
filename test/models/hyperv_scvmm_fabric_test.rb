@@ -327,7 +327,7 @@ class HypervScvmmFabricTest < ActiveSupport::TestCase
     assert_equal 'f6a7b8c9-d0e1-4f2a-3b4c-5d6e7f8091a2', networks.first.id
   end
 
-  # ---- available_storage_domains + the id round-trip (finding 9) -----------------
+  # ---- available_storage_domains + the id round-trip -----------------
 
   def test_available_storage_domains_answers_the_cluster_csvs
     cr = build_scvmm_cr

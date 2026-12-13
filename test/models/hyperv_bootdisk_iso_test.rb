@@ -1281,7 +1281,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   # ---- iso_detach ---------------------------------------------------------------
   #
-  # after_build semantics (review, finding 3): the answer runs INSIDE the
+  # after_build semantics: the answer runs INSIDE the
   # /unattended/built save and core fails the whole save on false — the host
   # would sit in build mode with a live token forever. Detach runs for EVERY
   # build, bootdisk or not, so "nothing to do" and "the host refused" are both

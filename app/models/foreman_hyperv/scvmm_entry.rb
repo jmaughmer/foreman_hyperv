@@ -13,7 +13,7 @@ module ForemanHyperv
     # The SCVMM server runs no Hyper-V WMI, so the connection probe is the
     # server-info read; an empty answer is a server that did not identify.
     SCVMM_NO_SERVER_REFUSAL =
-      N_('%<url>s did not answer as an SCVMM management server.')
+      N_('%{url} did not answer as an SCVMM management server.')
 
     # The VMId -> SCVMM-id hint cache's lifetime: the identities are stable
     # for a machine's life, so the hint rides hours — a stale hint fog falls

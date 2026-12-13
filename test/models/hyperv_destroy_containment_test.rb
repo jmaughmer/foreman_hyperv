@@ -112,7 +112,7 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
     assert cr.send(:folder_holds?, 'C:\\VMs\\machine', 'C:\\VMs\\machine\\Virtual Hard Disks')
   end
 
-  # --- finding 41: the name gate, the bare-filename bypass, and UNC fidelity ----
+  # --- the name gate, the bare-filename bypass, and UNC fidelity ----
 
   def test_a_hostile_name_never_reaches_the_character_class_unbounded
     cr, = build_cr

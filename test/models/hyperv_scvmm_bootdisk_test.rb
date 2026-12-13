@@ -11,7 +11,7 @@ require_relative '../support/scvmm_bootdisk_double'
 # mode (the existing node-addressing and bootdisk suites ARE the direct gate
 # this file leans on); this file pins the SCVMM arms — the node addressing
 # (overrides first, then the fabric-reported identity, the TLS refusal
-# ladder kept whole), the D-P5-1 storage-root derivation (canonical CSV
+# ladder kept whole), the storage-root derivation (canonical CSV
 # mounts from the cached fabric at 0 extra shells; the machine's own
 # reported Location parent as the per-machine hosting evidence), the handoff
 # (stage + freeze + dispatch — the request never resolves the machine's
@@ -62,7 +62,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}".freeze
   ATTACH_KEY = "foreman_hyperv/bootdisk_attach/#{UUID}".freeze
 
-  # The identity seam (ADR 0003 §7 decision 20): the BootdiskPull ticket froze
+  # The identity seam: the BootdiskPull ticket froze
   # the create-recorded SCVMM .Id (SCVMM_ID) while the machine's current
   # identity is the Hyper-V VMId (UUID). The pull attaches under the resolved
   # id; the claim retires under the frozen one.
@@ -154,7 +154,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     options
   end
 
-  # ---- the node addressing (finding 6): overrides first, then the fabric ----
+  # ---- the node addressing: overrides first, then the fabric ----
 
   def test_the_node_client_composes_at_the_fabrics_fqdn_and_stays_direct_mode
     cr, = build_cr
@@ -236,7 +236,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_includes error.message, 'hostname', 'an IPv4 identity refuses on certificate verification'
   end
 
-  # ---- the storage-root derivation (D-P5-1) ------------------------------------
+  # ---- the storage-root derivation ------------------------------------
 
   def test_storage_roots_derive_the_canonical_csv_mounts_at_zero_extra_shells
     cr, control = build_cr
@@ -274,7 +274,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal domains.map(&:id), cr.bootdisk_storage_roots
   end
 
-  # ---- the seam swap (ADR 0003 §7 decision 16): the fabric's reported paths ----
+  # ---- the seam swap: the fabric's reported paths ----
 
   # The measured fabric answers FULL PATHS (C:\ClusterStorage\Volume1/2/3):
   # a drive-rooted name rides as the root; a bare name keeps the canonical
@@ -289,7 +289,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   end
 
   # A name the gate drops names itself in the log — the silence was the trap
-  # (evidence 37 §7b: the path-shaped names dropped here answered roots=[]
+  # (the path-shaped names dropped here answered roots=[]
   # all the way to the attach). The guards stay: empty, traversal, shape.
   def test_a_dropped_csv_root_names_itself_with_its_reason
     cr, = build_cr(csvs: [{ cluster_name: 'cluster-a.example.com', name: '', capacity: 1, free_space: 1 },
@@ -490,7 +490,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_nil Rails.cache.read(POWER_KEY), 'the power mark is spent whatever the start does'
   end
 
-  # The identity seam (ADR 0003 §7 decision 20): the ticket froze the
+  # The identity seam: the ticket froze the
   # create-recorded SCVMM .Id, but by the pull the machine has materialized and
   # its current identity is the Hyper-V VMId. The attach must address the
   # resolved id (the direct-mode verbs take it); the claim retires under the

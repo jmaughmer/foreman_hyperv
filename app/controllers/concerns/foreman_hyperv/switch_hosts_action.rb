@@ -28,7 +28,7 @@ module ForemanHyperv
         render_error :custom_error,
                      status: :unprocessable_entity,
                      locals: {
-                       message: format(_('%<name>s is not a Hyper-V compute resource.'), name: @compute_resource.name)
+                       message: format(_('%{name} is not a Hyper-V compute resource.'), name: @compute_resource.name)
                      }
         return
       end
@@ -40,7 +40,7 @@ module ForemanHyperv
         render_error :custom_error,
                      status: :unprocessable_entity,
                      locals: {
-                       message: format(_('%<name>s is an SCVMM-managed compute resource: the switch map answers ' \
+                       message: format(_('%{name} is an SCVMM-managed compute resource: the switch map answers ' \
                                          'direct-mode nodes, and an SCVMM resource places its machines through the ' \
                                          'SCVMM server — its fabric answers the host list.'),
                                        name: @compute_resource.name)

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# The SCVMM seam's coverage gate (ADR 0003 §11.5): every gated run measures
+# The SCVMM seam's coverage gate: every gated run measures
 # the model seam's line coverage and exits non-zero below the floor, because
 # all thirteen pre-gate bugs hid in branches a green suite never exercised.
 # fog's helper gates the same mechanism behind ENV['COVERAGE']; the plugin's
@@ -91,8 +91,8 @@ if defined?(SimpleCov)
       puts "SCVMM coverage floor: #{percent.round(2)}% is BELOW the #{SCVMM_COVERAGE_FLOOR}% floor"
       exit(1) if SCVMM_COVERAGE_GATE
     else
-      puts format('SCVMM coverage floor: %<pct>.2f%% over %<n>d files — at or above the %<floor>d%% floor',
-                  pct: percent, n: files.size, floor: SCVMM_COVERAGE_FLOOR)
+      puts format('SCVMM coverage floor: %.2f%% over %d files — at or above the %d%% floor',
+                  percent, files.size, SCVMM_COVERAGE_FLOOR)
     end
     begin
       result.format!

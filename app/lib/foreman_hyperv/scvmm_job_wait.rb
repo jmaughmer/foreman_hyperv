@@ -74,7 +74,7 @@ module ForemanHyperv
     end
 
     def humanized_input
-      format(_('SCVMM job %<job>s for compute resource %<cr_id>s'),
+      format(_('SCVMM job %{job} for compute resource %{cr_id}'),
              job: input[:job_id], cr_id: input[:compute_resource_id])
     end
 
@@ -129,14 +129,14 @@ module ForemanHyperv
     end
 
     def failure_state(read)
-      details = [format(_('The SCVMM job ended %<status>s.'), status: read[:status]),
+      details = [format(_('The SCVMM job ended %{status}.'), status: read[:status]),
                  compute_resource.scvmm_job_error_details(read[:job])].reject(&:blank?).join(' ')
       compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
       { 'state' => 'failed', 'reason' => 'job_failed', 'error' => details }
     end
 
     def job_missing_state
-      details = format(_('The SCVMM job %<job>s is no longer on the server; the create\'s outcome cannot ' \
+      details = format(_('The SCVMM job %{job} is no longer on the server; the create\'s outcome cannot ' \
                          'be tracked, and the task fails rather than poll a job that is gone.'),
                        job: safe_input(:job_id))
       compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
@@ -144,8 +144,8 @@ module ForemanHyperv
     end
 
     def host_missing_state(ticks)
-      details = format(_('The SCVMM create job finished, but no Foreman host for the machine %<name>s ' \
-                         '(SCVMM id %<scvmm_id>s) committed after %<ticks>s checks; the machine is not ' \
+      details = format(_('The SCVMM create job finished, but no Foreman host for the machine %{name} ' \
+                         '(SCVMM id %{scvmm_id}) committed after %{ticks} checks; the machine is not ' \
                          'powered on, and the task fails rather than reconcile an orphan.'),
                        name: safe_input(:vm_name), scvmm_id: safe_input(:scvmm_id), ticks: ticks)
       compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
@@ -153,7 +153,7 @@ module ForemanHyperv
     end
 
     def timed_out_state
-      details = format(_('The SCVMM job %<job>s did not reach a terminal state within the resource\'s ' \
+      details = format(_('The SCVMM job %{job} did not reach a terminal state within the resource\'s ' \
                          'job wait; the task fails rather than report an indeterminate success.'),
                        job: safe_input(:job_id))
       compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)

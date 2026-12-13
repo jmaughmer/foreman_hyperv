@@ -85,7 +85,7 @@ module FogExtensions
       # FogExtensions expectation for every resource) to label the compute
       # attribute; without it the label silently blanks.
       def vm_description
-        format _('%<cpus>s CPUs and %<ram>s memory'),
+        format _('%{cpus} CPUs and %{ram} memory'),
                cpus: processor_count,
                ram: number_to_human_size(memory_startup)
       end
@@ -201,14 +201,14 @@ module FogExtensions
         potential.first
       end
 
-      # The SCVMM networking rung (ADR 0003 §7 decision 17): the narrowing
+      # The SCVMM networking rung: the narrowing
       # answers from the facts the channel carries. The display summary's NIC
       # rows natively carry the VM network + the VLAN (vlan_enabled/vlan_id)
       # — the match's facts ride the rows in hand, so the direct rung's
       # separate narrowing reads (fog's vlan_setting family — the host-side
       # Get-VMNetworkAdapterVlan compound, no SCVMM counterpart) never run
-      # here and the addressing boundary stays un-crossed (evidence 37 §7a's
-      # measured refusal). The operation-mode vocabulary (Untagged/Access/
+      # here and the addressing boundary stays un-crossed — the wire's own
+      # refusal names the boundary. The operation-mode vocabulary (Untagged/Access/
       # Trunk/Private + native/allowed/secondary) is a direct-mode shape: the
       # SCVMM adapter surface carries no modes and the SCVMM NIC write surface
       # accepts none (measured: vlans_enabled + vlan_id only). Each rung

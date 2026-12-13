@@ -22,7 +22,7 @@ module ForemanHyperv
 
     # The key the frozen SCVMM verb surface cannot carry: naming it is
     # refused, never silently dropped. The wire has NO TPM parameter on ANY
-    # New/Set set (measured) — the ask ships refused, and only the true form
+    # New/Set set — the ask ships refused, and only the true form
     # refuses so core's rollback replay of false succeeds. Dynamic memory,
     # high availability, and preferred owners ride the create/finish/set verbs
     # (the ScvmmVMSettings gates) and are no longer refused here.
@@ -45,16 +45,16 @@ module ForemanHyperv
          'explicit host, or a VM template for SCVMM to rate and pick a host from. None was named; nothing ' \
          'was asked of the SCVMM server and nothing was created.')
     HOST_SCOPE_REFUSAL =
-      N_('The host %<value>s does not belong to the placement scope named for the create; nothing was ' \
+      N_('The host %{value} does not belong to the placement scope named for the create; nothing was ' \
          'asked of the SCVMM server and nothing was created.')
     UNSUPPORTED_KEY_REFUSAL =
-      N_('The SCVMM control plane cannot carry %<key>s for a virtual machine on this compute resource; ' \
+      N_('The SCVMM control plane cannot carry %{key} for a virtual machine on this compute resource; ' \
          'the setting was refused, not dropped, and nothing was changed.')
     FLAT_NIC_KEY_REFUSAL =
-      N_('SCVMM network adapter setting %<key>s must be nested under interfaces_attributes, not at the ' \
+      N_('SCVMM network adapter setting %{key} must be nested under interfaces_attributes, not at the ' \
          'top level of the VM payload; the request was refused so nothing is silently dropped.')
     TRANSPORT_INDETERMINATE_REFUSAL =
-      N_('The SCVMM create ended indeterminate: the connection failed mid-create (%<error>s) and the ' \
+      N_('The SCVMM create ended indeterminate: the connection failed mid-create (%{error}) and the ' \
          'SCVMM server\'s state is unknown. Nothing was torn down — the server\'s state is the ' \
          'operator\'s to check.')
 
@@ -330,7 +330,7 @@ module ForemanHyperv
     end
 
     # The two-way answer map: handoff, or indeterminate. The create answers
-    # immediately — no sync window rides it — so a job means the wait, and no
+    # immediately — no synchronous wait rides it — so a job means the wait, and no
     # job and no row is the indeterminate refusal.
     def scvmm_route_create_answer(answer, start, interfaces, host_expected, attr)
       row = answer[:vm]

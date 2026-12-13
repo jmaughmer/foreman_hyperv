@@ -10,12 +10,12 @@ module ForemanHyperv
     # move by the host's own HTTP pull (WinRM push is far slower than the
     # host's pull); attach mounts and moves the DVD first in one VM-off step.
     BOOTDISK_POWER_REFUSAL =
-      N_('The boot disk cannot be attached while the machine is %<state>s: ' \
+      N_('The boot disk cannot be attached while the machine is %{state}: ' \
          'setting a DVD image and moving the boot order both require the ' \
          'machine powered off. Nothing was changed.')
 
     BOOTDISK_NO_MACHINE_REFUSAL =
-      N_('The boot disk ride is refused: no virtual machine %<vm_id>s answers on this ' \
+      N_('The boot disk ride is refused: no virtual machine %{vm_id} answers on this ' \
          'resource (the catalog does not hold it and the cluster-owner lookup found ' \
          'nothing). Nothing was transferred or changed.')
 
@@ -26,7 +26,7 @@ module ForemanHyperv
 
     BOOTDISK_TRANSFER_FAILED =
       N_('The boot disk ISO did not reach the host: the host reported receiving ' \
-         '%<received>s bytes of the %<requested>s it was asked to fetch. Nothing ' \
+         '%{received} bytes of the %{requested} it was asked to fetch. Nothing ' \
          'was attached; the build is aborted rather than left to hang on a missing disc.')
 
     BOOTDISK_CLAIM_GONE_REFUSAL =
@@ -394,8 +394,8 @@ module ForemanHyperv
       end
 
       raise ArgumentError, format(
-        _('%<step>s: storage_id %<storage_id>s is not a storage root the host reported %<roots>s. ' \
-          'Nothing was %<phase>s.'),
+        _('%{step}: storage_id %{storage_id} is not a storage root the host reported %{roots}. ' \
+          'Nothing was %{phase}.'),
         step: step, storage_id: storage_id.inspect, roots: reported.inspect, phase: phase
       )
     end
@@ -416,8 +416,8 @@ module ForemanHyperv
       return match.to_s.chomp('\\') if match
 
       raise ArgumentError, format(
-        _('%<step>s: no storage id was given, the machine path %<path>s sits under no reported root, ' \
-          'and the endpoint default %<default>s is not one of %<roots>s. Nothing was %<phase>s.'),
+        _('%{step}: no storage id was given, the machine path %{path} sits under no reported root, ' \
+          'and the endpoint default %{default} is not one of %{roots}. Nothing was %{phase}.'),
         step: step, path: path.inspect, default: default.inspect, roots: roots.to_a.inspect, phase: phase
       )
     end
@@ -438,10 +438,10 @@ module ForemanHyperv
     # the step that received a path-shaped one.
     def bootdisk_filename!(value, step)
       name = value.to_s.strip
-      raise ArgumentError, format(_('%<step>s requires a filename'), step: step) if name.blank?
+      raise ArgumentError, format(_('%{step} requires a filename'), step: step) if name.blank?
       if name.include?('\\') || name.include?('/') || name == '.' || name == '..'
         raise ArgumentError,
-              format(_('%<step>s received %<name>s, which is not a bare filename'), step: step, name: name.inspect)
+              format(_('%{step} received %{name}, which is not a bare filename'), step: step, name: name.inspect)
       end
 
       name

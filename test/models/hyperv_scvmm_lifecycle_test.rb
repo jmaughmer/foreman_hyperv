@@ -249,7 +249,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   # Exception#message runs that message through `% @params` — a stray % or a
   # control character in the raw error crashes the read. Sanitize first.
   def test_the_transport_capture_sanitizes_the_raw_error_message
-    malicious = StandardError.new("wire dropped\x00 with %s and %<evil>s tokens")
+    malicious = StandardError.new("wire dropped\x00 with %s and %{evil} tokens")
     cr = build_scvmm_cr(new_scvmm_vm: malicious)
     cr.stubs(:scvmm_clouds).returns([cloud_row])
 
@@ -258,7 +258,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_includes error.message, 'wire dropped', 'the sanitized capture keeps the readable core'
     refute_includes error.message, "\x00"
     refute_includes error.message, '%s'
-    refute_includes error.message, '%<evil>s'
+    refute_includes error.message, '%{evil}'
   end
 
   def test_a_refusal_or_a_kwarg_guard_re_raises_without_indeterminate

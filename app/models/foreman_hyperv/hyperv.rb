@@ -138,7 +138,7 @@ module ForemanHyperv
     def connection_error(fresh: false)
       attributes = fresh ? live_hypervisor_attributes : hypervisor_attributes
       cache.write(hypervisor_cache_key, attributes) if fresh && attributes && cache.cache_enabled?
-      attributes ? nil : format(_('%<url>s did not return a Hyper-V host'), url: url)
+      attributes ? nil : format(_('%{url} did not return a Hyper-V host'), url: url)
     rescue StandardError => e
       e.message
     end

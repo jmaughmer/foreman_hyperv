@@ -21,8 +21,8 @@ module ForemanHyperv
     class ConfiguredRootError < StandardError; end
 
     BOOTDISK_URL_UNREACHABLE_REFUSAL =
-      N_('The boot disk file cannot be staged for the host to pull: %<url>s ' \
-         'does not answer a TCP connection from Foreman (%<error>s). Check the ' \
+      N_('The boot disk file cannot be staged for the host to pull: %{url} ' \
+         'does not answer a TCP connection from Foreman (%{error}). Check the ' \
          'boot disk pull base URL setting (it overrides the unattended URL for ' \
          'the pull) and that the port it names is listening. Nothing was staged.')
 
@@ -45,7 +45,7 @@ module ForemanHyperv
         served = served_root!
         staging = staging_root!
         base = File.basename(src.to_s)
-        raise ArgumentError, format(_('%<src>s is not a regular file'), src: src) if base.blank? || !File.file?(src)
+        raise ArgumentError, format(_('%{src} is not a regular file'), src: src) if base.blank? || !File.file?(src)
 
         base_url = transfer_url!
         require_url_reachable!(base_url)

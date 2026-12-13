@@ -59,7 +59,8 @@ Do bear in mind that this is still very early in development, so plenty of issue
 
 ### Prerequisites
 
-* Foreman 5.0 or later with the `foreman_hyperv` plugin installed.
+* Foreman 3.14 or later (verified against 5.0) with the `foreman_hyperv`
+  plugin installed.
 * `fog-hyperv ~> 0.3`. Clustered creates, disk removals and VM destroys depend
   on behaviours a matching build answers; an older fog answers fewer and
   refuses those operations, naming what is missing. The remedy is the gem
@@ -91,9 +92,22 @@ Do bear in mind that this is still very early in development, so plenty of issue
   node3 = 198.51.100.24:5986
   ```
 
-  A bare host or `host:port` only — never a scheme, never a path; anything
-  else is refused on save, not repaired.
+  A bare host, `host:port`, or a bracketed IPv6 target (`[2001:db8::1]:5986`)
+  — never a scheme, never a path; anything else is refused on save, not
+  repaired. Addresses the cluster DISCOVERS stay IPv4-only.
 * **Operation / receive timeout** — the WinRM waits, see *Slow links*.
+* **`hyperv_cache_ttl_seconds`** — per resource, 10–86400 s: overrides the
+  fabric and listing caches' short-lived defaults. Every cache key carries the
+  connection fingerprint, so any credential or endpoint edit re-reads live.
+* **`hyperv_management_mode`** — SCVMM fields: `direct` (the default — the
+  endpoint is a Hyper-V host) or `scvmm` (the endpoint is an SCVMM server and
+  every machine verb rides the control plane).
+* **`hyperv_scvmm_server`** — SCVMM mode only: a bare host name (no scheme, no
+  path) the VMM service answers on; refused on save, never repaired.
+* **`hyperv_scvmm_port`** — SCVMM mode only: the VMM service port (1–65535).
+* **`hyperv_scvmm_job_timeout`** — SCVMM mode only: how long the create's job
+  wait polls (60–7200 s, default 1800); it must sit strictly below the
+  effective operation wait.
 
 ### Cluster versus stand-alone endpoints
 
@@ -142,8 +156,13 @@ must be rebuilt.
 
 The node pulls `/bootdisk-pull/<nonce>.iso` and verifies HTTP status, byte
 count and sha256 before moving it into place; confidentiality is whatever the
-wire provides, so serve the pull over TLS where clear text is unwelcome.
-Images larger than `hyperv_bootdisk_async_pull_mb` (64 by default) transfer in
+wire provides, so serve the pull over TLS where clear text is unwelcome — or
+set `hyperv_bootdisk_pull_ca_thumbprint` (global, blank default) to the
+server certificate's SHA-256 thumbprint (64 hex digits): the host then verifies
+the pull server against it before it fetches, a blank value keeps the host's
+own certificate validation, and a value that is not a thumbprint refuses the
+transfer before the wire. Images larger than `hyperv_bootdisk_async_pull_mb`
+(5 by default) transfer in
 a background task so a slow pull never holds a build worker; `0` transfers
 everything inline, and a task that fails to start falls back to inline.
 
@@ -207,24 +226,47 @@ materialized a pool-allocated MAC. Name an explicit MAC address at create time
 for those hosts. Image/template, unmanaged, static-IP, and boot-disk flows work
 with deferred NIC matching and need no explicit MAC.
 
-See the project's architecture decision record for the async create boundary
-(ADR 0002 — SCVMM async create vs Foreman core's synchronous NIC matching).
+Template (image) provisioning is not part of this release: the capability stays
+off until its guest-OS-profile surface is verified against a live SCVMM server.
 
 The addressing depth is bounded: MAC-grant addressing (explicit static MAC +
-the pool grant coupling) is live-proven; **address-from-pool is a documented
-headless-infeasible boundary** on SCVMM 2025's PowerShell surface — see
-`docs/scvmm-addressing-boundary.md` for the measured shapes and the operator
+the pool grant coupling) is the supported depth; **address-from-pool is a
+documented headless-infeasible boundary** on SCVMM 2025's PowerShell surface —
+see `docs/scvmm-addressing-boundary.md` for the shapes and the operator
 decision.
+
+### Machine settings and show-page surfaces
+
+* The Edit Host form carries dynamic memory (with its minimum and maximum),
+  the high-availability ask, and the cluster's preferred owners in SCVMM mode.
+  TPM is refused everywhere — the wire carries no parameter for it — rather
+  than silently dropped.
+* Direct cluster machines carry automatic failback: it is set once at create
+  (after the cluster role add is proven) and editable afterwards — the control
+  renders only where the cluster reports a role for the machine, so a
+  stand-alone edit never submits a no-op.
+* The VM show page lists the machine's checkpoints in both modes — the count
+  rides the page's own fleet read, so a machine without checkpoints pays no
+  extra shell — and removes one by its Delete button.
+* Storage dropdowns label their free space, and a running machine's disk grows
+  online (a shrink and a fractional gibibyte refuse).
 
 ### Slow links and WAN links
 
 * `hyperv_operation_timeout` (90 s default) bounds one WinRM command;
   `hyperv_receive_timeout` (120 s) must strictly exceed it (both accept 1–3600 s).
+* `hyperv_keep_session` (global, default false) keeps ONE idle WinRM session
+  per Foreman process for reuse by the next request to the same endpoint —
+  consecutive requests skip authentication and module import. Off (the
+  default) closes every session at request end. Before enabling, check the
+  hosts' shell ceiling (`winrm get winrm/config/winrs`, `MaxShellsPerUser`):
+  the pool holds at most one extra idle session per process.
 * Boot-disk pulls scale their operation window with image size — a 128 KiB/s
   floor plus slack, capped at two hours — and the pull itself is a streaming,
   resumable fetch on the host side; WinRM only verifies what landed.
 * Cluster listing reads run concurrently, and every fog client opened for a
-  request is closed when the request completes.
+  request is closed when the request completes (or, with the warm-session
+  pool on, checked back in for reuse).
 
 ## Contributing
 

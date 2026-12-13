@@ -14,20 +14,20 @@ module ForemanHyperv
     # dial refuses rather than guesses; the override map is the operator's
     # escape hatch.
     SCVMM_NODE_UNADDRESSED_REFUSAL =
-      N_('Refusing to address cluster node %<node>s: the SCVMM fabric names ' \
+      N_('Refusing to address cluster node %{node}: the SCVMM fabric names ' \
          'no host for it (no FQDN, no computer name), and the SCVMM server ' \
          'answers no cluster network-interface read to fall back on. A ' \
          'hyperv_node_overrides entry naming the node carries the data ' \
          'plane there. No node operation was attempted.')
 
     SCVMM_HOSTING_ROOT_REFUSAL =
-      N_('%<step>s: the machine reports no usable storage root: its path ' \
-         '%<path>s sits under no drive-rooted directory, so the boot disk ' \
-         'has no provable home beside its config. Nothing was %<phase>s.')
+      N_('%{step}: the machine reports no usable storage root: its path ' \
+         '%{path} sits under no drive-rooted directory, so the boot disk ' \
+         'has no provable home beside its config. Nothing was %{phase}.')
 
     SCVMM_ATTACH_SYNC_REFUSAL =
       N_('The boot disk attached, but the SCVMM control plane could not ' \
-         're-read the machine to sync its model (%<error>s): SCVMM may ' \
+         're-read the machine to sync its model (%{error}): SCVMM may ' \
          'still read the machine as having no media. The build retries ' \
          'rather than ride on a drifted model.')
 
@@ -41,12 +41,12 @@ module ForemanHyperv
 
     SCVMM_FINISH_FAILED_REFUSAL =
       N_('The boot disk ride aborted: the SCVMM create it waits on ended ' \
-         'without a finished machine (%<error>s). The build retries rather ' \
+         'without a finished machine (%{error}). The build retries rather ' \
          'than attach to a machine the control plane never completed.')
 
     SCVMM_BOOTDISK_SETTLE_REFUSAL =
       N_('The boot disk ride waited for the SCVMM create to finish, but the machine ' \
-         'did not reach a usable state within %<ceiling>s. The create job may ' \
+         'did not reach a usable state within %{ceiling}. The create job may ' \
          'still be running or may have failed; its outcome is for the operator ' \
          'to check. Nothing was attached or changed.')
 
@@ -56,8 +56,8 @@ module ForemanHyperv
     SCVMM_UNUSABLE_MACHINE_STATUSES = %w[creationfailed missing unsupported].freeze
 
     SCVMM_MACHINE_STATUS_REFUSAL =
-      N_('The boot disk ride refused the machine: the SCVMM server reports the machine %<vm_id>s ' \
-         'status as %<status>s — a machine in that state cannot carry a build. Nothing was ' \
+      N_('The boot disk ride refused the machine: the SCVMM server reports the machine %{vm_id} ' \
+         'status as %{status} — a machine in that state cannot carry a build. Nothing was ' \
          'attached or changed.')
 
     # The dispatch refusal: the SCVMM handoff has no inline fallback —
@@ -211,7 +211,7 @@ module ForemanHyperv
       nil
     end
 
-    # The node-addressing arm (master-plan finding 6): the operator override
+    # The node-addressing arm: the operator override
     # map first — the same parsing direct mode rides — then the owning
     # node's identity the fabric reports. Scheme/port inherit from the CR
     # url unless the override names a port, and the TLS refusal ladder
@@ -241,7 +241,7 @@ module ForemanHyperv
       client_for_node(reading_node(server))
     end
 
-    # The storage-roots arm (D-P5-1): the canonical CSV mount roots derived
+    # The storage-roots arm: the canonical CSV mount roots derived
     # from the cached fabric — 0 extra shells, the cache is the source. A
     # failed fabric read warns and answers []: a root that cannot be read
     # is not a root, and attribution fails closed downstream.
@@ -251,7 +251,7 @@ module ForemanHyperv
       scvmm_storage_roots
     end
 
-    # The blank-storage-id placement arm (D-P5-1): the machine's own
+    # The blank-storage-id placement arm: the machine's own
     # SCVMM-reported Location parent — SCVMM vouches for where the machine
     # lives, and the ISO lands beside its config, the direct-mode placement
     # semantics.
@@ -317,12 +317,12 @@ module ForemanHyperv
       value == asked || value.split('.').first == asked.split('.').first
     end
 
-    # Every CSV the fabric names, in the shape it answers (D-P5-1): the
+    # Every CSV the fabric names, in the shape it answers: the
     # SharedVolumes arm proves FULL PATHS on the measured fabric
     # (C:\ClusterStorage\Volume1/2/3) — a drive-rooted name rides as the
     # root; a bare name keeps the canonical-form construction (the
     # platform's own convention for a CSV mount). This is the swap the
-    # canonical-form comment anticipated (ADR 0003 §7 decision 16).
+    # canonical-form construction anticipated.
     def scvmm_storage_roots
       scvmm_csvs.filter_map { |csv| scvmm_csv_root(csv) }
                 .map { |root| normalize_windows_path(root) }
@@ -335,7 +335,7 @@ module ForemanHyperv
     end
 
     # A CSV name that names no root drops — and WARNS, naming itself with
-    # the reason: the silent drop was the trap (evidence 37 §7b — the
+    # the reason: the silent drop was the trap (the
     # path-shaped names dropped here answered roots=[] all the way to the
     # attach). The guards stay: an empty name or a traversal segment names
     # no root; so does a shape the gate cannot carry (a UNC share, a

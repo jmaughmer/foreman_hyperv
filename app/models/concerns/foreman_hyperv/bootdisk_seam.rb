@@ -67,7 +67,7 @@ module ForemanHyperv
       logger.info "Powering on the boot disk machine #{uuid} for #{name} after the ISO attach"
       compute_resource.start_vm(uuid)
     rescue StandardError => e
-      failure format(_('Failed to power on a compute %<compute_resource>s instance %<name>s: %<e>s'),
+      failure format(_('Failed to power on a compute %{compute_resource} instance %{name}: %{e}'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
 
@@ -93,7 +93,7 @@ module ForemanHyperv
 
       compute_resource.stop_vm(uuid)
     rescue StandardError => e
-      failure format(_('Failed to roll back the boot disk power-on for %<compute_resource>s instance %<name>s: %<e>s'),
+      failure format(_('Failed to roll back the boot disk power-on for %{compute_resource} instance %{name}: %{e}'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
   end

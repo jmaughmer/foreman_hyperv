@@ -32,17 +32,17 @@ module ForemanHyperv
     # is fog's own text, carried sanitized, with `readback-empty` where the
     # write itself did not raise.
     ROLE_STRAND_FAILURE =
-      N_('Placing the virtual machine %<uuid>s in the cluster did not provably succeed ' \
-         '(the request reached the cluster, its outcome is unknown): %<error_class>s — ' \
-         '%<first_line>s. The machine at %<path>s named %<name>s has been left exactly as ' \
+      N_('Placing the virtual machine %{uuid} in the cluster did not provably succeed ' \
+         '(the request reached the cluster, its outcome is unknown): %{error_class} — ' \
+         '%{first_line}. The machine at %{path} named %{name} has been left exactly as ' \
          'it is: nothing was stopped, deleted or un-clustered, because tearing down a ' \
          'machine the cluster may already own destroys the wrong thing. The strand is ' \
          'in the log for an operator to resolve by hand.')
 
     ROLE_STRAND_EMPTY =
-      N_('Placing the virtual machine %<uuid>s in the cluster did not provably succeed ' \
+      N_('Placing the virtual machine %{uuid} in the cluster did not provably succeed ' \
          '(the request reached the cluster, its outcome is unknown): readback-empty. ' \
-         'The machine at %<path>s named %<name>s has been left exactly as it is: nothing ' \
+         'The machine at %{path} named %{name} has been left exactly as it is: nothing ' \
          'was stopped, deleted or un-clustered, because tearing down a machine the ' \
          'cluster may already own destroys the wrong thing. The strand is in the log ' \
          'for an operator to resolve by hand.')
@@ -269,8 +269,8 @@ module ForemanHyperv
     # why the plugin will not guess.
     def record_role_strand(vm, error)
       logger.warn format(
-        'Hyper-V cluster role strand: virtual machine %<uuid>s (name %<name>s) at %<path>s was asked ' \
-        'to join the cluster and the outcome is unproven (%<reason>s). Left untouched: machine, disks, ' \
+        'Hyper-V cluster role strand: virtual machine %{uuid} (name %{name}) at %{path} was asked ' \
+        'to join the cluster and the outcome is unproven (%{reason}). Left untouched: machine, disks, ' \
         'role. An operator must reconcile it by hand.',
         uuid: sanitize_text(vm&.id), name: sanitize_text(vm&.name), path: sanitize_text(vm&.path),
         reason: strand_reason(error)

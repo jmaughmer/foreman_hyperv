@@ -23,7 +23,7 @@ module ForemanHyperv
     end
 
     def humanized_input
-      format(_('boot disk transfer for compute resource %<cr_id>s'), cr_id: input[:cr_id])
+      format(_('boot disk transfer for compute resource %{cr_id}'), cr_id: input[:cr_id])
     end
   end
 end

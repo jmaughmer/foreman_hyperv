@@ -19,7 +19,7 @@ module ForemanHyperv
     # a row that quietly dropped it would attach the node's default switch,
     # and the silent miss is the failure this refuses.
     COMPOUND_SWITCH_REFUSAL =
-      N_('Refusing to attach the virtual machine to the switch %<switch>s: ' \
+      N_('Refusing to attach the virtual machine to the switch %{switch}: ' \
          'the switch listing that names the machine\'s network answers no ' \
          'switch with that id, and the compound create carries switches by ' \
          'the name the nodes share, never by a GUID. Nothing was asked of ' \

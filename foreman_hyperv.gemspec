@@ -21,9 +21,10 @@ Gem::Specification.new do |spec|
 
   spec.required_ruby_version = '>= 3.0'
 
-  # Prerelease-aware floor below every '0.3.0.pre.*' lab build ('a' < 'pre' in
+  # Prerelease-aware floor below every 0.3.0 prerelease build ('a' < 'pre' in
   # RubyGems segment order, so no hex-suffix corner case can sort beneath it).
-  # '< 0.4' keeps 1.x out; the release PR flips this to '~> 0.3' after gem push.
+  # '< 0.4' keeps 1.x out; the final release commit flips this to '~> 0.3'
+  # once the 0.3.0 gem is published.
   spec.add_dependency 'fog-hyperv', '>= 0.3.0.a', '< 0.4'
 
   # BootdiskPull < ::Actions::Base is eager-loaded, so a Foreman without
@@ -37,9 +38,9 @@ Gem::Specification.new do |spec|
   spec.add_development_dependency 'bundler'
   spec.add_development_dependency 'minitest'
   spec.add_development_dependency 'rake'
-  # The SCVMM coverage gate (ADR 0003 §11.5) measures with it; the lab runner
-  # carries the gem system-wide the way fog's runner does, and the helper
-  # degrades to measured-nothing where no environment provides it.
+  # The SCVMM coverage gate measures with it; the test runner carries the gem
+  # system-wide the way fog's runner does, and the helper degrades to
+  # measured-nothing where no environment provides it.
   spec.add_development_dependency 'simplecov'
   # Pinned to the verified minor: `# rubocop:disable-next` is statement-scoped
   # only on rubocop >= 1.90, and NewCops: enable makes the cop set version-sensitive.

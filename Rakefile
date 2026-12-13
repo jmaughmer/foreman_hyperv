@@ -66,8 +66,8 @@ task :gettext_do_extract do
                 .sub("POT-Creation-Date: #{stamp}\\n",
                      "POT-Creation-Date: #{stamp}\\n\"\n\"PO-Revision-Date: #{stamp}\\n")
                 .sub('MIME-Version: 1.0',
-                     "Last-Translator: FULL NAME <EMAIL@ADDRESS>\\n\"\n" \
-                     "\"Language-Team: English <kde-i18n-doc@kde.org>\\n\"\n" \
+                     "Last-Translator: Foreman Hyper-V maintainers\\n\"\n" \
+                     "\"Language-Team: Foreman Hyper-V maintainers\\n\"\n" \
                      "\"Language: en\\n\"\n\"MIME-Version: 1.0")
                 .sub('nplurals=INTEGER; plural=EXPRESSION;', 'nplurals=1; plural=0;')
     en_path = "locale/en/#{domain}.po"

@@ -59,7 +59,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     FileUtils.mkdir_p([@served, @staging])
     ForemanHyperv::BootdiskTransfer.served_root = @served
     ForemanHyperv::BootdiskTransfer.staging_root = @staging
-    # Second-aligned clock (review, finding 5): the boundary test compares a
+    # Second-aligned clock: the boundary test compares a
     # utime-stamped mtime for EXACT equality with `now - max_age`, and some
     # filesystems truncate sub-second stamps — with a truncated store the
     # at-cutoff file would read as OLDER and the strict-boundary assertion
@@ -150,7 +150,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     link = File.join(@served, "#{OLD_ISO}.iso")
     File.symlink(target, link)
     # Deliberately NO File.utime on the link itself: Ruby's File.utime FOLLOWS
-    # symlinks (review, finding 4), so there is no portable way to age the
+    # symlinks, so there is no portable way to age the
     # link's own mtime here — and none is needed. The link is rejected by the
     # lstat .file? gate BEFORE any age is consulted, so this test proves the
     # non-regular rejection, which is what actually saves it.

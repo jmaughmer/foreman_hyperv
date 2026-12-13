@@ -17,7 +17,7 @@
       <%= prop :id %>
       <tr>
         <td><%= _('Generation') %></td>
-        <td><%= format(_('Generation %<number>s (%<firmware>s)'),
+        <td><%= format(_('Generation %{number} (%{firmware})'),
                        number: @vm.generation_num, firmware: @vm.generation) %></td>
       </tr>
       <% unless scvmm %>
@@ -48,13 +48,13 @@
         <tr>
           <td><%= _('Disk') %></td>
           <% if scvmm %>
-            <td><%= format(_('%<name>s - VHD (%<file>s %<size>s)'), name: hdd.name, file: hdd.path,
+            <td><%= format(_('%{name} - VHD (%{file} %{size})'), name: hdd.name, file: hdd.path,
                            size: number_to_human_size(hdd.size)) %></td>
           <% elsif hdd.vhd? %>
-            <td><%= format(_('%<name>s - VHD (%<file>s %<size>s)'), name: hdd.name, file: hdd.vhd.basename,
+            <td><%= format(_('%{name} - VHD (%{file} %{size})'), name: hdd.name, file: hdd.vhd.basename,
                             size: number_to_human_size(hdd.size_bytes)) %></td>
           <% else %>
-            <td><%= format(_('%<name>s - Physical (%<controller>s)'), name: hdd.name,
+            <td><%= format(_('%{name} - Physical (%{controller})'), name: hdd.name,
                             controller: hdd.controller_type) %></td>
           <% end %>
         </tr>

@@ -192,7 +192,7 @@ module ForemanHyperv
             next known if known
 
             raise ForemanHyperv::OperationRefused.new(
-              _('the cluster has no node named %<node>s: preferred owners must be nodes this ' \
+              _('the cluster has no node named %{node}: preferred owners must be nodes this ' \
                 'compute resource reports'),
               node: sanitize_text(node)
             )

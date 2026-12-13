@@ -36,7 +36,7 @@ module ForemanHyperv
       # failure(...) answers false, and false IS this method's answer on
       # exception: orchestration rolls back instead of committing the next
       # task on an update that never finished.
-      failure format(_('Failed to update a compute %<compute_resource>s instance %<name>s: %<e>s'),
+      failure format(_('Failed to update a compute %{compute_resource} instance %{name}: %{e}'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
 
