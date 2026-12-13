@@ -54,26 +54,18 @@ function hypervScvmmRow(item) {
   return row.length ? row : $(item).closest('form');
 }
 
-// Rebuild a select's options from fabric rows, keeping the current selection
-// only while the new list still offers it (the storage-domains sweep's shape).
+// Rebuild a select's options from fabric rows through the shared DOM rebuild.
+// A row that names capacity and free space (the CSVs do) rides the label;
+// every other section answers the bare name. The option's VALUE stays the
+// raw id — the label is display only.
 function hypervScvmmFillOptions(select, rows) {
-  if (select.length === 0) { return; }
-  var current = select.val() || '';
-  var html = '<option value=""></option>';
-  var offered = [];
-  rows.forEach(function (row) {
+  var pairs = rows.map(function (row) {
     var value = row.id === undefined || row.id === null ? '' : String(row.id);
-    var text = row.name === undefined || row.name === null ? '' : String(row.name);
-    offered.push(value);
-    html += '<option value="' + hypervScvmmEscape(value) + '">' + hypervScvmmEscape(text) + '</option>';
+    var name = row.name === undefined || row.name === null ? '' : String(row.name);
+    var free = row.free_space === undefined ? row.freespace : row.free_space;
+    return [value, hypervFormatStorageLabel(name, free, row.capacity)];
   });
-  select.html(html);
-  select.val(offered.indexOf(current) !== -1 ? current : '');
-}
-
-function hypervScvmmEscape(text) {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  hypervRebuildOptions(select, pairs);
 }
 
 // Show/hide + enable/disable a gated field group. Bootstrap's .hide is
@@ -93,47 +85,32 @@ function hypervScvmmToggle(group, on) {
 
 function hypervScvmmFindFabric(rows, id) {
   var wanted = String(id || '').toLowerCase();
-  var found = null;
-  rows.forEach(function (row) {
-    if (String(row.id).toLowerCase() === wanted) { found = row; }
-  });
-  return found;
+  for (var i = 0; i < rows.length; ++i) {
+    if (String(rows[i].id).toLowerCase() === wanted) { return rows[i]; }
+  }
+  return null;
 }
 
 // The placement scope is one-or-the-other: naming one clears and dims the
-// other (the create gate refuses both — the UI never submits the pair). A
-// cloud sweeps the storage classifications it names; the VM networks stay
-// whole — SCVMM 2025 models no cloud-to-network relation to sweep by.
+// other (the create gate refuses both — the UI never submits the pair). The
+// sweeps are gone: SCVMM 2025 models no cloud-to-network relation and no
+// cloud-to-classification relation to sweep by, so every network and every
+// classification stays selectable — the server-rendered choices stand and
+// the create gate is the enforcement. A locked select is create-only and
+// disabled on Edit Host: its scope stands — never clear its partner, never
+// re-enable it.
 function hypervScvmmPlacementScopeChange(item, kind) {
+  if ($(item).data('scvmm-locked') === true) { return; }
+
   var form = $(item).closest('form');
   var otherName = kind === 'cloud' ? 'host_group_id' : 'cloud_id';
   var $other = form.find('select[name$="[' + otherName + ']"]');
 
   if (String($(item).val() || '') !== '') {
     if ($other.length) { $other.val(''); $other.prop('disabled', true); }
-  } else if ($other.length) {
+  } else if ($other.length && $other.data('scvmm-locked') !== true) {
     $other.prop('disabled', false);
   }
-
-  if (kind !== 'cloud') { return; }
-  var url = $(item).data('hyperv-scvmm-fabric-url');
-  hypervScvmmFabric(url, function (fabric) {
-    if (!fabric) { return; } // fail open: the server-rendered choices stand
-    var cloud = hypervScvmmFindFabric(fabric.clouds || [], $(item).val());
-    var networks = form.find('select[name$="[vm_network_id]"]');
-    var classifications = form.find('select[name$="[storage_classification_id]"]');
-    // SCVMM 2025 models no cloud<->VM-network relation (vm_network_ids is null),
-    // so every fabric VM network stays selectable regardless of cloud scope.
-    hypervScvmmFillOptions(networks, fabric.vm_networks || []);
-    if (!cloud || !cloud.storage_classification_ids) {
-      hypervScvmmFillOptions(classifications, fabric.storage_classifications || []);
-      return;
-    }
-    var storageIds = (cloud.storage_classification_ids || []).map(String);
-    hypervScvmmFillOptions(classifications, (fabric.storage_classifications || []).filter(function (row) {
-      return storageIds.indexOf(String(row.id)) !== -1;
-    }));
-  });
 }
 
 // VM Network → the network's subnets, the isolation badge, and the manual
@@ -166,11 +143,17 @@ function hypervScvmmNetworkChange(item) {
         vlan.prop('disabled', true).val('');
       }
     }
+
+    // The subnet list just changed under the row: refresh the IP pools for
+    // the selection the new list offers, so the pools never lag the subnet.
+    var subnetSelect = row.find('select[name$="[vm_subnet_id]"]');
+    if (subnetSelect.length) { hypervScvmmSubnetChange(subnetSelect[0]); }
   });
 }
 
-// VM Subnet → the Static IP pools of that subnet, per family (a pool whose
-// family the fabric did not answer degrades to allowed — the gate's posture).
+// VM Subnet → the Static IP pools of that subnet, per family. A pool whose
+// family the fabric did not answer rides BOTH selects — the fail-open
+// posture the save-time family gate enforces (a wrong family refuses there).
 function hypervScvmmSubnetChange(item) {
   var row = hypervScvmmRow(item);
   var url = $(item).data('hyperv-scvmm-fabric-url');
@@ -187,7 +170,7 @@ function hypervScvmmSubnetChange(item) {
     );
     hypervScvmmFillOptions(
       row.find('select[name$="[ipv6_address_pool_id]"]'),
-      pools.filter(function (pool) { return pool.is_ipv6 === true; })
+      pools.filter(function (pool) { return pool.is_ipv6 !== false; })
     );
   });
 }
@@ -203,9 +186,13 @@ function hypervScvmmSwitchChange(item) {
     var switchRow = hypervScvmmFindFabric(fabric.logical_switches || [], $(item).val());
     var classifications = fabric.port_classifications || [];
     if (switchRow) {
-      var attached = (switchRow.port_classification_ids || []).map(String);
+      // The GUIDs are case-insensitive on the wire and the form answers both
+      // casings — compare lowercased on both sides.
+      var attached = (switchRow.port_classification_ids || []).map(function (id) {
+        return String(id).toLowerCase();
+      });
       classifications = classifications.filter(function (row) {
-        return attached.indexOf(String(row.id)) !== -1;
+        return attached.indexOf(String(row.id).toLowerCase()) !== -1;
       });
     }
     hypervScvmmFillOptions(row.find('select[name$="[port_classification_id]"]'), classifications);

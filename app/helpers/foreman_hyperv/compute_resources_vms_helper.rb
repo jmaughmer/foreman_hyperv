@@ -19,6 +19,19 @@ module ForemanHyperv
       end
     end
 
+    # The storage dropdown's label: the domain's name plus free space /
+    # capacity when the row names both (the SCVMM CSVs and the cluster volumes
+    # do; a bare root or a degraded read answers the name alone). The option's
+    # value always stays the raw name/root — the label is display only.
+    def hyperv_storage_domain_label(domain)
+      name = domain.respond_to?(:name) ? domain.name : domain
+      free = domain.respond_to?(:freespace) ? domain.freespace.to_i : 0
+      cap = domain.respond_to?(:capacity) ? domain.capacity.to_i : 0
+      return name.to_s unless free.positive? && cap.positive?
+
+      "#{name} (#{number_to_human_size(free)} free / #{number_to_human_size(cap)})"
+    end
+
     def hyperv_boot_devices
       devices = Fog::Hyperv::BOOT_DEVICE_ENUM_VALUES.dup
       devices.delete :IDE

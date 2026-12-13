@@ -1,5 +1,3 @@
-<%= javascript_tag("tfm.numFields.initByte()") %>
-
 <% if compute_resource.scvmm_management? -%>
   <%# The SCVMM mode's disk row: the create's disk children ride the bus/lun/
       path/name/size the wire demands (the gate refuses a row missing any); a
@@ -33,7 +31,7 @@
   placement_volumes = placement_cluster ? compute_resource.form_storage_domains(placement_cluster) : []
 -%>
 <% if placement_cluster -%>
-<%= select_f f, :datastore, placement_volumes, :name, :name,
+<%= select_f f, :datastore, placement_volumes.map { |vol| [vol.name, hyperv_storage_domain_label(vol)] }, :first, :last,
       { include_blank: true, selected: f.object.datastore },
       label: _('Shared volume'), label_size: 'col-md-3', size: 'col-md-8', disabled: f.object.persisted?,
       label_help: _('Cluster shared volume to place this disk on. Blank lets placement pick the cluster\'s first offered volume. Decided at create: editing a disk never moves its files.') %>

@@ -91,7 +91,13 @@ module ForemanHyperv
 
     # The four keys' combined verdict; each refusal names the value verbatim.
     def hyperv_scvmm_settings
+      # The mode choice validates in every mode; the SCVMM settings validate
+      # only where the mode exists: a direct-mode resource hides (and the
+      # toggle disables) the fieldset, so a stale value it never carries is
+      # not this save's to refuse.
       hyperv_management_mode_choice
+      return unless scvmm_management?
+
       hyperv_scvmm_server_shape
       hyperv_scvmm_port_shape
       hyperv_scvmm_job_timeout_shape

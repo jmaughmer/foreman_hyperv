@@ -3,6 +3,7 @@
     the scvmm_fabric API endpoint answers). A failed fabric read rides the
     warning banner: the form renders degraded, never a 500 mid-form. The
     direct-mode _base stays byte-identical for direct resources. %>
+<%= javascript_include_tag('foreman_hyperv/compute_resource_common.js') %>
 <%= javascript_include_tag('foreman_hyperv/compute_resource_scvmm.js') %>
 <%
   fabric_errors = []
@@ -29,7 +30,6 @@
   template_choices = templates.map { |row| [row[:id], row[:name]] }
   profile_choices = profiles.map { |row| [row[:id], row[:name]] }
   classification_choices = classifications.map { |row| [row[:id], row[:name]] }
-  fabric_url = scvmm_fabric_api_compute_resource_path(compute_resource)
 -%>
 <% fabric_errors.each do |err| -%>
 <div class="alert alert-warning alert-dismissable">
@@ -49,12 +49,12 @@
 <%= select_f f, :cloud_id, cloud_choices, :first, :last, { include_blank: true },
              label: _('Cloud'), onchange: 'hypervScvmmPlacementScopeChange(this, "cloud");',
              disabled: !new_host,
-             data: { hyperv_scvmm_fabric_url: fabric_url },
+             data: { 'scvmm-locked': !new_host },
              help_inline: _('A cloud xor a host group scopes the create; naming one clears the other.') %>
 <%= select_f f, :host_group_id, host_group_choices, :first, :last, { include_blank: true },
              label: _('Host group'), onchange: 'hypervScvmmPlacementScopeChange(this, "host_group");',
              disabled: !new_host,
-             data: { hyperv_scvmm_fabric_url: fabric_url },
+             data: { 'scvmm-locked': !new_host },
              help_inline: _('A host group xor a cloud scopes the create; naming one clears the other.') %>
 <%= select_f f, :vm_host, host_choices, :first, :last, { include_blank: true },
              label: _('Host'), disabled: !new_host,
@@ -66,9 +66,11 @@
     machine on a hardware profile. Create-only, like the placement scope. -%>
 <%= select_f f, :vm_template_id, template_choices, :first, :last, { include_blank: true },
              label: _('VM template'), disabled: !new_host,
+             data: { 'scvmm-locked': !new_host },
              help_inline: _('Clone the machine from a library template; a clone\'s generation comes from its template.') %>
 <%= select_f f, :hardware_profile_id, profile_choices, :first, :last, { include_blank: true },
              label: _('Hardware profile'), disabled: !new_host,
+             data: { 'scvmm-locked': !new_host },
              help_inline: _('The hardware profile a blank machine is created with.') %>
 <%= select_f f, :storage_classification_id, classification_choices, :first, :last, { include_blank: true },
              label: _('Storage classification'), disabled: !new_host,
@@ -89,8 +91,10 @@ end %>
     the form never renders what the create would refuse naming the key. -%>
 <%# Boot-disk provisioning: the plugin owns the iso_upload_storage writer in
     BOTH modes (the bootdisk seam reads it); in SCVMM mode the choices are the
-    derived CSV storage roots the fabric names. -%>
-<%= select_f f, :iso_upload_storage, compute_resource.bootdisk_storage_roots, :to_s, :to_s,
+    derived CSV storage roots the fabric names, labelled with the CSV's free
+    space / capacity where it answers them. -%>
+<% storage_choices = compute_resource.bootdisk_storage_choices.map { |row| [row.id, hyperv_storage_domain_label(row)] } -%>
+<%= select_f f, :iso_upload_storage, storage_choices, :first, :last,
              { include_blank: _('The storage the machine is placed on') },
              label: _('Boot disk storage'), label_size: 'col-md-2',
              help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the fabric names.') %>

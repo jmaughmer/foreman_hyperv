@@ -589,4 +589,87 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     network = render_partial('compute_resources_vms/form/hyperv/network', locals: locals)
     assert_includes network, 'alert-warning'
   end
+
+  # The form fixes: the dead byte initializer leaves the volume partial, both
+  # base surfaces load the shared helpers, and the storage dropdowns keep the
+  # raw name/root as the value while the text shows free space.
+  test 'the volume partial rides no dead initializer and the bases load the common JS' do
+    attrs = OpenStruct.new(memory_startup: 2.gigabytes, processor_count: 2)
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
+    locals = { f: f, compute_resource: @cr, new_host: true, new_vm: true }
+
+    volume = render_partial('compute_resources_vms/form/hyperv/volume', locals: locals)
+    assert_not_includes volume, 'initByte', 'the browser TypeError initializer is gone'
+
+    # The shared-helper include rides both base sources: the test env's asset
+    # resolution is frozen at boot, so the rendered tag answers empty — the
+    # source is the honest assertion (the same shape as the cascade guards).
+    %w[base base_scvmm].each do |name|
+      src = File.read(ForemanHyperv::Engine.root.join(
+                        "app/views/compute_resources_vms/form/hyperv/_#{name}.html.erb"
+                      ))
+      assert_match(/compute_resource_common\.js/, src, "#{name} loads the shared helpers")
+    end
+  end
+
+  # The create-only selects carry the lock the cascade reads: on Edit Host they
+  # render disabled AND locked, and the JS never clears or re-enables them.
+  test 'the edit form locks the create-only selects the cascade must never re-enable' do
+    scvmm_cr = build_scvmm_cr
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', scvmm_cr.new_vm, @view, {})
+    locals = { f: f, compute_resource: scvmm_cr, new_host: false, new_vm: false }
+
+    html = render_partial('compute_resources_vms/form/hyperv/base_scvmm', locals: locals)
+
+    %w[cloud_id host_group_id vm_template_id hardware_profile_id].each do |key|
+      tag = html[/<select[^>]*name="[^"]*\[#{key}\]"[^>]*>/]
+      refute_nil tag, "the edit form renders no #{key} select to lock"
+      assert_includes tag, 'data-scvmm-locked="true"', "#{key} rides the lock"
+      assert_match(/\bdisabled=/, tag, "#{key} renders disabled on edit")
+    end
+  end
+
+  test 'the storage domain label shows free space and degrades to the bare name' do
+    full = ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume1', 'Volume1', 90.gigabytes, 45.gigabytes, nil)
+    assert_equal 'Volume1 (45 GB free / 90 GB)', @view.hyperv_storage_domain_label(full)
+
+    blind = ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume2', 'Volume2', nil, nil, nil)
+    assert_equal 'Volume2', @view.hyperv_storage_domain_label(blind)
+    assert_equal 'C:\\ClusterStorage\\Volume3',
+                 @view.hyperv_storage_domain_label('C:\\ClusterStorage\\Volume3')
+  end
+
+  # The SCVMM boot-disk dropdown: the CSV's sizings ride the label, the value
+  # stays the derived root the bootdisk seam's attribution reads.
+  test 'the scvmm boot-disk dropdown labels the CSV free space and keeps the root as value' do
+    scvmm_cr = build_scvmm_cr
+    scvmm_cr.stubs(:scvmm_csvs).returns([{ cluster_name: 'cluster-1', name: 'CSV1',
+                                           capacity: 90.gigabytes, free_space: 45.gigabytes }])
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', scvmm_cr.new_vm, @view, {})
+    locals = { f: f, compute_resource: scvmm_cr, new_host: true, new_vm: true }
+
+    html = render_partial('compute_resources_vms/form/hyperv/base_scvmm', locals: locals)
+
+    assert_includes html, 'value="C:\\ClusterStorage\\CSV1"', 'the value stays the derived root'
+    assert_includes html, '45 GB free / 90 GB', 'the CSV\'s free space rides the label'
+  end
+
+  test 'the direct disk form and boot-disk dropdown label what the rows name' do
+    domain = ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume1', 'C:\\ClusterStorage\\Volume1',
+                                                         90.gigabytes, 45.gigabytes, nil)
+    @cr.stubs(:endpoint_cluster).returns(OpenStruct.new(name: 'cluster-1'))
+    @cr.stubs(:form_storage_domains).returns([domain])
+    @cr.stubs(:storage_roots).returns(['C:\\ClusterStorage\\Volume9'])
+    attrs = OpenStruct.new(memory_startup: 2.gigabytes, processor_count: 2)
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
+    locals = { f: f, compute_resource: @cr, new_host: true, new_vm: true }
+
+    volume = render_partial('compute_resources_vms/form/hyperv/volume', locals: locals)
+    assert_includes volume, 'value="Volume1"', 'the disk placement value stays the raw name'
+    assert_includes volume, '45 GB free / 90 GB'
+
+    base = render_partial('compute_resources_vms/form/hyperv/base', locals: locals)
+    assert_includes base, 'value="C:\\ClusterStorage\\Volume9"'
+    assert_not_includes base, 'free /', 'a host-reported root names no capacity: the bare root stands'
+  end
 end

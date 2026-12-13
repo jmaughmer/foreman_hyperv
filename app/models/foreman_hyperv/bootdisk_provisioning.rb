@@ -267,6 +267,14 @@ module ForemanHyperv
       storage_roots
     end
 
+    # The form's choices: the roots as storage-domain rows, so the dropdown
+    # can show free space where a row names it (the label helper degrades to
+    # the bare root when none does). The VALUE stays the root — the bootdisk
+    # seam's attribution reads it.
+    def bootdisk_storage_choices
+      bootdisk_storage_roots.map { |root| Hyperv::ApiStorageDomain.new(root, root, nil, nil, nil) }
+    end
+
     private
 
     # The claim's machine, read for real: a vanished machine answers nil so the

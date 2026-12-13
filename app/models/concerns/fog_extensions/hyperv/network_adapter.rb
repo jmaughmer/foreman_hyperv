@@ -125,13 +125,13 @@ module FogExtensions
           .slice(
             :id,
             :switch_id,
-            # The SCVMM fabric identity: an SCVMM adapter is attached through
-            # VM Network / VM Subnet / Logical Switch / Port Classification
-            # and its addresses come from the MAC / Static IP pools. In direct
-            # mode the model answers none of these, the slice drops them, and
-            # the compact below keeps the answer byte-identical — but core's
-            # change-detect compares these rows against the submission, so an
-            # SCVMM NIC edit is the update that schedules it.
+            # The SCVMM fabric identity rides the submission row: a bare row
+            # (the form's nested attributes) carries no service, so the
+            # service-gated SCVMM answer never runs for it and THIS slice is
+            # the change-detect vehicle — core compares these rows against the
+            # submission, so an SCVMM NIC edit is the update that schedules
+            # it. A direct-mode model answers none of the keys: the slice
+            # drops them there and the compact keeps that answer byte-identical.
             :vm_network_id, :vm_network_name,
             :vm_subnet_id, :vm_subnet_name,
             :logical_switch_id, :logical_switch_name,

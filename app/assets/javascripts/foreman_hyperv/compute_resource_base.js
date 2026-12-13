@@ -19,36 +19,19 @@ $(document).ready(function () {
   });
 });
 
-// The CR form's management-mode selector reveals the SCVMM fieldset. The
-// fields submit empty while hidden and the writers normalize, so a mode
-// switch never leaks a stale value.
+// The CR form's management-mode selector reveals the SCVMM fieldset. Hidden
+// fields are disabled too: a hidden enabled field still submits its value,
+// and a direct-mode resource never carries the SCVMM settings it hides.
 function hypervManagementModeChange(item) {
   var fields = $(item).closest('form').find('[data-hyperv-scvmm-fields]');
   if (fields.length === 0) { return; }
 
   if (String($(item).val() || '') === 'scvmm') {
     fields.removeClass('hide').show();
+    fields.find('input, select').prop('disabled', false);
   } else {
     fields.addClass('hide').hide();
-  }
-}
-
-function hypervDynamicMemoryChange(item) {
-  var toIter = [
-    '#host_compute_attributes_memory_maximum',
-    '#host_compute_attributes_memory_minimum',
-    '#compute_attribute_vm_attrs_memory_maximum',
-    '#compute_attribute_vm_attrs_memory_minimum',
-  ];
-
-  if (item.checked) {
-    for (var i = 0; i < toIter.length; ++i) {
-      $(toIter[i]).removeAttr('disabled');
-    }
-  } else {
-    for (var i = 0; i < toIter.length; ++i) {
-      $(toIter[i]).attr('disabled', true);
-    }
+    fields.find('input, select').prop('disabled', true);
   }
 }
 
@@ -247,18 +230,15 @@ function hypervClusterChange(item) {
   });
 }
 
+// The option text carries the free space / capacity where the row names them
+// (the rabl surface answers the sizings); the value stays the raw name. The
+// shared DOM rebuild keeps the current selection only while the new list
+// still offers it.
 function hypervApplyStorageDomains(selects, domains) {
-  var names = domains.map(function (domain) { return domain.name; });
+  var pairs = domains.map(function (domain) {
+    return [domain.name, hypervFormatStorageLabel(domain.name, domain.freespace, domain.capacity)];
+  });
   selects.each(function () {
-    var $select = $(this);
-    var current = $select.val() || '';
-    var html = '<option value=""></option>';
-    names.forEach(function (name) {
-      var esc = String(name).replace(/&/g, '&amp;').replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      html += '<option value="' + esc + '">' + esc + '</option>';
-    });
-    $select.html(html);
-    $select.val(names.indexOf(current) !== -1 ? current : '');
+    hypervRebuildOptions($(this), pairs);
   });
 }

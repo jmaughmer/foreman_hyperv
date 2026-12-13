@@ -4,6 +4,7 @@
       resources — the SCVMM partials render only in SCVMM mode. -%>
   <%= render partial: 'compute_resources_vms/form/hyperv/base_scvmm', locals: local_assigns %>
 <% else -%>
+<%= javascript_include_tag("foreman_hyperv/compute_resource_common.js") %>
 <%= javascript_include_tag("foreman_hyperv/compute_resource_base.js") %>
 <%
   cluster_errors = []
@@ -81,7 +82,8 @@ end %>
 <%= select_f f, :boot_device, hyperv_boot_devices, :first, :last, {}, label: _('Boot device'), label_help: _('Has effect only for network based provisioning'), class: 'col-md-2' if new_vm %>
 <%# Boot-disk provisioning: the generated ISO lands on one host-reported root and the
     media mode picks the config image or the complete ISO. Blank rides the machine's own root. -%>
-<%= select_f f, :iso_upload_storage, compute_resource.bootdisk_storage_roots, :to_s, :to_s,
+<% storage_choices = compute_resource.bootdisk_storage_choices.map { |row| [row.id, hyperv_storage_domain_label(row)] } -%>
+<%= select_f f, :iso_upload_storage, storage_choices, :first, :last,
              { include_blank: _('The storage the machine is placed on') },
              label: _('Boot disk storage'), label_size: 'col-md-2',
              help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the host reports.') %>

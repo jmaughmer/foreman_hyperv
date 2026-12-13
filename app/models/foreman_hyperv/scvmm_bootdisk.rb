@@ -173,6 +173,33 @@ module ForemanHyperv
       end
     end
 
+    # The form's choices with the CSV's own sizings: each derived root pairs
+    # with the CSV row that names it (the first wins a collision), so the
+    # dropdown shows the free space the fabric answers. Dropped CSVs — the
+    # ones naming no root — stay out, the derivation storage_roots rides.
+    # A failed fabric read answers no choices (the log names the class):
+    # the dropdown degrades the way storage_roots degrades, never a 500.
+    # Public like its base: the form calls it.
+    def bootdisk_storage_choices
+      return super unless scvmm_management?
+
+      choices = {}
+      scvmm_csvs.each do |csv|
+        root = scvmm_csv_root(csv)
+        next if root.nil?
+
+        root = normalize_windows_path(root)
+        next if root.empty?
+
+        choices[root] ||= Hyperv::ApiStorageDomain.new(root, root, csv[:capacity], csv[:free_space], nil)
+      end
+      choices.values
+    rescue StandardError => e
+      logger.warn "Hyperv #{name}: the SCVMM fabric could not name storage choices (#{e.class}); " \
+                  'the dropdown answers no choices until it can be read'
+      []
+    end
+
     private
 
     # One probe of the wait: a read that cannot answer — the machine not there
