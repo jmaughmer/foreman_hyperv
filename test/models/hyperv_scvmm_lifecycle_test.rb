@@ -55,6 +55,12 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'scvmm-cr', url: CR_URL, user: 'u', password: 'p')
     cr.hyperv_management_mode = 'scvmm'
     cr.stubs(:client).returns(TestSupport::ScvmmLifecycleFogDouble.new(answers))
+    # The create's avoid list reads every MAC Foreman knows: the default
+    # answers an empty table.
+    nic_relation = stub('nic-relation')
+    nic_relation.stubs(:not).returns(nic_relation)
+    nic_relation.stubs(:pluck).returns([])
+    Nic::Base.stubs(:where).returns(nic_relation)
     # The fabric answers an empty world unless a test names one: the gates
     # read the typed readers, never the wire, for membership.
     %i[scvmm_clouds scvmm_hosts scvmm_host_groups scvmm_vm_templates

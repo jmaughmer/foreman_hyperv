@@ -64,12 +64,18 @@ module ForemanHyperv
 
     def set_vm_interfaces_attributes(vm, vm_attrs)
       interfaces = vm.interfaces || []
+      scvmm = scvmm_management?
       vm_attrs[:interfaces_attributes] = interfaces.each_with_index.to_h do |interface, index|
         # Nested — the shape the form submits: the provider's keys ride
         # under compute_attributes, where change-detect compares them
-        # against the submission's own nested block. The MAC is structural
-        # — the compute form never edits it — so it stays out of the row.
-        [index.to_s, { compute_attributes: interface.compute_attributes }]
+        # against the submission's own nested block.
+        row = { compute_attributes: interface.compute_attributes }
+        # SCVMM: the adapter's current static MAC rides normalized at the row
+        # level (nil for a dynamic adapter) — the submission's registered MAC
+        # folds onto the same key, so a MAC-only edit diffs and an unchanged
+        # one never does.
+        row[:mac] = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(interface.mac_address) if scvmm
+        [index.to_s, row]
       end
       vm_attrs
     end

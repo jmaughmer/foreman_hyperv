@@ -62,6 +62,12 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'scvmm-cr', url: CR_URL, user: 'u', password: 'p')
     cr.hyperv_management_mode = 'scvmm'
     cr.stubs(:client).returns(TestSupport::ScvmmLifecycleFogDouble.new(answers))
+    # The create's avoid list reads every MAC Foreman knows: the default
+    # answers an empty table, and the avoid tests override it.
+    nic_relation = stub('nic-relation')
+    nic_relation.stubs(:not).returns(nic_relation)
+    nic_relation.stubs(:pluck).returns([])
+    Nic::Base.stubs(:where).returns(nic_relation)
     fabric_defaults = {
       scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [] }],
       scvmm_vm_networks: [{ id: NETWORK_ID, name: 'net-1', isolation_type: 'NoIsolation' }],
@@ -121,7 +127,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
   # The NIC intent rides the row (or its compute_attributes block — the gate
   # reads either); this builder takes the row shape.
-  def create_attrs(nic = { mac_address_type: 'Dynamic' }, overrides = {})
+  def create_attrs(nic = {}, overrides = {})
     {
       name: 'vm-1',
       cloud_id: CLOUD_ID,
@@ -397,6 +403,104 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
+  # The static MAC rides the composed child: an explicit address first, else
+  # Foreman's registered MAC when no pool answers — fog composes
+  # -MACAddress/-MACAddressType Static from it, and a named pool rides for
+  # the picker.
+  def test_an_explicit_mac_rides_the_child
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID, mac_address: '00-16-D3-CC-00-2B'))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal [{ vm_network: NETWORK_ID, mac_address: '00-16-D3-CC-00-2B' }], intent[:network_adapters]
+  end
+
+  def test_a_registered_mac_rides_the_child_when_no_pool_answers
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID, registered_mac: '00:16:d3:cc:00:1b'))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal [{ vm_network: NETWORK_ID, mac_address: '00:16:d3:cc:00:1b' }], intent[:network_adapters]
+  end
+
+  def test_a_named_pool_rides_the_child_for_the_picker
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID, mac_address_pool_id: MAC_POOL_ID))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal [{ vm_network: NETWORK_ID, mac_address_pool: MAC_POOL_ID }], intent[:network_adapters]
+  end
+
+  # A registered MAC beside a named pool rides no MAC key: the pool's pick IS
+  # the answer (and the post-create grant registers it) — the registered
+  # address never competes with it.
+  def test_a_registered_mac_beside_a_pool_rides_no_mac_key
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID, mac_address_pool_id: MAC_POOL_ID,
+                                        registered_mac: '00:16:d3:cc:00:1b'))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal [{ vm_network: NETWORK_ID, mac_address_pool: MAC_POOL_ID }], intent[:network_adapters]
+  end
+
+  # Every MAC Foreman knows seeds the picker's taken set — normalized, the
+  # malformed and blank dropped.
+  def test_the_create_rides_the_foreman_known_macs_as_avoid
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    relation = stub('nic-relation')
+    relation.stubs(:not).returns(relation)
+    relation.stubs(:pluck).returns(['00:16:d3:cc:00:1a', 'garbage', nil])
+    Nic::Base.stubs(:where).returns(relation)
+
+    handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal ['00:16:d3:cc:00:1a'], intent[:avoid_macs]
+  end
+
+  # The create's own MAC answers pin the wire row that composed each child:
+  # the answer's index counts children, and the host-side write-back lands
+  # the MACs on Foreman's NICs from the pinned positions.
+  def test_the_create_pins_the_chosen_macs_to_their_wire_rows
+    answer = completed_answer.merge(
+      chosen_macs: [{ index: 0, mac_address: '0016D3CC001A', mac_address_pool_id: nil }]
+    )
+    cr = build_scvmm_cr(new_scvmm_vm: answer)
+
+    server = cr.create_vm(create_attrs(vm_network_id: NETWORK_ID, mac_address: '00-16-D3-CC-00-2B'))
+
+    assert_equal [{ index: 0, mac_address: '0016D3CC001A', mac_address_pool_id: nil, nic_position: 0 }],
+                 server.scvmm_planned_macs
+  end
+
+  # Every SCVMM adapter is static: a Dynamic type ask refuses before any wire.
+  def test_a_dynamic_mac_type_refuses_before_any_wire
+    cr = build_scvmm_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(mac_address_type: 'Dynamic', vm_network_id: NETWORK_ID))
+    end
+
+    assert_includes error.message, 'Dynamic MAC addresses are not supported'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_dynamic_mac_type_refuses_on_the_edit_too
+    cr = saved_cr
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                            mac_address_type: 'Dynamic' } })
+    end
+
+    assert_includes error.message, 'Dynamic MAC addresses are not supported'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
   def test_the_mac_pool_grant_targets_the_created_adapter
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
                         **materialize_answers,
@@ -647,6 +751,73 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
     assert_equal '00-16-D3-CC-00-2B', kwargs[:mac_address]
     assert_equal 'Static', kwargs[:mac_address_type]
+  end
+
+  # Foreman's registered MAC is an ask too — off, it writes static when it
+  # differs; the held form never re-writes.
+  def test_an_edit_writing_a_registered_mac_while_off_sets_it_static
+    cr = saved_cr(get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off } },
+                  get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       mac_address: '00-16-D3-CC-00-1A' }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          registered_mac: '00:16:d3:cc:00:2b' } })
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_equal '00:16:d3:cc:00:2b', kwargs[:mac_address]
+    assert_equal 'Static', kwargs[:mac_address_type]
+  end
+
+  def test_an_edit_repeating_the_registered_mac_the_adapter_holds_sets_nothing
+    cr = saved_cr(get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off } },
+                  get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       mac_address: '00-16-D3-CC-00-1A' }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          registered_mac: '00:16:d3:cc:00:1a' } })
+
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
+  end
+
+  # A running machine never rebinds a static MAC under power — the change
+  # refuses; the same MAC as the adapter holds neither refuses nor writes.
+  def test_an_edit_changing_the_static_mac_while_running_refuses
+    cr = saved_cr(get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running } },
+                  get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       mac_address: '00-16-D3-CC-00-1A' }] })
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                            registered_mac: '00:16:d3:cc:00:2b' } })
+    end
+
+    assert_includes error.message, 'Stop the virtual machine'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  def test_an_edit_repeating_the_mac_while_running_neither_refuses_nor_writes
+    cr = saved_cr(get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running } },
+                  get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       mac_address: '00-16-D3-CC-00-1A' }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          registered_mac: '00:16:d3:cc:00:1a' } })
+
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  # A running DYNAMIC adapter with a named MAC defers: the write waits for
+  # the machine to be off — logged, never silent, and never a refusal.
+  def test_an_edit_naming_a_mac_for_a_running_dynamic_adapter_defers
+    cr = saved_cr(get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running } },
+                  get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                          registered_mac: '00:16:d3:cc:00:2b' } })
+
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
   end
 
   # A Static type WITHOUT a pool silently becomes dynamic — the type ask and the

@@ -40,24 +40,44 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   # job id is what separates an async create from a synchronous one.
   class FakeScvmmServer
     attr_reader :scvmm_job_id
+    attr_accessor :scvmm_planned_macs
 
     def initialize(job_id)
       @scvmm_job_id = job_id
+      @scvmm_planned_macs = nil
     end
   end
 
   # A Foreman NIC record as the row filter resolves it: the identity is the
   # record's id, and the predicate is the one hyperv_sync_interfaces uses.
+  # The MAC legs carry the write-back's shape: the address, its writer, and
+  # the save! the landed MAC records.
   class FakeNicRecord
-    attr_reader :id
+    attr_reader :id, :mac
 
-    def initialize(id, physical: true)
+    def initialize(id, physical: true, mac: nil)
       @id = id
       @physical = physical
+      @mac = mac
+      @saved = false
     end
 
     def physical?
       @physical
+    end
+
+    def mac=(value)
+      @mac = value
+      @saved = false
+    end
+
+    def save!
+      @saved = true
+      true
+    end
+
+    def saved?
+      @saved
     end
   end
 
@@ -272,6 +292,34 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     row = attributes['compute_attributes']['interfaces_attributes']['0']
     assert_equal({ 'id' => 'nic-1', 'switch_name' => 'vSwitch0' }, row,
                  'the wire keeps the gate-known keys and drops every form-facing one')
+  end
+
+  # SCVMM: Foreman's own MAC rides the wire row as :registered_mac — the
+  # explicit-MAC gate never sees :mac beside a named pool. Direct rows keep
+  # :mac; their gates carry no such exclusion.
+  def test_the_scvmm_wire_row_renames_the_mac_to_the_registered_vocabulary
+    host = build_host
+    host.compute_resource.scvmm = true
+    host.interfaces = [FakeNicRecord.new('nic-1')]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1', 'mac' => '00:16:d3:cc:00:1a' } } }
+
+    host.update(attributes)
+
+    row = attributes['compute_attributes']['interfaces_attributes']['0']
+    assert_equal({ 'id' => 'nic-1', 'registered_mac' => '00:16:d3:cc:00:1a' }, row)
+  end
+
+  def test_the_direct_wire_row_keeps_the_mac_key
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1')]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1', 'mac' => '00:16:d3:cc:00:1a' } } }
+
+    host.update(attributes)
+
+    row = attributes['compute_attributes']['interfaces_attributes']['0']
+    assert_equal({ 'id' => 'nic-1', 'mac' => '00:16:d3:cc:00:1a' }, row)
   end
 
   # A sparse posting (a deleted row left a gap) re-indexes densely: the
@@ -541,6 +589,45 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
 
     assert_equal true, host.match_macs_to_nics(:mac)
     assert host.mac_match_ran
+  end
+
+  # The picker's chosen MACs land on Foreman's NICs while the job still runs —
+  # the create's own answer carries them, and the build's TFTP/DHCP/PXE
+  # configs must be written with the exact static MACs before any power-on.
+  def test_the_chosen_macs_land_on_the_nics_before_the_job_finishes
+    host = build_deferral_host(scvmm: true, job_id: 'job-1')
+    host.vm.scvmm_planned_macs = [{ index: 0, mac_address: '0016D3CC001A', nic_position: 0 }]
+    host.interfaces = [FakeNicRecord.new('nic-1'), FakeNicRecord.new('nic-2', physical: false)]
+
+    assert_equal true, host.match_macs_to_nics(:mac)
+    assert_equal '00:16:d3:cc:00:1a', host.interfaces[0].mac
+    assert host.interfaces[0].saved?, 'the written NIC saves'
+    assert_nil host.interfaces[1].mac, 'the non-physical row is untouched'
+    refute host.mac_match_ran, 'the deferral still holds'
+  end
+
+  def test_the_chosen_mac_positions_count_the_physical_rows
+    host = build_deferral_host(scvmm: true, job_id: 'job-1')
+    host.vm.scvmm_planned_macs = [
+      { index: 0, mac_address: '00:16:d3:cc:00:1a', nic_position: 1 },
+      { index: 1, mac_address: '00:16:d3:cc:00:1b', nic_position: 0 }
+    ]
+    host.interfaces = [FakeNicRecord.new('a'), FakeNicRecord.new('b', physical: false), FakeNicRecord.new('c')]
+
+    host.match_macs_to_nics(:mac)
+
+    assert_equal '00:16:d3:cc:00:1b', host.interfaces[0].mac
+    assert_equal '00:16:d3:cc:00:1a', host.interfaces[2].mac
+  end
+
+  def test_a_chosen_mac_the_nic_already_answers_writes_nothing
+    host = build_deferral_host(scvmm: true, job_id: 'job-1')
+    host.vm.scvmm_planned_macs = [{ index: 0, mac_address: '00:16:d3:cc:00:1a', nic_position: 0 }]
+    host.interfaces = [FakeNicRecord.new('nic-1', mac: '00-16-D3-CC-00-1A')]
+
+    host.match_macs_to_nics(:mac)
+
+    refute host.interfaces[0].saved?, 'the same address in another spelling never re-saves'
   end
 
   def test_a_reloaded_machine_with_no_live_job_id_matches_through_core

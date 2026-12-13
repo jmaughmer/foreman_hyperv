@@ -374,11 +374,13 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     csv_names.each { |name| assert_includes csv_select, name, 'the bootdisk writer rides the derived CSV roots' }
 
     network = render_partial('compute_resources_vms/form/hyperv/network', locals: locals)
-    %w[vm_network_id vm_subnet_id logical_switch_id port_classification_id mac_address_type
+    %w[vm_network_id vm_subnet_id logical_switch_id port_classification_id
        mac_address_pool_id ipv4_address_type ipv4_address_pool_id ipv6_address_type
        ipv6_address_pool_id vlan_id].each do |key|
       assert_includes network, "host_compute_attributes_#{key}", "the SCVMM NIC row renders #{key}"
     end
+    refute_includes network, 'host_compute_attributes_mac_address_type',
+                    'every SCVMM MAC is static: the type select is gone'
     # The same fixture-independent guard for the NIC row's choices: the fabric
     # names the VM networks, and the row must render them (the re-record
     # replaced the old hardcoded network name the same way it replaced the
@@ -438,11 +440,13 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     nic_f = ActionView::Helpers::FormBuilder.new('vm[interfaces_attributes][new_interfaces]', nic, @view, {})
     nic_html = render_partial('compute_resources_vms/form/hyperv/network',
                               locals: { f: nic_f, compute_resource: scvmm_cr, new_host: true, new_vm: true })
-    %w[vm_network_id vm_subnet_id logical_switch_id port_classification_id mac_address_type
+    %w[vm_network_id vm_subnet_id logical_switch_id port_classification_id
        mac_address mac_address_pool_id ipv4_address_type ipv4_address_pool_id
        ipv6_address_type ipv6_address_pool_id vlan_id].each do |key|
       assert_includes nic_html, "vm_interfaces_attributes_new_interfaces_#{key}"
     end
+    refute_includes nic_html, 'vm_interfaces_attributes_new_interfaces_mac_address_type',
+                    'every SCVMM MAC is static: the type select is gone'
 
     hdd = scvmm_cr.new_volume
     assert_kind_of Fog::Hyperv::Compute::HardDrive, hdd

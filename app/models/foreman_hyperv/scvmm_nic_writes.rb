@@ -33,6 +33,13 @@ module ForemanHyperv
          'dropped — the logical switch is a create-time fact on this fabric: name the switch on ' \
          'the machine\'s create, or bind it in the VMM console after the add.')
 
+    # The running machine's static-MAC guard: a live adapter is never rebound
+    # under power — the ask refuses. A DYNAMIC adapter on a running machine
+    # does not refuse: the write defers until the machine is off, and the
+    # deferral is logged, never silent.
+    SCVMM_MAC_RUNNING_REFUSAL =
+      N_('Stop the virtual machine before changing a static MAC address')
+
     # The wire carries no unbind — a blanked VM network on an edit would be
     # silently ignored, so it refuses naming the adapter instead.
     SCVMM_NETWORK_CLEAR_REFUSAL =
@@ -126,15 +133,17 @@ module ForemanHyperv
 
     private
 
-    # The grants, in the probe's order: the static MAC (explicit set, pool
-    # grant) then the IP pools (Foreman-IP-first, D7). The row is the adapter's
-    # CURRENT state on an edit: a grant the row already answers is held, never
-    # re-granted (a retry must never double-allocate the pool).
-    def scvmm_apply_nic_grants(vm, adapter, compute, row: nil)
+    # The grants, in the probe's order: the static MAC (the ask — an explicit
+    # address or Foreman's registered one — then the pool grant) then the IP
+    # pools (Foreman-IP-first). The row is the adapter's CURRENT state on an
+    # edit: a grant the row already answers is held, never re-granted (a
+    # retry must never double-allocate the pool), and a deferred MAC ask (the
+    # running machine's guard) holds the set leg alone.
+    def scvmm_apply_nic_grants(vm, adapter, compute, row: nil, mac_deferred: false)
       adapter_id = adapter[:id]
-      explicit = scvmm_explicit_mac(compute)
-      if explicit
-        scvmm_set_static_mac(vm, adapter_id, explicit) unless scvmm_mac_already_held?(row, explicit)
+      ask = mac_deferred ? nil : scvmm_nic_mac_ask(compute)
+      if ask
+        scvmm_set_static_mac(vm, adapter_id, ask) unless scvmm_mac_already_held?(row, ask)
       elsif (pool = compute[:mac_address_pool_id].presence)
         unless scvmm_pool_grant_held?(row, pool)
           client.grant_scvmm_mac_address(id: scvmm_wire_id(vm), network_adapter_id: adapter_id,
@@ -195,11 +204,33 @@ module ForemanHyperv
       row = adapters_by_id[identity.to_s.downcase]
       scvmm_refuse_logical_switch_edit!(compute, row)
       scvmm_refuse_network_clear!(compute, row)
+      mac_deferred = scvmm_gate_running_mac!(vm, compute, row)
       edits = scvmm_nic_edits(compute)
       scvmm_apply_vlan_clear!(edits, compute, row)
       scvmm_revoke_changed_families(vm, identity, row, compute)
       scvmm_write_nic_edits(vm, identity, edits)
-      scvmm_apply_nic_grants(vm, { id: identity }, compute, row: row) if scvmm_nic_needs_grant?(compute)
+      return unless scvmm_nic_needs_grant?(compute)
+
+      scvmm_apply_nic_grants(vm, { id: identity }, compute, row: row, mac_deferred: mac_deferred)
+    end
+
+    # The running machine's MAC guard: a named MAC that differs from the
+    # adapter's current static MAC refuses — a live adapter is never rebound
+    # under power. A running DYNAMIC adapter with a named MAC defers instead:
+    # the write waits for the machine to be off, logged, never silent. Answers
+    # whether the MAC ask must be held from the wire.
+    def scvmm_gate_running_mac!(vm, compute, row)
+      state = vm.state if vm.respond_to?(:state)
+      return false unless state == :Running
+
+      ask = scvmm_nic_mac_ask(compute)
+      return false unless ask
+      return false if scvmm_mac_already_held?(row, ask)
+      raise ForemanHyperv::OperationRefused, format(_(SCVMM_MAC_RUNNING_REFUSAL)) if row && row[:mac_address].present?
+
+      logger.warn "Hyperv #{name}: the machine is running and the adapter is dynamic; " \
+                  "the static MAC ask for adapter #{compute[:identity]} defers until the machine is off"
+      true
     end
 
     # The set verb rides only an edit that carries one — a

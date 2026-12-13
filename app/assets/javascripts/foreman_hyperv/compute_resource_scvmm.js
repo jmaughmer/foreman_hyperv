@@ -212,14 +212,9 @@ function hypervScvmmSwitchChange(item) {
   });
 }
 
-// MAC allocation and the address families: the type select drives its group —
-// dynamic disables the static answers, so the payload never contradicts the
-// type (an explicit MAC and a MAC pool are mutually exclusive at the gate).
-function hypervScvmmMacTypeChange(item) {
-  var row = hypervScvmmRow(item);
-  hypervScvmmToggle(row.find('[data-hyperv-scvmm-mac-static]'), $(item).val() === 'Static');
-}
-
+// The address families: the type select drives its group — dynamic disables
+// the static answers, so the payload never contradicts the type. Every SCVMM
+// MAC is static, so the MAC group carries no type select at all.
 function hypervScvmmAddressTypeChange(item, family) {
   var row = hypervScvmmRow(item);
   hypervScvmmToggle(row.find('[data-hyperv-scvmm-' + family + '-static]'), $(item).val() === 'Static');
@@ -237,7 +232,6 @@ $(document).ready(function () {
   $('select[name$="[vm_network_id]"]').each(function () { hypervScvmmNetworkChange(this); });
   $('select[name$="[vm_subnet_id]"]').each(function () { hypervScvmmSubnetChange(this); });
   $('select[name$="[logical_switch_id]"]').each(function () { hypervScvmmSwitchChange(this); });
-  $('select[name$="[mac_address_type]"]').each(function () { hypervScvmmMacTypeChange(this); });
   $('select[name$="[ipv4_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv4'); });
   $('select[name$="[ipv6_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv6'); });
 });

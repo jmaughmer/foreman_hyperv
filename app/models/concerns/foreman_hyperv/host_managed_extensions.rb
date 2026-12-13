@@ -46,8 +46,31 @@ module ForemanHyperv
     def match_macs_to_nics(*args)
       return super unless scvmm_async_nic_deferral?
 
+      scvmm_write_back_chosen_macs
       logger.info "Deferring NIC matching for #{name}: the SCVMM create job is still running"
       true
+    end
+
+    # The picker's chosen MACs land on Foreman's NICs while the job still
+    # runs — the create's own answer carries them, and the build's TFTP/DHCP/
+    # PXE configs must be written with the exact static MACs before any
+    # power-on. Each chosen row pins the position of the wire row that
+    # composed its child; Foreman's physical interfaces answer in the same
+    # submission order.
+    def scvmm_write_back_chosen_macs
+      chosen = Array(vm.scvmm_planned_macs)
+      return if chosen.empty?
+
+      nics = interfaces.select(&:physical?)
+      chosen.each do |entry|
+        nic = nics[entry[:nic_position].to_i]
+        mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(entry[:mac_address])
+        next unless nic && mac
+        next if FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac) == mac
+
+        nic.mac = mac
+        nic.save!
+      end
     end
 
     # rubocop:disable-next Naming/MethodName
@@ -145,8 +168,9 @@ module ForemanHyperv
       # row's old index on the wire, where it never meets its fog row.
       rows = ifaces.is_a?(Hash) ? ifaces.values : ifaces
       rows = rows.select { |interface| hyperv_adapter_row?(interface) }
+      scvmm = compute_resource&.scvmm_management?
       rows.each_with_index do |interface, idx|
-        compute['interfaces_attributes'][idx.to_s] = wire_row(interface)
+        compute['interfaces_attributes'][idx.to_s] = wire_row(interface, scvmm: scvmm)
       end
     end
 
@@ -174,9 +198,17 @@ module ForemanHyperv
     # the review found (type, subnet6_id, virtual, link, mtu — keys the gate
     # does not know) dies here instead of refusing the whole Edit Host save.
     # The submitted row keeps everything for nested-attributes assignment.
-    def wire_row(interface)
+    def wire_row(interface, scvmm: false)
       gate = ForemanHyperv::InputValidation::NIC_KEYS.map(&:to_s) - %w[tag attached_to]
-      interface.to_h.transform_keys(&:to_s).slice(*gate)
+      row = interface.to_h.transform_keys(&:to_s).slice(*gate)
+      # SCVMM: Foreman's own MAC rides as :registered_mac — the explicit-MAC
+      # gate never sees :mac beside a named pool, and the ask vocabulary stays
+      # one key. Direct rows keep :mac; their gates carry no such exclusion.
+      if scvmm
+        registered = row.delete('mac')
+        row['registered_mac'] = registered if registered.present? && row['registered_mac'].blank?
+      end
+      row
     end
   end
 end

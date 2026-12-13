@@ -76,24 +76,13 @@ module ForemanHyperv
     end
 
     def update_required?(old_attrs, new_attrs)
-      new_attrs.deep_symbolize_keys[:volumes_attributes]&.each_value do |hdd|
-        if hdd[:id].present? && hdd[:_delete] == '1'
-          Rails.logger.debug 'Scheduling compute instance update because a volume was removed'
-          return true
-        elsif hdd[:id].blank? && hdd[:_delete] != '1'
-          Rails.logger.debug 'Scheduling compute instance update because a new volume was added'
-          return true
-        end
-      end
-      new_attrs.deep_symbolize_keys[:interfaces_attributes]&.each_value do |iface|
-        if iface[:id].present? && iface[:_destroy] == '1'
-          Rails.logger.debug 'Scheduling compute instance update because an interface was removed'
-          return true
-        elsif iface[:id].blank? && iface[:_destroy] != '1'
-          Rails.logger.debug 'Scheduling compute instance update because a new interface was added'
-          return true
-        end
-      end
+      old_cmp = old_attrs.deep_symbolize_keys
+      new_cmp = new_attrs.deep_symbolize_keys
+      return true if structural_change?(new_cmp)
+
+      # The submission's MAC vocabulary is :registered_mac; the VM-side row
+      # answers :mac — the fold makes a MAC-only edit diff.
+      fold_registered_macs!(new_cmp[:interfaces_attributes])
 
       deep_update_required = proc do |path, old, new|
         old.merge(new) do |k, old_v, new_v|
@@ -116,9 +105,48 @@ module ForemanHyperv
           new_v
         end
       end
-      deep_update_required.call([], old_attrs.deep_symbolize_keys, new_attrs.deep_symbolize_keys)
+      deep_update_required.call([], old_cmp, new_cmp)
 
       false
+    end
+
+    # The structural edits: a removed or a new volume/interface schedules the
+    # update on its own — the deep diff never sees a removal's old row.
+    def structural_change?(new_cmp)
+      new_cmp[:volumes_attributes]&.each_value do |hdd|
+        if hdd[:id].present? && hdd[:_delete] == '1'
+          Rails.logger.debug 'Scheduling compute instance update because a volume was removed'
+          return true
+        elsif hdd[:id].blank? && hdd[:_delete] != '1'
+          Rails.logger.debug 'Scheduling compute instance update because a new volume was added'
+          return true
+        end
+      end
+      new_cmp[:interfaces_attributes]&.each_value do |iface|
+        if iface[:id].present? && iface[:_destroy] == '1'
+          Rails.logger.debug 'Scheduling compute instance update because an interface was removed'
+          return true
+        elsif iface[:id].blank? && iface[:_destroy] != '1'
+          Rails.logger.debug 'Scheduling compute instance update because a new interface was added'
+          return true
+        end
+      end
+      false
+    end
+
+    # The submission's MAC vocabulary is :registered_mac; the VM-side row
+    # answers :mac. Fold the submission's asked MAC (normalized — the first
+    # of the explicit form address, the row's own, or the registered one)
+    # onto :mac so a MAC-only edit diffs and an unchanged one never does; a
+    # blank ask folds nothing.
+    def fold_registered_macs!(rows)
+      rows&.each_value do |iface|
+        next unless iface.is_a?(Hash)
+
+        asked = [iface.dig(:compute_attributes, :mac_address), iface[:mac_address], iface[:registered_mac]]
+                .filter_map { |value| FogExtensions::Hyperv::NetworkAdapter.normalize_mac(value) }.first
+        iface[:mac] = asked if asked && iface[:mac].blank?
+      end
     end
   end
 end

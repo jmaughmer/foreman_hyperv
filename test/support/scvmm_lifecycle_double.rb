@@ -9,7 +9,7 @@
 module TestSupport
   class ScvmmLifecycleServerDouble
     attr_reader :row, :id, :scvmm_id, :starts, :reloads, :hard_drives
-    attr_accessor :scvmm_job_id, :scvmm_status
+    attr_accessor :scvmm_job_id, :scvmm_status, :scvmm_planned_macs
 
     def initialize(row, hard_drives: nil)
       @row = row
@@ -25,7 +25,7 @@ module TestSupport
 
     # The fog row's comparison fields (the named-change diff reads them): the
     # row answers them exactly as the mapped row carries them.
-    %i[name notes memory_startup processor_count generation].each do |field|
+    %i[name notes memory_startup processor_count generation state].each do |field|
       define_method(field) { row[field] }
     end
 

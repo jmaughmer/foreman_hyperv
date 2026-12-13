@@ -62,21 +62,14 @@
              label: _('Port classification'),
              help_inline: _('Must be attached to the named logical switch.') %>
 
-<%# MAC allocation: dynamic is the default; static is an explicit address or a
-    pool (the two are mutually exclusive — the gate refuses both). The type
-    select drives the fields: dynamic disables them, so the payload never
-    contradicts the type. %>
-<%= select_f f, :mac_address_type, [['Dynamic', _('Dynamic (default)')], ['Static', _('Static')]], :first, :last,
-             { include_blank: true }, label: _('MAC address type'),
-             onchange: 'hypervScvmmMacTypeChange(this);' %>
-<div data-hyperv-scvmm-mac-static class="<%= 'hide' unless f.object.mac_address_type.to_s == 'Static' %>">
-  <%= text_f f, :mac_address, label: _('MAC address'),
-             disabled: (f.object.mac_address_type.to_s != 'Static'),
-             help_block: _('An explicit static MAC. Mutually exclusive with a MAC pool — name one or the other.') %>
-  <%= select_f f, :mac_address_pool_id, mac_pool_choices, :first, :last, { include_blank: true },
-               label: _('MAC pool'), disabled: (f.object.mac_address_type.to_s != 'Static'),
-               help_inline: _('The pool the adapter\'s MAC is granted from after the create.') %>
-</div>
+<%# MAC allocation: every SCVMM adapter is static — an explicit address, or
+    a blank MAC the picker answers from the named pool (the two are mutually
+    exclusive — the gate refuses both). %>
+<%= text_f f, :mac_address, label: _('Static MAC address'),
+           help_block: _('An explicit static MAC. Mutually exclusive with a MAC pool — name one or the other.') %>
+<%= select_f f, :mac_address_pool_id, mac_pool_choices, :first, :last, { include_blank: true },
+             label: _('MAC pool'),
+             help_inline: _('Leave interface MAC blank to auto-assign a static MAC from the selected pool.') %>
 
 <%# Address families: the pool is the knob that rides the grant; Foreman's own
     NIC address rides first (the D7 posture), else the pool allocates. %>

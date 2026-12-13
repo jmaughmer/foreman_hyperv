@@ -242,7 +242,7 @@ module ForemanHyperv
     # as-is (nothing was created); a transport failure that leaves the outcome
     # unknown is indeterminate — the wire ran, the answer did not.
     def scvmm_compound_create(attr, interfaces, volumes)
-      client.new_scvmm_vm(**scvmm_create_intent(attr, interfaces, volumes))
+      client.new_scvmm_vm(**scvmm_create_intent(attr, scvmm_compose_nic_children(interfaces), volumes))
     rescue ArgumentError, Fog::Hyperv::Errors::OperationRefused, Fog::Errors::NotFound
       raise
     rescue StandardError => e
@@ -254,7 +254,7 @@ module ForemanHyperv
       raise StrandIndeterminate, format(_(TRANSPORT_INDETERMINATE_REFUSAL), error: "#{e.class}: #{safe_msg}")
     end
 
-    def scvmm_create_intent(attr, interfaces, volumes)
+    def scvmm_create_intent(attr, pairs, volumes)
       {
         name: attr[:name],
         vm_host: attr[:vm_host].presence,
@@ -270,8 +270,9 @@ module ForemanHyperv
         description: attr[:notes].presence,
         memory: scvmm_memory_mb(attr),
         cpu_count: scvmm_cpu_count(attr),
-        network_adapters: scvmm_compose_nic_children(interfaces),
-        hard_drives: scvmm_compose_disk_children(volumes, attr)
+        network_adapters: pairs.map(&:first),
+        hard_drives: scvmm_compose_disk_children(volumes, attr),
+        avoid_macs: scvmm_foreman_known_macs
       }
     end
 
@@ -316,6 +317,8 @@ module ForemanHyperv
 
       server = client.servers.new(row)
       server.scvmm_job_id = job[:id] if job
+      planned = scvmm_planned_mac_entries(answer[:chosen_macs], scvmm_compose_nic_children(interfaces))
+      server.scvmm_planned_macs = planned if planned.any?
       if job
         # The grants and NIC map ride the job wait — no adapters until it completes.
         scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, cloud)
@@ -324,6 +327,30 @@ module ForemanHyperv
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
       end
       server
+    end
+
+    # Every MAC Foreman already knows — the picker's taken set starts there,
+    # so a create never answers an address another machine holds. The
+    # normalization drops the malformed and the all-zero; fog re-normalizes
+    # every entry into its bare-hex taken set.
+    def scvmm_foreman_known_macs
+      Nic::Base.where.not(mac: [nil, '']).pluck(:mac).filter_map do |mac|
+        FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac)
+      end
+    end
+
+    # The create's own MAC answers, each pinned to the position of the wire
+    # row that composed its child: the answer's index counts children, and
+    # the host-side write-back lands the MACs on Foreman's NICs before the
+    # job — and any power-on — runs.
+    def scvmm_planned_mac_entries(chosen, pairs)
+      Array(chosen).filter_map do |entry|
+        position = pairs[entry[:index].to_i]&.last
+        next unless position
+
+        { index: entry[:index], mac_address: entry[:mac_address],
+          mac_address_pool_id: entry[:mac_address_pool_id], nic_position: position }
+      end
     end
 
     # The frozen verb carries only the named changes; every unnamed parameter

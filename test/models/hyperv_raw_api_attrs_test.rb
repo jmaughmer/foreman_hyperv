@@ -1090,6 +1090,25 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_not cr.update_required?(old, old), 'unchanged answers no'
   end
 
+  # The submission's MAC vocabulary is :registered_mac; the VM-side row
+  # answers :mac. The fold makes a MAC-only edit diff — normalized on both
+  # sides, so another spelling of the same address never does, and a blank
+  # ask folds nothing.
+  def test_update_required_folds_the_registered_mac_onto_the_row_mac
+    cr, = build_cr
+    old = { interfaces_attributes: { '0' => { id: 'nic-1', compute_attributes: {},
+                                              mac: '00:16:d3:cc:00:1a' } } }
+    changed = { interfaces_attributes: { '0' => { id: 'nic-1', compute_attributes: {},
+                                                  registered_mac: '00-16-D3-CC-00-2B' } } }
+    same = { interfaces_attributes: { '0' => { id: 'nic-1', compute_attributes: {},
+                                               registered_mac: '00:16:D3:CC:00:1A' } } }
+    blank = { interfaces_attributes: { '0' => { id: 'nic-1', compute_attributes: {} } } }
+
+    assert cr.update_required?(old, changed), 'a MAC-only edit schedules the update'
+    assert_not cr.update_required?(old, same), 'another spelling of the same address never does'
+    assert_not cr.update_required?(old, blank), 'a blank ask folds nothing'
+  end
+
   def test_update_required_reads_a_nested_vlan_mode_switch
     cr, = build_cr
     old_nested = { switch_id: 'guid-1', identity: 'nic-1', vlan_operation_mode: :Access }

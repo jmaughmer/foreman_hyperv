@@ -41,6 +41,7 @@ module ForemanHyperv
                      'must carry the id the subnet rides'),
       vlan_from_subnet: N_('The manual VLAN %<value>s is not the one the subnet %<subnet>s carries'),
       vlan_subnet_unnamed: N_('On a VLAN-backed VM network a manual VLAN must name the VM Subnet it rides'),
+      mac_dynamic: N_('Dynamic MAC addresses are not supported on SCVMM; static MACs are required.'),
       mac_mutual: N_('An explicit MAC address and a MAC address pool are two ways to answer the same ' \
                      'question; name one or the other'),
       mac_pool_missing: N_('The MAC address pool %<value>s is not one of this fabric\'s MAC address pools'),
@@ -73,14 +74,17 @@ module ForemanHyperv
       interfaces
     end
 
-    # The fog child hashes for the compound create's -JobGroup NIC children
-    # (the fabric refs the JobGroup set takes — measured: it has no pool
-    # parameter; the pools and the MAC ride the post-create grants). A
-    # network-less NIC is SKIPPED, not composed: SCVMM
-    # NullReferenceExceptions on a bare New-SCVirtualNetworkAdapter, and a
-    # template clone already carries its own hardware.
+    # The fog child hashes for the compound create's -JobGroup NIC children,
+    # each paired with the position of the interface row that composed it:
+    # the create's chosen-MAC answers come back by child index, and the
+    # write-back lands them on the rows in submission order. A network-less
+    # NIC is SKIPPED, not composed: SCVMM NullReferenceExceptions on a bare
+    # New-SCVirtualNetworkAdapter, and a template clone already carries its
+    # own hardware. The static MAC rides a composed child — fog composes
+    # -MACAddress/-MACAddressType Static from it, and a named pool rides for
+    # the picker.
     def scvmm_compose_nic_children(interfaces)
-      interfaces.filter_map do |iface|
+      interfaces.each_with_index.filter_map do |iface, position|
         compute = scvmm_nic_compute(iface)
         child = {
           vm_network: compute[:vm_network_id].presence,
@@ -92,7 +96,13 @@ module ForemanHyperv
           # range and the isolation). A VLAN-less NIC skips the child.
           vlan_id: compute[:vlan_id].presence
         }.compact
-        child if child.any?
+        next unless child.any?
+
+        mac = scvmm_nic_mac_ask(compute)
+        child[:mac_address] = mac if mac
+        pool = compute[:mac_address_pool_id].presence
+        child[:mac_address_pool] = pool if pool
+        [child, position]
       end
     end
 
@@ -179,6 +189,9 @@ module ForemanHyperv
     # address or a pool; the two static answers are mutually exclusive and an
     # exhausted pool refuses before the wire.
     def scvmm_gate_mac(compute)
+      type = compute[:mac_address_type].to_s.strip
+      raise ForemanHyperv::OperationRefused, format(_(REFUSAL[:mac_dynamic])) if type.casecmp('dynamic').zero?
+
       explicit = scvmm_explicit_mac(compute)
       pool = compute[:mac_address_pool_id].presence
       raise ForemanHyperv::OperationRefused, format(_(REFUSAL[:mac_mutual])) if explicit && pool
@@ -283,6 +296,16 @@ module ForemanHyperv
       compute[:mac_address].presence || compute[:mac].presence
     end
 
+    # The MAC the row asks for: an explicit address first, else Foreman's own
+    # registered MAC — but a named pool IS the answer, so a registered MAC
+    # never rides beside one (the picker's pick is the answer, the grant
+    # registers it). The gate's explicit vocabulary stays narrower: a
+    # registered MAC never trips the mutual exclusion.
+    def scvmm_nic_mac_ask(compute)
+      scvmm_explicit_mac(compute) ||
+        (compute[:mac_address_pool_id].present? ? nil : compute[:registered_mac].presence)
+    end
+
     def scvmm_pool_exhausted?(pool)
       available = pool[:available_addresses]
       !available.nil? && available.to_i <= 0
@@ -323,7 +346,7 @@ module ForemanHyperv
     end
 
     def scvmm_nic_needs_grant?(compute)
-      scvmm_explicit_mac(compute).present? || compute[:mac_address_pool_id].presence ||
+      scvmm_nic_mac_ask(compute).present? || compute[:mac_address_pool_id].presence ||
         compute[:ipv4_address_pool_id].presence || compute[:ipv6_address_pool_id].presence
     end
   end
