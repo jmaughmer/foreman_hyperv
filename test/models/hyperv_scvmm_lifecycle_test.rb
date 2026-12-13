@@ -824,37 +824,42 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
                                        host_expected: host_expected, vm_name: 'vm-1')
   end
 
-  # ---- the finisher's deferred grants + NIC reconciliation -------------------------
+  # ---- the finisher's ONE call + NIC reconciliation -------------------------------
 
-  # The create's pool grants and NIC map ride the job wait: the machine is
-  # UnderCreation and carries no adapters until the job completes, so the
-  # grants execute on completion and the materialized adapters land on the
-  # host's physical interfaces. A NIC-less template (zero adapters) answers
-  # cleanly — nothing to map, nothing to refuse.
-  def test_the_finisher_executes_the_deferred_pool_grants_on_completion
+  # The create's pool grant rides the finisher's ONE call: the payload's
+  # adapter row names the pool, the machine's two identities ride as the
+  # frozen hint plus the materialized VMId, and the grant itself is fog's
+  # idempotent step — no separate grant call rides the finisher anymore.
+  def test_the_finisher_rides_the_deferred_pool_grant_on_the_finish_call
     cr = build_scvmm_cr(
-      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
-      get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1' }] }
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     cr.stubs(:sleep)
     relation = mock('relation')
     relation.stubs(:first).returns(nil)
     Host::Managed.stubs(:where).returns(relation)
 
-    assert_equal VM_GUID, finish(cr, start_after: false, interfaces: [{ mac_address_pool_id: 'pool-1' }])
+    assert_equal VM_GUID, finish(cr, start_after: false,
+                                     interfaces: [{ vm_network_id: NETWORK_ID, mac_address_pool_id: 'pool-1' }])
 
-    kwargs = cr.client.last_kwargs(:grant_scvmm_mac_address)
+    kwargs = cr.client.last_kwargs(:finish_scvmm_vm)
     assert_equal VM_GUID, kwargs[:id]
-    assert_equal 'adapter-1', kwargs[:network_adapter_id]
-    assert_equal 'pool-1', kwargs[:mac_address_pool]
+    assert_equal SCVMM_ID, kwargs[:scvmm_id]
+    assert_equal 'pool-1', kwargs[:network_adapters].first[:mac_address_pool]
+    assert_equal 1, cr.client.call_count(:finish_scvmm_vm), 'ONE finish call lands every deferred write'
+    %i[grant_scvmm_mac_address set_scvmm_vm_network_adapter set_scvmm_vm].each do |verb|
+      assert_equal 0, cr.client.call_count(verb), "the finisher's idempotent step replaces #{verb}"
+    end
   end
 
-  def test_the_finisher_maps_materialized_adapters_onto_the_host_interfaces
+  def test_the_finisher_maps_verified_adapters_onto_the_host_interfaces
     # All three wire spellings normalize to Foreman's canonical colon form.
     ['00155D0A0B0C', '00-15-5D-0A-0B-0C', '00:15:5D:0A:0B:0C'].each do |raw|
       cr = build_scvmm_cr(
         get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
-        get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1', mac_address: raw }] }
+        finish_scvmm_vm: { vm: { id: VM_GUID },
+                           network_adapters: [{ id: 'adapter-1', mac_address: raw }],
+                           steps: [], completed: true }
       )
       nic = mock('nic')
       nic.stubs(:physical?).returns(true)
@@ -879,7 +884,9 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     [nil, '', '00:00:00:00:00:00'].each do |raw|
       cr = build_scvmm_cr(
         get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
-        get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1', mac_address: raw }] }
+        finish_scvmm_vm: { vm: { id: VM_GUID },
+                           network_adapters: [{ id: 'adapter-1', mac_address: raw }],
+                           steps: [], completed: true }
       )
       nic = mock('nic')
       nic.stubs(:physical?).returns(true)
@@ -901,7 +908,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   def test_a_nic_less_template_reconciles_cleanly_and_powers_on
     cr = build_scvmm_cr(
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
-      get_scvmm_vm_display_summary: { network_adapters: [] }
+      finish_scvmm_vm: { vm: { id: VM_GUID }, network_adapters: [], steps: [], completed: true }
     )
     nic = mock('nic')
     nic.stubs(:physical?).returns(true)

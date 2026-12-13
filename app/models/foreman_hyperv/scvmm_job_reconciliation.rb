@@ -35,17 +35,27 @@ module ForemanHyperv
          'The machine was not powered on; the job\'s outcome and the host record are ' \
          'the operator\'s to check.')
 
+    # The failed step's own account rides the refusal — sanitized and capped,
+    # never a raw PowerShell trace; the marker says 'failed' so a pull stops.
+    SCVMM_FINISH_INCOMPLETE_REFUSAL =
+      N_('The SCVMM post-create finish did not complete: %<details>s. Whatever succeeded ' \
+         'before the failed step is already on the machine; the host\'s edit or the VMM ' \
+         'console finishes the rest.')
+
     # The finisher (the action calls it across objects, so it is public): the
-    # machine's identity reconciles to its materialized VMId, the deferred
-    # grants and NIC map land, and the deferred power-on runs when asked.
-    def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:)
+    # identity reconciles BEFORE any write (no orphan power-on), then ONE
+    # finish call lands every deferred write, maps the verified adapters onto
+    # the host's NICs, and powers on when asked.
+    # rubocop:disable-next Metrics/ParameterLists -- the action's frozen call names each field
+    def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, cloud: nil)
       row = client.get_scvmm_vm(id: scvmm_id)
       host = scvmm_reconcile_host_uuid(row, host_expected: host_expected, vm_name: vm_name)
-      server = client.servers.new(row)
-      scvmm_materialize_created_nics(server, Array(interfaces).map(&:deep_symbolize_keys))
-      scvmm_reconcile_host_nics(host, server)
-      client.start_scvmm_vm(id: row[:id].presence || scvmm_id) if start_after
-      row[:id].presence || scvmm_id
+      result = client.finish_scvmm_vm(**scvmm_finish_payload(row, scvmm_id, interfaces, cloud))
+      scvmm_refuse_incomplete_finish!(scvmm_id, result)
+      scvmm_reconcile_host_nics(host, result)
+      vm_id = result.dig(:vm, :id).presence || row[:id].presence || scvmm_id
+      client.start_scvmm_vm(id: vm_id) if start_after
+      vm_id
     end
 
     # The safety net: the host's uuid is corrected when the
@@ -168,6 +178,53 @@ module ForemanHyperv
         host_expected: host_expected, start_after: start, interfaces: interfaces,
         post_create_payload: { cloud: cloud.presence }
       )
+    end
+
+    # The finisher's ONE payload: the machine's two identities, the cloud the
+    # create rated with but could not assign, Foreman's known MACs, and the
+    # ordered adapter rows (composed children: MAC ask, pool, VLAN, IP family).
+    def scvmm_finish_payload(row, scvmm_id, interfaces, cloud)
+      {
+        id: row[:id].presence || scvmm_id,
+        scvmm_id: row[:scvmm_id].presence || scvmm_id,
+        network_adapters: scvmm_finish_adapter_rows(interfaces),
+        avoid_macs: scvmm_foreman_known_macs,
+        cloud: cloud.presence
+      }
+    end
+
+    def scvmm_finish_adapter_rows(interfaces)
+      rows = Array(interfaces).map(&:deep_symbolize_keys)
+      scvmm_compose_nic_children(rows).each_with_index.map do |(child, position), index|
+        compute = scvmm_nic_compute(rows[position])
+        {
+          index: index,
+          mac_address: child[:mac_address],
+          mac_address_pool: child[:mac_address_pool],
+          vlan_id: child[:vlan_id],
+          ipv4_address_pool: compute[:ipv4_address_pool_id].presence,
+          ip_address: compute[:ip].presence,
+          ipv6_address_pool: compute[:ipv6_address_pool_id].presence,
+          ip6_address: compute[:ip6].presence
+        }.compact
+      end
+    end
+
+    def scvmm_refuse_incomplete_finish!(scvmm_id, result)
+      return if result[:completed]
+
+      details = scvmm_finish_failure_details(result)
+      logger.warn "Hyperv #{name}: the SCVMM post-create finish did not complete: #{details}"
+      scvmm_finish_write_failed(scvmm_id, error: details)
+      raise Foreman::Exception, format(_(SCVMM_FINISH_INCOMPLETE_REFUSAL), details: details)
+    end
+
+    def scvmm_finish_failure_details(result)
+      step = Array(result[:steps]).find { |entry| entry[:result].to_s == 'failed' }
+      return 'the finisher reported an incomplete run with no failed step named' unless step
+
+      label = step[:target].presence ? "#{step[:name]} (#{step[:target]})" : step[:name]
+      ForemanHyperv::Text.sanitize("#{label}: #{step[:message]}".truncate(500))
     end
 
     def scvmm_indeterminate_create(job)

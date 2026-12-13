@@ -56,7 +56,13 @@ module TestSupport
       add_scvmm_vm_network_adapter set_scvmm_vm_network_adapter remove_scvmm_vm_network_adapter
       grant_scvmm_mac_address grant_scvmm_ip_address revoke_scvmm_ip_address
       add_scvmm_vm_hard_disk_drive remove_scvmm_vm_hard_disk_drive expand_scvmm_vm_hard_disk_drive
+      finish_scvmm_vm
     ].freeze
+
+    # The finisher's default answer: a completed run with no adapters — the
+    # post-create grants, MACs, and steps are fog's own contract now, and the
+    # finisher tests pin the payload instead.
+    FINISH_COMPLETED = { vm: {}, network_adapters: [], steps: [], completed: true }.freeze
 
     attr_reader :calls
 
@@ -66,7 +72,7 @@ module TestSupport
     end
 
     REQUESTS.each do |request|
-      next if %i[get_scvmm_vm get_scvmm_job].include?(request)
+      next if %i[get_scvmm_vm get_scvmm_job finish_scvmm_vm].include?(request)
 
       define_method(request) do |**kwargs|
         @calls << [request, kwargs]
@@ -75,6 +81,16 @@ module TestSupport
 
         answer
       end
+    end
+
+    # The finisher's ONE call: the answer defaults to a completed run (the
+    # constant above); the finish-specific tests answer their own shape.
+    def finish_scvmm_vm(**kwargs)
+      @calls << [:finish_scvmm_vm, kwargs]
+      answer = @answers.fetch(:finish_scvmm_vm, FINISH_COMPLETED)
+      raise answer if answer.is_a?(Exception)
+
+      answer
     end
 
     # The D3 lookup: a Hash of id=>row answers, a miss raises the sentinel.

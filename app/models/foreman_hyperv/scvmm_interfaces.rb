@@ -54,10 +54,7 @@ module ForemanHyperv
                                  'belongs to'),
       ip_pool_subnet: N_('The Static IP pool %<value>s belongs to a different VM Subnet than the adapter\'s'),
       ip_pool_family: N_('The Static IP pool %<value>s does not answer the address family the adapter names'),
-      ip_pool_exhausted: N_('The Static IP pool %<value>s has no addresses left; the pool was not touched'),
-      nic_pairing: N_('The machine was created, but its NIC materialization could not prove which adapters ' \
-                      'the requested grants target (the adapter count does not match the requested NICs); ' \
-                      'nothing was granted and the machine stays for the operator')
+      ip_pool_exhausted: N_('The Static IP pool %<value>s has no addresses left; the pool was not touched')
     }.freeze
 
     protected

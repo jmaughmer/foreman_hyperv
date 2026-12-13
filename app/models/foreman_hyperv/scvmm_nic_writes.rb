@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM NIC writes: the probe's post-create grant coupling and the
-  # save-path adapter CRUD with its grant revocations. A pool or an explicit
+  # The SCVMM NIC writes: the save-path adapter CRUD with its grant
+  # revocations, and the job wait's NIC reconciliation. A pool or an explicit
   # static MAC targets an ALREADY-CREATED adapter (Grant-SCMACAddress assigns
   # to an existing adapter, never a create parameter), so the grants ride
   # after the add — and a removal or a re-pool revokes the granted addresses
-  # first, the one place the plugin releases pool allocations explicitly.
-  # The gates live in ScvmmInterfaces; every write here re-gates first.
+  # first. Post-create grants ride the finisher's ONE call (fog's idempotent
+  # steps); the gates live in ScvmmInterfaces, re-gated at every write.
   module ScvmmNicWrites
     extend ActiveSupport::Concern
 
@@ -58,32 +58,12 @@ module ForemanHyperv
 
     protected
 
-    # The probe's post-create coupling: one compound read answers the adapter
-    # identities; the rows pair by index only while the counts match — a
-    # wrong grant targets a stranger's adapter, so a mismatch refuses.
-    def scvmm_materialize_created_nics(vm, interfaces)
-      compute_rows = interfaces.map { |iface| scvmm_nic_compute(iface) }
-      return if compute_rows.none? { |compute| scvmm_nic_needs_grant?(compute) }
-
-      adapters = Array(client.get_scvmm_vm_display_summary(id: scvmm_wire_id(vm))[:network_adapters])
-      if adapters.size != compute_rows.size
-        raise ForemanHyperv::OperationRefused, format(_(ScvmmInterfaces::REFUSAL[:nic_pairing]))
-      end
-
-      compute_rows.each_with_index do |compute, index|
-        next unless scvmm_nic_needs_grant?(compute)
-
-        scvmm_apply_nic_grants(vm, adapters[index], compute)
-      end
-    end
-
-    # The job wait's NIC reconciliation: materialized adapters land on the
-    # host's physical interfaces (identity + MAC). A NIC-less template answers
-    # cleanly; a count mismatch maps what pairs and logs the rest, never refuses.
-    def scvmm_reconcile_host_nics(host, server)
+    # The job wait's NIC reconciliation: the finisher's VERIFIED adapter rows
+    # land on the host's physical interfaces — no second read pays the wire.
+    def scvmm_reconcile_host_nics(host, result)
       return nil unless host
 
-      adapters = Array(client.get_scvmm_vm_display_summary(id: scvmm_wire_id(server))[:network_adapters])
+      adapters = Array(result[:network_adapters])
       return nil if adapters.empty?
 
       nics = host.interfaces.select(&:physical?)

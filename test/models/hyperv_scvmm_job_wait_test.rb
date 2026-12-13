@@ -69,9 +69,9 @@ class ScvmmWaitComputeDouble
     @read_ready
   end
 
-  def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:)
+  def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, cloud: nil)
     @calls << [:finish_job_wait, scvmm_id, { start_after: start_after, interfaces: interfaces,
-                                             host_expected: host_expected, vm_name: vm_name }]
+                                             host_expected: host_expected, vm_name: vm_name, cloud: cloud }]
     @finish
   end
 
@@ -192,8 +192,37 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     assert_equal [], finish[2][:interfaces]
     assert_equal false, finish[2][:host_expected]
     assert_equal VM_NAME, finish[2][:vm_name]
+    assert_nil finish[2][:cloud], 'no cloud named: nothing rides the finisher'
     write = compute.calls_for(:write_ready).first
     assert_equal [SCVMM_ID, VM_ID], write[1..2]
+  end
+
+  # The chosen cloud rides the post-create payload: the create rates with the
+  # cloud but cannot assign it — the finisher's assignment step does. The read
+  # is key-indifferent, so either spelling the plan's serialization answers
+  # resolves to the same ask.
+  def test_the_chosen_cloud_rides_the_finishers_call
+    action = build_action(post_create_payload: { cloud: 'cloud-1' })
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' }, finish: VM_ID
+                           ))
+
+    action.run
+
+    finish = compute.calls_for(:finish_job_wait).first
+    assert_equal 'cloud-1', finish[2][:cloud]
+  end
+
+  def test_the_cloud_rides_either_key_spelling_after_serialization
+    action = build_action(post_create_payload: { 'cloud' => 'cloud-2' })
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' }, finish: VM_ID
+                           ))
+
+    action.run
+
+    finish = compute.calls_for(:finish_job_wait).first
+    assert_equal 'cloud-2', finish[2][:cloud]
   end
 
   def test_a_succeed_with_info_job_is_a_terminal_success
