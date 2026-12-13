@@ -119,8 +119,8 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
   NODE_IP = '192.0.2.67'
 
   class AttachVm
-    attr_accessor :switch_name_resolver
-    attr_reader :new_attributes, :id, :name, :computer_name
+    attr_accessor :switch_name_resolver, :computer_name, :path
+    attr_reader :new_attributes, :id, :name
 
     def initialize(attributes)
       @new_attributes = (attributes || {}).dup
@@ -129,19 +129,17 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
       @name = @new_attributes[:name]
     end
 
-    def create(**_attrs); end
-
-    def placement_path=(_value); end
-
-    def generation
-      :BIOS
+    # The compound-era machine: the answer's rows plus the identity the create
+    # asked for; the follow-ups only write onto it.
+    def network_adapters
+      @network_adapters ||= Struct.new(:rows) { def all(_opts = {}) = rows }.new([])
     end
+
+    def teardown(**_kwargs); end
 
     def persisted?
       true
     end
-
-    def start; end
   end
 
   class AttachServers
@@ -149,14 +147,27 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
       @built = AttachVm.new(attributes)
     end
 
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(rows)
+      Array(rows).map { |row| AttachVm.new(row) }
+    end
+
     attr_reader :built
   end
 
   class AttachFog
-    attr_reader :servers
+    attr_reader :servers, :compound_calls
 
     def initialize
       @servers = AttachServers.new
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: VM_ID, name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
 
     def add_cluster_virtual_machine_role(**_kwargs)
@@ -173,8 +184,6 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)

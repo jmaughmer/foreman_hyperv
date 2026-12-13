@@ -61,8 +61,8 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   # This one also records the rollback calls the failed-create rescue makes,
   # so "the refused write rolled the strand back" is an observable fact.
   class FailbackVm
-    attr_accessor :switch_name_resolver
-    attr_reader :id, :name, :computer_name, :new_attributes, :destroyed, :stopped
+    attr_accessor :switch_name_resolver, :path
+    attr_reader :id, :name, :new_attributes, :destroyed, :stopped, :teardown_kwargs
 
     def initialize(attributes, answer_name, log)
       @new_attributes = (attributes || {}).dup
@@ -73,6 +73,16 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       @log = log
       @stopped = false
       @destroyed = false
+      @teardown_kwargs = nil
+    end
+
+    def computer_name
+      @computer_name
+    end
+
+    # The compound-era machine carries the identity the create asked for.
+    def computer_name=(value)
+      @computer_name = value
     end
 
     def create(**_attrs)
@@ -89,8 +99,8 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       true
     end
 
-    def path
-      "#{CSV}\\#{name}"
+    def network_adapters
+      @network_adapters ||= Struct.new(:rows) { def all(_opts = {}) = rows }.new([])
     end
 
     def start; end
@@ -99,9 +109,14 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       @stopped = true
     end
 
-    # The refusal lands at the failback ride — before the start step — and
-    # this strand asked for no start: the machine is Off, and the rollback's
-    # stop guard reads this.
+    # The refusal lands at the failback ride — before the start step — and the
+    # fused teardown is the rollback's one shell: the role comes off, the stop
+    # rides the script, the machine is un-built.
+    def teardown(**kwargs)
+      @teardown_kwargs = kwargs
+      @destroyed = true
+    end
+
     def state
       :Off
     end
@@ -119,6 +134,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     def initialize(answer_name, log)
       @answer_name = answer_name
       @log = log
+      @loaded = []
     end
 
     def new(attributes = nil)
@@ -127,15 +143,20 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       @built
     end
 
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(rows)
+      @loaded = Array(rows).map { |row| FailbackVm.new(row, @answer_name, @log) }
+    end
+
     attr_accessor :tag
-    attr_reader :built
+    attr_reader :built, :loaded
   end
 
   # A fog client on the the contract gem: records the role add and the failback write
   # under its own service tag. failback_error makes the write answer the way a
   # refusing cluster does, with fog's own error class.
   class CapableFog
-    attr_reader :servers
+    attr_reader :servers, :compound_calls
 
     def initialize(service_tag, log, answer_name, failback_error: nil)
       @service_tag = service_tag
@@ -143,6 +164,15 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       @failback_error = failback_error
       @servers = FailbackServers.new(answer_name, log)
       @servers.tag = service_tag
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      @log.record(@service_tag, :compound)
+      { vm: { id: VM_ID, name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
 
     def add_cluster_virtual_machine_role(**kwargs)
@@ -171,8 +201,6 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
@@ -180,8 +208,6 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
     cr.stubs(:validate_placement!)
     cr.stubs(:clusterize?).returns(clusterized)
     cr.stubs(:readback_finds_role?).returns([true, nil])
-    cr.stubs(:remove_cluster_role)
-    cr.stubs(:rollback_folder_delete?).returns(false)
     [cr, log, node]
   end
 
@@ -277,19 +303,20 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       'the cluster refused the automatic-failback setting (Unable to save property changes)'
     )
     cr, log, node = build_cr(failback_error: refusal)
-    cr.expects(:remove_cluster_role)
 
     assert_raises(Fog::Hyperv::Errors::RolePropertyWriteRefused) do
       cr.create_vm(create_attrs(computer_name: NODE, auto_failback: 'true'))
     end
 
     assert_includes log.methods_of(:node), :add_role, 'the role really was added before the refusal'
-    refute node.servers.built.stopped,
-           'the machine is Off at the refusal — before the start step, on a strand that asked for ' \
-           'no start: the rollback owes an Off machine no stop'
-    assert node.servers.built.destroyed,
+    machine = node.servers.loaded.first
+    assert machine.teardown_kwargs,
            'a machine delivered without the HA setting it was ordered with is not half-shipped: ' \
-           'the role provably added by this strand comes off and the machine is destroyed'
+           'the fused teardown is the rollback'
+    assert_equal true, machine.teardown_kwargs[:remove_cluster_role],
+                 'the role provably added by this strand comes off'
+    assert_equal true, machine.teardown_kwargs[:underlying],
+                 'a clean rollback removes the folder too — the script’s own guards decide it'
   end
 
   # ---- the Registration column: what the cluster reports ----------------------

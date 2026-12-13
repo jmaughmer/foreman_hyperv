@@ -399,8 +399,6 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     blank_domain = ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume2', nil, nil, nil, nil)
     cr.stubs(:placement_storage).returns(blank_domain)
@@ -438,6 +436,12 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
       @create_kwargs = attrs
     end
 
+    def network_adapters
+      @network_adapters ||= Struct.new(:rows) { def all(_opts = {}) = rows }.new([])
+    end
+
+    def teardown(**_kwargs); end
+
     def persisted?
       true
     end
@@ -455,13 +459,26 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     def new(_attributes = nil)
       @vm
     end
+
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(_rows)
+      [@vm]
+    end
   end
 
   class RecordingFog
-    attr_reader :servers
+    attr_reader :servers, :compound_calls
 
     def initialize(servers)
       @servers = servers
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: 'domains-guid', name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
   end
 
@@ -476,13 +493,11 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
 
     cr.create_vm(name: 'domains-standalone', start: '0', generation: 2, memory_startup: '512',
                  processor_count: '1', dynamic_memory_enabled: '0', notes: 'domains')
 
-    assert_equal 'C:\VMs', vm.create_kwargs[:path],
+    assert_equal 'C:\VMs', fog.compound_calls.first[:path],
                  'the stand-alone fallback rides unchanged'
     assert_nil vm.placement_path, 'a stand-alone machine gets no shared-volume disk folder'
   end

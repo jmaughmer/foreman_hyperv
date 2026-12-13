@@ -81,6 +81,35 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
     def new(attributes = nil)
       @built = RootedVm.new(attributes)
     end
+
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(rows)
+      Array(rows).map { |row| RootedCompoundVm.new(row) }
+    end
+  end
+
+  # The compound-era machine model: the answer's rows plus the identity the
+  # create asked for; the follow-ups only write onto it.
+  class RootedCompoundVm
+    attr_accessor :computer_name, :path, :switch_name_resolver
+
+    def initialize(attrs)
+      @attrs = attrs || {}
+    end
+
+    def name
+      @attrs[:name]
+    end
+
+    def network_adapters
+      @network_adapters ||= EmptyAdapters.new
+    end
+
+    class EmptyAdapters
+      def all(_opts = {})
+        []
+      end
+    end
   end
 
   # The node's Get-VMHost answer. Every read counts, so "the node was not
@@ -104,11 +133,20 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
   end
 
   class RootedFog
-    attr_reader :servers, :hosts
+    attr_reader :servers, :hosts, :compound_calls
 
     def initialize(node_root: NODE_ROOT, raises: false)
       @servers = RootedServers.new
       @hosts = RootedHosts.new(root: node_root, raises: raises)
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine; the payload's
+    # path IS the config-root claim these tests pin.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: 'rooted-guid', name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
   end
 
@@ -125,8 +163,6 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
     cr.stubs(:self_rung_name?).with(NODE).returns(false)
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr
   end
 
@@ -144,12 +180,13 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
 
     routed_create(cr)
 
-    assert_equal NODE_ROOT, node.servers.built.create_kwargs[:path],
+    assert_equal NODE_ROOT, node.compound_calls.first[:path],
                  'the config root of a create routed to a node is the NODE’s own answer: the ' \
                  "endpoint’s root (#{ENDPOINT_ROOT}) may be the endpoint’s local disk, and a machine " \
                  'created through the node’s client must not be named onto it'
     assert_equal 1, node.hosts.reads,
-                 'the root is read once, from the node, through the client the machine rides'
+                 'the root is read once, from the node, through the client the machine rides — ' \
+                 'the MAC range rides the same memoized report'
   end
 
   # ---- 2. a node answering no root refuses ----
@@ -161,10 +198,10 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
     error = assert_raises(ForemanHyperv::OperationRefused) { routed_create(cr) }
     assert_includes error.message, NODE.to_s, 'the refusal names the node that answered nothing'
     assert_includes error.message, 'nothing was created',
-                    'the refusal is decided before vm.create — servers.new sent nothing, so ' \
+                    'the refusal is decided before the create — the compound was never asked, so ' \
                     'there is nothing to tear down'
-    assert_nil node.servers.built.create_kwargs,
-               'a node that answers no root hears no create: the contract refuses, it does not guess'
+    assert_empty node.compound_calls,
+                 'a node that answers no root hears no create: the contract refuses, it does not guess'
   end
 
   # ---- 3. a node read that cannot answer travels up untouched ----
@@ -177,8 +214,8 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
     assert_includes error.message, 'did not answer',
                     'an unanswered read is no answer either: the transport failure travels up ' \
                     'untouched and the create does not proceed on it'
-    assert_nil node.servers.built.create_kwargs,
-               'the create was never asked of the host'
+    assert_empty node.compound_calls,
+                 'the create was never asked of the host'
   end
 
   # ---- 4. the placed routed create keeps the volume (green on both trees) ----
@@ -196,7 +233,7 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
                  start: '0', generation: 2, memory_startup: '512', processor_count: '1',
                  dynamic_memory_enabled: '0', notes: 'routed')
 
-    assert_equal VOL1, node.servers.built.create_kwargs[:path],
+    assert_equal VOL1, node.compound_calls.first[:path],
                  'a placed create’s config root is the placed volume — the contract changes only the ' \
                  'routed create that placed no volume'
     assert_equal 0, node.hosts.reads,

@@ -118,7 +118,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
   # A create that gets past the refusal reaches the endpoint, and this stub
   # makes the FIRST fog touch loud: create_vm's first read is hypervisor (the
   # endpoint self-name — reached from create_vm via the computer/hypervisor
-  # line before servers.new; without the stub it surfaces as a SocketError
+  # line before the compound; without the stub it surfaces as a SocketError
   # backtrace through create_vm). build_client is a LOCAL in create_vm
   # (hyperv.rb), not a method — stubbing it stubs nothing, so the negative
   # tests assert THIS tripwire's message.
@@ -156,7 +156,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
   test 'bootdisk automatic or blank firmware defaults to Gen 1 even when generation 2 was passed' do
     # The generation the CALLER passed is not the contract — create_vm merges
     # into its own hash and never writes back — so the proof rides the hash
-    # fog is actually handed at the second fog touch (servers.new).
+    # fog is actually handed at the compound touch (new_vm_compound).
     ['automatic', ''].each do |firmware|
       cr = create_cr
       cr.unstub(:hypervisor)
@@ -178,12 +178,10 @@ end
 class BuildTripwire
   attr_reader :attrs
 
-  def servers
-    self
-  end
-
-  def new(hash = {})
-    @attrs = hash
+  # The compound create is the fog build touch: the payload's generation IS
+  # the machine fog is handed.
+  def new_vm_compound(**payload)
+    @attrs = payload
     raise 'fog build reached'
   end
 end

@@ -188,6 +188,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
       @memory_maximum = @new_attributes[:memory_maximum]
       @memory_startup = @new_attributes[:memory_startup]
       @hard_drives = RawApiHardDrives.new([])
+      @network_adapters = RawApiNetworkAdapters.new
       @persisted = persisted
     end
 
@@ -198,6 +199,13 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     def computer_name
       @new_attributes[:computer_name]
     end
+
+    # The compound-era machine carries the identity the create asked for.
+    def computer_name=(value)
+      @new_attributes[:computer_name] = value
+    end
+
+    def teardown(**_kwargs); end
 
     def service
       nil
@@ -299,6 +307,19 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     def new(attributes = nil)
       @built = RawApiVm.new(attributes)
     end
+
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(rows)
+      Array(rows).map { |row| RawApiVm.new(row) }
+    end
+  end
+
+  # The compound-era machine's adapter collection: empty — a create's NICs
+  # ride the compound payload, not a post-create read.
+  class RawApiNetworkAdapters
+    def all(_opts = {})
+      []
+    end
   end
 
   class RawApiInterfaces
@@ -308,10 +329,19 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   class RawApiFog
-    attr_reader :servers
+    attr_reader :servers, :compound_calls
 
     def initialize
       @servers = RawApiServers.new
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine; the payload
+    # is where the create's settings land now.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: 'raw-guid', name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
 
     # vm_instance_defaults asks it, exactly as the real client answers.
@@ -402,8 +432,6 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
     cr.stubs(:validate_placement!)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr.stubs(:update_interfaces)
     cr.stubs(:update_volumes)
     [cr, fog]
@@ -465,18 +493,18 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
   # ---- 2. the create path rides the flag to the endpoint --------------------
 
-  def test_a_raw_create_asking_for_secure_boot_off_writes_off
+  def test_a_raw_create_asking_for_secure_boot_off_rides_the_compound_payload
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
     standalone_create(cr)
 
-    vm = cr.create_vm(raw_create_attrs(secure_boot_enabled: '0'))
+    cr.create_vm(raw_create_attrs(secure_boot_enabled: '0'))
 
-    assert_equal :UEFI, vm.generation, 'the double rode the create as a Gen-2 machine'
-    assert_equal :Off, vm.firmware.secure_boot,
-                 'the create handed the setter the raw 0; the setter casts it — the endpoint ' \
-                 'verb for a create that asked out of Secure Boot is EnableSecureBoot Off'
-    assert_equal 1, vm.firmware.saves
+    payload = fog.compound_calls.last
+    assert_equal 2, payload[:generation], 'the double rode the create as a Gen-2 machine'
+    assert_equal false, payload[:firmware_secure_boot],
+                 'the create handed the compound the raw 0; the cast lands in the payload — the ' \
+                 'endpoint verb for a create that asked out of Secure Boot is EnableSecureBoot Off'
   end
 
   # ---- 3. a bare secure_boot_enabled edit writes ---------------------------

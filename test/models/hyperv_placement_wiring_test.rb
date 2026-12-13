@@ -51,6 +51,7 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     # a double of that class answers to it too.
     attr_accessor :switch_name_resolver
     attr_reader :new_attributes, :create_kwargs, :placement_writes, :generation, :placement_path
+    attr_accessor :switch_name_resolver, :path
 
     def initialize(attributes)
       @new_attributes = (attributes || {}).dup
@@ -66,6 +67,17 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     def computer_name
       @new_attributes[:computer_name]
     end
+
+    # The compound-era machine carries the identity the create asked for.
+    def computer_name=(value)
+      @new_attributes[:computer_name] = value
+    end
+
+    def network_adapters
+      @network_adapters ||= Struct.new(:rows) { def all(_opts = {}) = rows }.new([])
+    end
+
+    def teardown(**_kwargs); end
 
     def placement_path=(value)
       @placement_writes << value
@@ -94,13 +106,26 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     def new(attributes = nil)
       @built = PlacementVm.new(attributes)
     end
+
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(rows)
+      Array(rows).map { |row| PlacementVm.new(row) }
+    end
   end
 
   class PlacementFog
-    attr_reader :servers
+    attr_reader :servers, :compound_calls
 
     def initialize
       @servers = PlacementServers.new
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: 'placement-guid', name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
   end
 
@@ -112,8 +137,6 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     [cr, fog]
   end
 
@@ -129,20 +152,17 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     cr.stubs(:validate_placement!)
     cr.stubs(:clusterize?).returns(false)
 
-    cr.create_vm(name: VM_NAME, cluster_name: 'mock-cluster', start: '0', generation: 2,
-                 memory_startup: '512', processor_count: '1',
-                 dynamic_memory_enabled: '0', notes: 'placement')
+    vm = cr.create_vm(name: VM_NAME, cluster_name: 'mock-cluster', start: '0', generation: 2,
+                      memory_startup: '512', processor_count: '1',
+                      dynamic_memory_enabled: '0', notes: 'placement')
 
-    placed = fog.servers.built.new_attributes[:placement_path]
-    assert_equal "#{VOL1}\\#{VM_NAME}", placed,
-                 'the placement folder rides the model the moment it is built, so fog — not a ' \
-                 'plugin join — composes the disk path from the one attribute it refuses'
-    assert_equal [placed], fog.servers.built.placement_writes,
-                 'the host create answer erases the named placement when it merges over the ' \
-                 'model; the compute resource re-asserts it through fog own declared writer, ' \
-                 'exactly once, before the disks are built'
-    assert_equal placed, fog.servers.built.placement_path,
-                 'the placement is still named when the disks of the machine are built'
+    assert_equal VOL1, fog.compound_calls.first[:path],
+                 'the placed create’s config root is the placed volume — the compound composes ' \
+                 'the machine folder and every disk path from it, in the one script'
+    assert_equal "#{VOL1}\\#{VM_NAME}", vm.path,
+                 'the machine the create answers carries its own folder as its path — the ' \
+                 'placement the old flow re-asserted after the host answer erases it, the ' \
+                 'compound never loses'
   end
 
   # ---- 3. stand-alone semantics ride unchanged ----
@@ -151,16 +171,14 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
     fog = PlacementFog.new
     cr, = build_cr(fog: fog)
 
-    cr.create_vm(name: 'placement-standalone', start: '0', generation: 2,
-                 memory_startup: '512', processor_count: '1',
-                 dynamic_memory_enabled: '0', notes: 'placement')
+    vm = cr.create_vm(name: 'placement-standalone', start: '0', generation: 2,
+                      memory_startup: '512', processor_count: '1',
+                      dynamic_memory_enabled: '0', notes: 'placement')
 
-    assert_nil fog.servers.built.new_attributes[:placement_path],
-               'a stand-alone machine names no placement: fog answers its host-root default'
-    assert_empty fog.servers.built.placement_writes,
-                 'nothing writes placement onto a stand-alone machine'
-    assert_equal 'C:\VMs', fog.servers.built.create_kwargs[:path],
+    assert_equal 'C:\VMs', fog.compound_calls.first[:path],
                  'the stand-alone config fallback rides exactly as the contract left it'
+    assert_equal "C:\\VMs\\placement-standalone", vm.path,
+                 'the stand-alone machine’s folder hangs off the host default, named by no placement'
   end
 
   # ---- 2. the plugin shim answers nothing for placement ----

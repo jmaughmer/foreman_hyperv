@@ -33,10 +33,11 @@ module ForemanHyperv
         notes: attr[:notes],
         processor_count: attr[:processor_count].to_i,
         memory_startup: attr[:memory_startup].to_i,
-        memory_minimum: attr[:memory_minimum].presence&.to_i,
-        memory_maximum: attr[:memory_maximum].presence&.to_i,
+        memory_minimum: compound_memory_bound(attr[:memory_minimum]),
+        memory_maximum: compound_memory_bound(attr[:memory_maximum]),
         dynamic_memory_enabled: Foreman::Cast.to_bool(attr[:dynamic_memory_enabled]),
-        firmware_secure_boot: attr[:secure_boot_enabled],
+        firmware_secure_boot:
+          attr[:secure_boot_enabled].nil? ? nil : Foreman::Cast.to_bool(attr[:secure_boot_enabled]),
         secure_boot_template: attr[:secure_boot_template],
         tpm_enabled: attr[:tpm_enabled].nil? ? nil : Foreman::Cast.to_bool(attr[:tpm_enabled]),
         network_adapters: compound_adapter_rows(interfaces, macs, build_client),
@@ -62,6 +63,14 @@ module ForemanHyperv
         assign_static_macs(machine, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
       end
       machine
+    end
+
+    # A memory bound the create actually carries: a blank or non-positive
+    # bound is no bound — the compound carries bounds only with dynamic
+    # memory, and a machine that never spoke them speaks no zero.
+    def compound_memory_bound(value)
+      int = value.to_i
+      int.positive? ? int : nil
     end
 
     # The rows the UI marked for removal before the machine existed never join

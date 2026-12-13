@@ -308,10 +308,14 @@ module ForemanHyperv
     end
 
     # The target node's host report, memoized per service in the request: the
-    # MAC range and the switch names both read it inside one create.
+    # MAC range and the switch names both read it inside one create. A nil
+    # answer stays memoized — a report that did not answer is not re-asked
+    # within the request.
     def node_host(service)
       @node_hosts ||= {}.compare_by_identity
-      @node_hosts[service] ||= service.hosts.first
+      return @node_hosts[service] if @node_hosts.key?(service)
+
+      @node_hosts[service] = service.hosts.first
     rescue StandardError
       nil
     end

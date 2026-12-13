@@ -42,13 +42,22 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
   # must not happen on an indeterminate create is visible as a failure.
   class FogDouble
     attr_accessor :add_behavior, :role_values, :role_error, :servers_default
-    attr_reader :add_calls, :role_calls, :fog_calls
+    attr_reader :add_calls, :role_calls, :fog_calls, :compound_calls
 
     def initialize
       @add_calls = []
       @role_calls = []
       @role_values = []
       @fog_calls = []
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine. The answer
+    # carries the machine's identity — the readback's proof reads it.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: STRAND_GUID, name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
 
     # The Add rides a real singleton method, so the plugin's send finds it
@@ -91,27 +100,25 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     end
   end
 
-  # fog's servers collection: create_vm builds the machine through
-  # client.servers.new(attributes), which hands back the unsaved Server — the
-  # double answers with the VmDouble that records every lifecycle step after.
-  # The attributes are recorded so the create can be pinned on what it
-  # actually asked fog for.
+  # fog's servers collection: the compound's rehydrate turns the answer's
+  # rows into the machine model — the double answers with the VmDouble that
+  # records every lifecycle step after.
   class ServersDouble
-    attr_reader :new_calls
+    attr_reader :loaded
 
     def initialize(vm)
       @vm = vm
-      @new_calls = []
+      @loaded = []
     end
 
-    def new(attributes = nil)
-      @new_calls << attributes
-      @vm
+    def load(rows)
+      @loaded = Array(rows)
+      [@vm]
     end
   end
 
-  # The machine fog's servers.new builds: enough of the Server interface for
-  # create_vm, with every lifecycle step recorded.
+  # The machine the compound answers: enough of the Server interface for
+  # create_vm, with the rollback's one shell recorded.
   class VmDouble
     attr_accessor :id, :name, :computer_name, :path, :generation
     # the plugin's fog extension gives every fog server this accessor;
@@ -126,44 +133,18 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
       @path = "C:\\ClusterVolume\\{#{VM_NAME}}"
       @generation = :BIOS
       @calls = []
-      @persisted = false
     end
 
-    def create(*_args)
-      @calls << :create
-      @persisted = true
-    end
-
+    # The compound-era machine is persisted the moment the create answers:
+    # its id rides the answer, and the rollback's guard reads this.
     def persisted?
-      @persisted
+      true
     end
 
-    def start
-      @calls << :start
-    end
-
-    def stop(**_kwargs)
-      @calls << :stop
-    end
-
-    # New-VM answers the machine stopped, and this strand's failure lands
-    # before the start step: the machine is Off, and the rollback's stop
-    # guard reads this.
-    def state
-      :Off
-    end
-
-    def destroy(underlying: false)
-      @calls << [:destroy, underlying]
-    end
-
-    def hard_drives
-      @calls << :hard_drives
-      []
-    end
-
-    def placement_path=(value)
-      @calls << [:placement_path=, value]
+    # The fused teardown: the rollback's one shell — role, stop, unregister
+    # and this call's own disk files, with the folder verdict the script's.
+    def teardown(**kwargs)
+      @calls << [:teardown, kwargs]
     end
   end
 
@@ -222,8 +203,6 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     cr.stubs(:placement_storage).returns(nil)
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr.stubs(:logger).returns(log)
     [cr, fog, vm, log]
   end
@@ -273,12 +252,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
                     'the proof reads past the first miss before the outcome counts as unknown'
     fog.role_calls.each { |filters| assert_equal STRAND_GUID, filters[:vm_id] }
 
-    assert_includes vm.calls, :create
-    assert_not_includes vm.calls, :stop
-    assert_not_includes vm.calls, :start
-    assert_not vm.calls.any? { |call| call.is_a?(Array) && call.first == :destroy },
-               'an indeterminate create must never destroy the machine'
-    assert_not vm.calls.include?(:hard_drives), 'must not even enumerate drives to delete them'
+    assert_empty vm.calls, 'an indeterminate create must never touch the machine'
     assert_empty fog.teardown_calls, 'no fog teardown call may reach the client on an indeterminate create'
 
     # The strand record: operator-visible, quoting the failure in safe text.
@@ -320,8 +294,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
         cr.create_vm(create_attrs)
       end
       assert_includes strand.message, failure.class.name
-      assert_not_includes vm.calls, :stop
-      assert_not(vm.calls.any? { |call| call.is_a?(Array) && call.first == :destroy })
+      assert_empty vm.calls, 'the indeterminate create touched nothing of the machine'
       assert_empty fog.teardown_calls
       assert_operator fog.role_calls.size, :>, 1
     end
@@ -338,7 +311,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     strand = assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
 
     assert_operator fog.role_calls.size, :>, 1, 'a readback that raises still spends the proof-wait'
-    assert_not vm.calls.include?(:stop)
+    assert_empty vm.calls
     assert_empty fog.teardown_calls
     assert_includes strand.message, 'Fog::Hyperv::Errors::ServiceError'
     assert(log.warnings.any? { |line| line.include?('cluster role strand') })
@@ -346,7 +319,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
 
   # --- the proof: a readback that FINDS the role ------------------------------
 
-  def test_role_found_by_id_proves_success_and_starts_the_machine
+  def test_role_found_by_id_proves_success_and_the_start_rides_the_compound
     fog = FogDouble.new
     fog.role_values = [RoleDouble.new(STRAND_GUID.upcase, "Virtual Machine #{VM_NAME}", 'node2')]
     cr, fog, vm, log = build_cr(fog: fog)
@@ -354,10 +327,11 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     result = cr.create_vm(create_attrs)
 
     assert_same vm, result
-    assert_equal 1, fog.servers.new_calls.size,
-                 'the create must build its machine through the fog servers collection'
-    assert_equal VM_NAME, fog.servers.new_calls.first[:name]
-    assert_includes vm.calls, :start, 'a proven role must not strand the create before its start'
+    assert_equal 1, fog.compound_calls.size,
+                 'the create composes its machine in the one compound'
+    assert_equal VM_NAME, fog.compound_calls.first[:name]
+    assert_equal true, fog.compound_calls.first[:start],
+                 'the create’s start flag rides the compound payload — the one script starts the machine'
     assert_equal 1, fog.role_calls.size, 'the first proof ends the retries'
     assert_not(log.warnings.any? { |line| line.include?('cluster role strand') })
     assert_empty fog.teardown_calls
@@ -385,7 +359,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     strand = assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
 
     assert_operator fog.role_calls.size, :>, 1, 'a clean absent read still spends the proof-wait'
-    assert_not vm.calls.include?(:stop)
+    assert_empty vm.calls, 'a strand touches nothing: the machine and its role stay as they are'
     assert_empty fog.teardown_calls
     assert_includes strand.message, 'readback-empty'
     assert_not_includes strand.message, '%'
@@ -405,7 +379,7 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     assert_raises(ForemanHyperv::StrandIndeterminate) { cr.create_vm(create_attrs) }
     assert_operator fog.role_calls.size, :>, 1, 'an absent answer for us still spends the proof-wait'
     assert_empty fog.teardown_calls
-    assert_not vm.calls.include?(:stop)
+    assert_empty vm.calls
   end
 
   # --- the proof-wait shape: a budget, not a schedule ---------------------------
@@ -444,28 +418,29 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     assert_equal [ForemanHyperv::ClusterRoles::ROLE_READBACK_POLL_SECONDS], slept,
                  'the first miss costs exactly one poll gap; the budget is never spent'
     assert_equal 2, fog.role_calls.size
-    assert_includes vm.calls, :start, 'a proven role reaches its start'
   end
 
   # --- the deterministic post-create path keeps its rollback ---------------------
 
-  # A failure that is certainly NOT a role strand — here a volume the create
-  # refuses after the machine already exists — is deterministic: the machine
-  # certainly never joined, and the original full-teardown rollback must
-  # survive the indeterminate rule.
+  # A failure that is certainly NOT a role strand — here the resolver wiring
+  # refusing AFTER the role is proven — is deterministic: the machine
+  # certainly exists and its role certainly went on, and the fused teardown
+  # rollback must survive the indeterminate rule.
   def test_a_deterministic_post_create_failure_still_rolls_back_completely
-    vm = VmDouble.new
-    cr, _fog, _vm, _log = build_cr(vm: vm)
-    cr.stubs(:create_volumes).raises(Foreman::Exception, 'the volume create refused')
+    fog = FogDouble.new
+    fog.role_values = [RoleDouble.new(STRAND_GUID, "Virtual Machine #{VM_NAME}", 'node1')]
+    cr, _fog, vm, _log = build_cr(fog: fog)
+    cr.stubs(:wire_switch_name_resolver).raises(Foreman::Exception, 'the resolver wiring refused')
 
     error = assert_raises(Foreman::Exception) { cr.create_vm(create_attrs) }
     assert_not error.is_a?(ForemanHyperv::StrandIndeterminate),
                'a deterministic failure is not a strand'
-    assert_not_includes vm.calls, :stop,
-                        'the strand failed before the start step: the machine is Off, and the ' \
-                        'rollback owes an Off machine no stop'
-    assert(vm.calls.any? { |call| call.is_a?(Array) && call.first == :destroy },
-           'deterministic failures keep rollback')
+    teardown = vm.calls.find { |call| call.is_a?(Array) && call.first == :teardown }
+    assert teardown, 'deterministic failures keep rollback — the fused teardown is the one shell'
+    assert_equal true, teardown.last[:remove_cluster_role],
+                 'the role provably added by this create comes off with the machine'
+    assert_equal true, teardown.last[:underlying],
+                 'a clean rollback removes the folder too — the script’s own guards decide it'
   end
 
   # The refusal classes must survive the rescue lists they were placed outside

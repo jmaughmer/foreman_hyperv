@@ -169,10 +169,21 @@ module ForemanHyperv
 
     # A node answering no root is refused, not guessed.
     def routed_config_root(node_client, node_name)
-      root = node_client.hosts.first&.virtual_machine_path
+      root = remember_node_host(node_client)&.virtual_machine_path
       return root if root.to_s.strip.present?
 
       raise ForemanHyperv::OperationRefused.new(ROUTED_CONFIG_ROOT_REFUSAL, node: sanitize_text(node_name))
+    end
+
+    # The node's host report, read WITHOUT the graceful rescue: the config
+    # root's transport failure travels up untouched, and the report it did
+    # answer stays memoized for the reads that follow inside one create (the
+    # MAC range reads the same report through node_host).
+    def remember_node_host(node_client)
+      @node_hosts ||= {}.compare_by_identity
+      return @node_hosts[node_client] if @node_hosts.key?(node_client)
+
+      @node_hosts[node_client] = node_client.hosts.first
     end
 
     # One shell, one JSON answer: the answering cluster is witnessed FIRST, both legs
