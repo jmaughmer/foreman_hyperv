@@ -59,11 +59,19 @@ module ForemanHyperv
          'the node that owns the machine. Nothing was asked of the host and ' \
          'nothing was created.')
 
-    # A SEPARATE Fog::Compute per node; one instance per node.
+    # A SEPARATE Fog::Compute per node; one instance per node. Pooled under
+    # the node's own endpoint URL when hyperv_keep_session is on (the pool is
+    # inert while the setting is off).
     def client_for_node(node_name)
       @node_clients ||= {}
-      @node_clients[node_name.to_s.strip.downcase.delete_suffix('.')] ||=
-        ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(node_endpoint(node_name))))
+      normalized = node_name.to_s.strip.downcase.delete_suffix('.')
+      @node_clients[normalized] ||= begin
+        endpoint = node_endpoint(node_name)
+        key = session_pool_key(endpoint)
+        ForemanHyperv::ClientPool.checkout(key) do
+          ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(endpoint)), pool_key: key)
+        end
+      end
     end
 
     # Never cached: a second thread must not share a client's per-connection WinRM scratch.

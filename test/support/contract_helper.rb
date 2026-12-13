@@ -53,10 +53,13 @@ module ContractHelper
   # extended the list (contract first): the power-status fan-out reads
   # (get_scvmm_vm_states/get_vm_states), the one-script create finisher, the
   # batch adapter MAC read, the disk expand verb (now wired into Edit Host),
-  # the compound direct/cluster create, and the checkpoint visibility/cleanup
-  # pair in both modes. The nine without a fog implementation yet are an
-  # annotated red on the Real-class leg until the 0.3.0 fog surface lands —
-  # the red names the pending work, it never hides drift.
+  # the compound direct/cluster create, the checkpoint visibility/cleanup
+  # pair in both modes, and the warm-session pool's reuse gate (reusable? —
+  # a capability probe, not a request: the double answers it from the same
+  # answers hash the scripted requests ride). The nine without a fog
+  # implementation yet are an annotated red on the Real-class leg until the
+  # 0.3.0 fog surface lands — the red names the pending work, it never hides
+  # drift.
   FOG_CLIENT_CONTRACT = %i[
     servers clusters cluster_nodes cluster_virtual_machine_roles
     hosts switches local_host_names supports_clusters?
@@ -72,7 +75,7 @@ module ContractHelper
     get_scvmm_vm_states finish_scvmm_vm get_scvmm_vm_network_adapters
     expand_scvmm_vm_hard_disk_drive get_vm_states new_vm_compound
     get_vm_checkpoints remove_vm_checkpoint get_scvmm_vm_checkpoints
-    remove_scvmm_vm_checkpoint
+    remove_scvmm_vm_checkpoint reusable?
   ].freeze
 
   def verify_fog_double!(double)

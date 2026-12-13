@@ -155,8 +155,26 @@ module ForemanHyperv
     end
 
     # Composition only: building the client never dials for the endpoint's self-reported names.
+    # With hyperv_keep_session on, the client is checked out of (and checked
+    # back into, at request end) the warm-session pool under the connection's
+    # own key; the pool is inert while the setting is off.
     def client
-      @client ||= ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(url, primary: true)))
+      @client ||= begin
+        key = session_pool_key
+        ForemanHyperv::ClientPool.checkout(key) do
+          ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(url, primary: true)),
+                                              pool_key: key)
+        end
+      end
+    end
+
+    # The pool key: the resource's id and the connection fingerprint — an
+    # edit to the connection changes the fingerprint, so the pool never hands
+    # one endpoint's warm client to another's request. A node client appends
+    # its own endpoint URL.
+    def session_pool_key(node_url = nil)
+      key = "#{id}:#{connection_fingerprint}"
+      node_url.present? ? "#{key}:#{node_url}" : key
     end
 
     # The one option bag every client is composed from. `primary: true` is the

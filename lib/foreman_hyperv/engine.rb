@@ -76,6 +76,18 @@ module ForemanHyperv
                                       'before it fetches. Blank (the default) keeps the host\'s ' \
                                       'own certificate validation; a value that is not 64 hex ' \
                                       'digits refuses the transfer before the wire.'))
+              setting(:hyperv_keep_session,
+                      type: :boolean,
+                      default: false,
+                      full_name: N_('Hyper-V warm session pool'),
+                      description: N_('Keep one idle WinRM session per Foreman process for reuse by ' \
+                                      'the next request to the same endpoint (direct, cluster, and ' \
+                                      'SCVMM modes alike), so consecutive requests skip authentication ' \
+                                      'and module import. Off (the default) closes every session at ' \
+                                      'request end. Before enabling, check the WinRS shell ceiling on ' \
+                                      'the Hyper-V hosts (winrm get winrm/config/winrs, ' \
+                                      'MaxShellsPerUser): the pool holds at most one extra idle ' \
+                                      'session per process, whatever the endpoint\'s shape.'))
             end
           end
         end

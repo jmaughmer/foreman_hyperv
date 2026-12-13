@@ -41,6 +41,25 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
   # rubocop:disable-next Lint/EmptyClass
   class UnclosableClient; end
 
+  # A fog client the pool can judge: the reuse gate the warm session asks,
+  # and the close counter the pool's answers are measured with.
+  class PooledClient
+    attr_reader :close_count
+
+    def initialize(reusable: true)
+      @close_count = 0
+      @reusable = reusable
+    end
+
+    def reusable?
+      @reusable
+    end
+
+    def close
+      @close_count += 1
+    end
+  end
+
   def setup
     unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
       skip 'Needs a booted Foreman (rake test:plugins): these cover registry semantics.'
@@ -55,6 +74,25 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
 
   def teardown
     ForemanHyperv::ClientRegistry.close_all
+    ForemanHyperv::ClientPool.close_all
+  end
+
+  # The cancellable stand-in for the idle timer: the tests fire the timer's
+  # own callback (ClientPool.expire_idle) when they need it to run.
+  def fake_task
+    task = Object.new
+    task.define_singleton_method(:cancel) { nil }
+    task
+  end
+
+  # The pool's world for one test: the setting pinned, the pool drained on
+  # both sides so no entry outlives the test that made it.
+  def with_keep_session(enabled)
+    Setting.stubs(:[]).with(:hyperv_keep_session).returns(enabled)
+    ForemanHyperv::ClientPool.close_all
+    yield
+  ensure
+    ForemanHyperv::ClientPool.close_all
   end
 
   # ---- track / close_all ----
@@ -157,5 +195,131 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
     assert_raises(ForemanHyperv::OperationRefused) { task.run }
 
     assert_equal 1, client.close_count, 'a failed pull still ends its shells'
+  end
+
+  # ---- the warm-session pool: one idle client per process, opt-in ---------------
+
+  def test_the_pool_is_inert_while_the_setting_is_off
+    with_keep_session(false) do
+      client = PooledClient.new
+      ForemanHyperv::ClientRegistry.track(client, pool_key: 'k1')
+      ForemanHyperv::ClientRegistry.close_all
+
+      assert_equal 1, client.close_count, 'the tracked client closes at request end — the pool takes nothing'
+
+      built = false
+      result = ForemanHyperv::ClientPool.checkout('k1') { built = true; :fresh }
+      assert built, 'a checkout with the pool off builds fresh'
+      assert_equal :fresh, result
+    end
+  end
+
+  def test_a_warm_client_is_checked_back_out_for_the_same_key
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      client = PooledClient.new
+      ForemanHyperv::ClientRegistry.track(client, pool_key: 'k1')
+      ForemanHyperv::ClientRegistry.close_all
+
+      again = ForemanHyperv::ClientPool.checkout('k1') { :fresh }
+
+      assert_same client, again, 'the next request to the same endpoint reuses the warm session'
+      assert_equal 0, client.close_count
+    end
+  end
+
+  def test_a_client_that_refuses_reuse_closes_at_checkin
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      client = PooledClient.new(reusable: false)
+      ForemanHyperv::ClientRegistry.track(client, pool_key: 'k1')
+      ForemanHyperv::ClientRegistry.close_all
+
+      assert_equal 1, client.close_count, 'a tainted client never waits idle'
+
+      built = false
+      ForemanHyperv::ClientPool.checkout('k1') { built = true; :fresh }
+      assert built, 'and the next request builds fresh'
+    end
+  end
+
+  def test_the_idle_cap_evicts_the_oldest_entry
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      first = PooledClient.new
+      second = PooledClient.new
+      ForemanHyperv::ClientRegistry.track(first, pool_key: 'k1')
+      ForemanHyperv::ClientRegistry.close_all
+      ForemanHyperv::ClientRegistry.track(second, pool_key: 'k2')
+      ForemanHyperv::ClientRegistry.close_all
+
+      assert_equal 1, first.close_count,
+                   'the cap is one idle client per process: the newest check-in evicts the oldest'
+      assert_equal 0, second.close_count
+      assert_same second, ForemanHyperv::ClientPool.checkout('k2') { :fresh }
+    end
+  end
+
+  def test_a_forked_process_drops_the_pool_without_closing_the_parent_s_sockets
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      parent_client = PooledClient.new
+      ForemanHyperv::ClientRegistry.track(parent_client, pool_key: 'k1')
+      ForemanHyperv::ClientRegistry.close_all
+
+      real_pid = Process.pid
+      Process.stubs(:pid).returns(real_pid + 1)
+      built = false
+      result = ForemanHyperv::ClientPool.checkout('k1') { built = true; :fresh }
+
+      assert_equal 0, parent_client.close_count, "the child never closes the parent's duped sockets"
+      assert built
+      assert_equal :fresh, result
+    ensure
+      Process.unstub(:pid)
+    end
+  end
+
+  def test_the_idle_timer_closes_a_still_idle_client
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      client = PooledClient.new
+      ForemanHyperv::ClientRegistry.track(client, pool_key: 'k1')
+      ForemanHyperv::ClientRegistry.close_all
+
+      ForemanHyperv::ClientPool.expire_idle(client)
+
+      assert_equal 1, client.close_count, 'the idle timer closes what is still idle'
+      built = false
+      ForemanHyperv::ClientPool.checkout('k1') { built = true; :fresh }
+      assert built, 'and the expired entry answers the next request with a fresh build'
+    end
+  end
+
+  def test_the_idle_timer_never_closes_a_checked_out_client
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      client = PooledClient.new
+      ForemanHyperv::ClientRegistry.track(client, pool_key: 'k1')
+      ForemanHyperv::ClientRegistry.close_all
+      warm = ForemanHyperv::ClientPool.checkout('k1') { :fresh }
+
+      ForemanHyperv::ClientPool.expire_idle(warm)
+
+      assert_same client, warm
+      assert_equal 0, client.close_count, "the identity check: a stale timer never closes a live request's client"
+    end
+  end
+
+  def test_a_client_born_too_old_never_waits_idle
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      client = PooledClient.new
+      old = Time.now.utc.to_f - (ForemanHyperv::ClientPool::MAX_AGE.to_i + 1)
+
+      ForemanHyperv::ClientPool.checkin('k1', client, born_at: old)
+
+      assert_equal 1, client.close_count, 'the age ceiling closes a stale candidate at check-in'
+    end
   end
 end
