@@ -384,6 +384,30 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # A pre-flight that carried no chain leg leaves the chain question to the
   # live fallback, asked once through the machine's node-scoped service where
   # it has one — and a fallback that dies mid-read is still :unknown.
+  # Saved holds its state in a file: the teardown discards it with its own
+  # Remove-VMSavedState branch — the pre-stop verb is for the live states.
+  def test_a_saved_machine_rides_the_teardown_discard_not_the_pre_stop
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    vm.state = :Saved
+
+    cr.destroy_vm(VM_GUID)
+
+    refute_includes vm.calls, [:stop, { turn_off: true }],
+                    'the stop verb is not asked of a Saved machine'
+    assert vm.calls.any? { |call| call.is_a?(Array) && call.first == :destroy },
+           'the teardown rides — it discards the saved state itself'
+  end
+
+  def test_a_running_machine_still_stops_hard_before_removal
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+
+    cr.destroy_vm(VM_GUID)
+
+    assert_includes vm.calls, [:stop, { turn_off: true }]
+  end
+
   def test_a_pre_flight_without_the_chain_leg_asks_the_chain_live
     fog = allow_standalone(GateFog.new)
     fog.omit_checkpoints_leg = true

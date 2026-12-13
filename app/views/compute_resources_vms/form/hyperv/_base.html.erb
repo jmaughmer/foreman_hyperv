@@ -56,9 +56,10 @@
 <% cluster_errors.each do |err| -%>
 <div class="alert alert-warning alert-dismissable">
   <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
-  <%# PSError carries the PowerShell detail in #info; Foreman errors already name
-      themselves in #message, so the suffix rides only what has it. -%>
-  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= err.message %><%= " (#{err.info})" if err.respond_to?(:info) %></span>
+  <%# The banner carries the sanitized user-facing message only: the raw
+      PowerShell stdout (PSError's #info) can name paths, accounts, and
+      internals the browser must not see. -%>
+  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= ForemanHyperv::Text.sanitize(err.message) %></span>
 </div>
 <% end -%>
 

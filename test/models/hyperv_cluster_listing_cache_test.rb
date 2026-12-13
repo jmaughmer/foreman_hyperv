@@ -74,6 +74,38 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     end
   end
 
+  # The cluster double: fog's own nodes/shared_volumes getters dial eagerly
+  # (the defect the cache rules contain), so the double's getters dial
+  # through the collection — the count the tests make — and the service's
+  # collections hydrate the cached rows.
+  class FakeCluster
+    attr_reader :name, :service
+
+    def initialize(nodes: nil, volumes: nil, name: 'HV-C1')
+      @name = name
+      @nodes = nodes
+      @volumes = volumes || nodes
+      @service = FakeService.new(@nodes, @volumes)
+    end
+
+    def nodes
+      @nodes.all
+    end
+
+    def shared_volumes
+      @volumes.all
+    end
+
+    class FakeService
+      attr_reader :cluster_nodes, :cluster_shared_volumes
+
+      def initialize(nodes, volumes)
+        @cluster_nodes = nodes
+        @cluster_shared_volumes = volumes
+      end
+    end
+  end
+
   # The minimal ComputeResourceCache contract the plugin leans on: store on
   # success, hand back what was stored, drop on delete.
   class FakeCache
@@ -110,20 +142,23 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   def test_the_node_listing_dials_once_across_reads
     cr = build_cr
     collection = Collection.new(%w[NODE1 NODE2])
-    cluster.stubs(:nodes).returns(collection)
+    cluster = FakeCluster.new(nodes: collection)
 
     first = cr.send(:cached_cluster_nodes, cluster)
+
+    assert_equal 1, collection.all_calls, 'the cold miss dials once'
+    assert_equal %w[NODE1 NODE2], first.map(&:name)
+
     second = cr.send(:cached_cluster_nodes, cluster)
 
-    assert_equal %w[NODE1 NODE2], first.map(&:name)
     assert_equal %w[NODE1 NODE2], second.map(&:name)
-    assert_equal 1, collection.all_calls, 'the second read rode the cache'
+    assert_equal 1, collection.all_calls, 'the warm hit makes zero WinRM calls'
   end
 
   def test_a_dropping_invalidate_makes_the_next_read_dial_again
     cr = build_cr
     collection = Collection.new(%w[NODE1])
-    cluster.stubs(:nodes).returns(collection)
+    cluster = FakeCluster.new(nodes: collection)
 
     cr.send(:cached_cluster_nodes, cluster)
     cr.send(:invalidate_hyperv_cache, cr.send(:cluster_nodes_cache_key, cluster))
@@ -135,7 +170,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   def test_a_read_that_raised_stored_nothing
     cr = build_cr
     collection = Collection.new([], raise_error: SocketError.new('node down'))
-    cluster.stubs(:nodes).returns(collection)
+    cluster = FakeCluster.new(nodes: collection)
 
     assert_raises(SocketError) { cr.send(:cached_cluster_nodes, cluster) }
     assert_raises(SocketError) { cr.send(:cached_cluster_nodes, cluster) }
@@ -146,6 +181,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   def test_a_collection_that_cannot_re_load_passes_through_uncached
     cr = build_cr
     plain = [%w[NODE1], %w[NODE2]]
+    cluster = stub('cluster', name: 'HV-C1', service: stub('service', cluster_nodes: Object.new))
     cluster.stubs(:nodes).returns(plain)
 
     assert_same plain, cr.send(:cached_cluster_nodes, cluster),
@@ -155,7 +191,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   def test_the_shared_volumes_follow_the_same_rule
     cr = build_cr
     collection = Collection.new(['C:\\ClusterVolume'])
-    cluster.stubs(:shared_volumes).returns(collection)
+    cluster = FakeCluster.new(volumes: collection)
 
     cr.send(:cached_shared_volumes, cluster)
     cr.send(:cached_shared_volumes, cluster)
@@ -221,7 +257,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   def test_the_node_names_ride_the_cached_node_list
     cr = build_cr # the stand-alone scope stub: the key's scope is not the claim
     collection = Collection.new(%w[NODE1 NODE2])
-    cluster.stubs(:nodes).returns(collection)
+    cluster = FakeCluster.new(nodes: collection)
     cr.stubs(:endpoint_cluster).returns(cluster)
 
     assert_equal %w[NODE1 NODE2], cr.send(:cluster_node_names)

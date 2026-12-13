@@ -37,7 +37,7 @@
 <% fabric_errors.each do |err| -%>
 <div class="alert alert-warning alert-dismissable">
   <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
-  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= err.message %><%= " (#{err.info})" if err.respond_to?(:info) %></span>
+  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= ForemanHyperv::Text.sanitize(err.message) %></span>
 </div>
 <% end -%>
 

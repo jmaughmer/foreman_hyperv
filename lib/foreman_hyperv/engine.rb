@@ -59,7 +59,7 @@ module ForemanHyperv
                                       'URL keeps transfers dormant.'))
               setting(:hyperv_bootdisk_async_pull_mb,
                       type: :integer,
-                      default: 64,
+                      default: 5,
                       full_name: N_('Hyper-V boot disk async pull threshold (MB)'),
                       description: N_('Boot disk images larger than this many megabytes transfer ' \
                                       'to the host in a background task, so a multi-minute wide-' \

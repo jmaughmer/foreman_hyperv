@@ -204,6 +204,29 @@ class HypervStaticMacTest < ActiveSupport::TestCase
                      'two adapters on one machine never receive one MAC'
   end
 
+  # A machine built on a routed node takes its static MACs from THAT
+  # node's own administered range — read over the machine's own client —
+  # never the endpoint's cached report. Every Hyper-V node administers its
+  # own range, and a MAC borrowed from another node's bounds can collide on
+  # the node the machine actually lands on.
+  def test_a_routed_machine_reads_its_own_nodes_mac_range
+    cr, vm = build_cr(nics: [NicDouble.new(dynamic: true)])
+    node_host = stub('node-host', name: 'NODE2',
+                                  mac_address_minimum: '00155D2FD200', mac_address_maximum: '00155D2FD2FF')
+    node_service = stub('node-service', hosts: stub('hosts', first: node_host),
+                                        get_vm_network_adapter: [])
+    vm.stubs(:service).returns(node_service)
+
+    cr.send(:create_interfaces, vm, ATTRS)
+
+    nic = vm.network_adapters.first
+    assert_not_predicate nic, :dynamic_mac_address_enabled
+    assert_operator mac_value(nic.mac_address), :>=, mac_value('00155D2FD200'),
+                    'the walk starts inside the target node\'s range'
+    assert_operator mac_value(nic.mac_address), :<=, mac_value('00155D2FD2FF'),
+                    'and stays inside the target node\'s bounds'
+  end
+
   def test_the_walk_steps_over_a_mac_the_listener_refuses
     name = 'web01.example.com'
     refused = first_candidate(name)

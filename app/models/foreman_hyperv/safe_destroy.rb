@@ -43,11 +43,14 @@ module ForemanHyperv
 
     # A leading UNC pair is the path's identity (\\server is not server), so
     # it survives the collapse; the body still collapses repeated separators
-    # and drops a trailing one.
+    # and drops a trailing one — except a drive root, which keeps it: 'D:\' is
+    # not 'D:' (the bare drive names the current directory on it — a different
+    # path, and a deletion target that must never be truncated into one).
     def normalize_windows_path(path)
       s = path.to_s.tr('/', '\\')
       prefix = s.start_with?('\\\\') ? '\\\\' : ''
-      body = s.delete_prefix(prefix).gsub(/\\{2,}/, '\\').sub(/\\\z/, '')
+      body = s.delete_prefix(prefix).gsub(/\\{2,}/, '\\')
+      body = body.sub(/\\\z/, '') unless body.match?(/\A[A-Za-z]:\\?\z/)
       "#{prefix}#{body}"
     end
 

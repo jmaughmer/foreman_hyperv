@@ -247,9 +247,48 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     host.update(attributes)
 
     copied = attributes['compute_attributes']['interfaces_attributes']
-    assert_equal %w[0 4 5], copied.keys,
-                 'the physical row, the new managed row, and the row that names no type; ' \
-                 'BMC, bond, virtual alias, and the unresolvable id stay out'
+    assert_equal %w[0 1 2], copied.keys,
+                 'the physical row, the new managed row, and the row that names no type — re-indexed ' \
+                 'DENSELY the way fog builds them; BMC, bond, virtual alias, and the unresolvable id stay out'
+  end
+
+  # The leak class the review found: the form's row partials and the API's STI
+  # injection carry keys the validation gate does not know (type, subnet6_id,
+  # virtual, link, mtu) — a row wearing one used to refuse the whole Edit Host
+  # save. The compute-side copy carries only gate-known keys; the form-facing
+  # labels (tag, attached_to) stay on the host side.
+  def test_the_wire_row_drops_the_keys_the_gate_does_not_know
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1')]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1', 'type' => 'Nic::Managed',
+                                                         'subnet6_id' => 3, 'virtual' => 'false',
+                                                         'link' => 'true', 'mtu' => 9000,
+                                                         'switch_name' => 'vSwitch0', 'tag' => 'red',
+                                                         'attached_to' => 'net0' } } }
+
+    host.update(attributes)
+
+    row = attributes['compute_attributes']['interfaces_attributes']['0']
+    assert_equal({ 'id' => 'nic-1', 'switch_name' => 'vSwitch0' }, row,
+                 'the wire keeps the gate-known keys and drops every form-facing one')
+  end
+
+  # A sparse posting (a deleted row left a gap) re-indexes densely: the
+  # compute side and fog build their rows on the same key space, so change
+  # detection merges on exact keys instead of missing every gapped row.
+  def test_sparse_form_rows_are_reindexed_dense
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1'), FakeNicRecord.new('nic-2')]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1', 'switch_name' => 'sw0' },
+                                                '5' => { 'id' => 'nic-2', 'switch_name' => 'sw1' } } }
+
+    host.update(attributes)
+
+    copied = attributes['compute_attributes']['interfaces_attributes']
+    assert_equal %w[0 1], copied.keys
+    assert_equal 'sw1', copied['1']['switch_name'], 'the gapped row rides its dense index'
   end
 
   def test_an_array_submission_is_copied_under_string_indexes
@@ -417,6 +456,10 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
                  'the nested wire block survives the strip — the LS-edit refusal reads logical_switch_id')
   end
 
+  # The strip drops what the gate does not know; it cannot drop what the gate
+  # must judge. An unknown key dies in the strip, but a key the gate knows
+  # carrying a value it refuses — a device identifier none of its three shapes
+  # matches — rides the strip and still meets the refusal.
   def test_the_strip_does_not_weaken_the_input_gate
     host = build_host
     clean = { 'compute_attributes' => {},
@@ -426,7 +469,7 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     ForemanHyperv::InputValidation.validate_hash!(clean['compute_attributes'], context: :vm)
 
     bogus = { 'compute_attributes' => {},
-              'interfaces_attributes' => [{ 'type' => 'Nic::Managed', 'scvmm_bogus' => 'x' }] }
+              'interfaces_attributes' => [{ 'type' => 'Nic::Managed', 'identity' => 'not a device id' }] }
     host.attributes = bogus
     assert_raises(ForemanHyperv::UnsafeIdentifier) do
       ForemanHyperv::InputValidation.validate_hash!(bogus['compute_attributes'], context: :vm)

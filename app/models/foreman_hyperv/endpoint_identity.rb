@@ -308,7 +308,7 @@ module ForemanHyperv
     end
 
     def endpoint_host_name
-      URI.parse(url.to_s).host.to_s.strip.downcase.presence
+      URI.parse(url.to_s).host.to_s.strip.downcase.delete_suffix('.').presence
     rescue URI::Error
       nil
     end

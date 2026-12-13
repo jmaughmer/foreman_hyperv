@@ -36,14 +36,7 @@ module ForemanHyperv
         vm.memory_minimum = merged[:memory_minimum].to_i if flag_named || attr.key?(:memory_minimum)
         vm.memory_maximum = merged[:memory_maximum].to_i if flag_named || attr.key?(:memory_maximum)
       end
-      # false.present? is false in ActiveSupport — gating on presence would
-      # silently skip the disable the caller explicitly asked for.
-      if vm.generation == :UEFI && attr.key?(:tpm_enabled) && !attr[:tpm_enabled].nil? && attr[:tpm_enabled] != ''
-        security = vm.security
-        security.tpm_enabled = Foreman::Cast.to_bool(merged[:tpm_enabled])
-        security.change_key_protector :new if security.tpm_enabled && security.key_protector.nil?
-        security.save
-      end
+      apply_tpm_attribute(vm, merged) if tpm_edit_asked?(vm, attr)
       if merged[:foreman_firmware].present? && attr.key?(:foreman_firmware)
         # The generation of an existing VM can not be changed, only its secure boot setting
         apply_firmware_attributes(merged, set_generation: false)
@@ -60,6 +53,26 @@ module ForemanHyperv
       # Preferred owners applied after the save, so a refusal never half-writes.
       apply_preferred_owners(vm, attr[:preferred_owners]) if attr.key?(:preferred_owners)
       vm
+    end
+
+    # The TPM guard: an edit naming the flag on a UEFI machine. false's
+    # presence is false in ActiveSupport — gating the write on presence would
+    # silently skip the disable the caller explicitly asked for.
+    def tpm_edit_asked?(vm, attr)
+      vm.generation == :UEFI && attr.key?(:tpm_enabled) && !attr[:tpm_enabled].nil? && attr[:tpm_enabled] != ''
+    end
+
+    # An unchanged ask writes nothing: the security save is its own wire call,
+    # and an edit that repeats the machine's answer must not pay it — nor mint
+    # a key protector the machine already holds.
+    def apply_tpm_attribute(vm, merged)
+      security = vm.security
+      requested = Foreman::Cast.to_bool(merged[:tpm_enabled])
+      return if security.tpm_enabled == requested
+
+      security.tpm_enabled = requested
+      security.change_key_protector :new if requested && security.key_protector.nil?
+      security.save
     end
 
     def update_required?(old_attrs, new_attrs)

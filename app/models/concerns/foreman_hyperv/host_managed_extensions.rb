@@ -138,21 +138,15 @@ module ForemanHyperv
       compute ||= attributes['compute_attributes'] = {}
       compute['interfaces_attributes'] ||= {}
 
-      indexed_interface_rows(ifaces).each do |(idx, interface)|
-        next unless hyperv_adapter_row?(interface)
-
-        compute['interfaces_attributes'][idx] = wire_row(interface)
-      end
-    end
-
-    # The web form posts an indexed hash; the Foreman API posts an array. Both
-    # key the rows by STRING index: fog builds its rows with index.to_s, and
-    # change-detect merges the two sides on exact keys.
-    def indexed_interface_rows(ifaces)
-      if ifaces.is_a?(Hash)
-        ifaces.map { |idx, interface| [idx.to_s, interface] }
-      else
-        ifaces.each_with_index.map { |interface, idx| [idx.to_s, interface] }
+      # The web form posts an indexed hash; the Foreman API posts an array.
+      # The rows that ride are filtered FIRST and numbered DENSELY after: fog
+      # builds its rows with index.to_s, and change-detect merges the two
+      # sides on exact keys — numbering before the filter leaves a gapped
+      # row's old index on the wire, where it never meets its fog row.
+      rows = ifaces.is_a?(Hash) ? ifaces.values : ifaces
+      rows = rows.select { |interface| hyperv_adapter_row?(interface) }
+      rows.each_with_index do |interface, idx|
+        compute['interfaces_attributes'][idx.to_s] = wire_row(interface)
       end
     end
 
@@ -173,14 +167,16 @@ module ForemanHyperv
         !Foreman::Cast.to_bool(entry['virtual'] || entry[:virtual])
     end
 
-    # Core's API controller injects the STI discriminator (type) into every
-    # id-less row, and the form's row partials emit it for every row; the wire
-    # has no -Type parameter and the input gate is strict by design. The
-    # compute-side copy drops the form-facing key — the submitted row keeps it
-    # for nested-attributes assignment. Rows are Hash-like by here (the
-    # admission filter rejects anything else), so except never meets raw params.
+    # The compute-side copy carries only the keys the validation gate itself
+    # accepts — the same fixpoint validate_hash! enforces on every row, so a
+    # wire row can never be refused for a key it carries. The form-facing
+    # labels (the tag, the attachment) stay on the host side; the leak class
+    # the review found (type, subnet6_id, virtual, link, mtu — keys the gate
+    # does not know) dies here instead of refusing the whole Edit Host save.
+    # The submitted row keeps everything for nested-attributes assignment.
     def wire_row(interface)
-      interface.except('type', :type)
+      gate = ForemanHyperv::InputValidation::NIC_KEYS.map(&:to_s) - %w[tag attached_to]
+      interface.to_h.transform_keys(&:to_s).slice(*gate)
     end
   end
 end

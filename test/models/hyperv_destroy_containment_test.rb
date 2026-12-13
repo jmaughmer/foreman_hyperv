@@ -156,4 +156,15 @@ class HypervDestroyContainmentTest < ActiveSupport::TestCase
     assert allowed?(cr, vm, '\\\\fileserver\\share\\vm1\\disk.vhdx'),
            'a disk in the UNC machine folder deletes as any other'
   end
+
+  def test_a_drive_root_keeps_its_trailing_separator
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: 'http://hv.example:5985/wsman', user: 'u', password: 'p')
+
+    assert_equal 'D:\\', cr.send(:normalize_windows_path, 'D:/'),
+                 'the slash form answers the backslash drive root'
+    assert_equal 'D:\\', cr.send(:normalize_windows_path, 'D:\\'),
+                 "a drive root never truncates into the bare drive — 'D:' names the current directory on it"
+    assert_equal 'C:\\VMs', cr.send(:normalize_windows_path, 'C:\\VMs\\'),
+                 'an ordinary trailing separator still drops'
+  end
 end

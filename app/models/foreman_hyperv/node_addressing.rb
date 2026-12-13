@@ -62,7 +62,7 @@ module ForemanHyperv
     # A SEPARATE Fog::Compute per node; one instance per node.
     def client_for_node(node_name)
       @node_clients ||= {}
-      @node_clients[node_name.to_s.strip.downcase] ||=
+      @node_clients[node_name.to_s.strip.downcase.delete_suffix('.')] ||=
         ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(node_endpoint(node_name))))
     end
 
@@ -79,7 +79,7 @@ module ForemanHyperv
     def endpoint_serves_node?(node_name)
       return false if node_name.blank?
 
-      asked = node_name.to_s.strip.downcase
+      asked = node_name.to_s.strip.downcase.delete_suffix('.')
       endpoint = endpoint_host_name
       # The short-name step is a hostname rule: an IPv4 endpoint has no first
       # label to skip to, and "192" must never answer for it.
@@ -94,7 +94,7 @@ module ForemanHyperv
       # the instance's life.
       @endpoint_self_names ||= begin
         reported = client.local_host_names if client.respond_to?(:local_host_names)
-        names = Array(reported).map { |n| n.to_s.strip.downcase }.reject(&:empty?)
+        names = Array(reported).map { |n| n.to_s.strip.downcase.delete_suffix('.') }.reject(&:empty?)
         names.freeze if names.any?
       end
       @endpoint_self_names ? @endpoint_self_names.include?(asked) : false
@@ -110,12 +110,12 @@ module ForemanHyperv
         node, value = line.split('=', 2)
         next if node.nil? || value.nil? || node.strip.empty? || value.strip.empty?
 
-        [node.strip.downcase, value.strip]
+        [node.strip.downcase.delete_suffix('.'), value.strip]
       end.to_h
     end
 
     def node_override(node_name)
-      node_override_map[node_name.to_s.strip.downcase]
+      node_override_map[node_name.to_s.strip.downcase.delete_suffix('.')]
     end
 
     # Scheme and port from the compute resource, identity from the override or the
@@ -231,7 +231,7 @@ module ForemanHyperv
 
     # An interface counts for placement traffic only when its network carries Role = 3.
     def discover_node_address(node_name)
-      node = node_name.to_s.strip.downcase
+      node = node_name.to_s.strip.downcase.delete_suffix('.')
       # Forces the memoised read; the refusal, if any, rides its result.
       cluster_node_addresses
       if @cluster_node_address_refusal

@@ -12,13 +12,27 @@ on:
     - cron: '0 4 * * *'
 
 jobs:
-  foreman-5-0:
-    name: Foreman 5.0
+  foreman-3-14:
+    name: Foreman 3.14
     uses: theforeman/actions/.github/workflows/foreman_plugin.yml@v1
     with:
       plugin: foreman_hyperv
-      foreman_version: 5.0-stable
+      foreman_version: 3.14-stable
       additional_packages: libkrb5-dev
+
+  # The plugin's own JavaScript answers no lint step in the shared workflow:
+  # a standalone job keeps the form JS honest on every push. eslint pins 8 —
+  # 9 reads only the flat config and refuses the plugin's .eslintrc.json.
+  eslint:
+    name: ESLint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Lint the plugin JavaScript
+        run: npx -y eslint@8 app/assets/javascripts/foreman_hyperv/*.js
 
   foreman-develop:
     name: Foreman develop

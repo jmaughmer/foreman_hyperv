@@ -54,13 +54,15 @@ module ForemanHyperv
     end
 
     # A switch GUID names one node's switch; translate back to the shared name
-    # so fog dials Get-VMSwitch -Name on the node the machine lives on.
-    def resolve_nic_switch(iface)
+    # so fog dials Get-VMSwitch -Name on the node the machine lives on. The
+    # read rides the machine's own node: a routed create asks THAT node's
+    # switches — the GUID names its fabric.
+    def resolve_nic_switch(iface, switch_host = nil)
       iface ||= {}
       guid = iface[:switch_id].presence
       return iface unless guid
 
-      shared = switches(nil).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }
+      shared = switches(switch_host).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }
       return iface unless shared
 
       iface.merge(switch_name: shared.name).except(:switch_id)
@@ -72,12 +74,13 @@ module ForemanHyperv
       interfaces.reject! { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
       logger.debug "Creating interfaces with: #{interfaces}"
       media_boot = attr[:provision_method].to_s == 'bootdisk'
+      switch_host = switch_host_for(vm)
       first_provisioned = false
       interfaces.each do |iface|
         # The VM is pre-created with one NIC regardless of given creation options, so configure that one first
         nic = first_provisioned ? nil : vm.network_adapters.first
         first_provisioned = true
-        configure_created_nic(nic || vm.network_adapters.new, iface, media_boot)
+        configure_created_nic(nic || vm.network_adapters.new, iface, media_boot, switch_host)
       end
       # ONE full-field read for the gate, the taken set and the walk: a
       # projected read carries no id, and the models must stay writable.
@@ -85,8 +88,8 @@ module ForemanHyperv
       assign_static_macs(vm, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
     end
 
-    def configure_created_nic(nic, iface, media_boot)
-      apply_nic_writes(nic, resolve_nic_switch(iface.except(:identity, :ip, :ip6, :is_legacy)))
+    def configure_created_nic(nic, iface, media_boot, switch_host = nil)
+      apply_nic_writes(nic, resolve_nic_switch(iface.except(:identity, :ip, :ip6, :is_legacy), switch_host))
       apply_create_legacy_shape(nic, iface, media_boot)
       nic.save
     end
@@ -109,7 +112,7 @@ module ForemanHyperv
     def save_updated_interface(vm, interface, machine_off, adapters_by_id = {})
       # The flat API payload carries the NIC keys at the top level; the form
       # nests the provider's under compute_attributes. Both are the intent.
-      compute = resolve_nic_switch(interface[:compute_attributes] || interface)
+      compute = resolve_nic_switch(interface[:compute_attributes] || interface, switch_host_for(vm))
       legacy_asked = explicit_legacy(compute)
       attrs = compute.except(:is_legacy)
       if attrs[:identity].present?
@@ -200,7 +203,7 @@ module ForemanHyperv
     # MACs the host itself answers for, and the MACs Foreman has answered for
     # the resource.
     def assign_static_macs(vm, adapters)
-      bounds = hypervisor_mac_range
+      bounds = hypervisor_mac_range(vm)
       if bounds.nil?
         logger.warn 'The host MAC range did not answer; new adapters take the populate-by-restart path'
         return populate_macs_by_restart(vm)
@@ -307,9 +310,13 @@ module ForemanHyperv
       []
     end
 
-    # The host's administered MAC range as integers, or nil when it does not answer.
-    def hypervisor_mac_range
-      host = hypervisor
+    # The host's administered MAC range as integers, or nil when it does not
+    # answer. A machine built on a routed node reads THAT node's own range —
+    # every Hyper-V node administers its own — over the machine's own client;
+    # an unreadable node report refuses the range (the populate-by-restart
+    # path answers) rather than borrow a different node's bounds.
+    def hypervisor_mac_range(vm = nil)
+      host = vm ? mac_range_host(vm) : hypervisor
       min = host.mac_address_minimum.to_s.delete(':').upcase
       max = host.mac_address_maximum.to_s.delete(':').upcase
       return nil unless /\A\h{12}\z/.match?(min) && /\A\h{12}\z/.match?(max)
@@ -319,6 +326,51 @@ module ForemanHyperv
     rescue StandardError => e
       logger.warn "The host MAC range read failed: #{e.class}"
       nil
+    end
+
+    # The service that built this machine, when it names one: a stand-in or a
+    # proxy carries no service, and those answer at the endpoint's own rung.
+    def vm_service(vm)
+      vm.service if vm.respond_to?(:service)
+    end
+
+    # The machine's own node's host report — routed creates only: the machine's
+    # client IS the target node's. The resource's own client answers the
+    # endpoint's cached report.
+    def mac_range_host(vm)
+      service = vm_service(vm)
+      return hypervisor unless service.respond_to?(:hosts) && !service.equal?(client)
+
+      node_host(service) || service.hosts.new({})
+    end
+
+    # The target node's host report, memoized per service in the request: the
+    # MAC range and the switch names both read it inside one create.
+    def node_host(service)
+      @node_hosts ||= {}.compare_by_identity
+      @node_hosts[service] ||= service.hosts.first
+    rescue StandardError
+      nil
+    end
+
+    # The host answering the machine's switch names; nil is the endpoint's own
+    # first node — the default read.
+    def switch_host_for(vm)
+      service = vm_service(vm)
+      return nil unless service.respond_to?(:hosts) && !service.equal?(client)
+
+      node_host(service)
+    end
+
+    # The held machine's lazy switch-name translation: the read rides the
+    # machine's own node — a routed create's switch GUIDs name the fabric of
+    # the node the machine was built on.
+    def wire_switch_name_resolver(vm)
+      vm.switch_name_resolver = lambda do |guid|
+        next if guid.blank?
+
+        switches(switch_host_for(vm)).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }&.name
+      end
     end
   end
 end

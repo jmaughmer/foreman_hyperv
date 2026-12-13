@@ -543,6 +543,32 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
+  # An unchanged ask is not a write: the security save is its own wire call,
+  # and an edit that repeats the machine's answer must not pay it — nor mint
+  # a key protector the machine already holds.
+  def test_an_unchanged_tpm_edit_makes_no_security_write
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    vm.security.tpm_enabled = true
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, tpm_enabled: 'true'))
+
+    assert_equal true, vm.security.tpm_enabled
+    assert_equal 0, vm.security.saves, 'the same answer repeated writes nothing'
+    assert_nil vm.security.key_protector, 'and mints no protector'
+  end
+
+  def test_an_unchanged_tpm_disable_edit_makes_no_security_write
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    vm.security.tpm_enabled = false
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, tpm_enabled: '0'))
+
+    assert_equal false, vm.security.tpm_enabled
+    assert_equal 0, vm.security.saves, 'the disable the machine already holds is not re-written'
+  end
+
   def test_an_absent_tpm_key_never_touches_security
     vm = RawApiVm.new({ generation: 2 }, persisted: true)
     cr, = build_cr
@@ -1108,5 +1134,18 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
            'the array answers too'
     assert_not cr.update_required?({ notes: 'web tier' }, { notes: 'web tier' }),
                'and equality still answers no'
+  end
+
+  # An unrelated edit is a re-spelling, not a change: the form re-renders the
+  # machine's own answers as strings, and the comparison reads the typed
+  # values as equal — an edit repeating what the machine already answered
+  # schedules nothing, and the save path is never dialed.
+  def test_an_edit_that_repeats_the_machine_answers_asks_for_no_update
+    cr, = build_cr
+    old = { memory_startup: 2048, processor_count: 2, dynamic_memory_enabled: true, notes: 'web tier' }
+    new = { memory_startup: '2048', processor_count: '2', dynamic_memory_enabled: 'true', notes: 'web tier' }
+
+    assert_not cr.update_required?(old, new),
+               'a re-spelled repeat of the machine\'s own answers is no edit'
   end
 end

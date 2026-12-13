@@ -41,7 +41,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
     def destroy(underlying: false); end
 
     # destroy's entry point on the pinned fog floor; keyword-only like destroy.
-    def teardown(delete_vhd_paths: [], underlying: false); end
+    def teardown(delete_vhd_paths: [], underlying: false, remove_cluster_role: false); end
   end
 
   class CanonicalHardDriveDouble

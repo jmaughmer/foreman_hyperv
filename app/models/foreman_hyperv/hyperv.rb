@@ -309,12 +309,7 @@ module ForemanHyperv
         ride_failback_after_role(vm, service: build_client, target: role_target, auto_failback: auto_failback)
       end
 
-      # Hand the held machine the endpoint's switch-name translation, read lazily.
-      vm.switch_name_resolver = lambda do |guid|
-        next if guid.blank?
-
-        switches(nil).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }&.name
-      end
+      wire_switch_name_resolver(vm)
 
       vm.start if start
       vm
@@ -374,7 +369,10 @@ module ForemanHyperv
         drive_deletes << [hdd, delete_file]
       end
 
-      vm.stop(turn_off: true) unless vm.state == :Off
+      # Saved holds its state in a file: the teardown discards it with
+      # Remove-VMSavedState — the stop verb is for the live states. Every
+      # other state but Off stops hard before the removal.
+      vm.stop(turn_off: true) unless %i[Off Saved].include?(vm.state)
       # The role is released only when the cluster answered one for this machine.
       remove_cluster_role(vm) if role_answer
       delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
