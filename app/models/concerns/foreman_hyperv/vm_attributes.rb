@@ -52,6 +52,14 @@ module ForemanHyperv
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
+      # The cluster's failback answer for this machine — the boolean the
+      # Registration column shows — under the SAME condition the edit form
+      # renders the control: a clustered machine. The key rides even when the
+      # role never reported the property (nil is the honest "no answer yet",
+      # and a checked box is a change from it); the SCVMM form carries its own
+      # HA ask and names no failback.
+      registration = scvmm_management? ? nil : vm_registration(vm)
+      attr[:auto_failback] = registration.auto_failback if registration&.state == :clustered
       # The machine's own placement: a blank-path create rides SCVMM's pick
       # back (the row's Location), so the disabled edit field shows where the
       # machine actually landed.

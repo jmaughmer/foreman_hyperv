@@ -141,6 +141,11 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # silently answer the override with the same string and hide which
     # setting is actually driving.
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns('')
+    # The thumbprint key answers blank (the shipped default) for the same
+    # reason: the catch-all would hand the pin gate a string that is not a
+    # SHA-256 thumbprint, and every pull in the suite would refuse. The
+    # three pin tests stub the key themselves to drive the gate.
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('')
     # PR-3's stage() gate was the Apache drop-in check; PR 4 replaced it with
     # a TCP reachability probe of the pull URL (the controller serves the
     # pull, so the drop-in question is gone). This suite tests the STORE, not
@@ -458,6 +463,50 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_equal File.size(iso), size
     assert_equal 'NODE1', pull[5][:computer_name], 'the pull dials the node the machine answered from'
     assert_empty Dir.children(@served), 'the staged copy is gone on success'
+  end
+
+  # The optional certificate pin: blank keeps the host's own validation; a
+  # SHA-256 thumbprint rides the pull as the pin; anything else refuses
+  # before the wire rather than silently downgrading the trust decision.
+  # The suite's setup stubs Setting.[] with a catch-all, so each test pins
+  # the key explicitly — the same idiom the base-URL stub rides, and the
+  # registry read itself is Foreman's own contract, not this plugin's.
+  test 'a configured CA thumbprint rides the pull as the pin the host verifies' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('ab' * 32)
+
+    cr.iso_upload(iso, UUID, storage_id: 'C:\ClusterStorage\Volume1')
+
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert_equal 'ab' * 32, pull[5][:ca_thumbprint]
+  end
+
+  test 'a thumbprint that is not a SHA-256 thumbprint refuses before the wire' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('deadbeef')
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.iso_upload(iso, UUID, storage_id: 'C:\ClusterStorage\Volume1')
+    end
+
+    assert_includes error.message, 'hyperv_bootdisk_pull_ca_thumbprint',
+                    'the refusal names the setting the operator must fix'
+    assert_empty fog.calls.select { |c| c.first == :fetch_url_to_path },
+                 'the refusal lands before the pull is ever asked for'
+    assert_empty Dir.children(@served), 'and before anything is left on the shelf'
+  end
+
+  test 'a blank thumbprint setting rides no pin' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('')
+
+    cr.iso_upload(iso, UUID, storage_id: 'C:\ClusterStorage\Volume1')
+
+    pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
+    assert_nil pull[5][:ca_thumbprint], 'blank keeps the host\'s own certificate validation'
   end
 
   test 'iso_upload deletes the staged copy even when the pull fails, and the failure travels' do

@@ -132,11 +132,13 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
   def vm_double
     stub(
       name: 'web1', id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
+      identity: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
       generation: :UEFI, generation_num: 2, firmware: stub(secure_boot: 'On'),
       processor_count: 2, memory_startup: 2.gigabytes, memory_maximum: 4.gigabytes,
       memory_minimum: 1.gigabyte, dynamic_memory_enabled: false,
       network_adapters: [], hard_drives: [],
-      computer_name: 'NODE1', state: 'Running', status: 'Ok', notes: ''
+      computer_name: 'NODE1', state: 'Running', status: 'Ok', notes: '',
+      checkpoint_count: 0
     )
   end
 
@@ -214,7 +216,8 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
       generation: :UEFI, generation_num: 2,
       processor_count: 2, memory_startup: 2.gigabytes, dynamic_memory_enabled: false,
       network_adapters: [nic], hard_drives: [disk],
-      computer_name: 'NODE1', state: 'Running', status: 'Ok', notes: ''
+      computer_name: 'NODE1', state: 'Running', status: 'Ok', notes: '',
+      checkpoint_count: 0
     )
     vm.stubs(:load_display_summary!).returns(true)
 
@@ -226,6 +229,70 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_includes html, 'C:\ClusterStorage\Volume1\vm-1.vhdx', 'the disks ride path + size, never a VHD object'
     assert_no_match(/SecureBoot/, html, 'the firmware read is direct-only')
     assert_no_match(/Failover priority/, html, 'the direct role listing never rides the SCVMM page')
+  end
+
+  # The checkpoint card gates its lazy list on the count the display read
+  # already answered: a machine with no checkpoints pays no extra WinRM call,
+  # a nil count (the leg failed) falls back to the lazy read, and a failed
+  # lazy read rides an honest line — the page never dies on the card.
+  test 'a machine with no checkpoints pays no extra call for its card' do
+    stub_show_context
+    vm = vm_double
+    vm.expects(:load_display_summary!).returns(true)
+    @cr.expects(:vm_checkpoints).never
+
+    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+
+    assert_includes html, 'None', 'the card answers from the count alone'
+  end
+
+  test 'a nil count falls back to the lazy list, and a failed lazy read rides an honest line' do
+    stub_show_context
+    vm = vm_double
+    vm.stubs(:checkpoint_count).returns(nil)
+    vm.expects(:load_display_summary!).returns(true)
+    @cr.stubs(:vm_checkpoints).with(vm).returns(
+      [{ id: 'cp-1', name: 'before-upgrade', creation_time: '2026-01-01T00:00:00.0000000Z' }]
+    )
+
+    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+
+    assert_includes html, 'before-upgrade'
+    assert_includes html, '2026-01-01T00:00:00.0000000Z'
+    assert_match(/data-confirm="Delete checkpoint before-upgrade\?"/, html,
+                 'the delete button carries the confirmation the run names the checkpoint')
+
+    flap = vm_double
+    flap.stubs(:checkpoint_count).returns(nil)
+    flap.expects(:load_display_summary!).returns(true)
+    @cr.stubs(:vm_checkpoints).with(flap).raises(Fog::Hyperv::Errors::ServiceError, 'the host flapped')
+
+    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: flap, compute_resource: @cr })
+
+    assert_includes html, 'could not be read', 'the failed lazy read rides an honest line, never a dead page'
+  end
+
+  test 'the SCVMM card lists the control plane rows with their own time key' do
+    scvmm_cr = build_scvmm_cr
+    scvmm_cr.stubs(:scvmm_cluster_name_for_vm).returns('hv-cluster.example.com')
+    vm = stub(
+      name: 'web1', id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
+      identity: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
+      generation: :UEFI, generation_num: 2,
+      processor_count: 2, memory_startup: 2.gigabytes, dynamic_memory_enabled: false,
+      network_adapters: [], hard_drives: [],
+      computer_name: 'NODE1', state: 'Running', status: 'Ok', notes: '',
+      checkpoint_count: 1
+    )
+    vm.stubs(:load_display_summary!).returns(true)
+    scvmm_cr.expects(:vm_checkpoints).with(vm).returns(
+      [{ id: 'cp-9', name: 'before-upgrade', added_time: '2026-01-01T00:00:00Z' }]
+    )
+
+    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: scvmm_cr })
+
+    assert_includes html, 'before-upgrade'
+    assert_includes html, '2026-01-01T00:00:00Z', 'the SCVMM row carries added_time — the card rides either key'
   end
 
   # The compute-resource show partial shows the non-secret transport settings

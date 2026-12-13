@@ -32,6 +32,15 @@ module ForemanHyperv
       N_('Preferred owners were not changed: no readable cluster role was found for this virtual machine, ' \
          'and the edit is refused rather than silently dropped')
 
+    # Failback is a property of the cluster role: an edit naming it for a
+    # machine the cluster reports no role for refuses — there is nothing to
+    # set it on, and the ask must not vanish.
+    FAILBACK_EDIT_REFUSAL =
+      N_('Automatic failback was asked for a machine that carries no cluster ' \
+         'role the cluster reports: failback is a property of the role, so ' \
+         'there is nothing to set it on. The machine must be clustered with a ' \
+         'role of its own. Nothing was changed.')
+
     # No id, a raising cluster, or an unaskable fog answer :unknown — never a stand-alone verdict.
     def vm_registration(vm)
       return scvmm_registration(vm) if scvmm_management?
@@ -247,6 +256,30 @@ module ForemanHyperv
       return if current.is_a?(Array) && names.map(&:downcase) == current.map { |node| node.to_s.downcase }
 
       set_cluster_vm_preferred_owners(vm, names)
+    end
+
+    # The edit-time failback ask, after the save so a refusal never half-writes
+    # a machine setting. Failback is a direct-cluster property: the SCVMM fabric
+    # carries its own HA ask, and a machine the cluster reports no role for has
+    # no failback setting to change — the ask refuses there.
+    def apply_auto_failback(vm, value)
+      registration = scvmm_management? ? nil : vm_registration(vm)
+      unless registration&.state == :clustered
+        raise ForemanHyperv::OperationRefused, FAILBACK_EDIT_REFUSAL
+      end
+
+      asked = Foreman::Cast.to_bool(value)
+      return if registration.auto_failback == asked
+
+      set_cluster_vm_auto_failback(vm, asked)
+    end
+
+    def set_cluster_vm_auto_failback(vm, asked)
+      client.set_cluster_virtual_machine_role_auto_failback(id: vm.id, auto_failback: asked, computer_name: nil)
+    rescue Fog::Hyperv::Errors::RolePropertyWriteRefused, Fog::Hyperv::Errors::ClusterRoleNotFound => e
+      # fog's own refusal text rides as-is: it is not a template this plugin
+      # owns, so it is sanitized rather than wrapped in a refusal of our own.
+      raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
     end
   end
 end

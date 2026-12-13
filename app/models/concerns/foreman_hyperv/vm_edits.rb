@@ -52,6 +52,8 @@ module ForemanHyperv
       vm.save if vm.dirty?
       # Preferred owners applied after the save, so a refusal never half-writes.
       apply_preferred_owners(vm, attr[:preferred_owners]) if attr.key?(:preferred_owners)
+      # The failback write rides the same after-the-save rule.
+      apply_auto_failback(vm, attr[:auto_failback]) if attr.key?(:auto_failback)
       vm
     end
 

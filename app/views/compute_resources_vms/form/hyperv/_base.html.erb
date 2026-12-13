@@ -31,11 +31,30 @@
     <%# The switch-hosts endpoint URL rides the host select; the JS reads it off the element. -%>
     <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onchange: 'hypervHostChange(this);', data: { hyperv_switch_hosts_url: switch_hosts_api_compute_resource_path(compute_resource) } %>
   <% end -%>
-  <%# Create-only: failback is applied once, after the role add is proven. The edit
-      form leaves it alone; the Registration column shows the cluster's answer. -%>
+  <%
+    # Failback is applied once at create (after the role add is proven) and
+    # editable on the Edit Host surface — where the cluster already answers a
+    # role for the machine. The control renders ONLY where it has an honest
+    # answer: a disabled checkbox still submits its hidden unchecked value,
+    # which would schedule a no-op update (and a refusal) on every
+    # non-clustered edit — so the no-role surface renders nothing, exactly
+    # like the preferred-owners control.
+    registration = new_host ? nil : compute_resource.vm_registration(f.object)
+    clustered_context = registration&.state == :clustered
+    # The create form's box starts from the form object's own value (a
+    # compute profile may seed it); the edit form's box starts from the
+    # cluster's reported answer — the machine model carries no failback.
+    auto_failback_current =
+      if clustered_context
+        registration.auto_failback == true
+      else
+        Foreman::Cast.to_bool(f.object.auto_failback)
+      end
+  -%>
   <%= checkbox_f f, :auto_failback, { help_inline: _('After the machine joins the cluster, turn on automatic failback for it. The instance list shows what the cluster reports.'),
                                       label: _('Automatic failback'),
-                                      label_size: 'col-md-2' }, 'true', 'false' if new_host -%>
+                                      label_size: 'col-md-2',
+                                      checked: auto_failback_current }, 'true', 'false' if new_host || clustered_context -%>
   <%
     # Preferred owners are edited on the EDIT form only (the create path has no role yet).
     # A nil answer renders no control rather than a selection the page cannot claim to show;

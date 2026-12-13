@@ -223,7 +223,7 @@ module ForemanHyperv
       if override
         # The same destructuring direct mode rides: a bare host names no
         # port, and the CR's port stands in.
-        override_host, override_port = override.split(':', 2)
+        override_host, override_port = Fog::Hyperv::Utils::HostInput.split_host_port(override)
         return compose_node_endpoint(override_host, override_port)
       end
 

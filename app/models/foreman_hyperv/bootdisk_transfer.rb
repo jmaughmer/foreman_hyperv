@@ -142,6 +142,21 @@ module ForemanHyperv
         false
       end
 
+      # The optional certificate pin the host's pull verifies the server against:
+      # blank answers nil and fog's own certificate validation stands; a value
+      # that is not a SHA-256 thumbprint refuses before the wire rather than
+      # silently downgrading to a trust-the-anything pull.
+      def ca_thumbprint!
+        pin = Setting[:hyperv_bootdisk_pull_ca_thumbprint].to_s.strip
+        return nil if pin.empty?
+        return pin if pin.match?(/\A\h{64}\z/)
+
+        raise ForemanHyperv::OperationRefused,
+              _('The boot disk pull is refused: hyperv_bootdisk_pull_ca_thumbprint is set to a ' \
+                'value that is not a SHA-256 certificate thumbprint (64 hex digits), so the host ' \
+                'could not be told which certificate to pin. Nothing was staged.')
+      end
+
       private
 
       def require_url_reachable!(url)

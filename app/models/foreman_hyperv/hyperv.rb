@@ -16,6 +16,7 @@ module ForemanHyperv
     include ForemanHyperv::BootdiskEject
     include ForemanHyperv::ClusterInventory
     include ForemanHyperv::VMAssociation
+    include ForemanHyperv::VMCheckpoints
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
     include ForemanHyperv::VMFinder
@@ -252,7 +253,7 @@ module ForemanHyperv
       routed_via_node = false
       if computer && !self_rung_name?(computer)
         override = node_override(computer)
-        computer = override.split(':', 2).first if override
+        computer = Fog::Hyperv::Utils::HostInput.split_host_port(override).first if override
         computer = discover_node_address(computer) if override.nil?
         build_client = client_for_node(attr[:computer_name])
         routed_via_node = true

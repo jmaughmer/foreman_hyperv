@@ -334,7 +334,7 @@ module ForemanHyperv
     end
 
     def read_vm_via_override(uuid, owner, override)
-      identity_host = override.split(':', 2).first
+      identity_host = Fog::Hyperv::Utils::HostInput.split_host_port(override).first
       logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading via override endpoint"
       vm = client_for_node(owner).servers.get(uuid, computer_name: identity_host)
       cache_cluster_route(uuid, owner)

@@ -65,9 +65,9 @@ module ForemanHyperv
         handed_off = bootdisk_ticket_async?(vm_id, staged, target: target, root: root, node: node)
         return staged.bytes if handed_off
 
-        received = node_client.fetch_url_to_path(url: staged.url, path: target,
-                                                 sha256: staged.sha256, size: staged.bytes,
-                                                 computer_name: node)
+        received = node_client.fetch_url_to_path(url: staged.url, path: target, sha256: staged.sha256,
+                                                 size: staged.bytes, computer_name: node,
+                                                 ca_thumbprint: ForemanHyperv::BootdiskTransfer.ca_thumbprint!)
         unless received == staged.bytes
           raise ForemanHyperv::OperationRefused.new(BOOTDISK_TRANSFER_FAILED,
                                                     requested: sanitize_text(staged.bytes),
@@ -332,9 +332,9 @@ module ForemanHyperv
     # staged source is consumed on both outcomes.
     def bootdisk_pull_staged!(server, ticket)
       node_client = bootdisk_node_client(server)
-      received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target],
-                                               sha256: ticket[:sha256], size: ticket[:bytes],
-                                               computer_name: reading_node(server).presence || ticket[:node])
+      received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target], sha256: ticket[:sha256],
+                                               size: ticket[:bytes], computer_name: reading_node(server).presence || ticket[:node],
+                                               ca_thumbprint: ForemanHyperv::BootdiskTransfer.ca_thumbprint!)
       return if received == ticket[:bytes].to_i
 
       raise ForemanHyperv::OperationRefused.new(BOOTDISK_TRANSFER_FAILED,

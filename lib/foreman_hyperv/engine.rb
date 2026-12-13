@@ -67,6 +67,15 @@ module ForemanHyperv
                                       'mounts the image and applies the power step the queue ' \
                                       'deferred once the transfer lands. 0 transfers every boot ' \
                                       'disk image inline.'))
+              setting(:hyperv_bootdisk_pull_ca_thumbprint,
+                      type: :string,
+                      default: '',
+                      full_name: N_('Hyper-V boot disk pull CA thumbprint'),
+                      description: N_('Optional SHA-256 certificate thumbprint (64 hex digits) the ' \
+                                      'Hyper-V host verifies the boot disk pull server against ' \
+                                      'before it fetches. Blank (the default) keeps the host\'s ' \
+                                      'own certificate validation; a value that is not 64 hex ' \
+                                      'digits refuses the transfer before the wire.'))
             end
           end
         end

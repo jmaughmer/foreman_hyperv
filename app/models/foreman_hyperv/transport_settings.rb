@@ -10,7 +10,7 @@ module ForemanHyperv
     WINRM_RECEIVE_TIMEOUT = 120
 
     # One `NODE = host[:port]` override line: bare host names, never a scheme, path or whitespace.
-    NODE_OVERRIDE_HOST = /\A[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\z/
+    NODE_OVERRIDE_HOST = /\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])\z/
     NODE_OVERRIDE_PORT = /\A[1-9][0-9]{0,4}\z/
     # The CA file (and a certificate transport's pair) read on the Foreman host: an absolute POSIX path.
     CA_TRUST_PATH_SHAPE = %r{\A/[A-Za-z0-9._\-/]+\z}
@@ -225,6 +225,8 @@ module ForemanHyperv
     end
 
     # Every non-blank line must read NODE = host[:port]; the error names the node verbatim.
+    # The host is the one parser's answer: a bracketed IPv6 literal keeps its
+    # brackets and its colons are address, never separator.
     def hyperv_node_overrides_shape
       hyperv_node_overrides.to_s.each_line do |line|
         next if line.strip.empty?
@@ -235,14 +237,14 @@ module ForemanHyperv
           next
         end
 
-        host, port = value.strip.split(':', 2)
+        host, port = Fog::Hyperv::Utils::HostInput.split_host_port(value)
         next if NODE_OVERRIDE_HOST.match?(node.strip) &&
                 NODE_OVERRIDE_HOST.match?(host) &&
                 (port.nil? || (NODE_OVERRIDE_PORT.match?(port) && port.to_i <= 65_535))
 
         errors.add(:hyperv_node_overrides,
-                   format(_('for node %{node}: %{value} is not a bare host or host:port ' \
-                            '(no scheme, no path, port 1-65535) — refused, not repaired'),
+                   format(_('for node %{node}: %{value} is not a bare host, host:port, or bracketed ' \
+                            'IPv6 host:port (no scheme, no path, port 1-65535) — refused, not repaired'),
                           node: node.strip, value: value.strip.inspect))
       end
     end

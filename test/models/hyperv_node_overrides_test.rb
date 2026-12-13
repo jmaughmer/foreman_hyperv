@@ -196,6 +196,9 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
       'node2 = two hosts',
       'node2 = ho`st',
       'node2 = 192.0.2.67\\trailing',
+      'node2 = 2001:db8::1',
+      'node2 = [2001:db8::1',
+      'node2 = [2001:db8::1]extra',
       'node2 =',
       'node2',
       '= 192.0.2.67'
@@ -218,6 +221,20 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
   def test_the_override_port_wins_over_the_cr_port
     cr, = build_cr(overrides: "node2 = #{OVERRIDE_HOST}:5986")
     assert_equal "http://#{OVERRIDE_HOST}:5986/wsman", cr.send(:node_endpoint, OWNER_NODE)
+  end
+
+  # Bracketed IPv6 is the one address shape a URI's host carries WITH its
+  # brackets: the parser keeps them, and the colons are address, never
+  # separator. Bare IPv6 (above) is refused — unbracketed, its first colon
+  # is ambiguous, and the door refuses rather than repairs.
+  def test_bracketed_ipv6_overrides_parse_and_compose
+    cr, = build_cr(overrides: "node2 = [2001:db8::1]:5986\nnode3 = [2001:db8::2]")
+
+    assert cr.valid?, "bracketed IPv6 overrides must validate: #{cr.errors.full_messages}"
+    assert_equal '[2001:db8::1]:5986', cr.send(:node_override, 'NODE2')
+    assert_equal '[2001:db8::2]', cr.send(:node_override, 'NODE3')
+    assert_equal 'http://[2001:db8::1]:5986/wsman', cr.send(:node_endpoint, OWNER_NODE),
+                 'the override port wins, the CR\'s scheme stands, the brackets ride'
   end
 
   # the contract changed this rung: an unoverridden node is now ASKED OF THE CLUSTER

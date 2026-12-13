@@ -26,7 +26,12 @@ require 'test_helper'
 #   4. the Registration column DISPLAYS what the cluster reports for clustered
 #      machines — on, off, or nothing at all when the fog is too old or the
 #      property never arrived, because an absent field is not an "off" (the
-#      same nil-is-not-false rule fog's own model answers with).
+#      same nil-is-not-false rule fog's own model answers with);
+#   5. the Edit Host surface carries the same ask: the form renders the toggle
+#      only where a role answers, the projection feeds core's change-detect
+#      the cluster's answer, and the save writes the role once — an untouched
+#      toggle spends nothing, a machine without a role refuses, and an unreported
+#      answer makes an explicit uncheck a one-time write that ends the silence.
 class HypervAutoFailbackTest < ActiveSupport::TestCase
   HOST = 'node1'
   CR_URL = "http://#{HOST}:5985/wsman".freeze
@@ -424,5 +429,178 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
                           'failback is a property of a cluster role; rows without one have nothing ' \
                           'to report and must not look half-filled'
     end
+  end
+
+  # ---- the edit surface: the Edit Host toggle writes the role ---------------------
+
+  # The edit fog answers the role reads the registration gate runs and RECORDS
+  # every failback write, so "an untouched save spends nothing" is observable.
+  class EditFog
+    attr_reader :writes
+
+    def initialize(roles, write_error: nil)
+      @roles_collection = RolesDouble.new(roles)
+      @write_error = write_error
+      @writes = []
+    end
+
+    def cluster_virtual_machine_roles
+      @roles_collection
+    end
+
+    def supports_clusters?
+      true
+    end
+
+    def set_cluster_virtual_machine_role_auto_failback(**kwargs)
+      @writes << kwargs
+      raise @write_error if @write_error
+
+      true
+    end
+  end
+
+  def edit_cr(fog)
+    cr = display_cr(fog)
+    cr.stubs(:validate_interfaces)
+    cr.stubs(:validate_volumes)
+    cr.stubs(:validate_placement!)
+    vm = stub('vm', id: VM_WEB01, name: 'web-vm01.example.com', path: "#{CSV}\\web-vm01.example.com",
+                    computer_name: NODE, dirty?: false, attributes: {},
+                    dynamic_memory_enabled: false, generation: :BIOS)
+    vm.stubs(:processor_count=)
+    vm.stubs(:notes=)
+    vm.stubs(:memory_startup=)
+    cr.stubs(:find_vm_for_change).returns(vm)
+    cr
+  end
+
+  def edit_attr(value)
+    attrs = { name: 'web-vm01.example.com', memory_startup: '512', processor_count: '1', notes: 'failback' }
+    attrs[:auto_failback] = value unless value.nil?
+    attrs
+  end
+
+  def test_an_edit_host_toggle_writes_the_failback_once
+    fog = EditFog.new([role_with(false)])
+    cr = edit_cr(fog)
+
+    cr.save_vm(VM_WEB01, edit_attr('true'))
+
+    assert_equal 1, fog.writes.size
+    write = fog.writes.first
+    assert_equal VM_WEB01, write[:id]
+    assert_equal true, write[:auto_failback]
+    assert_nil write[:computer_name],
+               'failback is pure cluster state: the role write rides the endpoint client, ' \
+               'the same routing every role read obeys'
+  end
+
+  def test_an_edit_host_that_changes_nothing_writes_no_failback
+    fog = EditFog.new([role_with(false)])
+    cr = edit_cr(fog)
+
+    cr.save_vm(VM_WEB01, edit_attr('false'))
+
+    assert_empty fog.writes, 'an untouched checkbox is not an ask: the cluster already answers off'
+
+    fog_on = EditFog.new([role_with(true)])
+    cr_on = edit_cr(fog_on)
+    cr_on.save_vm(VM_WEB01, edit_attr('true'))
+
+    assert_empty fog_on.writes, 'nor is re-confirming an on answer'
+  end
+
+  def test_an_unreported_answer_makes_an_explicit_uncheck_a_one_time_write
+    fog = EditFog.new([role_with(nil)])
+    cr = edit_cr(fog)
+
+    cr.save_vm(VM_WEB01, edit_attr('false'))
+
+    assert_equal 1, fog.writes.size
+    assert_equal false, fog.writes.first[:auto_failback],
+                 'nil is not false: the explicit uncheck makes the answer explicit once, and ' \
+                 'the next untouched edit compares equal and spends nothing'
+  end
+
+  def test_an_edit_host_failback_ask_on_a_machine_without_a_role_refuses
+    fog = EditFog.new([])
+    cr = edit_cr(fog)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_WEB01, edit_attr('true')) }
+
+    assert_includes error.message, 'Automatic failback'
+    assert_empty fog.writes, 'failback is a property of the role: with no role there is nothing to set'
+  end
+
+  def test_an_edit_host_failback_ask_on_a_confident_stand_alone_refuses
+    fog = EditFog.new([])
+    cr = edit_cr(fog)
+    cr.stubs(:cluster_role_index).returns(:not_a_cluster)
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_WEB01, edit_attr('true')) }
+
+    assert_empty fog.writes, 'a confident stand-alone endpoint has no role to carry failback'
+  end
+
+  def test_a_refused_failback_write_fails_the_save_with_the_clusters_own_words
+    refusal = Fog::Hyperv::Errors::RolePropertyWriteRefused.new(
+      'the cluster refused the automatic-failback setting (Unable to save property changes)'
+    )
+    fog = EditFog.new([role_with(false)], write_error: refusal)
+    cr = edit_cr(fog)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_WEB01, edit_attr('true')) }
+
+    assert_includes error.message, 'automatic-failback',
+                    'the cluster\'s own refusal words ride as-is — sanitized, not wrapped'
+  end
+
+  # ---- change-detect: the projection key the orchestration compares ----------------
+
+  def test_change_detect_sees_the_toggle_and_nothing_else
+    fog = EditFog.new([])
+    cr = edit_cr(fog)
+
+    assert cr.update_required?({ auto_failback: false }, { auto_failback: 'true' }),
+           'the projection carries the cluster\'s answer; the form carries the ask'
+    assert_not cr.update_required?({ auto_failback: false }, { auto_failback: 'false' }),
+               'an untouched checkbox compares equal'
+    assert cr.update_required?({ auto_failback: nil }, { auto_failback: 'true' }),
+           'an unreported answer is not an off: the first on ask schedules the update'
+  end
+
+  def test_the_projection_carries_the_clusters_answer_under_the_same_condition
+    fog = EditFog.new([role_with(true)])
+    cr = edit_cr(fog)
+    cr.stubs(:cluster_preferred_owners_for).returns(nil)
+    vm = stub('vm', id: VM_WEB01, name: 'web-vm01.example.com', path: "#{CSV}\\web-vm01.example.com",
+                    attributes: { id: VM_WEB01, name: 'web-vm01.example.com' },
+                    hard_drives: [], interfaces: [],
+                    foreman_firmware_type: 'uefi', tpm_enabled: false)
+    vm.stubs(:load_display_summary!)
+
+    attrs = cr.vm_compute_attributes(vm)
+
+    assert_equal true, attrs[:auto_failback],
+                 'the edit form\'s change-detect compares the cluster\'s answer against the ask'
+  end
+
+  def test_the_projection_names_no_failback_for_a_machine_without_a_role
+    fog = EditFog.new([])
+    cr = edit_cr(fog)
+    cr.stubs(:cluster_preferred_owners_for).returns(nil)
+    vm = stub('vm', id: VM_WEB01, name: 'web-vm01.example.com', path: "#{CSV}\\web-vm01.example.com",
+                    computer_name: NODE,
+                    attributes: { id: VM_WEB01, name: 'web-vm01.example.com' },
+                    hard_drives: [], interfaces: [],
+                    foreman_firmware_type: 'uefi', tpm_enabled: false)
+    vm.stubs(:load_display_summary!)
+
+    attrs = cr.vm_compute_attributes(vm)
+
+    assert_nil attrs[:auto_failback],
+               'the form renders the control only where a role answers; the projection must ' \
+               'not name a key the form never submits'
   end
 end

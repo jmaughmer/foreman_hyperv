@@ -20,4 +20,11 @@ Rails.application.routes.draw do
       constraints: { nonce: /[0-9a-f]{32}\.iso/ },
       format: false,
       as: :bootdisk_pull
+
+  # The checkpoint delete button on the VM show page: one checkpoint of one
+  # machine, behind the compute-resources-VMs destroy permission (the route
+  # lives here, the permission there — no new permission is registered).
+  delete 'compute_resources/:compute_resource_id/vms/:id/checkpoints/:checkpoint_id',
+         to: 'foreman_hyperv/checkpoints#destroy',
+         as: :remove_vm_checkpoint
 end

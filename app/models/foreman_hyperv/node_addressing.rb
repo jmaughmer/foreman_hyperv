@@ -124,7 +124,7 @@ module ForemanHyperv
       override = node_override(node_name)
       identity_host, identity_port =
         if override
-          override.split(':', 2)
+          Fog::Hyperv::Utils::HostInput.split_host_port(override)
         else
           [discover_node_address(node_name), nil]
         end
