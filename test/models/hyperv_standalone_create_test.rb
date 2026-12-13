@@ -869,7 +869,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
                                 '2' => { basename: 'disk-c', size_bytes: 1024, _destroy: '1' }
                               }))
 
-    paths = fog.compound_calls.last[:hard_drives].map { |row| row[:path] }
+    paths = fog.compound_calls.last[:hard_drives].pluck(:path)
     assert_equal ["C:\\VMs\\#{VM_NAME}\\disk-a.vhdx"], paths,
                  'the surviving row is the only disk the machine gets'
   end

@@ -49,9 +49,8 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
   class PlacementVm
     # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
-    attr_accessor :switch_name_resolver
-    attr_reader :new_attributes, :create_kwargs, :placement_writes, :generation, :placement_path
     attr_accessor :switch_name_resolver, :path
+    attr_reader :new_attributes, :create_kwargs, :placement_writes, :generation, :placement_path
 
     def initialize(attributes)
       @new_attributes = (attributes || {}).dup
@@ -177,7 +176,7 @@ class HypervPlacementWiringTest < ActiveSupport::TestCase
 
     assert_equal 'C:\VMs', fog.compound_calls.first[:path],
                  'the stand-alone config fallback rides exactly as the contract left it'
-    assert_equal "C:\\VMs\\placement-standalone", vm.path,
+    assert_equal 'C:\VMs\placement-standalone', vm.path,
                  'the stand-alone machine’s folder hangs off the host default, named by no placement'
   end
 

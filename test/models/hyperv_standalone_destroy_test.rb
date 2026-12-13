@@ -238,8 +238,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     # for deletion. The fog-side guard raises BEFORE any deletion, so an
     # UnsafeDeletion attempt touches no drive.
     def teardown(delete_vhd_paths: [], underlying: false, remove_cluster_role: false)
-      @calls << [:teardown, delete_vhd_paths: delete_vhd_paths, underlying: underlying,
-                                remove_cluster_role: remove_cluster_role]
+      @calls << [:teardown, { delete_vhd_paths: delete_vhd_paths, underlying: underlying,
+                              remove_cluster_role: remove_cluster_role }]
       raise Fog::Hyperv::Errors::UnsafeDeletion, 'the folder holds a file this delete did not name' if
         underlying && @raise_unsafe_deletion
 

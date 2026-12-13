@@ -297,8 +297,8 @@ module ForemanHyperv
                   "at #{sanitize_text(vm&.path)} were left untouched"
       raise
     rescue StandardError
-      rollback_failed_create(vm, created_vhd_paths: Array(created_disk_rows).map { |row| row[:path] },
-                                   role_added: role_added)
+      rollback_failed_create(vm, created_vhd_paths: Array(created_disk_rows).pluck(:path),
+                                 role_added: role_added)
       raise
     end
 

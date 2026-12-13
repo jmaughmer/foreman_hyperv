@@ -61,7 +61,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   # This one also records the rollback calls the failed-create rescue makes,
   # so "the refused write rolled the strand back" is an observable fact.
   class FailbackVm
-    attr_accessor :switch_name_resolver, :path
+    attr_accessor :switch_name_resolver, :path, :computer_name
     attr_reader :id, :name, :new_attributes, :destroyed, :stopped, :teardown_kwargs
 
     def initialize(attributes, answer_name, log)
@@ -74,15 +74,6 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
       @stopped = false
       @destroyed = false
       @teardown_kwargs = nil
-    end
-
-    def computer_name
-      @computer_name
-    end
-
-    # The compound-era machine carries the identity the create asked for.
-    def computer_name=(value)
-      @computer_name = value
     end
 
     def create(**_attrs)

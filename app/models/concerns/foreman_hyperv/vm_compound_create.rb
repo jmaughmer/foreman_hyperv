@@ -50,7 +50,7 @@ module ForemanHyperv
         # decide which of the files ever existed.
         rollback_compound_failure(reply, build_client: build_client, attr: attr,
                                          computer: computer, config_root: config_root,
-                                         vhd_paths: created_disk_rows.map { |row| row[:path] })
+                                         vhd_paths: created_disk_rows.pluck(:path))
         raise Fog::Hyperv::Errors::ServiceError,
               "the compound create stopped at the #{reply[:step]} step: #{reply[:message]}"
       end
