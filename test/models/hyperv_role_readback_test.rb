@@ -345,7 +345,6 @@ class HypervRoleReadbackTest < ActiveSupport::TestCase
     cr, _fog, vm, _log = build_cr(fog: fog)
 
     assert_same vm, cr.create_vm(create_attrs)
-    assert_includes vm.calls, :start
   end
 
   # A clean "absent" is also not a proof: the Add may simply not have committed

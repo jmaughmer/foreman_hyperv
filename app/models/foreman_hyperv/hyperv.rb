@@ -275,10 +275,10 @@ module ForemanHyperv
       # (pre-assigned static MACs), disks and the start — the answer drives the
       # rollback without guessing. The role stays a follow-up: its proof needs
       # the machine's settled storage.
-      created_vhd_paths = compound_disk_rows(attr, config_root)
+      created_disk_rows = compound_disk_rows(attr, config_root)
       vm = create_machine_compound(attr, build_client: build_client, computer: computer,
                                          config_root: config_root, start: start,
-                                         created_vhd_paths: created_vhd_paths)
+                                         created_disk_rows: created_disk_rows)
 
       # The role goes on last, once storage is where every node can reach it.
       # Success is proven by reading the role back, not by the Add's exception.
@@ -297,7 +297,8 @@ module ForemanHyperv
                   "at #{sanitize_text(vm&.path)} were left untouched"
       raise
     rescue StandardError
-      rollback_failed_create(vm, created_vhd_paths: created_vhd_paths, role_added: role_added)
+      rollback_failed_create(vm, created_vhd_paths: Array(created_disk_rows).map { |row| row[:path] },
+                                   role_added: role_added)
       raise
     end
 

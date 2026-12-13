@@ -369,7 +369,9 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
     cr.stubs(:hypervisor).returns(stub('hypervisor', name: host_name,
                                                      virtual_machine_path: 'C:\\VMs',
-                                                     virtual_hard_disk_path: 'C:\\VMs\\Virtual hard disks'))
+                                                     virtual_hard_disk_path: 'C:\\VMs\\Virtual hard disks',
+                                                     mac_address_minimum: '00:15:5D:00:00:00',
+                                                     mac_address_maximum: '00:15:5D:FF:FF:FF'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
     [cr, fog, vm]
@@ -563,24 +565,36 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
   # --- the self rung -------------------------------------------------------------
 
-  def test_a_target_that_is_not_the_endpoint_itself_is_refused_before_anything_is_sent
+  # The compound-era identity ladder: a named target that is not the endpoint
+  # itself routes through the node ladder (override or cluster discovery) —
+  # and a name the ladder cannot route is refused BEFORE the compound, with
+  # nothing sent. (The old self-rung check read the built machine's own
+  # identity; the compound names the machine itself, so the refusal's home is
+  # the route, not the answer.)
+  def test_a_target_that_cannot_be_routed_to_a_node_is_refused_before_anything_is_sent
     fog = allow_standalone(GateFog.new)
-    vm = VmDouble.new
-    vm.computer_name = 'node2.lab.example.com'
-    cr, _fog, vm = build_cr(fog: fog, vm: vm)
+    cr, fog, _vm = build_cr(fog: fog)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs) }
-    assert_includes error.message, 'the name the endpoint gives itself did not match'
-    assert_empty fog.compound_calls, 'the self rung lands before the compound: nothing was sent'
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(computer_name: 'node2.lab.example.com'))
+    end
+
+    assert_includes error.message, 'node2.lab.example.com', 'the refusal names the node it cannot route'
+    assert_includes error.message, 'No node operation was attempted',
+                    'the refusal lands before the compound: the node ladder cannot route the name'
+    assert_empty fog.compound_calls, 'nothing reached the host: the route refused first'
   end
 
-  def test_a_machine_without_a_computer_name_is_refused
+  # A create that asks no identity rides the name the endpoint gives itself:
+  # the machine's identity is the endpoint's own answer, never a guess.
+  def test_a_machine_without_a_computer_name_rides_the_endpoint_s_own_name
     fog = allow_standalone(GateFog.new)
-    vm = VmDouble.new
-    vm.computer_name = nil
-    cr, _fog, _vm = build_cr(fog: fog, vm: vm)
+    cr, _fog, _vm = build_cr(fog: fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs) }
+    cr.create_vm(create_attrs(computer_name: '   '))
+
+    assert_equal HOST.upcase, fog.compound_calls.first[:computer_name],
+                 'a create that asks no identity rides the name the endpoint gives itself'
   end
 
   def test_an_endpoint_that_cannot_name_itself_is_refused
@@ -855,8 +869,8 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
                               }))
 
     paths = fog.compound_calls.last[:hard_drives].map { |row| row[:path] }
-    assert_equal ["C:\\VMs\\#{VM_NAME}\\disk-a.vhdx", "C:\\VMs\\#{VM_NAME}\\disk-c.vhdx"], paths,
-                 'the surviving rows are the only disks the machine gets'
+    assert_equal ["C:\\VMs\\#{VM_NAME}\\disk-a.vhdx"], paths,
+                 'the surviving row is the only disk the machine gets'
   end
 
   # The same rule on the NIC path: a removed row never joins the machine —

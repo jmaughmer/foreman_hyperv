@@ -690,7 +690,6 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   def test_a_create_places_each_disk_on_the_csv_its_own_row_names
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
-    cr.unstub(:create_volumes)
     cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage_domains).returns(
       [[ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume1', VOL1, 0, 0, nil),
@@ -703,9 +702,9 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                                          '1' => { basename: 'disk-b', size_bytes: '1073741824', datastore: VOL2 }
                                        }))
 
-    created = vm.vhds.created
-    assert_equal [VOL1, vm.name, 'disk-a.vhdx'].join('\\'), created[0][:attrs][:path]
-    assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), created[1][:attrs][:path],
+    rows = fog.compound_calls.last[:hard_drives]
+    assert_equal [VOL1, vm.name, 'disk-a.vhdx'].join('\\'), rows[0][:path]
+    assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), rows[1][:path],
                  'volume 2 used to ride volume 1\'s folder, or the node-local default when no ' \
                  'first volume named a CSV'
   end
@@ -873,17 +872,21 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     cr, = build_cr(fog: fog)
     standalone_create(cr)
 
-    vm = cr.create_vm(raw_create_attrs(
-                        secure_boot_enabled: '0',
-                        volumes_attributes: { '0' => { name: 'disk0', size_bytes: '1073741824', datastore: VOL2 } }
-                      ))
+    cr.create_vm(raw_create_attrs(
+                   secure_boot_enabled: '0',
+                   volumes_attributes: { '0' => { basename: 'disk0', size_bytes: '1073741824', datastore: VOL2 } }
+                 ))
 
-    # create_vm builds through fog's whitelisted servers.new and hands the
-    # volumes to create_volumes (stubbed here, pinned by the placement suite);
-    # what this row pins is that the create that used to crash now BUILDS:
-    # New-VM ran and the Secure-Boot verb rode the same request.
-    assert_equal 'C:\VMs', vm.create_kwargs[:path]
-    assert_equal :Off, vm.firmware.secure_boot
+    # What this row pins is that the create that used to crash now BUILDS:
+    # the one compound script composes the machine, the Secure-Boot verb and
+    # the disk in the same request — the payload carries the host-root default,
+    # the cast flag, and the row as a disk (its CSV folder resolution is the
+    # placement suite's pin; this row names no cluster to resolve against).
+    payload = fog.compound_calls.last
+    assert_equal 'C:\\VMs', payload[:path], 'the stand-alone config fallback rides unchanged'
+    assert_equal false, payload[:firmware_secure_boot],
+                 'the raw 0 rides the payload cast — the endpoint verb is EnableSecureBoot Off'
+    assert_equal 1, payload[:hard_drives].size, 'the datastore-named row still rides the compound'
   end
 
   def test_the_accessor_rides_the_model_but_fog_never_persists_it

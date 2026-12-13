@@ -160,7 +160,7 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
     ['automatic', ''].each do |firmware|
       cr = create_cr
       cr.unstub(:hypervisor)
-      cr.stubs(:hypervisor).returns(Struct.new(:name).new('NODE1'))
+      cr.stubs(:hypervisor).returns(Struct.new(:name, :virtual_machine_path).new('NODE1', 'C:\\VMs'))
       fog = BuildTripwire.new
       cr.stubs(:client).returns(fog)
       attrs = bootdisk_create_attrs(foreman_firmware: firmware, firmware_type: :uefi_secure_boot)

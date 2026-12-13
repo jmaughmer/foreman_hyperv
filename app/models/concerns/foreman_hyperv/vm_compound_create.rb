@@ -21,7 +21,7 @@ module ForemanHyperv
     # caller's follow-ups ride. Every parameter is a distinct piece of the
     # resolved create: none can be derived from the others.
     # rubocop:disable-next Metrics/ParameterLists
-    def create_machine_compound(attr, build_client:, computer:, config_root:, start:, created_vhd_paths:)
+    def create_machine_compound(attr, build_client:, computer:, config_root:, start:, created_disk_rows:)
       interfaces = compound_interface_rows(attr)
       macs = preassign_static_macs(interfaces, build_client, attr[:name])
       reply = build_client.new_vm_compound(
@@ -41,14 +41,16 @@ module ForemanHyperv
         secure_boot_template: attr[:secure_boot_template],
         tpm_enabled: attr[:tpm_enabled].nil? ? nil : Foreman::Cast.to_bool(attr[:tpm_enabled]),
         network_adapters: compound_adapter_rows(interfaces, macs, build_client),
-        hard_drives: created_vhd_paths,
+        hard_drives: created_disk_rows,
         cluster_role: false,
         start: start
       )
       if reply[:error] == 'FOG_ERROR'
+        # The teardown names PATHS: the rows compose them, the script's guards
+        # decide which of the files ever existed.
         rollback_compound_failure(reply, build_client: build_client, attr: attr,
                                          computer: computer, config_root: config_root,
-                                         vhd_paths: created_vhd_paths)
+                                         vhd_paths: created_disk_rows.map { |row| row[:path] })
         raise Fog::Hyperv::Errors::ServiceError,
               "the compound create stopped at the #{reply[:step]} step: #{reply[:message]}"
       end
@@ -85,6 +87,10 @@ module ForemanHyperv
     # pre-assigned static MAC, the explicit legacy intent, and the VLAN the
     # row asked for — the contract's own vocabulary, and no more.
     def compound_adapter_rows(interfaces, macs, build_client)
+      # No interfaces, no rows — and no switch-host report read for rows that
+      # will never exist: the machine-less dial a routed create owes nobody.
+      return [] if interfaces.empty?
+
       switch_host = compound_switch_host(build_client)
       interfaces.each_with_index.map do |iface, index|
         compute = iface[:compute_attributes] || iface
