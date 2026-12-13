@@ -15,14 +15,6 @@ module ForemanHyperv
     SCVMM_NO_SERVER_REFUSAL =
       N_('%<url>s did not answer as an SCVMM management server.')
 
-    # SCVMM adds the image capability: VM templates and hardware profiles are
-    # the image surface the control plane provisions from.
-    def capabilities
-      return super unless scvmm_management?
-
-      %i[build bootdisk image]
-    end
-
     # The SCVMM connect probe: get_scvmm_server_info, never the Get-VMHost WQL
     # the direct arm dials. One light shell, read live — the fabric (the
     # expensive read) carries its own cache.

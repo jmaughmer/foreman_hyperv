@@ -6,7 +6,8 @@ require 'ostruct'
 
 # The SCVMM entry branches, via the module PREPENDED onto the resource. Every
 # branch answers super in direct mode (the existing suite is the direct-mode
-# gate); these pin the SCVMM arm: capabilities gain :image, the connection
+# gate); these pin the SCVMM arm: the capabilities withhold :image until the
+# image builds land, the connection
 # probe is the server-info read and never Get-VMHost WQL, the lifecycle verbs
 # delegate to the SCVMM concerns, the new-machine preview answers the unsaved
 # machine without ever refusing placement (the scope is the create gate's),
@@ -88,11 +89,12 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     ForemanHyperv::Hyperv.new(name: 'direct-cr', url: CR_URL, user: 'u', password: 'p')
   end
 
-  # ---- capabilities: the image surface the templates add ------------------------
+  # ---- capabilities: the image surface stays withheld until the builds land ----
 
-  def test_capabilities_gain_image_in_scvmm_mode
+  def test_capabilities_withhold_image_until_the_image_builds_land
     cr = build_scvmm_cr
-    assert_equal %i[build bootdisk image], cr.capabilities
+    assert_equal %i[build bootdisk], cr.capabilities
+    refute_includes cr.capabilities, :image
   end
 
   def test_capabilities_in_direct_mode_are_unchanged

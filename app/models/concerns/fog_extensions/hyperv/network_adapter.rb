@@ -15,12 +15,19 @@ module FogExtensions
 
       # One MAC reading for every path that needs one — the model's reader
       # and the association's batch rows answer identically: nil for an
-      # unassigned (all-zero) MAC, else the lower-case colon form.
-      def self.normalize_mac(raw)
-        return unless raw
-        return if raw.to_i(16).zero?
+      # unassigned (all-zero) or malformed MAC, else the lower-case colon
+      # form. Every separator spelling (colon, hyphen, dot, bare hex)
+      # normalizes; a colon-form MAC must never reach to_i(16) as if it were
+      # bare hex — the string stops at the first colon and reads as zero.
+      def self.normalize_mac(value)
+        raw = value.to_s.strip
+        return nil if raw.empty?
 
-        raw.downcase.scan(/.{2}/).join(':')
+        hex = raw.gsub(/[:\-.]/, '').downcase
+        return nil unless hex.match?(/\A[0-9a-f]{12}\z/)
+        return nil if hex == '000000000000'
+
+        hex.scan(/../).join(':')
       end
 
       def mac
@@ -29,12 +36,14 @@ module FogExtensions
 
       # An operator-spoken MAC becomes a static write: fog puts a MAC on the
       # wire only when the dynamic flag is off, so the flag rides the write —
-      # and an all-zero MAC means "unset": it never flips the flag.
+      # and an all-zero MAC means "unset": it never flips the flag. The value
+      # normalizes first, so every separator spelling rides the same path.
       def mac=(m)
-        text = m.to_s.strip.delete(':').upcase
-        self.mac_address = text.presence || Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC
-        self.dynamic_mac_address_enabled = false if text.present? && !text.to_i(16).zero?
-        text.presence
+        normalized = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(m)
+        text = normalized&.delete(':')&.upcase
+        self.mac_address = text || Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC
+        self.dynamic_mac_address_enabled = false if text
+        text
       end
 
       def vlan_operation_mode

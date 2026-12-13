@@ -375,4 +375,20 @@ class HypervStaticMacTest < ActiveSupport::TestCase
 
     assert_equal 'AABBCCDDEEFF', nic.mac_address
   end
+
+  # Every separator spelling normalizes to the lower-case colon form; the
+  # all-zero, malformed, and empty answers refuse as nil. The colon form used
+  # to read as zero through to_i(16) — the string stops at the first colon.
+  def test_normalize_mac_accepts_every_separator_spelling_and_refuses_the_rest
+    adapter = FogExtensions::Hyperv::NetworkAdapter
+
+    assert_equal '00:15:5d:01:02:03', adapter.normalize_mac('00:15:5D:01:02:03')
+    assert_equal '00:15:5d:01:02:03', adapter.normalize_mac('00-15-5D-01-02-03')
+    assert_equal '00:15:5d:01:02:03', adapter.normalize_mac('00155d010203')
+    assert_nil adapter.normalize_mac('00:00:00:00:00:00')
+    assert_nil adapter.normalize_mac('000000000000')
+    assert_nil adapter.normalize_mac('invalid')
+    assert_nil adapter.normalize_mac('')
+    assert_nil adapter.normalize_mac(nil)
+  end
 end
