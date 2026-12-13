@@ -12,9 +12,10 @@ require 'zlib'
 # stepping through the range because the listener does NOT refuse a duplicate
 # at write time — it accepts the write — so the walk dedupes against this
 # machine's own adapters plus the MACs Foreman has already answered for the
-# resource. A NIC whose walk is exhausted, or a host whose range cannot be
-# read, falls back to the documented populate-by-restart cycle, which stays
-# exactly as it was.
+# resource. The compound create pre-assigns the MACs ahead of the one script
+# and runs this walk only for the rows it could not place; a NIC whose walk
+# is exhausted, or a host whose range cannot be read, falls back to the
+# documented populate-by-restart cycle, which stays exactly as it was.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -164,10 +165,6 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     [cr, VmDouble.new(*nics, name: name, host_macs: host_macs)]
   end
 
-  # Empty interfaces_attributes: the switch/adapter shaping is not what these
-  # tests watch — only what the MAC path does once the NICs exist.
-  ATTRS = { interfaces_attributes: {} }.freeze
-
   def mac_value(hex)
     hex.to_i(16)
   end
@@ -189,7 +186,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     second = NicDouble.new(dynamic: true)
     cr, vm = build_cr(nics: [first, second])
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_equal [], vm.calls, 'the machine is never run to populate a MAC that was assigned'
     assert_equal 1, first.save_attempts.size
@@ -217,7 +214,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
                                         get_vm_network_adapter: [])
     vm.stubs(:service).returns(node_service)
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     nic = vm.network_adapters.first
     assert_not_predicate nic, :dynamic_mac_address_enabled
@@ -233,7 +230,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     nic = NicDouble.new(dynamic: true, refuse: [refused])
     cr, vm = build_cr(nics: [nic], name: name)
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_equal 2, nic.save_attempts.size, 'the first candidate was refused and the walk moved on'
     assert_not_equal refused, nic.mac_address
@@ -245,7 +242,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     second = NicDouble.new(dynamic: true)
     cr, vm = build_cr(nics: [first, second])
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_equal [], first.save_attempts, 'a static adapter is left exactly as it is'
     assert_not_equal RANGE_MIN, second.mac_address
@@ -257,7 +254,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     cr, vm = build_cr(nics: [nic])
     cr.stubs(:assigned_macs_on_this_resource).returns([RANGE_MIN])
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_equal 1, nic.save_attempts.size
     assert_not_equal RANGE_MIN, nic.mac_address,
@@ -270,7 +267,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     nic = NicDouble.new(dynamic: true)
     cr, vm = build_cr(nics: [nic], min: '', max: '')
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_includes vm.calls, :start
     assert_includes vm.calls, [:stop, { turn_off: true }]
@@ -281,7 +278,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     nic = NicDouble.new(dynamic: true, refuse: every_mac_in_range)
     cr, vm = build_cr(nics: [nic])
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_operator nic.save_attempts.size, :>=, ForemanHyperv::Hyperv::MAC_ASSIGN_ATTEMPTS,
                     'the walk spent its whole attempt budget on refusals before giving up'
@@ -294,7 +291,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     nic = NicDouble.new(dynamic: false, mac: RANGE_MIN)
     cr, vm = build_cr(nics: [nic])
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_equal [], nic.save_attempts
     assert_equal [], vm.calls
@@ -309,7 +306,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     nic = NicDouble.new(dynamic: true)
     cr, vm = build_cr(nics: [nic], name: name, host_macs: [first])
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_not_equal first, nic.mac_address,
                      'a host-side MAC the walk would offer first is stepped over, not handed out twice'
@@ -327,7 +324,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     cr, vm = build_cr(nics: [nic])
     cr.stubs(:assigned_macs_on_this_resource).returns(old_ladder)
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_equal 1, nic.save_attempts.size
     assert_not_includes old_ladder, nic.mac_address
@@ -339,7 +336,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     nic = NicDouble.new(dynamic: true)
     cr, vm = build_cr(nics: [nic], host_macs: every_mac_in_range)
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_includes vm.calls, :start, 'a walk that finds no free address falls back to the restart'
     assert_includes vm.calls, [:stop, { turn_off: true }]
@@ -350,7 +347,7 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     nic = NicDouble.new(dynamic: true)
     cr, vm = build_cr(nics: [nic])
 
-    cr.send(:create_interfaces, vm, ATTRS)
+    cr.send(:assign_static_macs, vm, vm.network_adapters.all)
 
     assert_equal 1, vm.network_adapters.all_calls, 'the gate, the taken set and the walk share one read'
     assert_equal 1, vm.service.adapter_reads, 'the host-wide dedupe read happens once per create'

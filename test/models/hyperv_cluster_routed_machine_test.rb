@@ -299,7 +299,8 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     assert_equal true, machine.teardown(delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true)
-    assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true }], @vm.teardowns,
+    assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true, remove_cluster_role: false }],
+                 @vm.teardowns,
                  'Ruby 3 keeps keywords and positional hashes apart: fog teardown accepts only ' \
                  'keywords, and a proxy that folds them over dies mid-destroy'
   end

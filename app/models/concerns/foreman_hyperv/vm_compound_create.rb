@@ -13,6 +13,18 @@ module ForemanHyperv
   module VMCompoundCreate
     extend ActiveSupport::Concern
 
+    # A switch the translation listings do not carry, refused before the
+    # compound: the compound's vocabulary carries the switch by the NAME every
+    # node shares, and a GUID no listing answers has no honest name to ride —
+    # a row that quietly dropped it would attach the node's default switch,
+    # and the silent miss is the failure this refuses.
+    COMPOUND_SWITCH_REFUSAL =
+      N_('Refusing to attach the virtual machine to the switch %<switch>s: ' \
+         'the switch listing that names the machine\'s network answers no ' \
+         'switch with that id, and the compound create carries switches by ' \
+         'the name the nodes share, never by a GUID. Nothing was asked of ' \
+         'the host and nothing was created.')
+
     protected
 
     # The one create call: the payload, the wire, and the answer. A FOG_ERROR
@@ -95,6 +107,14 @@ module ForemanHyperv
       interfaces.each_with_index.map do |iface, index|
         compute = iface[:compute_attributes] || iface
         resolved = resolve_nic_switch(compute, switch_host)
+        # The translation lists answer the form's GUID or the row carries no
+        # switch to translate: an id no listing answers refuses here — before
+        # the compound, before any wire — naming the switch nothing can deliver.
+        if compute[:switch_id].present? && resolved[:switch_name].blank?
+          raise ForemanHyperv::OperationRefused.new(COMPOUND_SWITCH_REFUSAL,
+                                                    switch: sanitize_text(compute[:switch_id]))
+        end
+
         row = {}
         row[:name] = compute[:identifier].to_s if compute[:identifier].present?
         row[:switch_name] = resolved[:switch_name].to_s if resolved[:switch_name].present?

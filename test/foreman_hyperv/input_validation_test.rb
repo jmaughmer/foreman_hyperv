@@ -177,8 +177,8 @@ class InputValidationTest < ActiveSupport::TestCase
 
   # Core's ComputeResource#host_interfaces_attrs merges ip: and ip6: onto
   # every physical NIC's compute_attributes — so a UI create carries them even
-  # though they name nothing Hyper-V is asked to do (create_interfaces excepts
-  # them before fog's setters). They are legitimate form traffic.
+  # though they name nothing Hyper-V is asked to do (the compound's adapter-row
+  # vocabulary excludes them before any wire). They are legitimate form traffic.
   def test_nic_context_accepts_cores_passthrough_ip_keys
     IV.validate_hash!(
       interfaces_attributes: {
