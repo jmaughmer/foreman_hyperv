@@ -208,7 +208,10 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
       assert_equal 1, client.close_count, 'the tracked client closes at request end — the pool takes nothing'
 
       built = false
-      result = ForemanHyperv::ClientPool.checkout('k1') { built = true; :fresh }
+      result = ForemanHyperv::ClientPool.checkout('k1') do
+        built = true
+        :fresh
+      end
       assert built, 'a checkout with the pool off builds fresh'
       assert_equal :fresh, result
     end
@@ -238,7 +241,10 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
       assert_equal 1, client.close_count, 'a tainted client never waits idle'
 
       built = false
-      ForemanHyperv::ClientPool.checkout('k1') { built = true; :fresh }
+      ForemanHyperv::ClientPool.checkout('k1') do
+        built = true
+        :fresh
+      end
       assert built, 'and the next request builds fresh'
     end
   end
@@ -270,7 +276,10 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
       real_pid = Process.pid
       Process.stubs(:pid).returns(real_pid + 1)
       built = false
-      result = ForemanHyperv::ClientPool.checkout('k1') { built = true; :fresh }
+      result = ForemanHyperv::ClientPool.checkout('k1') do
+        built = true
+        :fresh
+      end
 
       assert_equal 0, parent_client.close_count, "the child never closes the parent's duped sockets"
       assert built
@@ -291,7 +300,10 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
 
       assert_equal 1, client.close_count, 'the idle timer closes what is still idle'
       built = false
-      ForemanHyperv::ClientPool.checkout('k1') { built = true; :fresh }
+      ForemanHyperv::ClientPool.checkout('k1') do
+        built = true
+        :fresh
+      end
       assert built, 'and the expired entry answers the next request with a fresh build'
     end
   end

@@ -29,12 +29,11 @@ module ForemanHyperv
         taken, stale = @mutex.synchronize do
           drop_if_forked
           entry = @idle
+          @idle = nil
           if entry && entry[:key] == key && fresh?(entry) && entry[:client].reusable?
-            @idle = nil
             entry[:timer]&.cancel
             [entry[:client], nil]
           else
-            @idle = nil
             [nil, entry]
           end
         end

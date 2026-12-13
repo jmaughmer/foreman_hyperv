@@ -107,8 +107,9 @@ module ForemanHyperv
     def power_state_read(source, index)
       source[:read].call
     rescue StandardError => e
-      Rails.logger.warn "Hyper-V node #{source[:node] || 'endpoint'} of cluster #{name} did not answer the " \
-                        "power-status read: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}" if index.positive?
+      message = "Hyper-V node #{source[:node] || 'endpoint'} of cluster #{name} did not answer the " \
+                "power-status read: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
+      Rails.logger.warn(message) if index.positive?
       raise if index.zero?
 
       []

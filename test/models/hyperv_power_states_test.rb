@@ -41,7 +41,7 @@ class StatesFog
     @states
   end
 
-  def get_vm_states(**_args) # rubocop:disable Naming/AccessorMethodName -- the contract names the read
+  def get_vm_states(**_args)
     @direct_calls += 1
     raise @error if @error
 
