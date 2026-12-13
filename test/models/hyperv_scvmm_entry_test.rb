@@ -375,7 +375,7 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     machine = nil
     ForemanHyperv::StatusWindow.open { machine = cr.find_vm_by_uuid(guid) }
 
-    assert_instance_of ForemanHyperv::ScvmmStatusMachine, machine,
+    assert_instance_of ForemanHyperv::StatusMachine, machine,
                        'the badge\'s timeout answers the window stand-in, never a per-VM dial'
   end
 

@@ -4,11 +4,13 @@ require 'test_helper'
 require 'active_support/test_case'
 require_relative '../support/fake_cache_store'
 
-# The SCVMM power window: ONE fleet read answers every status lookup from a
-# short snapshot, the lookup is tri-state (known / missing / unavailable),
-# power mutations invalidate immediately, and the status machine answers the
-# badge's timeout without a per-VM dial. The cold poll and the background
-# refresh run through the synchronous test mode.
+# The power window (every mode): ONE fleet read answers every status lookup
+# from a short snapshot, the lookup is tri-state (known / missing /
+# unavailable), power mutations invalidate immediately, and the status machine
+# answers the badge's timeout without a per-VM dial. The read's shape follows
+# the mode: the SCVMM control plane in one read, a stand-alone node in one
+# read, a cluster one read per node. The cold poll and the background refresh
+# run through the synchronous test mode.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -21,14 +23,15 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
-# A fog double answering the fleet states read, counting the calls.
+# A fog double answering both fleet states reads, counting each mode's calls.
 class StatesFog
-  attr_reader :calls
+  attr_reader :calls, :direct_calls
 
   def initialize(states:, error: nil)
     @states = states
     @error = error
     @calls = 0
+    @direct_calls = 0
   end
 
   def get_scvmm_vm_states # rubocop:disable Naming/AccessorMethodName -- the contract names the read
@@ -37,9 +40,16 @@ class StatesFog
 
     @states
   end
+
+  def get_vm_states(**_args) # rubocop:disable Naming/AccessorMethodName -- the contract names the read
+    @direct_calls += 1
+    raise @error if @error
+
+    @states
+  end
 end
 
-class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
+class HypervPowerStatesTest < ActiveSupport::TestCase
   alias assert_not refute
 
   CR_URL = 'http://vmm.example:5985/wsman'
@@ -52,6 +62,10 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     cr.hyperv_management_mode = 'scvmm'
     cr.stubs(:client).returns(StatesFog.new(states: []))
     cr
+  end
+
+  def build_direct_cr
+    ForemanHyperv::Hyperv.new(name: 'direct-cr', url: CR_URL, user: 'u', password: 'p')
   end
 
   # Swaps in a deterministic cache for the test's span.
@@ -79,7 +93,7 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     end
   end
 
-  # ---- the fleet read: the snapshot and the hint cache fill together -------------
+  # ---- the SCVMM fleet read: the snapshot and the hint cache fill together -------
 
   def test_the_fleet_read_populates_the_snapshot_and_the_hint_cache
     cr = build_scvmm_cr
@@ -89,21 +103,101 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
 
     with_fake_cache do
-      cr.scvmm_power_states_refresh
+      cr.power_states_refresh
 
       assert_equal 1, fog.calls
       cache = Rails.cache
       assert cache.store.keys.any? { |key| key.include?(VM_GUID.downcase) && key.include?('scvmm-id/') },
              'the fleet read fills the hint cache too — every row names both identities'
 
-      verdict, state = cr.scvmm_power_state_lookup(VM_GUID)
+      verdict, state = cr.power_state_lookup(VM_GUID)
       assert_equal %i[known Off], [verdict, state], 'the raw wire status maps through the one vocabulary'
 
-      verdict, state = cr.scvmm_power_state_lookup(OTHER_GUID)
+      verdict, state = cr.power_state_lookup(OTHER_GUID)
       assert_equal %i[known Running], [verdict, state]
 
-      verdict, state = cr.scvmm_power_state_lookup('c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e')
+      verdict, state = cr.power_state_lookup('c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e')
       assert_equal [:missing, nil], [verdict, state], 'a machine the fleet read does not name is absent'
+    end
+  end
+
+  # ---- the direct fleet reads: one read per host, one per node -------------------
+
+  def test_the_direct_fleet_read_answers_the_whole_host_in_one_call
+    cr = build_direct_cr
+    rows = Array.new(20) { |index| { id: format('vm-%02d', index), state: :Running } }
+    fog = StatesFog.new(states: rows)
+    cr.stubs(:client).returns(fog)
+
+    with_fake_cache do
+      cr.power_states_refresh
+
+      assert_equal 1, fog.direct_calls, 'twenty machines cost one read — never one read each'
+      assert_equal %i[known Running], cr.power_state_lookup('vm-07')
+      assert_equal [:missing, nil], cr.power_state_lookup('no-such-machine')
+    end
+  end
+
+  def test_the_cluster_fan_out_costs_one_read_per_node
+    cr = build_direct_cr
+    endpoint = StatesFog.new(states: [{ id: VM_GUID, state: :Running }])
+    node = StatesFog.new(states: [{ id: OTHER_GUID, state: :Off }])
+    cr.stubs(:client).returns(endpoint)
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:endpoint_cluster).returns(stub('cluster'))
+    cr.stubs(:cached_cluster_nodes).returns([stub('node', name: 'NODE1')])
+    cr.stubs(:endpoint_serves_node?).returns(false)
+    cr.stubs(:client_for_node).with('NODE1').returns(node)
+
+    with_fake_cache do
+      cr.power_states_refresh
+
+      assert_equal 1, endpoint.direct_calls
+      assert_equal 1, node.direct_calls, 'the cluster costs one read per node — and nothing per machine'
+      assert_equal %i[known Running], cr.power_state_lookup(VM_GUID)
+      assert_equal %i[known Off], cr.power_state_lookup(OTHER_GUID)
+    end
+  end
+
+  def test_a_cluster_node_that_cannot_answer_costs_its_own_rows
+    cr = build_direct_cr
+    endpoint = StatesFog.new(states: [{ id: VM_GUID, state: :Running }])
+    broken = StatesFog.new(states: [], error: Fog::Hyperv::Errors::ServiceError.new('no answer'))
+    cr.stubs(:client).returns(endpoint)
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:endpoint_cluster).returns(stub('cluster'))
+    cr.stubs(:cached_cluster_nodes).returns([stub('node', name: 'NODE1')])
+    cr.stubs(:endpoint_serves_node?).returns(false)
+    cr.stubs(:client_for_node).returns(broken)
+
+    with_fake_cache do
+      cr.power_states_refresh
+
+      assert_equal %i[known Running], cr.power_state_lookup(VM_GUID),
+                   'the answering sources still speak'
+      assert_equal [:missing, nil], cr.power_state_lookup(OTHER_GUID),
+                   "the dead node's machines answer the window's absence — the real read decides"
+    end
+  end
+
+  def test_a_direct_power_mutation_invalidates_the_window
+    cr = build_direct_cr
+    fog = StatesFog.new(states: [{ id: VM_GUID, state: :Running }])
+    cr.stubs(:client).returns(fog)
+
+    with_fake_cache do
+      cr.power_states_refresh
+      assert_equal :known, cr.power_state_lookup(VM_GUID).first
+
+      cr.invalidate_power_window
+
+      @lookup_resource = cr
+      with_synchronous_background do
+        verdict, state = cr.power_state_lookup(VM_GUID)
+        assert_equal %i[known Running], [verdict, state],
+                     'the invalidated window re-reads behind the lookup and answers again'
+      end
+      assert_equal 2, fog.direct_calls, 'the refresh ran exactly once more'
     end
   end
 
@@ -115,14 +209,14 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
 
     with_fake_cache do
-      cr.scvmm_power_states_refresh
-      assert_equal :known, cr.scvmm_power_state_lookup(VM_GUID).first
+      cr.power_states_refresh
+      assert_equal :known, cr.power_state_lookup(VM_GUID).first
 
-      cr.invalidate_scvmm_power_window
+      cr.invalidate_power_window
 
       @lookup_resource = cr
       with_synchronous_background do
-        verdict, state = cr.scvmm_power_state_lookup(VM_GUID)
+        verdict, state = cr.power_state_lookup(VM_GUID)
         assert_equal %i[known Off], [verdict, state],
                      'the invalidated window re-reads behind the lookup and answers again'
       end
@@ -136,13 +230,13 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
 
     with_fake_cache do
-      cr.scvmm_power_states_refresh
+      cr.power_states_refresh
       entry = Rails.cache.store[snapshot_key]
       entry[:started_at] = Time.now.utc.to_f - 20
 
       @lookup_resource = cr
       with_synchronous_background do
-        verdict, state = cr.scvmm_power_state_lookup(VM_GUID)
+        verdict, state = cr.power_state_lookup(VM_GUID)
         assert_equal %i[known Running], [verdict, state], 'the aged window still answers'
       end
       assert_equal 2, fog.calls, 'and refreshed behind the answer'
@@ -159,7 +253,7 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     with_fake_cache do
       @lookup_resource = cr
       with_synchronous_background do
-        machine = ForemanHyperv::ScvmmStatusMachine.new(cr, VM_GUID)
+        machine = ForemanHyperv::StatusMachine.new(cr, VM_GUID)
 
         assert_nil machine.ready?
         assert_nil machine.state, 'the window answers unknown, never a guess — and the lookup memoizes'
@@ -176,8 +270,8 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
 
     with_fake_cache do
-      cr.scvmm_power_states_refresh
-      machine = ForemanHyperv::ScvmmStatusMachine.new(cr, VM_GUID)
+      cr.power_states_refresh
+      machine = ForemanHyperv::StatusMachine.new(cr, VM_GUID)
 
       assert machine.ready?
       assert_equal :Running, machine.state
@@ -193,8 +287,8 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
 
     with_fake_cache do
-      cr.scvmm_power_states_refresh
-      machine = ForemanHyperv::ScvmmStatusMachine.new(cr, VM_GUID)
+      cr.power_states_refresh
+      machine = ForemanHyperv::StatusMachine.new(cr, VM_GUID)
 
       assert_not machine.ready?
       assert_equal :Off, machine.state
@@ -209,8 +303,8 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     cr.stubs(:find_real_vm_by_uuid).with(VM_GUID).returns(real)
 
     with_fake_cache do
-      cr.scvmm_power_states_refresh
-      machine = ForemanHyperv::ScvmmStatusMachine.new(cr, VM_GUID)
+      cr.power_states_refresh
+      machine = ForemanHyperv::StatusMachine.new(cr, VM_GUID)
 
       assert machine.ready?, 'a proven absence delegates to the real read'
       assert_equal :Running, machine.state
@@ -258,7 +352,7 @@ class HypervScvmmPowerStatesTest < ActiveSupport::TestCase
     dummy.prepend(ForemanHyperv::PowerManagerVirtExtension)
 
     cr = build_scvmm_cr
-    cr.expects(:invalidate_scvmm_power_window).once
+    cr.expects(:invalidate_power_window).once
     host = stub('host', compute_resource: cr)
 
     assert_equal :done, dummy.new(host).default_action(:on)

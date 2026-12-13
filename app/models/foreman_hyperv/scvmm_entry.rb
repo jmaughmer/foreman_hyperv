@@ -43,7 +43,7 @@ module ForemanHyperv
       return super unless scvmm_management?
 
       result = scvmm_create_vm(attr)
-      invalidate_scvmm_power_window
+      invalidate_power_window
       result
     end
 
@@ -57,7 +57,7 @@ module ForemanHyperv
       return super unless scvmm_management?
 
       result = scvmm_destroy_vm(uuid)
-      invalidate_scvmm_power_window
+      invalidate_power_window
       result
     end
 
@@ -95,7 +95,7 @@ module ForemanHyperv
 
       ForemanHyperv::InputValidation.validate_id!(uuid)
       return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
-      return ForemanHyperv::ScvmmStatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
+      return ForemanHyperv::StatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
 
       scvmm_find_vm_row(uuid)
     end

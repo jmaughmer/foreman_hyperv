@@ -26,7 +26,7 @@ module ForemanHyperv
 
     def invalidate_power_window
       resource = host&.compute_resource
-      resource.invalidate_scvmm_power_window if resource.respond_to?(:invalidate_scvmm_power_window)
+      resource.invalidate_power_window if resource.respond_to?(:invalidate_power_window)
     end
   end
 end

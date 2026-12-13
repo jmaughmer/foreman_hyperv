@@ -162,6 +162,20 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     refute machine.nil?, 'a machine is never the NotFound the endpoint answered'
   end
 
+  # The status window is a different span: the Hosts-page badge's timeout,
+  # whose budget the fleet snapshot spends for the WHOLE page — so the finder
+  # answers the window's stand-in there, ahead of the warm route (which stays
+  # the Virt constructor's answer).
+  def test_the_status_window_answers_the_power_stand_in_ahead_of_the_warm_route
+    warm
+
+    machine = ForemanHyperv::StatusWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
+
+    assert_kind_of ForemanHyperv::StatusMachine, machine
+    assert_empty @servers.calls, 'the stand-in answers from the window, never from a dial'
+    assert_empty @node_servers.calls
+  end
+
   # Outside the constructor there is no Timeout to dodge: every other caller
   # (the VM tab, the writers) gets the real routed read and its real NotFound.
   def test_outside_the_power_window_a_warm_route_answers_the_eager_routed_read

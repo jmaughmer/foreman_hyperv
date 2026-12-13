@@ -12,8 +12,11 @@ module ForemanHyperv
     def find_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       # A live ride answers every caller (its start defers, and task liveness bounds
-      # it); a warm route answers lazily only inside PowerManager::Virt's 15 s constructor.
+      # it); the status window answers the badge's timeout span from the fleet
+      # snapshot — one read per fleet, never per machine, in every mode; a warm
+      # route answers lazily only inside PowerManager::Virt's 15 s constructor.
       return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
+      return ForemanHyperv::StatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
 
       node = cluster_route_identity(uuid)
       return ForemanHyperv::ClusterRoutedMachine.new(self, uuid, node) if node && ForemanHyperv::PowerWindow.open?

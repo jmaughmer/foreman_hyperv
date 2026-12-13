@@ -2,15 +2,16 @@
 
 module ForemanHyperv
   # The machine the power window answers with while a status-only read runs:
-  # the badge's timeout budget is spent on ONE fleet read, never per machine.
-  # The tri-state lookup decides the answer — a known state answers from the
-  # window, a proven absence delegates to the real read, and an unavailable
-  # window answers nil: Foreman renders the machine's power as unknown
-  # without dialing it. Every other read passes to the real fog model the
-  # first time anything asks for it.
-  class ScvmmStatusMachine < LazyMachineProxy
+  # the badge's timeout budget is spent on ONE fleet read, never per machine —
+  # in every mode (SCVMM control plane, stand-alone node, or the cluster's
+  # per-node fan-out). The tri-state lookup decides the answer — a known state
+  # answers from the window, a proven absence delegates to the real read, and
+  # an unavailable window answers nil: Foreman renders the machine's power as
+  # unknown without dialing it. Every other read passes to the real fog model
+  # the first time anything asks for it.
+  class StatusMachine < LazyMachineProxy
     def ready?
-      verdict, state = scvmm_power_lookup
+      verdict, state = power_lookup
       case verdict
       when :known then state == :Running
       when :missing then real_vm.ready?
@@ -21,7 +22,7 @@ module ForemanHyperv
     # an absence delegates, and an unavailable window answers nil — the
     # caller's status output renders unknown, never a guess.
     def state
-      verdict, state = scvmm_power_lookup
+      verdict, state = power_lookup
       case verdict
       when :known then state
       when :missing then real_vm.state
@@ -31,14 +32,14 @@ module ForemanHyperv
     # The reload re-evaluates the window (the cache read, never the wire) —
     # a status-only request must never turn a reload into a dial.
     def reload
-      @scvmm_power_lookup = nil
+      @power_lookup = nil
       self
     end
 
     private
 
-    def scvmm_power_lookup
-      @scvmm_power_lookup ||= compute_resource.scvmm_power_state_lookup(uuid)
+    def power_lookup
+      @power_lookup ||= compute_resource.power_state_lookup(uuid)
     end
 
     def perform_read

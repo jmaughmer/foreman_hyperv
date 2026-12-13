@@ -150,8 +150,8 @@ module ForemanHyperv
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmInterfaces
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmNicWrites
       # The power window's fleet snapshot: the status machine's tri-state
-      # lookup and the mutation invalidations ride it.
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmPowerStates
+      # lookup and the mutation invalidations ride it, in every mode.
+      ForemanHyperv::Hyperv.include ForemanHyperv::PowerStates
       # The hybrid bootdisk arms ride LAST: they override seams owned by the
       # class body's own concerns (node addressing, safe destroy, the bootdisk
       # provisioning/eject machinery), so they must sit above all of them.
