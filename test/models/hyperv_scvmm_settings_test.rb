@@ -182,32 +182,79 @@ class HypervScvmmSettingsTest < ActiveSupport::TestCase
     assert_includes cr.errors[:hyperv_scvmm_port].join, '8100s'
   end
 
-  def test_a_job_timeout_outside_the_window_is_refused
+  def test_a_job_timeout_above_the_ceiling_is_refused_verbatim
+    cr = build_cr
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_scvmm_job_timeout = '7201'
+
+    refute cr.valid?
+    assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, '7201'
+  end
+
+  def test_a_non_numeric_job_timeout_is_refused_verbatim
+    cr = build_cr
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_scvmm_job_timeout = 'half an hour'
+
+    assert_equal 'half an hour', cr.attrs[:hyperv_scvmm_job_timeout], 'the repair never happens'
+    refute cr.valid?
+    assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, 'half an hour'
+  end
+
+  def test_the_floor_rides_the_new_range
     cr = build_cr
     cr.hyperv_management_mode = 'scvmm'
     cr.hyperv_scvmm_job_timeout = '60'
 
-    refute cr.valid?
-    assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, '60'
+    assert cr.valid?
+    assert_equal 60, cr.effective_scvmm_job_timeout
   end
 
-  def test_a_job_timeout_at_or_above_the_operation_wait_is_refused
+  def test_a_set_timeout_in_the_range_rides_verbatim
     cr = build_cr
     cr.hyperv_management_mode = 'scvmm'
-    cr.hyperv_operation_timeout = '50'
-    cr.hyperv_scvmm_job_timeout = '50'
-
-    refute cr.valid?
-    assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, 'strictly below'
-  end
-
-  def test_a_job_timeout_strictly_below_the_operation_wait_validates
-    cr = build_cr
-    cr.hyperv_management_mode = 'scvmm'
-    cr.hyperv_operation_timeout = '60'
-    cr.hyperv_scvmm_job_timeout = '50'
+    cr.hyperv_scvmm_job_timeout = '3600'
 
     assert cr.valid?
+    assert_equal 3600, cr.effective_scvmm_job_timeout
+  end
+
+  # The old sync-window default (45) is below the new floor — it never meant
+  # the async wait. It reads as the default and rides unrefused: refusing it
+  # would force a re-save on a field the operator never touched, and silently
+  # repairing it would invent an intent the field never carried.
+  def test_a_legacy_window_era_timeout_reads_as_the_default
+    cr = build_cr
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_scvmm_job_timeout = '45'
+
+    assert cr.valid?
+    assert_equal 45, cr.hyperv_scvmm_job_timeout, 'the stored value is never repaired'
+    assert_equal ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT, cr.effective_scvmm_job_timeout
+  end
+
+  def test_a_blank_job_timeout_reads_as_the_default
+    cr = build_cr
+    assert_equal ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT, cr.effective_scvmm_job_timeout
+  end
+
+  # The operation wait is no longer the job wait's gate: the wait runs on its
+  # own worker, so the old comparison could neither apply nor crash. A
+  # non-numeric operation wait refuses on ITS key and leaves the job wait's
+  # verdict alone — the ArgumentError the comparison used to raise is gone.
+  def test_a_non_numeric_operation_timeout_no_longer_crashes_the_job_timeout_gate
+    cr = build_cr
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_operation_timeout = 'not-a-number'
+    cr.hyperv_scvmm_job_timeout = '120'
+
+    begin
+      cr.valid?
+    rescue ArgumentError
+      flunk 'the operation wait crashed the job timeout gate'
+    end
+    assert_empty cr.errors[:hyperv_scvmm_job_timeout], 'a valid job timeout is refused by nothing'
+    assert_equal 120, cr.effective_scvmm_job_timeout
   end
 
   def test_a_blank_job_timeout_stands_aside_for_the_default

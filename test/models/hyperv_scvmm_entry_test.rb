@@ -13,7 +13,9 @@ require 'ostruct'
 # machine without ever refusing placement (the scope is the create gate's),
 # the listing is one shell with no per-node fan-out, the find-by-uuid read
 # resolves either GUID and warms the cluster route with the owning node's
-# FQDN, and the resource class stays at its 400-line cap.
+# FQDN, a live ride answers with the proxy before any dial, the real reads
+# stay indexed single-VM lookups, and the resource class stays at its
+# 400-line cap.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -278,5 +280,56 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(fog)
 
     assert_raises(ActiveRecord::RecordNotFound) { cr.find_vm_by_uuid(guid) }
+  end
+
+  # ---- the ride answers before any dial, and the real reads stay indexed ------------
+
+  def test_find_vm_by_uuid_answers_a_live_ride_with_the_ride_proxy
+    cr = build_scvmm_cr
+    guid = 'c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e'
+    fog = ScvmmFogDouble.new(rows: {}, servers: ScvmmServersDouble.new)
+    cr.stubs(:client).returns(fog)
+    cr.stubs(:live_bootdisk_ticket).with(guid).returns({ 'storage_id' => nil })
+
+    machine = cr.find_vm_by_uuid(guid)
+
+    assert_instance_of ForemanHyperv::BootdiskRideMachine, machine,
+                       'the ride knows the machine without asking the control plane'
+    assert_equal 0, fog.listing_calls, 'zero dials while the build wait rides'
+  end
+
+  def test_find_real_vm_by_uuid_is_the_indexed_single_lookup
+    cr = build_scvmm_cr
+    guid = 'd4e5f6a7-b8c9-4d0e-af1a-2b3c4d5e6f70'
+    row = { id: guid, scvmm_id: 'scvmm-2', name: 'vm-2', computer_name: 'node1', state: :Running }
+    fog = ScvmmFogDouble.new(rows: { guid => row }, servers: ScvmmServersDouble.new)
+    cr.stubs(:client).returns(fog)
+    cr.stubs(:scvmm_hosts).returns([{ computer_name: 'node1', fqdn: 'node1.example.com' }])
+    cr.stubs(:cache_cluster_route)
+
+    assert_equal 'vm-2', cr.find_real_vm_by_uuid(guid).name
+    assert_equal 1, fog.listing_calls, 'one indexed read — never a fleet scan, never a cluster route'
+  end
+
+  def test_find_vm_for_change_is_the_indexed_lookup_too
+    cr = build_scvmm_cr
+    guid = 'e5f6a7b8-c9d0-4e1f-8b2c-3d4e5f6a7b8c'
+    row = { id: guid, scvmm_id: 'scvmm-3', name: 'vm-3', computer_name: 'node1', state: :Running }
+    fog = ScvmmFogDouble.new(rows: { guid => row }, servers: ScvmmServersDouble.new)
+    cr.stubs(:client).returns(fog)
+    cr.stubs(:scvmm_hosts).returns([{ computer_name: 'node1', fqdn: 'node1.example.com' }])
+    cr.stubs(:cache_cluster_route)
+
+    assert_equal 'vm-3', cr.find_vm_for_change(guid).name
+    assert_equal 1, fog.listing_calls
+  end
+
+  def test_the_real_reads_answer_record_not_found_on_a_miss
+    cr = build_scvmm_cr
+    fog = ScvmmFogDouble.new(rows: {}, servers: ScvmmServersDouble.new)
+    cr.stubs(:client).returns(fog)
+
+    assert_raises(ActiveRecord::RecordNotFound) { cr.find_real_vm_by_uuid('f6a7b8c9-d0e5-4f2a-9c3d-4e5f6a7b8c9d') }
+    assert_raises(ActiveRecord::RecordNotFound) { cr.find_vm_for_change('f6a7b8c9-d0e5-4f2a-9c3d-4e5f6a7b8c9d') }
   end
 end

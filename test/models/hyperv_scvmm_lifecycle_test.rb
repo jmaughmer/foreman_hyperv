@@ -5,10 +5,11 @@ require 'active_support/test_case'
 require_relative '../support/scvmm_lifecycle_double'
 
 # The SCVMM lifecycle, driven through the prepended entry's branches: the
-# compound create's three-way answer map (ready, ScvmmJobWait handoff,
+# compound create's two-way answer map (ScvmmJobWait handoff,
 # StrandIndeterminate), the placement and fabric-membership gates that run
 # BEFORE any wire, the named-change save, the fail-closed checkpoint destroy,
-# and the job wait's poll/reconcile/deferred-power. Every refusal names what
+# and the finisher's reconcile/grants/deferred-power (the poll itself rides
+# ScvmmJobWait, pinned in its own suite). Every refusal names what
 # was refused and nothing was asked of the SCVMM server; nothing is torn down
 # blindly — an unknown outcome raises StrandIndeterminate and a failed create
 # never removes the machine.
@@ -86,16 +87,27 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       job: { id: JOB_ID, name: 'create', status: 'Completed' }, completed: true }
   end
 
-  # ---- the compound create: sync completion ------------------------------------
+  # ---- the compound create: no synchronous path ---------------------------------
 
-  def test_sync_completion_returns_the_ready_machine
+  # The wire never answers a completed machine (fog's create answers
+  # immediately — its contract pins completed as always false), so even a job
+  # that already finished hands off to the wait: its first tick finds the
+  # terminal state and finishes it. The HTTP request itself never waits.
+  def test_a_job_that_already_finished_still_hands_off_the_wait_finishes_it
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])
+    t0 = Time.now.utc
+    Time.stubs(:now).returns(t0)
+    cr.stubs(:effective_scvmm_job_timeout).returns(1800)
+    wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
+                   deadline_at: t0.to_i + 1800, host_expected: false, start_after: true, interfaces: [] }
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     server = cr.create_vm(create_attrs(start: true))
 
     assert_equal VM_GUID, server.id
-    assert_equal 1, server.starts
+    assert_equal JOB_ID, server.scvmm_job_id
+    assert_equal 0, server.starts, 'the power rides the wait\'s finisher, not the create'
     assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
@@ -113,7 +125,6 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 2, intent[:cpu_count]
     assert_equal 'lab machine', intent[:description]
     assert_equal 2, intent[:generation]
-    assert_equal 45, intent[:job_timeout]
     # No NIC or disk rows: the create composes NO children.
     assert_equal [], intent[:network_adapters]
     assert_equal [], intent[:hard_drives]
@@ -144,17 +155,22 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   # ---- the compound create: handoff and indeterminate --------------------------
 
-  def test_a_job_outliving_the_window_hands_off_to_the_job_wait
+  def test_a_job_rides_the_handoff_and_the_machine_answers_untracked
     cr = build_scvmm_cr(new_scvmm_vm: { vm: { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' },
                                         job: { id: JOB_ID, name: 'clone', status: 'Running' },
                                         completed: false })
     cr.stubs(:scvmm_clouds).returns([cloud_row])
-    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, cr.id, SCVMM_ID, JOB_ID, false, [])
+    t0 = Time.now.utc
+    Time.stubs(:now).returns(t0)
+    cr.stubs(:effective_scvmm_job_timeout).returns(1800)
+    wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
+                   deadline_at: t0.to_i + 1800, host_expected: false, start_after: false, interfaces: [] }
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     server = cr.create_vm(create_attrs)
 
     assert_equal JOB_ID, server.scvmm_job_id
-    assert_equal 'Running', server.scvmm_status
+    assert_nil server.scvmm_status, "the job's state is not the machine's state — the row carries it"
     assert_equal 0, server.starts
   end
 
@@ -163,9 +179,16 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
                                         job: { id: JOB_ID, name: 'clone', status: 'Running' },
                                         completed: false })
     cr.stubs(:scvmm_clouds).returns([cloud_row])
-    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, cr.id, SCVMM_ID, JOB_ID, true, [])
+    t0 = Time.now.utc
+    Time.stubs(:now).returns(t0)
+    cr.stubs(:effective_scvmm_job_timeout).returns(1800)
+    # A host create names a provision method — the wait reconciles against the
+    # host's committed row; the deferred power rides the handoff.
+    wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
+                   deadline_at: t0.to_i + 1800, host_expected: true, start_after: true, interfaces: [] }
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
-    cr.create_vm(create_attrs(start: true))
+    cr.create_vm(create_attrs(start: true, provision_method: 'pxe'))
   end
 
   def test_no_materialized_machine_is_indeterminate_not_a_teardown
@@ -446,11 +469,16 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
   end
 
-  # ---- the job wait's finisher ----------------------------------------------------
+  # ---- the finisher: reconcile, grants, deferred power ------------------------------
+  #
+  # The poll rides ScvmmJobWait (pinned in its own suite); the finisher is what
+  # completion MEANS: the identity corrects to the materialized VMId, the
+  # deferred grants and NIC map land, and the deferred power-on runs when
+  # asked. It answers the machine's id — the frozen scvmm_id is the last
+  # resort when no row materialized.
 
-  def test_the_finished_job_reconciles_and_powers_on
+  def test_the_finisher_reconciles_and_powers_on
     cr = build_scvmm_cr(
-      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     cr.stubs(:sleep)
@@ -458,69 +486,24 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     relation.stubs(:first).returns(nil)
     Host::Managed.stubs(:where).returns(relation)
 
-    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
+    vm_id = finish(cr, start_after: true)
+
+    assert_equal VM_GUID, vm_id
     assert_equal 1, cr.client.call_count(:start_scvmm_vm)
     assert_equal VM_GUID, cr.client.last_kwargs(:start_scvmm_vm)[:id]
   end
 
-  def test_a_failed_job_fails_the_task_loudly
-    cr = build_scvmm_cr(get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Failed' })
-
-    error = assert_raises(Foreman::Exception) { cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false) }
-
-    assert_includes error.message, 'Failed'
-    assert_equal 0, cr.client.call_count(:start_scvmm_vm)
-  end
-
-  def test_a_succeed_with_info_job_completes_the_wait
-    cr = build_scvmm_cr(
-      get_scvmm_job: { id: JOB_ID, name: 'create', status: 'SucceedWithInfo' },
-      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
-    )
+  def test_the_finisher_answers_the_frozen_id_when_no_row_materialized
+    cr = build_scvmm_cr(get_scvmm_vm: { SCVMM_ID => { scvmm_id: SCVMM_ID, name: 'vm-1' } })
     cr.stubs(:sleep)
-    relation = mock('relation')
-    relation.stubs(:first).returns(nil)
-    Host::Managed.stubs(:where).returns(relation)
 
-    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
-  end
+    vm_id = finish(cr, start_after: false)
 
-  def test_a_canceled_job_is_terminal_and_fails_loudly
-    cr = build_scvmm_cr(get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Canceled' })
-
-    error = assert_raises(Foreman::Exception) { cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false) }
-
-    assert_includes error.message, 'Canceled'
-  end
-
-  def test_one_failed_poll_does_not_kill_the_wait
-    cr = build_scvmm_cr(
-      get_scvmm_job: [Fog::Hyperv::Errors::ServiceError.new('the wire dropped'),
-                      { id: JOB_ID, name: 'clone', status: 'Completed' }],
-      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
-    )
-    cr.stubs(:sleep)
-    relation = mock('relation')
-    relation.stubs(:first).returns(nil)
-    Host::Managed.stubs(:where).returns(relation)
-
-    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
-  end
-
-  def test_the_ceiling_answers_indeterminate_without_tearing_down
-    cr = build_scvmm_cr(get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Running' })
-    # The ceiling is computed once at poll start; move the clock past it at the
-    # first deadline check — the wait must end itself indeterminate, never spin.
-    t0 = Time.now.utc
-    Time.stubs(:now).returns(t0, t0 + ForemanHyperv::ScvmmLifecycle::SCVMM_JOB_WAIT_CEILING + 60)
-
-    assert_equal :indeterminate, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
-    assert_equal 0, cr.client.call_count(:start_scvmm_vm)
+    assert_equal SCVMM_ID, vm_id, 'the frozen identity is the last resort'
   end
 
   def test_the_reconcile_corrects_a_host_uuid_that_disagrees
     cr = build_scvmm_cr(
-      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     host = mock('host')
@@ -528,17 +511,16 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     host.expects(:update_column).with(:uuid, VM_GUID)
     Host::Managed.stubs(:where).returns(mock('relation', first: host))
 
-    cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+    finish(cr, start_after: false)
   end
 
   # The job-wait vs commit race: a fast job can finish before the host-create
   # transaction commits. The bounded retry finds the host once it lands; a host
   # that never commits completes the wait — but the skip is a visible warning.
   # The expectation pins the retry itself: the pre-fix single lookup queries
-  # once, finds nothing, and completes silently (§11.7's weak-guard finding).
+  # once, finds nothing, and completes silently.
   def test_a_host_committing_after_the_job_wait_is_found_on_retry
     cr = build_scvmm_cr(
-      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     host = mock('host')
@@ -548,12 +530,11 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     Host::Managed.stubs(:where).returns(relation)
     cr.stubs(:sleep)
 
-    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+    assert_equal VM_GUID, finish(cr, start_after: false)
   end
 
   def test_a_host_that_never_commits_warns_instead_of_skipping_silently
     cr = build_scvmm_cr(
-      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     relation = mock('relation')
@@ -564,19 +545,44 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     logger.expects(:warn).with { |message| message.to_s.include?('no committed host matched') }
     cr.stubs(:logger).returns(logger)
 
-    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+    assert_equal VM_GUID, finish(cr, start_after: false)
   end
 
-  # ---- the job wait's deferred grants + NIC reconciliation --------------------
+  # The host create's safety net: a host the wait EXPECTED that never commits
+  # refuses the finish before any grant or power-on — never a silent skip,
+  # never a powered orphan.
+  def test_a_host_create_whose_row_never_commits_refuses_the_finish
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+    relation = mock('relation')
+    relation.stubs(:first).returns(nil)
+    Host::Managed.stubs(:where).returns(relation)
+    cr.stubs(:sleep)
+
+    error = assert_raises(Foreman::Exception) { finish(cr, start_after: true, host_expected: true) }
+
+    assert_includes error.message, 'vm-1'
+    assert_includes error.message, SCVMM_ID
+    assert_equal 0, cr.client.call_count(:start_scvmm_vm), 'no power-on for an orphan'
+  end
+
+  # The finisher's call form, pinned in one place: the frozen identity plus
+  # the finisher's own needs (deferred power, NIC map, host expectation).
+  def finish(cr, start_after:, host_expected: false, interfaces: [])
+    cr.scvmm_finish_job_wait(SCVMM_ID, start_after: start_after, interfaces: interfaces,
+                                       host_expected: host_expected, vm_name: 'vm-1')
+  end
+
+  # ---- the finisher's deferred grants + NIC reconciliation -------------------------
 
   # The create's pool grants and NIC map ride the job wait: the machine is
   # UnderCreation and carries no adapters until the job completes, so the
-  # grants execute on Completed and the materialized adapters land on the
+  # grants execute on completion and the materialized adapters land on the
   # host's physical interfaces. A NIC-less template (zero adapters) answers
   # cleanly — nothing to map, nothing to refuse.
-  def test_the_job_wait_executes_the_deferred_pool_grants_on_completion
+  def test_the_finisher_executes_the_deferred_pool_grants_on_completion
     cr = build_scvmm_cr(
-      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
       get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1' }] }
     )
@@ -585,9 +591,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     relation.stubs(:first).returns(nil)
     Host::Managed.stubs(:where).returns(relation)
 
-    assert_equal :completed,
-                 cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false,
-                                                            interfaces: [{ mac_address_pool_id: 'pool-1' }])
+    assert_equal VM_GUID, finish(cr, start_after: false, interfaces: [{ mac_address_pool_id: 'pool-1' }])
 
     kwargs = cr.client.last_kwargs(:grant_scvmm_mac_address)
     assert_equal VM_GUID, kwargs[:id]
@@ -595,11 +599,10 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 'pool-1', kwargs[:mac_address_pool]
   end
 
-  def test_the_job_wait_maps_materialized_adapters_onto_the_host_interfaces
+  def test_the_finisher_maps_materialized_adapters_onto_the_host_interfaces
     # All three wire spellings normalize to Foreman's canonical colon form.
     ['00155D0A0B0C', '00-15-5D-0A-0B-0C', '00:15:5D:0A:0B:0C'].each do |raw|
       cr = build_scvmm_cr(
-        get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
         get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
         get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1', mac_address: raw }] }
       )
@@ -614,18 +617,17 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       host.stubs(:interfaces).returns([nic])
       Host::Managed.stubs(:where).returns(mock('relation', first: host))
 
-      assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: false)
+      assert_equal VM_GUID, finish(cr, start_after: false)
     end
   end
 
   # A powered-off dynamic-MAC adapter reports nil, "", or all-zero: writing
-  # that onto the NIC clobbers its MAC or aborts the job wait before power-on.
-  # The guard preserves the MAC; only the identity rides the row, and the wait
+  # that onto the NIC clobbers its MAC or aborts the finish before power-on.
+  # The guard preserves the MAC; only the identity rides the row, and the
   # still reaches power-on.
   def test_a_blank_or_all_zero_adapter_mac_preserves_the_nic_mac
     [nil, '', '00:00:00:00:00:00'].each do |raw|
       cr = build_scvmm_cr(
-        get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
         get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
         get_scvmm_vm_display_summary: { network_adapters: [{ id: 'adapter-1', mac_address: raw }] }
       )
@@ -640,15 +642,14 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       host.stubs(:interfaces).returns([nic])
       Host::Managed.stubs(:where).returns(mock('relation', first: host))
 
-      assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
+      assert_equal VM_GUID, finish(cr, start_after: true)
       assert_equal 1, cr.client.call_count(:start_scvmm_vm),
-                   'the wait must reach power-on even when the adapter MAC was blank'
+                   'the finish must reach power-on even when the adapter MAC was blank'
     end
   end
 
   def test_a_nic_less_template_reconciles_cleanly_and_powers_on
     cr = build_scvmm_cr(
-      get_scvmm_job: { id: JOB_ID, name: 'clone', status: 'Completed' },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
       get_scvmm_vm_display_summary: { network_adapters: [] }
     )
@@ -659,7 +660,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     host.stubs(:interfaces).returns([nic])
     Host::Managed.stubs(:where).returns(mock('relation', first: host))
 
-    assert_equal :completed, cr.scvmm_finish_job_wait(SCVMM_ID, JOB_ID, start_after: true)
+    assert_equal VM_GUID, finish(cr, start_after: true)
     assert_equal 1, cr.client.call_count(:start_scvmm_vm)
   end
 end

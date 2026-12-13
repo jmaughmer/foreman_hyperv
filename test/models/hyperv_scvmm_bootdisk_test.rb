@@ -13,10 +13,14 @@ require_relative '../support/scvmm_bootdisk_double'
 # (overrides first, then the fabric-reported identity, the TLS refusal
 # ladder kept whole), the D-P5-1 storage-root derivation (canonical CSV
 # mounts from the cached fabric at 0 extra shells; the machine's own
-# reported Location parent as the per-machine hosting evidence), the
-# refresh sync (attach mandatory, eject best-effort), and the ride power-on
-# via the control plane's start verb. No SCVMM server exists until Phase 7,
-# so the whole surface is mock/contract-proven.
+# reported Location parent as the per-machine hosting evidence), the handoff
+# (stage + freeze + dispatch — the request never resolves the machine's
+# world), the finish-marker gate (the pull waits on the job wait's marker,
+# never races it), the identity alias (the reconciled VMId finds the frozen
+# claim), the refresh sync (attach mandatory, eject best-effort), and the
+# ride power-on via the control plane's start verb, gated on the build
+# still being wanted. No SCVMM server exists until the e2e battery, so the
+# whole surface is mock/contract-proven.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -67,6 +71,12 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   STALE_POWER_KEY = "foreman_hyperv/bootdisk_power/#{SCVMM_ID}".freeze
   STALE_TASK_KEY = "foreman_hyperv/bootdisk_task/#{SCVMM_ID}".freeze
 
+  # The finish marker the job wait writes: the pull's gate. String keys —
+  # the marker survives every cache store's serializer that way.
+  READY_MARKER = { 'state' => 'ready', 'vm_id' => UUID }.freeze
+  # The reconciled-identity alias: the ticket's key for a machine id.
+  ALIAS_KEY = "foreman_hyperv/bootdisk_alias/7/#{UUID.downcase}".freeze
+
   def setup
     unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
       skip 'Needs a booted Foreman (rake test:plugins): these cover the SCVMM hybrid bootdisk.'
@@ -89,7 +99,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
     [TICKET_KEY, POWER_KEY, TASK_KEY, ATTACH_KEY, STALE_TICKET_KEY, STALE_POWER_KEY,
-     STALE_TASK_KEY].each { |key| Rails.cache.delete(key) }
+     STALE_TASK_KEY, ALIAS_KEY, "foreman_hyperv/bootdisk_alias/7/#{SCVMM_ID.downcase}"].each do |key|
+      Rails.cache.delete(key)
+    end
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
     FileUtils.remove_entry(@staging) if @staging && File.directory?(@staging)
   end
@@ -114,6 +126,10 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(control)
     cr.stubs(:scvmm_fabric).returns(clusters: CLUSTER_ROWS, csvs: csvs, hosts: hosts)
     cr.stubs(:cluster_endpoint?).returns(false)
+    # The finish marker gates every SCVMM ride (attach, finish-pull): ready by
+    # default — the tests that pin marker variation re-stub it (the latest
+    # mocha stub wins).
+    cr.stubs(:scvmm_finish_read_ready).returns(READY_MARKER)
     [cr, control]
   end
 
@@ -429,13 +445,16 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
   # ---- the async ride: pull, attach, refresh, power via the control plane -------
 
-  def stage_ticket(root: CSV_ROOT, bytes: 'ISO-PAYLOAD')
+  def stage_ticket
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
-    File.binwrite(iso, bytes)
+    File.binwrite(iso, 'ISO-PAYLOAD')
     staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: UUID)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
-                                    sha256: staged.sha256, bytes: staged.bytes,
-                                    target: "#{root}\\#{ISO_NAME}", root: root, node: NODE },
+    # The handoff's frozen shape: the create-time identity, the staged bytes,
+    # and NOTHING resolved — the pull derives the placement (root/target/node)
+    # after the marker says the machine exists.
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID, scvmm_id: UUID, iso_filename: ISO_NAME,
+                                    url: staged.url, nonce: staged.nonce,
+                                    sha256: staged.sha256, bytes: staged.bytes },
                       expires_in: 60)
     staged
   end
@@ -454,7 +473,10 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     fetch = node.calls.find { |call| call.first == :fetch_url_to_path }
     assert_equal staged.bytes, fetch[4], 'the pull answers the staged byte count'
     assert_equal NODE, fetch[5], 'the pull rides the owning node'
+    attach = node.calls.find { |call| call.first == :attach_vm_boot_dvd }
     assert_equal 1, node.call_count(:attach_vm_boot_dvd)
+    assert_equal "#{CSV_ROOT}\\#{ISO_NAME}", attach[2],
+                 'the pull resolved the placement the machine\'s reported Location vouches for'
     # The boot-order posture pin: the control plane received the frozen
     # verbs and nothing else — the plugin composes no write of its own.
     assert_equal %i[refresh_scvmm_vm start_scvmm_vm], control.verb_names
@@ -477,9 +499,11 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
     File.binwrite(iso, 'ISO-PAYLOAD')
     staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: SCVMM_ID)
-    Rails.cache.write(STALE_TICKET_KEY, { vm_id: SCVMM_ID, url: staged.url, nonce: staged.nonce,
-                                          sha256: staged.sha256, bytes: staged.bytes,
-                                          target: "#{CSV_ROOT}\\#{ISO_NAME}", root: CSV_ROOT, node: NODE },
+    # The handoff's frozen shape: the create-recorded SCVMM .Id under both
+    # identities, the staged bytes, and no resolved placement.
+    Rails.cache.write(STALE_TICKET_KEY, { vm_id: SCVMM_ID, scvmm_id: SCVMM_ID, iso_filename: ISO_NAME,
+                                          url: staged.url, nonce: staged.nonce,
+                                          sha256: staged.sha256, bytes: staged.bytes },
                       expires_in: 60)
     Rails.cache.write(STALE_POWER_KEY, true, expires_in: 60)
     Rails.cache.write(STALE_TASK_KEY, 'ep-stale', expires_in: 60)
@@ -494,6 +518,8 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal 1, machine.starts, 'the deferred power-on rode once the media was mounted'
     assert_equal "#{CSV_ROOT}\\#{ISO_NAME}", Rails.cache.read(ATTACH_KEY),
                  'the attach path is recorded under the resolved id; the eject reads it under the host uuid'
+    assert_equal SCVMM_ID.downcase, Rails.cache.read(ALIAS_KEY),
+                 'the reconciled identity aliases the frozen one for every later lookup'
     assert_nil Rails.cache.read(STALE_TICKET_KEY), 'the claim retires under the frozen id'
     assert_nil Rails.cache.read(STALE_POWER_KEY), 'the power mark is spent whatever the start does'
     assert_nil Rails.cache.read(STALE_TASK_KEY), 'the task id retires under the frozen id, not the resolved one'
@@ -550,14 +576,11 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal 1, control.call_count(:refresh_scvmm_vm)
   end
 
-  # ---- the handoff: the ticket names the derived root and the owning node ------
+  # ---- the handoff: stage, freeze, dispatch — the request never waits -------------
 
-  def test_iso_upload_hands_the_ride_the_derived_root_and_the_owning_node
-    Setting.stubs(:[]).with(:hyperv_bootdisk_async_pull_mb).returns(1)
+  def test_iso_upload_hands_off_without_resolving_the_machines_world
     cr, control = build_cr
-    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
     node = build_ride(cr)
-    cr.stubs(:find_real_vm_by_uuid).returns(machine)
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
     File.binwrite(iso, 'x' * 2_000_000)
     ForemanTasks.expects(:async_task).with do |klass, cr_id, key|
@@ -567,36 +590,79 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal 2_000_000, cr.iso_upload(iso, UUID)
 
     ticket = Rails.cache.read(TICKET_KEY)
-    assert_equal CSV_ROOT, ticket[:root], 'the ticket names the derived root'
-    assert_equal "#{CSV_ROOT}\\#{ISO_NAME}", ticket[:target]
-    assert_equal NODE, ticket[:node]
-    assert_empty node.calls, 'the multi-minute pull lives in the task, not in the build queue'
+    assert_equal UUID, ticket[:vm_id], 'the claim freezes the create-time identity'
+    assert_equal UUID, ticket[:scvmm_id]
+    assert_equal ISO_NAME, ticket[:iso_filename], 'the pull re-derives the target from the filename'
+    assert_equal 2_000_000, ticket[:bytes]
+    assert_nil ticket[:root], 'the placement resolves in the pull, where the machine exists'
+    assert_nil ticket[:target]
+    assert_nil ticket[:node]
+    assert_equal 'ep-1', Rails.cache.read(TASK_KEY), 'the task id rides the claim'
+    assert_empty node.calls, 'no data-plane call rides the handoff'
+    assert_empty control.calls, 'no control-plane call rides the handoff either'
   end
 
-  # ---- the SCVMM ride gate: the bounded wait for the async create ---------------
-  #
-  # fog's create answers immediately and the machine materializes when the create
-  # job lands, so the ISO step can meet a machine that is not there yet or still
-  # UnderCreation (a state VM_STATE_MAP does not name). The gate waits, bounded.
+  def test_iso_upload_freezes_the_chosen_storage_id_for_the_pull_to_resolve
+    cr, = build_cr
+    iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
+    File.binwrite(iso, 'payload')
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-2'))
 
-  def test_the_scvmm_ride_gate_proceeds_when_the_machine_is_already_off
+    cr.iso_upload(iso, UUID, storage_id: CSV_ROOT)
+
+    ticket = Rails.cache.read(TICKET_KEY)
+    assert_equal CSV_ROOT, ticket[:storage_id], 'the pull lands the bytes where the operator chose'
+  end
+
+  def test_a_handoff_whose_task_cannot_start_refuses_and_discards_the_staged_image
+    cr, = build_cr
+    iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
+    File.binwrite(iso, 'payload')
+    ForemanTasks.stubs(:async_task).raises(RuntimeError, 'the queue is down')
+    ForemanHyperv::BootdiskTransfer.expects(:discard).with { |nonce| nonce.is_a?(String) }
+
+    err = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID) }
+
+    assert_match(/transfer task could not start/, err.message)
+    assert_nil Rails.cache.read(TICKET_KEY), 'the claim goes with the discard'
+  end
+
+  # ---- the SCVMM ride gate: the finish marker gates the pull -----------------------
+  #
+  # fog's create answers immediately and the machine materializes when the
+  # create job lands, so the pull waits for the job wait's finish marker
+  # instead of polling the machine itself: ready proceeds, failed aborts at
+  # once with the job's own detail, and nothing-ready rides the monotonic
+  # deadline. The machine's own state read then decides power.
+
+  def test_the_scvmm_ride_gate_proceeds_when_the_marker_says_ready_and_the_machine_is_off
     cr, control = build_cr
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
+
+    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+  end
+
+  def test_the_scvmm_ride_gate_waits_on_the_finish_marker
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    # Two reads answer nothing (the job wait has not finished), the third
+    # answers ready — the gate polls the marker, never the machine.
+    cr.stubs(:scvmm_finish_read_ready).returns(nil, nil, READY_MARKER)
     cr.stubs(:sleep)
 
     assert_equal machine, cr.bootdisk_ride_check!(UUID)
   end
 
-  def test_the_scvmm_ride_gate_waits_for_the_machine_to_settle_before_riding
-    cr, control = build_cr
-    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
-    # Two reads answer nothing (the create job has not landed the machine), the
-    # third answers Off — the gate polls through the wait instead of refusing.
-    cr.stubs(:find_real_vm_by_uuid).returns(nil, nil, machine)
-    cr.stubs(:sleep)
+  def test_the_scvmm_ride_gate_aborts_at_once_on_a_failed_marker
+    cr, = build_cr
+    cr.stubs(:find_real_vm_by_uuid).returns(nil)
+    cr.stubs(:scvmm_finish_read_ready).returns({ 'state' => 'failed', 'error' => 'The operation was canceled' })
 
-    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+    err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
+    assert_match(/ended without a finished machine/, err.message)
+    assert_includes err.message, 'The operation was canceled', 'the job\'s own detail rides the refusal'
   end
 
   def test_the_scvmm_ride_gate_refuses_a_machine_that_is_not_off
@@ -608,15 +674,106 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_match(/cannot be attached while the machine/, err.message)
   end
 
-  def test_the_scvmm_ride_gate_refuses_honestly_when_the_create_never_settles
-    cr, = build_cr
-    cr.stubs(:find_real_vm_by_uuid).returns(nil)
-    cr.stubs(:sleep)
-    t0 = Time.now.utc
-    Time.stubs(:now).returns(t0, t0 + 200, t0 + 400, t0 + 600, t0 + 800, t0 + 1000)
+  def test_the_scvmm_ride_gate_refuses_a_machine_whose_state_the_map_does_not_name
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: nil)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
 
     err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
-    assert_match(/waited for the machine to settle/, err.message)
+    assert_match(/did not reach a usable state/, err.message)
+  end
+
+  def test_the_scvmm_ride_gate_refuses_honestly_when_the_marker_never_comes
+    cr, = build_cr
+    cr.stubs(:find_real_vm_by_uuid).returns(nil)
+    cr.stubs(:scvmm_finish_read_ready).returns(nil)
+    cr.stubs(:sleep)
+    # The deadline rides the monotonic clock: the first read sets it, the
+    # second is already past it — the wait ends itself honestly, never spins.
+    Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 100_000)
+
+    err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
+    assert_match(/did not reach a usable state/, err.message)
+  end
+
+  def test_the_scvmm_ride_gate_refuses_when_the_machine_is_gone_after_ready
+    cr, = build_cr
+    cr.stubs(:find_real_vm_by_uuid).returns(nil)
+
+    err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
+    assert_match(/no virtual machine/, err.message)
+  end
+
+  # ---- the identity alias: the reconciled VMId finds the frozen claim --------------
+
+  def test_the_alias_lets_the_reconciled_identity_find_the_frozen_claim
+    cr, = build_cr
+    Rails.cache.write(STALE_TICKET_KEY, { vm_id: SCVMM_ID, nonce: 'n-1' }, expires_in: 60)
+    Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
+
+    ticket = cr.live_bootdisk_ticket(UUID)
+
+    refute_nil ticket, 'the alias resolves the frozen claim under the reconciled id'
+    assert_equal SCVMM_ID, ticket[:vm_id]
+  end
+
+  def test_abandoning_the_ride_retires_the_claim_the_alias_resolves
+    cr, = build_cr
+    Rails.cache.write(STALE_TICKET_KEY, { vm_id: SCVMM_ID, nonce: 'n-1' }, expires_in: 60)
+    Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
+
+    cr.abandon_bootdisk_ride!(UUID)
+
+    assert_nil Rails.cache.read(STALE_TICKET_KEY), 'the claim leaves with the abandon'
+    # The alias itself rides its TTL (it is retireable from the other
+    # identity's call form); a stale alias resolves to the dead ticket and
+    # answers nil — never a false claim.
+    assert_nil cr.live_bootdisk_ticket(UUID), 'the alias now resolves to a dead ticket'
+  end
+
+  def test_a_stale_alias_resolves_to_a_dead_ticket_and_answers_nothing
+    cr, = build_cr
+    Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
+
+    assert_nil cr.live_bootdisk_ticket(UUID), 'a stale alias is never a false claim'
+  end
+
+  # ---- the deferred power, gated on the build still being wanted --------------------
+
+  def test_the_deferred_power_stands_down_when_the_host_left_build_mode
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
+    build_ride(cr)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    stage_ticket
+    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    host = stub('host')
+    host.stubs(:build?).returns(false)
+    Host::Managed.stubs(:where).returns(mock('relation', first: host))
+    cr.expects(:iso_detach).with(UUID).returns(true)
+
+    assert cr.bootdisk_finish_pull(TICKET_KEY)
+
+    assert_equal 0, machine.starts, 'the machine stays as it is'
+    assert_equal 0, control.call_count(:start_scvmm_vm)
+    assert_nil Rails.cache.read(POWER_KEY), 'the mark is spent whatever the start does'
+  end
+
+  def test_the_deferred_power_rides_when_the_host_still_builds
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
+    build_ride(cr)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    stage_ticket
+    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    host = stub('host')
+    host.stubs(:build?).returns(true)
+    Host::Managed.stubs(:where).returns(mock('relation', first: host))
+
+    assert cr.bootdisk_finish_pull(TICKET_KEY)
+
+    assert_equal 1, machine.starts, 'the build still wants the media — the machine boots'
+    assert_equal 1, control.call_count(:start_scvmm_vm)
   end
 
   # ---- direct mode never takes an SCVMM arm ------------------------------------

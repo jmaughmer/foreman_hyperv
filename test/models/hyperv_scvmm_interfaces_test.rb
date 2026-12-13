@@ -10,7 +10,10 @@ require_relative '../support/scvmm_lifecycle_double'
 # never called for a refused intent — and every grant couples the way the
 # probe records it: Grant-SCMACAddress targets an ALREADY-CREATED adapter,
 # the Static IP grant carries Foreman's address first (D7), and a removal or
-# a re-pool revokes the granted addresses before it touches the adapter.
+# a re-pool revokes the granted addresses before it touches the adapter. The
+# grants ride the job wait's finisher (the create only hands off — the wire
+# never answers a completed machine): the suite captures the composed NIC
+# intent from the handoff and drives the finisher that completes the wait.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -85,6 +88,37 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
       completed: true }
   end
 
+  # The create hands off: the composed NIC intent rides the wait's input —
+  # capture it, then drive the finisher the wait's completion calls.
+  def handoff_interfaces(cr, attrs)
+    input = nil
+    ForemanTasks.expects(:async_task).with do |klass, wait_input|
+      input = wait_input
+      klass == ForemanHyperv::ScvmmJobWait
+    end
+    cr.create_vm(attrs)
+    input[:interfaces]
+  end
+
+  def finish_wait(cr, interfaces)
+    cr.scvmm_finish_job_wait(SCVMM_ID, start_after: false, interfaces: interfaces,
+                                       host_expected: false, vm_name: 'vm-1')
+  end
+
+  # The finisher's host lookup finds nothing: a bare resource create has no
+  # committed row, and the wait's host expectation is off — the reconcile
+  # skips with a warning and the grants still ride.
+  def stub_uncommitted_host(cr)
+    cr.stubs(:sleep)
+    relation = mock('relation')
+    relation.stubs(:first).returns(nil)
+    Host::Managed.stubs(:where).returns(relation)
+  end
+
+  def materialize_answers
+    { get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } } }
+  end
+
   # The NIC intent rides the row (or its compute_attributes block — the gate
   # reads either); this builder takes the row shape.
   def create_attrs(nic = { mac_address_type: 'Dynamic' }, overrides = {})
@@ -112,13 +146,15 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
   def test_a_failed_post_create_grant_leaves_the_machine_and_re_raises
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        **materialize_answers,
                         get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] },
                         grant_scvmm_mac_address: Fog::Hyperv::Errors::ServiceError.new('the grant dropped'))
+    interfaces = handoff_interfaces(cr, create_attrs(mac_address_pool_id: MAC_POOL_ID))
+    stub_uncommitted_host(cr)
 
-    assert_raises(Fog::Hyperv::Errors::ServiceError) do
-      cr.create_vm(create_attrs(mac_address_pool_id: MAC_POOL_ID))
-    end
-    # Nothing is torn down blindly: the machine the call created stays.
+    # The grants ride the wait's finisher: a failed grant re-raises there, and
+    # nothing is torn down blindly — the machine the create made stays.
+    assert_raises(Fog::Hyperv::Errors::ServiceError) { finish_wait(cr, interfaces) }
     assert_equal 0, cr.client.call_count(:remove_scvmm_vm)
   end
 
@@ -363,9 +399,12 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
   def test_the_mac_pool_grant_targets_the_created_adapter
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        **materialize_answers,
                         get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+    interfaces = handoff_interfaces(cr, create_attrs(mac_address_pool_id: MAC_POOL_ID))
+    stub_uncommitted_host(cr)
 
-    cr.create_vm(create_attrs(mac_address_pool_id: MAC_POOL_ID))
+    finish_wait(cr, interfaces)
 
     kwargs = cr.client.last_kwargs(:grant_scvmm_mac_address)
     assert_equal VM_GUID, kwargs[:id]
@@ -375,9 +414,12 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
   def test_an_explicit_static_mac_rides_the_set_verbs_path
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        **materialize_answers,
                         get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+    interfaces = handoff_interfaces(cr, create_attrs(mac_address: EXPLICIT_MAC))
+    stub_uncommitted_host(cr)
 
-    cr.create_vm(create_attrs(mac_address: EXPLICIT_MAC))
+    finish_wait(cr, interfaces)
 
     kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
     assert_equal ADAPTER_ID, kwargs[:network_adapter_id]
@@ -387,9 +429,14 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
   def test_the_ip_grant_carries_foreman_address_first
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        **materialize_answers,
                         get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+    interfaces = handoff_interfaces(cr,
+                                    create_attrs(vm_subnet_id: SUBNET_ID, ipv4_address_pool_id: IP_POOL_ID,
+                                                 ip: '192.0.2.10'))
+    stub_uncommitted_host(cr)
 
-    cr.create_vm(create_attrs(vm_subnet_id: SUBNET_ID, ipv4_address_pool_id: IP_POOL_ID, ip: '192.0.2.10'))
+    finish_wait(cr, interfaces)
 
     kwargs = cr.client.last_kwargs(:grant_scvmm_ip_address)
     assert_equal IP_POOL_ID, kwargs[:ip_address_pool]
@@ -398,11 +445,12 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
   def test_an_unpairable_adapter_count_refuses_the_materialization
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer,
+                        **materialize_answers,
                         get_scvmm_vm_display_summary: { network_adapters: [] })
+    interfaces = handoff_interfaces(cr, create_attrs(mac_address_pool_id: MAC_POOL_ID))
+    stub_uncommitted_host(cr)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.create_vm(create_attrs(mac_address_pool_id: MAC_POOL_ID))
-    end
+    error = assert_raises(ForemanHyperv::OperationRefused) { finish_wait(cr, interfaces) }
 
     assert_includes error.message, 'could not prove'
     assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)

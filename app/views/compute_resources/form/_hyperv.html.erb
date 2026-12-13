@@ -20,7 +20,7 @@
   <%= text_f f, :hyperv_scvmm_port, label: _('SCVMM port'),
              help_block: _('The VMM service port (TCP) — the default is 8100, the VMM service port rather than the WinRM listener. Must be a number between 1 and 65535.') %>
   <%= text_f f, :hyperv_scvmm_job_timeout, label: _('SCVMM job timeout (seconds)'),
-             help_block: _('How long a compound create may ride its bounded sync wait before the job handoff takes over. Whole seconds between 5 and 55 (the default is 45), and strictly below the operation timeout — a job poll that outlives its operation cuts the create off mid-flight. Both bounds are refused on save, never repaired.') %>
+             help_block: _('Maximum time (60-7200 seconds) Foreman waits asynchronously for an SCVMM VM creation job before it fails the task. The default is 1800; a value below 60 left by an older release reads as the default. The bounds are refused on save, never repaired.') %>
 </div>
 
 <%# Transport controls previously reachable only through the API. Verification stays

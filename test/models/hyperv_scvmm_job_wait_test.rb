@@ -4,9 +4,12 @@ require 'test_helper'
 require 'active_support/test_case'
 
 # The Dynflow shell around the job wait: plan_self is what puts the RUN step
-# in the plan (the BootdiskPull lesson, verbatim), the run delegates to the
-# resource's finisher and closes the clients it dialed, and the humanized
-# names describe the wait the operator sees in the task list.
+# in the plan (the BootdiskPull lesson, verbatim), the Polling mixin's spaced
+# ticks suspend the action between reads (no worker thread is held), the
+# post-super completion finishes exactly once (a resumed action finds the
+# marker already written), and the clients the run dials close with it. The
+# compute side is a recording double: every finisher/marker call is counted
+# with its arguments (the lifecycle double's own philosophy).
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -17,9 +20,77 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
+# The job read's script: an Array answer queues (the failed-read leg), a
+# single answer repeats, an Exception raises — the lifecycle double's shape.
+class ScvmmWaitClientDouble
+  def initialize(job_answer)
+    @job_answer = job_answer
+  end
+
+  def get_scvmm_job(**_kwargs)
+    answer = @job_answer
+    answer = answer.shift if answer.is_a?(Array)
+    raise answer if answer.is_a?(Exception)
+
+    answer
+  end
+end
+
+# The compute resource's side of the wait: the finisher, the marker, the host
+# check and the error detail, each recorded with its arguments.
+class ScvmmWaitComputeDouble
+  attr_reader :calls, :client
+
+  def initialize(job_answer:, host: nil, read_ready: nil, finish: nil, error_details: 'sanitized detail')
+    @client = ScvmmWaitClientDouble.new(job_answer)
+    @host = host
+    @read_ready = read_ready
+    @finish = finish
+    @error_details = error_details
+    @calls = []
+  end
+
+  def scvmm_host_for_wait(scvmm_id)
+    @calls << [:host_for_wait, scvmm_id]
+    @host
+  end
+
+  def scvmm_job_error_details(job)
+    @calls << [:error_details, job]
+    @error_details
+  end
+
+  def scvmm_finish_write_failed(scvmm_id, error:)
+    @calls << [:write_failed, scvmm_id, error]
+  end
+
+  def scvmm_finish_read_ready(scvmm_id)
+    @calls << [:read_ready, scvmm_id]
+    @read_ready
+  end
+
+  def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:)
+    @calls << [:finish_job_wait, scvmm_id, { start_after: start_after, interfaces: interfaces,
+                                             host_expected: host_expected, vm_name: vm_name }]
+    @finish
+  end
+
+  def scvmm_finish_write_ready(scvmm_id, vm_id:)
+    @calls << [:write_ready, scvmm_id, vm_id]
+  end
+
+  def calls_for(name)
+    calls.select { |call| call.first == name }
+  end
+end
+
 class HypervScvmmJobWaitTest < ActiveSupport::TestCase
+  alias assert_not refute
+
   SCVMM_ID = '0f9e8d7c-6b5a-4938-2c1b-0a9f8e7d6c5b'
   JOB_ID = '2f3a4b5c-6d7e-4f80-91a2-b3c4d5e6f708'
+  VM_ID = '9a8b7c6d-5e4f-4031-8273-6c5b4a9d8e7f'
+  VM_NAME = 'web01.example.com'
 
   def setup
     unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
@@ -32,60 +103,244 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     end
   end
 
-  def test_plan_puts_a_run_step_in_the_plan
+  def build_action(output: {}, **input_overrides)
     action = ForemanHyperv::ScvmmJobWait.allocate
-    action.expects(:plan_self).with(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: true,
-                                    interfaces: [{ mac_address_pool_id: 'pool-1' }])
-
-    action.plan(7, SCVMM_ID, JOB_ID, true, [{ mac_address_pool_id: 'pool-1' }])
-  end
-
-  def test_plan_defaults_the_interfaces_to_the_empty_list
-    action = ForemanHyperv::ScvmmJobWait.allocate
-    action.expects(:plan_self).with(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: true,
-                                    interfaces: [])
-
-    action.plan(7, SCVMM_ID, JOB_ID, true)
-  end
-
-  def test_run_delegates_to_the_resource_and_closes_the_clients
-    compute = mock('compute')
-    ifaces = [{ mac_address_pool_id: 'pool-1' }]
-    compute.expects(:scvmm_finish_job_wait).with(SCVMM_ID, JOB_ID, start_after: true,
-                                                                   interfaces: ifaces).returns(:completed)
-    ::ComputeResource.expects(:unscoped).returns(mock('scope', find: compute))
-    ForemanHyperv::ClientRegistry.expects(:close_all)
-
-    action = ForemanHyperv::ScvmmJobWait.allocate
-    action.stubs(:input).returns(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: true,
-                                 interfaces: ifaces)
-    output = {}
+    input = { compute_resource_id: 7, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: VM_NAME,
+              deadline_at: Time.now.to_i + 1800, host_expected: false, start_after: true,
+              interfaces: [] }.merge(input_overrides)
+    action.stubs(:input).returns(input)
     action.stubs(:output).returns(output)
-
-    action.run
-
-    assert_equal :completed, output[:result]
+    # The run's warn path rides the world's logger; the unit action has no world.
+    logger = mock('logger')
+    logger.stubs(:warn)
+    action.stubs(:action_logger).returns(logger)
+    action
   end
 
-  def test_the_clients_close_even_when_the_wait_raises
-    compute = mock('compute')
-    compute.expects(:scvmm_finish_job_wait).raises(Foreman::Exception, 'the job failed')
-    ::ComputeResource.expects(:unscoped).returns(mock('scope', find: compute))
-    ForemanHyperv::ClientRegistry.expects(:close_all)
+  # The resource scope answers EVERY find from one memoized resource: the
+  # action's per-tick memo makes it one find per execution, and a tick that
+  # resumes or finishes reads the same memo. (The hash form of mock(name, ...)
+  # is an exactly-once EXPECTATION — the unbounded form is the stub.)
+  def with_compute(compute)
+    scope = mock('scope')
+    scope.stubs(:find).returns(compute)
+    ::ComputeResource.stubs(:unscoped).returns(scope)
+    compute
+  end
 
+  # ---- the plan's shape ------------------------------------------------------------
+
+  def test_plan_puts_a_run_step_in_the_plan_with_the_frozen_input
     action = ForemanHyperv::ScvmmJobWait.allocate
-    action.stubs(:input).returns(cr_id: 7, scvmm_id: SCVMM_ID, job_id: JOB_ID, start_after: false)
-    action.stubs(:output).returns({})
+    args = { compute_resource_id: 7, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: VM_NAME,
+             deadline_at: 1_800_000, host_expected: true, start_after: false,
+             interfaces: [{ mac_address_pool_id: 'pool-1' }], post_create_payload: nil }
+    action.expects(:plan_self).with(args)
 
-    assert_raises(Foreman::Exception) { action.run }
+    action.plan(args)
   end
 
   def test_the_humanized_names_describe_the_wait
-    action = ForemanHyperv::ScvmmJobWait.allocate
-    action.stubs(:input).returns(cr_id: 7, job_id: JOB_ID)
+    action = build_action
 
     assert_match(/SCVMM/, action.humanized_name)
     assert_includes action.humanized_input, JOB_ID
     assert_includes action.humanized_input, '7'
+  end
+
+  # ---- the polling contract ---------------------------------------------------------
+
+  def test_the_poll_intervals_are_the_spaced_ladder
+    action = build_action
+
+    assert_equal [5, 5, 10, 10, 15, 15, 30], action.poll_intervals
+    assert_equal 1, action.attempts_before_next_interval
+    # One tick per interval step: the ladder IS the schedule (a two-minute
+    # create rides the frequent ticks; a long one settles at the 30 s cap).
+    assert_equal 5, action.poll_interval
+    action.output[:poll_attempts] = { total: 6, failed: 0 }
+    assert_equal 30, action.poll_interval
+  end
+
+  def test_done_tracks_the_terminal_states
+    action = build_action
+    assert_not action.done?, 'no task yet is not done'
+
+    %w[ready_to_finish failed timed_out].each do |state|
+      action.output[:task] = { 'state' => state }
+      assert action.done?, "#{state} is terminal"
+    end
+
+    action.output[:task] = { 'state' => 'running' }
+    assert_not action.done?, 'a running wait is not done'
+  end
+
+  # ---- the state machine ------------------------------------------------------------
+
+  def test_a_terminal_success_marks_the_wait_ready_and_finishes_once
+    action = build_action(start_after: true)
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' }, finish: VM_ID
+                           ))
+
+    action.run
+
+    assert_equal 'ready_to_finish', action.external_task['state']
+    finish = compute.calls_for(:finish_job_wait).first
+    assert_equal SCVMM_ID, finish[1]
+    assert_equal true, finish[2][:start_after]
+    assert_equal [], finish[2][:interfaces]
+    assert_equal false, finish[2][:host_expected]
+    assert_equal VM_NAME, finish[2][:vm_name]
+    write = compute.calls_for(:write_ready).first
+    assert_equal [SCVMM_ID, VM_ID], write[1..2]
+  end
+
+  def test_a_succeed_with_info_job_is_a_terminal_success
+    action = build_action
+    with_compute(ScvmmWaitComputeDouble.new(
+                   job_answer: { id: JOB_ID, status: 'SucceedWithInfo' },
+                   read_ready: { 'state' => 'ready' }
+                 ))
+
+    action.run
+
+    assert_equal 'ready_to_finish', action.external_task['state']
+  end
+
+  def test_a_resumed_action_finds_the_marker_written_and_reconciles_nothing
+    action = build_action(output: { task: { 'state' => 'running' } })
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' },
+                             read_ready: { 'state' => 'ready', 'vm_id' => VM_ID }
+                           ))
+
+    action.run
+
+    assert_equal 'ready_to_finish', action.external_task['state']
+    assert_empty compute.calls_for(:finish_job_wait),
+                 'a resumed wait that already reconciled reconciles nothing twice'
+  end
+
+  def test_a_failed_job_fails_the_wait_with_the_jobs_own_detail
+    action = build_action
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Failed', error_message: 'The operation was canceled' },
+                             error_details: 'code 0x80004005; The operation was canceled'
+                           ))
+
+    error = assert_raises(Foreman::Exception) { action.run }
+
+    assert_includes error.message, 'The operation was canceled'
+    assert_equal 'failed', action.external_task['state']
+    assert_equal 'job_failed', action.external_task['reason']
+    write = compute.calls_for(:write_failed).first
+    assert_equal SCVMM_ID, write[1]
+    assert_includes write[2], '0x80004005'
+  end
+
+  def test_a_canceled_job_is_terminal_and_fails_the_wait
+    action = build_action
+    with_compute(ScvmmWaitComputeDouble.new(
+                   job_answer: { id: JOB_ID, status: 'Canceled' }
+                 ))
+
+    assert_raises(Foreman::Exception) { action.run }
+
+    assert_equal 'job_failed', action.external_task['reason']
+  end
+
+  def test_a_job_that_is_gone_fails_the_wait_at_once
+    action = build_action
+    with_compute(ScvmmWaitComputeDouble.new(job_answer: Fog::Errors::NotFound.new('gone')))
+
+    assert_raises(Foreman::Exception) { action.run }
+
+    assert_equal 'failed', action.external_task['state']
+    assert_equal 'job_missing', action.external_task['reason']
+  end
+
+  def test_a_host_create_waits_for_its_committed_row_then_fails_rather_than_power_an_orphan
+    action = build_action(host_expected: true)
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' }
+                           ))
+    action.stubs(:suspend_and_ping)
+
+    action.run
+    action.run
+    assert_equal 'running', action.external_task['state']
+    assert_equal 2, action.external_task['host_miss_ticks']
+
+    assert_raises(Foreman::Exception) { action.run }
+    assert_equal 'host_missing', action.external_task['reason']
+    write = compute.calls_for(:write_failed).first
+    assert_includes write[2], VM_NAME, 'the failure names the machine'
+  end
+
+  def test_a_host_create_whose_row_commits_goes_ready
+    action = build_action(host_expected: true)
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' }, host: stub('host'),
+                             read_ready: { 'state' => 'ready' }
+                           ))
+
+    action.run
+
+    assert_equal 'ready_to_finish', action.external_task['state']
+    assert_empty compute.calls_for(:finish_job_wait)
+  end
+
+  def test_the_deadline_fails_the_wait_cleanly_rather_than_reporting_indeterminate
+    action = build_action(deadline_at: Time.now.to_i - 1)
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Running' }
+                           ))
+
+    assert_raises(Foreman::Exception) { action.run }
+
+    assert_equal 'timed_out', action.external_task['state']
+    assert_empty compute.calls_for(:write_ready), 'a timeout never reads as ready'
+  end
+
+  def test_a_read_that_cannot_answer_keeps_the_wait_polling
+    action = build_action
+    with_compute(ScvmmWaitComputeDouble.new(
+                   job_answer: [Fog::Hyperv::Errors::ServiceError.new('the wire dropped'),
+                                { id: JOB_ID, status: 'Completed' }]
+                 ))
+    action.stubs(:suspend_and_ping)
+
+    action.run
+
+    assert_equal 'running', action.external_task['state'], 'one unreachable read proves nothing'
+  end
+
+  # ---- the run's hygiene ------------------------------------------------------------
+
+  def test_one_dial_per_tick_the_resource_is_found_once_per_execution
+    action = build_action
+    scope = mock('scope')
+    compute = ScvmmWaitComputeDouble.new(
+      job_answer: { id: JOB_ID, status: 'Completed' }, finish: VM_ID
+    )
+    scope.expects(:find).once.returns(compute)
+    ::ComputeResource.stubs(:unscoped).returns(scope)
+
+    action.run
+
+    assert_equal 'ready_to_finish', action.external_task['state'],
+                 'the whole tick rides one resource — one session, not one per read'
+  end
+
+  def test_the_clients_close_even_when_the_wait_raises
+    action = build_action
+    with_compute(ScvmmWaitComputeDouble.new(
+                   job_answer: { id: JOB_ID, status: 'Completed' }
+                 ))
+    ForemanHyperv::ClientRegistry.expects(:close_all)
+    action.stubs(:poll_job_state).raises(Foreman::Exception, 'the job failed')
+
+    assert_raises(Foreman::Exception) { action.run }
   end
 end

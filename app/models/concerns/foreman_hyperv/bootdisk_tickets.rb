@@ -18,17 +18,23 @@ module ForemanHyperv
     BOOTDISK_POWER_PREFIX = 'foreman_hyperv/bootdisk_power/'
     BOOTDISK_TASK_PREFIX = 'foreman_hyperv/bootdisk_task/'
     BOOTDISK_ATTACH_PREFIX = 'foreman_hyperv/bootdisk_attach/'
+    # The reconciled-identity alias: the ticket is keyed by the frozen
+    # SCVMM id, but once the job wait reconciles the host, every later lookup
+    # arrives under the materialized VMId — the alias names the ticket from
+    # either identity.
+    BOOTDISK_ALIAS_PREFIX = 'foreman_hyperv/bootdisk_alias/'
     BOOTDISK_TICKET_TTL = 4.hours
     BOOTDISK_ATTACH_TTL = 7.days
 
     # A claim is honored only while its task can still act on it; a claim whose
     # task stopped or paused is retired on sight.
     def live_bootdisk_ticket(vm_id)
-      raw = bootdisk_ticket(vm_id)
+      canonical = canonical_bootdisk_id(vm_id)
+      raw = bootdisk_ticket(canonical)
       return nil if raw.blank?
 
       ticket = raw.with_indifferent_access
-      task_id = Rails.cache.read(bootdisk_task_key(vm_id))
+      task_id = Rails.cache.read(bootdisk_task_key(canonical))
       # A deployment without foreman-tasks has no vocabulary for task liveness:
       # the claim is all it has, and it rides as-is rather than die on a NameError.
       return ticket if task_id.blank? || !defined?(ForemanTasks::Task)
@@ -133,11 +139,36 @@ module ForemanHyperv
       "#{BOOTDISK_ATTACH_PREFIX}#{vm_id}"
     end
 
+    def bootdisk_alias_key(vm_id)
+      "#{BOOTDISK_ALIAS_PREFIX}#{id}/#{vm_id.to_s.downcase}"
+    end
+
+    # The ticket's key for a machine id: the alias — written when the
+    # reconciled VMId replaces the frozen SCVMM id — resolves first.
+    def canonical_bootdisk_id(vm_id)
+      alias_id = Rails.cache.read(bootdisk_alias_key(vm_id))
+      alias_id.presence || vm_id
+    end
+
+    # Best effort: a cache that cannot write the alias loses the cross-identity
+    # lookup, never the claim itself (the ticket stands under its frozen key).
+    def write_bootdisk_alias(vm_id, scvmm_id)
+      Rails.cache.write(bootdisk_alias_key(vm_id), scvmm_id.to_s.downcase,
+                        expires_in: BOOTDISK_TICKET_TTL)
+    rescue StandardError => e
+      logger.warn "Hyperv #{name}: the boot disk identity alias for #{vm_id} could not be written (#{e.message})"
+    end
+
     # The claim, its deferred power mark and its task id leave together: a
     # failed ride abandons the deferred power with it, and the build's power
     # step re-runs on retry (start_vm's deferral documents the same contract).
+    # The alias leaves with them; an alias only retireable from the other
+    # identity's call form rides its TTL (a stale alias resolves to a dead
+    # ticket, which answers nil — never a false claim).
     def release_bootdisk_claim(vm_id)
-      [bootdisk_ticket_key(vm_id), bootdisk_power_key(vm_id), bootdisk_task_key(vm_id)].each do |key|
+      canonical = canonical_bootdisk_id(vm_id)
+      [bootdisk_ticket_key(canonical), bootdisk_power_key(canonical), bootdisk_task_key(canonical),
+       bootdisk_alias_key(canonical), bootdisk_alias_key(vm_id)].uniq.each do |key|
         Rails.cache.delete(key)
       end
     end
@@ -145,9 +176,10 @@ module ForemanHyperv
     # Retire a ride whose machine is gone or whose task cannot finish: the
     # staged bytes, the claim and the deferred power mark all go.
     def abandon_bootdisk_ride(vm_id)
-      ticket = bootdisk_ticket(vm_id)
+      canonical = canonical_bootdisk_id(vm_id)
+      ticket = bootdisk_ticket(canonical)
       ForemanHyperv::BootdiskTransfer.discard(ticket.with_indifferent_access[:nonce]) if ticket.present?
-      release_bootdisk_claim(vm_id)
+      release_bootdisk_claim(canonical)
     rescue StandardError => e
       logger.warn "Hyperv #{name}: retiring the boot disk ride for #{vm_id} failed (#{e.message})"
     end

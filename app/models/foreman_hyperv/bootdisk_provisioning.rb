@@ -40,6 +40,11 @@ module ForemanHyperv
       raise ArgumentError, _('iso_upload requires the generated ISO file') if isofile.blank? || !File.file?(isofile)
       raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
 
+      # The SCVMM create is async and the machine may not have materialized:
+      # the handoff is unconditional — the pull waits for the finish
+      # marker, and this request stages and answers, never polls.
+      return scvmm_iso_handoff(isofile, vm_id, storage_id) if scvmm_management?
+
       server = bootdisk_ride_check!(vm_id)
       roots = storage_roots
       root = if storage_id.blank?
@@ -89,6 +94,11 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, BOOTDISK_CLAIM_GONE_REFUSAL if raw.blank?
 
       ticket = raw.with_indifferent_access
+      # The SCVMM pull resolves its own world: the finish marker gates
+      # it, the machine's Off state is its gate, and the placement resolves
+      # HERE — the request that staged the bytes never resolved it.
+      ticket = scvmm_bootdisk_resolve_ticket(ticket) if scvmm_management?
+
       server = bootdisk_find_machine(ticket[:vm_id])
       return bootdisk_refuse_missing_machine!(ticket) if server.nil?
 
@@ -110,16 +120,38 @@ module ForemanHyperv
         # a power step finds no live claim and powers on for real. The ticket
         # and task id retire FIRST, so the power mark read below is the last
         # word — a mark written between this point and the read is impossible,
-        # and the mark itself is spent whatever the start does.
+        # and the mark itself is spent whatever the start does. The read rides
+        # INSIDE the begin: the ensure's release retires the mark with the
+        # claim, so a read after it always answers nil.
         Rails.cache.delete(ticket_key)
         Rails.cache.delete(bootdisk_task_key(vm_id))
         power_requested = Rails.cache.read(bootdisk_power_key(vm_id))
         Rails.cache.delete(bootdisk_power_key(vm_id))
-        server&.start if power_requested
       ensure
         release_bootdisk_claim(vm_id)
       end
+      bootdisk_power_after_pull(server, power_requested, vm_id, attach_vm_id)
       true
+    end
+
+    # The deferred power, gated on the build still being wanted: a host
+    # that exists and no longer builds stands the power-on down — the media
+    # comes back out and the machine stays as it is. A power mark with no host
+    # (a bare resource create) powers on; the ride's claim is already retired
+    # by the caller, so the eject is not stood down by its own guard.
+    def bootdisk_power_after_pull(server, power_requested, claim_id, attach_id)
+      return unless power_requested
+
+      host = Host::Managed.where(compute_resource_id: id,
+                                 uuid: [claim_id.to_s, attach_id.to_s].uniq).first
+      if host && !host.build?
+        logger.info "Hyperv #{name}: the host for #{attach_id} left build mode; the boot disk is ejected " \
+                    'and the machine stays as it is'
+        iso_detach(attach_id)
+        return
+      end
+
+      server&.start
     end
 
     # Power steps landing during an async pull would boot with no media
@@ -131,11 +163,15 @@ module ForemanHyperv
     def start_vm(uuid)
       return super if live_bootdisk_ticket(uuid).blank?
 
-      Rails.cache.write(bootdisk_power_key(uuid), true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+      # The power mark rides the ticket's own key space: a reconciled machine
+      # looks the claim up by its VMId, and the mark must land where the pull
+      # reads it.
+      canonical = canonical_bootdisk_id(uuid)
+      Rails.cache.write(bootdisk_power_key(canonical), true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
       # The second read is the guard: the ticket can die between the mark and
       # the trust (a stopped or paused task retires its claim on sight).
       if live_bootdisk_ticket(uuid).blank?
-        Rails.cache.delete(bootdisk_power_key(uuid))
+        Rails.cache.delete(bootdisk_power_key(canonical))
         return super
       end
 

@@ -3,22 +3,11 @@
 module ForemanHyperv
   # The SCVMM lifecycle: create, save, and destroy through the control plane.
   # The plugin owns the placement scope, the fabric membership gates, the
-  # three-way {vm, job, completed} answer map, and the post-create NIC
-  # materialization; nothing is torn down blindly.
+  # {vm, job, indeterminate} answer map, and the post-create NIC
+  # materialization; nothing is torn down blindly. The job wait's polling and
+  # its post-job reconciliation ride ScvmmJobWait and ScvmmJobReconciliation.
   module ScvmmLifecycle
     extend ActiveSupport::Concern
-
-    # The wait owns the whole wait — fog's create answers immediately (an
-    # in-window job-status read kills the process, measured). Measured enum
-    # (TaskUIState): the wait ends on Completed, SucceedWithInfo, Failed, or
-    # Canceled — the wire spells it with ONE l, and a create can end SucceedWithInfo.
-    SCVMM_JOB_TERMINAL = /Completed|SucceedWithInfo|Failed|Canceled/i
-    SCVMM_JOB_SUCCESS = /Completed|SucceedWithInfo/i
-    SCVMM_JOB_POLL_INTERVAL = 5
-    SCVMM_JOB_WAIT_CEILING = 30 * 60
-
-    SCVMM_HOST_COMMIT_ATTEMPTS = 5
-    SCVMM_HOST_COMMIT_INTERVAL = 1
 
     # The Secure Boot template value the contract names (the Gen-1 guard stays
     # fog's; the plugin only rides the template on a Gen 2 machine).
@@ -55,41 +44,15 @@ module ForemanHyperv
     FLAT_NIC_KEY_REFUSAL =
       N_('SCVMM network adapter setting %<key>s must be nested under interfaces_attributes, not at the ' \
          'top level of the VM payload; the request was refused so nothing is silently dropped.')
-    INDETERMINATE_REFUSAL =
-      N_('The SCVMM create ended indeterminate: the job %<job>s outlived the sync window and no virtual ' \
-         'machine has materialized. Nothing was torn down — the job\'s outcome is the operator\'s to check.')
-    INDETERMINATE_NO_JOB_REFUSAL =
-      N_('The SCVMM create ended indeterminate: the sync window closed with neither a virtual machine nor ' \
-         'a job to track. Nothing was torn down — the SCVMM server\'s state is the operator\'s to check.')
     TRANSPORT_INDETERMINATE_REFUSAL =
       N_('The SCVMM create ended indeterminate: the connection failed mid-create (%<error>s) and the ' \
          'SCVMM server\'s state is unknown. Nothing was torn down — the server\'s state is the ' \
          'operator\'s to check.')
-    JOB_FAILED_REFUSAL =
-      N_('The SCVMM job ended %<status>s; the machine was not powered on and nothing was torn down — the ' \
-         'job\'s outcome is the operator\'s to check.')
-
-    # The job wait's finisher (the Dynflow action calls it across objects, so
-    # it is public): completion reconciles the uuid, runs the deferred grants,
-    # maps the NICs, and powers on; failure fails loudly, ceiling indeterminate.
-    def scvmm_finish_job_wait(scvmm_id, job_id, start_after:, interfaces: [])
-      status = scvmm_poll_job(job_id)
-      return :indeterminate if status.nil?
-      raise Foreman::Exception, format(_(JOB_FAILED_REFUSAL), status: status) unless status.match?(SCVMM_JOB_SUCCESS)
-
-      row = client.get_scvmm_vm(id: scvmm_id)
-      host = scvmm_reconcile_host_uuid(row)
-      server = client.servers.new(row)
-      scvmm_materialize_created_nics(server, Array(interfaces).map(&:deep_symbolize_keys))
-      scvmm_reconcile_host_nics(host, server)
-      client.start_scvmm_vm(id: row[:id].presence || scvmm_id) if start_after
-      :completed
-    end
 
     protected
 
     # The create: validate the scope and the fabric membership first, compose
-    # the compound create's intent, then route the answer — ready, handoff, or
+    # the compound create's intent, then route the answer — handoff, or
     # indeterminate.
     def scvmm_create_vm(attr)
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
@@ -100,6 +63,10 @@ module ForemanHyperv
       # A bootdisk machine must not boot during its own build (the contract's
       # power sequencing; core's setComputePowerUp boots it after the attach).
       start = false if attr[:provision_method].to_s == 'bootdisk'
+      # A host create names a provision method; a bare resource create does
+      # not — the job wait reconciles a host create against the host's
+      # committed row, and fails rather than power an orphan.
+      host_expected = attr[:provision_method].present? || attr.key?(:provision_method)
 
       apply_firmware_attributes(attr)
       scvmm_refuse_unsupported_vm_keys!(attr)
@@ -112,7 +79,7 @@ module ForemanHyperv
       volumes = scvmm_validate_volumes(attr)
 
       answer = scvmm_compound_create(attr, interfaces, volumes)
-      scvmm_route_create_answer(answer, start, interfaces)
+      scvmm_route_create_answer(answer, start, interfaces, host_expected)
     end
 
     # The save: named edits ride the frozen verb's parameters; the NIC and
@@ -289,8 +256,7 @@ module ForemanHyperv
         memory: scvmm_memory_mb(attr),
         cpu_count: scvmm_cpu_count(attr),
         network_adapters: scvmm_compose_nic_children(interfaces),
-        hard_drives: scvmm_compose_disk_children(volumes),
-        job_timeout: hyperv_scvmm_job_timeout || ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT
+        hard_drives: scvmm_compose_disk_children(volumes)
       }
     end
 
@@ -319,33 +285,24 @@ module ForemanHyperv
     end
 
     # The three-way answer map: ready, handoff, or indeterminate.
-    def scvmm_route_create_answer(answer, start, interfaces)
+    # The two-way answer map: handoff, or indeterminate. The create answers
+    # immediately — no sync window rides it — so a job means the wait, and no
+    # job and no row is the indeterminate refusal.
+    def scvmm_route_create_answer(answer, start, interfaces, host_expected)
       row = answer[:vm]
       job = answer[:job]
-      if answer[:completed]
-        server = client.servers.new(row)
-        scvmm_materialize_created_nics(server, interfaces)
-        server.start if start
-        return server
-      end
       return scvmm_indeterminate_create(job) if row.nil?
 
       server = client.servers.new(row)
       server.scvmm_job_id = job[:id] if job
-      server.scvmm_status = job[:status] if job
       if job
         # The grants and NIC map ride the job wait — no adapters until it completes.
-        ForemanTasks.async_task(ForemanHyperv::ScvmmJobWait, id, row[:scvmm_id], job[:id], start, interfaces)
+        scvmm_schedule_job_wait(row, job, start, interfaces, host_expected)
       else
         # No job captured: nothing to poll and nothing to defer to.
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
       end
       server
-    end
-
-    def scvmm_indeterminate_create(job)
-      message = job ? format(_(INDETERMINATE_REFUSAL), job: job[:id]) : format(_(INDETERMINATE_NO_JOB_REFUSAL))
-      raise StrandIndeterminate, message
     end
 
     # The frozen verb carries only the named changes; every unnamed parameter
@@ -381,62 +338,6 @@ module ForemanHyperv
                                             path: volume[:path], size: volume[:size],
                                             controller_type: volume[:controller_type], name: volume[:name])
       end
-    end
-
-    # The job wait's poll: the terminal vocabulary the create poll rides; a
-    # failed read keeps polling (one unreachable read is not a failed job)
-    # until the ceiling answers indeterminate.
-    def scvmm_poll_job(job_id)
-      deadline = Time.now.utc + SCVMM_JOB_WAIT_CEILING
-      loop do
-        status = scvmm_job_status(job_id)
-        return status if status.match?(SCVMM_JOB_TERMINAL)
-        break if Time.now.utc >= deadline
-
-        sleep SCVMM_JOB_POLL_INTERVAL
-      end
-      nil
-    end
-
-    def scvmm_job_status(job_id)
-      client.get_scvmm_job(id: job_id)[:status].to_s
-    rescue StandardError => e
-      logger.warn "Hyperv #{name}: the SCVMM job read failed (#{e.class}); the wait keeps polling"
-      ''
-    end
-
-    # The finding-5 safety net: the host's uuid is corrected when the
-    # reconciled row disagrees with it. The machine was created through
-    # SCVMM; its VMId is the identity every later read rides.
-    # It answers the resolved host for the job wait's NIC map.
-    def scvmm_reconcile_host_uuid(row)
-      vmid = row[:id].presence
-      return nil unless vmid
-
-      host = scvmm_find_committed_host(vmid, row[:scvmm_id].to_s)
-      if host.nil?
-        logger.warn "Hyperv #{name}: no committed host matched #{vmid} after SCVMM job wait; " \
-                    'UUID/NIC reconciliation skipped'
-        return nil
-      end
-      return host if host.uuid.to_s.casecmp(vmid.to_s).zero?
-
-      # Surgical: the uuid joins the materialized identity, validations have no say.
-      host.update_column(:uuid, vmid) # rubocop:disable Rails/SkipsModelValidations -- the identity correction
-      logger.info "Hyperv #{name}: reconciled a machine's uuid to its materialized VMId after the job wait"
-      host
-    end
-
-    # Bounded retry: the host row can commit after a fast job's completion read.
-    def scvmm_find_committed_host(vmid, scvmm_id)
-      SCVMM_HOST_COMMIT_ATTEMPTS.times do |attempt|
-        host = Host::Managed.where(compute_resource_id: id, uuid: [vmid, scvmm_id]).first
-        return host if host
-        break if attempt + 1 >= SCVMM_HOST_COMMIT_ATTEMPTS
-
-        sleep SCVMM_HOST_COMMIT_INTERVAL
-      end
-      nil
     end
 
     # The D3 wire identity: the VMId when the machine carries one, the SCVMM

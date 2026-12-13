@@ -22,7 +22,7 @@
 </tr>
 <tr>
   <td><%= _('SCVMM Job Timeout') %></td>
-  <td><%= compute_resource.hyperv_scvmm_job_timeout || ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT %></td>
+  <td><%= compute_resource.effective_scvmm_job_timeout %></td>
 </tr>
 <% end -%>
 <tr>

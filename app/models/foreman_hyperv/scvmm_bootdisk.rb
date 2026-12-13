@@ -31,37 +31,126 @@ module ForemanHyperv
          'still read the machine as having no media. The build retries ' \
          'rather than ride on a drifted model.')
 
-    # The create is async — fog answers immediately and the machine materializes
-    # when the create job lands — so the ISO step can meet a machine not there yet
-    # or still UnderCreation. The wait is bounded by the measured create-job span.
-    SCVMM_BOOTDISK_RIDE_WAIT_CEILING = 600
+    # The create is async — fog answers immediately and the machine
+    # materializes when the create job lands — so the pull waits for the job
+    # wait's finish marker instead of polling the machine itself. The
+    # wait's bound is the job wait's own ceiling plus the finish phase's
+    # slack; the loop's deadline rides a MONOTONIC clock.
+    SCVMM_FINISH_WAIT_SLACK = 300
+    SCVMM_RIDE_POLL_INTERVAL = 5
+
+    SCVMM_FINISH_FAILED_REFUSAL =
+      N_('The boot disk ride aborted: the SCVMM create it waits on ended ' \
+         'without a finished machine (%<error>s). The build retries rather ' \
+         'than attach to a machine the control plane never completed.')
 
     SCVMM_BOOTDISK_SETTLE_REFUSAL =
-      N_('The boot disk ride waited for the machine to settle after its SCVMM ' \
-         'create, but it did not reach a powered-off state within %<ceiling>s. ' \
-         'The create job may still be running or may have failed; its outcome is ' \
-         'for the operator to check. Nothing was attached or changed.')
+      N_('The boot disk ride waited for the SCVMM create to finish, but the machine ' \
+         'did not reach a usable state within %<ceiling>s. The create job may ' \
+         'still be running or may have failed; its outcome is for the operator ' \
+         'to check. Nothing was attached or changed.')
 
-    # The SCVMM ride gate: poll until the machine reports Off, refuse one already
-    # powered, and answer an honest refusal if the create never settles. Direct
-    # mode answers super untouched.
+    # The dispatch refusal: the SCVMM handoff has no inline fallback —
+    # the machine may not have materialized — so a task that cannot start
+    # refuses naming the retry.
+    BOOTDISK_HANDOFF_REFUSAL =
+      N_('The boot disk transfer task could not start; the staged image was ' \
+         'discarded and nothing was asked of the Hyper-V host. Retry the build ' \
+         '— the transfer runs as its own task.')
+
+    # The SCVMM ride gate: the finish marker gates the pull — it never
+    # races the job wait — and the machine's own state read decides power. A
+    # marker that says failed aborts at once with the job's own detail.
     def bootdisk_ride_check!(vm_id)
       return super unless scvmm_management?
 
-      deadline = Time.now.utc + SCVMM_BOOTDISK_RIDE_WAIT_CEILING
-      loop do
-        server = scvmm_bootdisk_probe_machine(vm_id)
-        return server if server&.state == :Off
-        if server&.state
-          raise ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_POWER_REFUSAL,
-                                                    state: sanitize_text(server.state.inspect))
-        end
-        break if Time.now.utc >= deadline
-
-        sleep ScvmmLifecycle::SCVMM_JOB_POLL_INTERVAL
+      scvmm_wait_finish_ready(vm_id)
+      server = scvmm_bootdisk_probe_machine(vm_id)
+      unless server
+        raise ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_NO_MACHINE_REFUSAL,
+                                                  vm_id: sanitize_text(vm_id))
       end
+
+      return server if server.state == :Off
+      if server.state
+        raise ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_POWER_REFUSAL,
+                                                  state: sanitize_text(server.state.inspect))
+      end
+
       raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL,
-                                                ceiling: SCVMM_BOOTDISK_RIDE_WAIT_CEILING)
+                                                ceiling: effective_scvmm_job_timeout + SCVMM_FINISH_WAIT_SLACK)
+    end
+
+    # The pull's resolution arm: the request that staged the bytes never
+    # resolved the machine's world — the pull does, after the marker says the
+    # machine is finished: the ride gate, the alias for the reconciled
+    # identity, and the placement the staged bytes land on.
+    def scvmm_bootdisk_resolve_ticket(ticket)
+      scvmm_id = ticket[:scvmm_id].presence || ticket[:vm_id]
+      server = bootdisk_ride_check!(scvmm_id)
+      write_bootdisk_alias(server.id, scvmm_id)
+      roots = storage_roots
+      root = if ticket[:storage_id].blank?
+               bootdisk_placement_root!(server, 'bootdisk_pull', 'transferred', roots)
+             else
+               bootdisk_storage_root!(ticket[:storage_id], 'bootdisk_pull', 'transferred', roots)
+             end
+      ticket.merge!(target: bootdisk_host_path(root, ticket[:iso_filename].to_s),
+                    root: root, node: reading_node(server))
+    end
+
+    # The SCVMM handoff: stage the image, freeze the claim under the
+    # machine's create-time identity, and dispatch the pull — the HTTP request
+    # never waits for the machine to materialize. The placement resolves in
+    # the pull, where the machine exists.
+    def scvmm_iso_handoff(isofile, vm_id, storage_id)
+      ForemanHyperv::BootdiskTransfer.ensure_roots!
+      staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
+      handed_off = false
+      begin
+        Rails.cache.delete(bootdisk_power_key(vm_id))
+        Rails.cache.delete(bootdisk_task_key(vm_id))
+        key = bootdisk_ticket_key(vm_id)
+        Rails.cache.write(key, bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id),
+                          expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+        task = dispatch_bootdisk_task(key)
+        raise ForemanHyperv::OperationRefused, format(_(BOOTDISK_HANDOFF_REFUSAL)) unless task
+
+        remember_bootdisk_task(vm_id, task)
+        handed_off = true
+        staged.bytes
+      ensure
+        ForemanHyperv::BootdiskTransfer.discard(staged.nonce) unless handed_off
+      end
+    end
+
+    def bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id)
+      { vm_id: vm_id, scvmm_id: vm_id, storage_id: storage_id.presence,
+        iso_filename: File.basename(isofile), url: staged.url, nonce: staged.nonce,
+        sha256: staged.sha256, bytes: staged.bytes }
+    end
+
+    # The marker wait: poll the job wait's finish marker until it reads
+    # ready; 'failed' aborts at once with the job's own detail. The bound is
+    # the job wait's ceiling plus the finish phase's slack.
+    def scvmm_wait_finish_ready(scvmm_id)
+      ceiling = effective_scvmm_job_timeout + SCVMM_FINISH_WAIT_SLACK
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + ceiling
+      loop do
+        marker = scvmm_finish_read_ready(scvmm_id)
+        if marker.is_a?(Hash) && marker['state'] == 'ready'
+          return marker
+        elsif marker.is_a?(Hash) && marker['state'] == 'failed'
+          raise ForemanHyperv::OperationRefused.new(SCVMM_FINISH_FAILED_REFUSAL,
+                                                    error: sanitize_text(marker['error'].to_s))
+        end
+
+        if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL, ceiling: ceiling)
+        end
+
+        sleep SCVMM_RIDE_POLL_INTERVAL
+      end
     end
 
     private

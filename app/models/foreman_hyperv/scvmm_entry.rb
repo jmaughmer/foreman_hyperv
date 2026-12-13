@@ -71,10 +71,35 @@ module ForemanHyperv
 
     # The D3 lookup (either GUID), the miss contract core expects, and the
     # route warm: the owning VMHost's FQDN lands in the cluster-route cache so
-    # the data plane (Phase 5's bootdisk node dial) can find the node.
+    # the data plane (the bootdisk node dial) can find the node. A live
+    # ride answers before any dial — the machine may not have materialized
+    # yet, and the ride knows the machine's power state without asking.
     def find_vm_by_uuid(uuid)
       return super unless scvmm_management?
 
+      return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
+
+      scvmm_find_vm_row(uuid)
+    end
+
+    # The SCVMM real read: the indexed single-VM lookup, never a fleet
+    # scan and never a cluster route — the control plane owns the model, and
+    # the ride's own steps read through here, never through a stand-in.
+    def find_real_vm_by_uuid(uuid)
+      return super unless scvmm_management?
+
+      scvmm_find_vm_row(uuid)
+    end
+
+    def find_vm_for_change(uuid)
+      return super unless scvmm_management?
+
+      scvmm_find_vm_row(uuid)
+    end
+
+    private
+
+    def scvmm_find_vm_row(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       row = client.get_scvmm_vm(id: uuid)
       warm_scvmm_cluster_route(uuid, row)
@@ -82,8 +107,6 @@ module ForemanHyperv
     rescue Fog::Errors::NotFound
       raise ActiveRecord::RecordNotFound, "No virtual machine found by id '#{uuid}'"
     end
-
-    private
 
     # The preview's shape: validate the input's shape, resolve the firmware
     # merge, then core's own two steps — the connection probe (the SCVMM arm

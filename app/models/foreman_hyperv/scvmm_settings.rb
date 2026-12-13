@@ -13,11 +13,12 @@ module ForemanHyperv
     # TCP port 8100" — the VMM service port, not the WinRM listener's.
     SCVMM_DEFAULT_PORT = 8100
     SCVMM_PORT_RANGE = (1..65_535)
-    # The bounded sync window a compound create may ride: whole seconds, and
-    # strictly below the effective operation wait so the poll never outlives
-    # the client running it (refuse-don't-repair, the hyperv_wire_waits shape).
-    SCVMM_JOB_TIMEOUT_RANGE = (5..55)
-    SCVMM_JOB_TIMEOUT_DEFAULT = 45
+    # The async job wait's ceiling: how long the Dynflow wait polls a create
+    # job before it fails the task (the wait suspends between reads — the
+    # number never blocks an HTTP request). Whole seconds, independent of the
+    # operation wait: the wait runs on its own worker, not inside any request.
+    SCVMM_JOB_TIMEOUT_RANGE = (60..7200)
+    SCVMM_JOB_TIMEOUT_DEFAULT = 1800
 
     included do
       validate :hyperv_scvmm_settings
@@ -57,6 +58,15 @@ module ForemanHyperv
 
     def hyperv_scvmm_job_timeout=(value)
       attrs[:hyperv_scvmm_job_timeout] = whole_seconds(value)
+    end
+
+    # The wait the job wait actually rides. A legacy stored value — the
+    # pre-0.3.0 window era's seconds, every one below the new floor — reads as
+    # the default: the old number never meant the async wait, and repairing it
+    # silently would invent an operator intent the field never carried.
+    def effective_scvmm_job_timeout
+      value = hyperv_scvmm_job_timeout
+      value.is_a?(Integer) && SCVMM_JOB_TIMEOUT_RANGE.cover?(value) ? value : SCVMM_JOB_TIMEOUT_DEFAULT
     end
 
     # True when the control plane rides SCVMM. A blank mode is the direct mode.
@@ -115,26 +125,20 @@ module ForemanHyperv
                         value: value, min: SCVMM_PORT_RANGE.min, max: SCVMM_PORT_RANGE.max))
     end
 
-    # A set timeout owes the range AND the strict-below gate; a blank one stands
-    # aside for the default (45, which sits below the default 90 operation wait).
+    # A set timeout owes the new range; a blank one stands aside for the
+    # default. A legacy window-era value (< the floor) rides unrefused — it
+    # reads as the default, and refusing it would force a re-save on a field
+    # the operator never touched.
     def hyperv_scvmm_job_timeout_shape
       value = hyperv_scvmm_job_timeout
       return if value.nil?
+      return if value.is_a?(Integer) && value < SCVMM_JOB_TIMEOUT_RANGE.min
 
-      unless value.is_a?(Integer) && SCVMM_JOB_TIMEOUT_RANGE.cover?(value)
-        errors.add(:hyperv_scvmm_job_timeout,
-                   format(_('%{value} is not a job timeout in whole seconds between %{min} and %{max}'),
-                          value: value, min: SCVMM_JOB_TIMEOUT_RANGE.min, max: SCVMM_JOB_TIMEOUT_RANGE.max))
-        return
-      end
-
-      operation = hyperv_operation_timeout || ForemanHyperv::TransportSettings::WINRM_OPERATION_TIMEOUT
-      return if value < operation
+      return if value.is_a?(Integer) && SCVMM_JOB_TIMEOUT_RANGE.cover?(value)
 
       errors.add(:hyperv_scvmm_job_timeout,
-                 format(_('%{timeout} does not sit strictly below the %{operation}s operation wait — a job ' \
-                          'poll that outlives its operation cuts the create off mid-flight'),
-                        timeout: value, operation: operation))
+                 format(_('%{value} is not a job timeout in whole seconds between %{min} and %{max}'),
+                        value: value, min: SCVMM_JOB_TIMEOUT_RANGE.min, max: SCVMM_JOB_TIMEOUT_RANGE.max))
     end
   end
 end
