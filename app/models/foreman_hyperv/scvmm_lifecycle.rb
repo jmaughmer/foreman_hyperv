@@ -20,11 +20,15 @@ module ForemanHyperv
 
     BYTES_PER_MB = 1_048_576
 
-    # Keys the frozen SCVMM verb surface cannot carry: naming one is refused,
-    # never silently dropped — a dropped dynamic-memory or TPM ask is drift.
-    SCVMM_UNSUPPORTED_VM_KEYS = %i[dynamic_memory_enabled tpm_enabled preferred_owners].freeze
+    # The key the frozen SCVMM verb surface cannot carry: naming it is
+    # refused, never silently dropped. The wire has NO TPM parameter on ANY
+    # New/Set set (measured) — the ask ships refused, and only the true form
+    # refuses so core's rollback replay of false succeeds. Dynamic memory,
+    # high availability, and preferred owners ride the create/finish/set verbs
+    # (the ScvmmVMSettings gates) and are no longer refused here.
+    SCVMM_UNSUPPORTED_VM_KEYS = %i[tpm_enabled].freeze
     # The unsupported keys whose ask is a boolean: only a TRUE ask refuses; the false form replays.
-    SCVMM_BOOLEAN_UNSUPPORTED_KEYS = %i[dynamic_memory_enabled tpm_enabled].freeze
+    SCVMM_BOOLEAN_UNSUPPORTED_KEYS = %i[tpm_enabled].freeze
     # Keys the create reads ONLY nested (interfaces_attributes rows): a flat
     # top-level row key is refused naming the nesting, never dropped.
     SCVMM_FLAT_NIC_KEYS = %i[
@@ -85,11 +89,12 @@ module ForemanHyperv
       # instead of falling to the SCVMM server's own defaults.
       validate_vm(attr)
       scvmm_validate_placement!(attr)
+      scvmm_validate_settings!(attr)
       interfaces = scvmm_validate_interfaces(attr)
       volumes = scvmm_validate_volumes(attr)
 
       answer = scvmm_compound_create(attr, interfaces, volumes)
-      scvmm_route_create_answer(answer, start, interfaces, host_expected, attr[:cloud_id])
+      scvmm_route_create_answer(answer, start, interfaces, host_expected, attr)
     end
 
     # The save: named edits ride the frozen verb's parameters; the NIC and
@@ -283,6 +288,9 @@ module ForemanHyperv
         secure_boot_template: scvmm_secure_boot_template(attr),
         description: attr[:notes].presence,
         memory: scvmm_memory_mb(attr),
+        dynamic_memory_enabled: scvmm_tri_state(attr[:dynamic_memory_enabled]),
+        memory_minimum: scvmm_bound_mb(attr[:memory_minimum]),
+        memory_maximum: scvmm_bound_mb(attr[:memory_maximum]),
         cpu_count: scvmm_cpu_count(attr),
         network_adapters: pairs.map(&:first),
         hard_drives: scvmm_compose_disk_children(volumes, attr),
@@ -324,18 +332,21 @@ module ForemanHyperv
     # The two-way answer map: handoff, or indeterminate. The create answers
     # immediately — no sync window rides it — so a job means the wait, and no
     # job and no row is the indeterminate refusal.
-    def scvmm_route_create_answer(answer, start, interfaces, host_expected, cloud)
+    def scvmm_route_create_answer(answer, start, interfaces, host_expected, attr)
       row = answer[:vm]
       job = answer[:job]
       return scvmm_indeterminate_create(job) if row.nil?
 
       server = client.servers.new(row)
       server.scvmm_job_id = job[:id] if job
+      # A blank-path create rides SCVMM's own placement pick back onto the
+      # model, the way the direct arm writes its own path.
+      server.placement_path = answer[:placement_path] if answer[:placement_path].present?
       planned = scvmm_planned_mac_entries(answer[:chosen_macs], scvmm_compose_nic_children(interfaces))
       server.scvmm_planned_macs = planned if planned.any?
       if job
         # The grants and NIC map ride the job wait — no adapters until it completes.
-        scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, cloud)
+        scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
       else
         # No job captured: nothing to poll and nothing to defer to.
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
@@ -379,6 +390,7 @@ module ForemanHyperv
       scvmm_memory_change(changes, vm, attr)
       scvmm_cpu_change(changes, vm, attr)
       scvmm_secure_boot_changes(changes, vm, attr)
+      scvmm_settings_changes(changes, vm, attr)
       changes
     end
 

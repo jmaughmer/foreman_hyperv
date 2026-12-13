@@ -41,6 +41,7 @@ module ForemanHyperv
       attr = super.slice(
         :computer_name, :name, :generation,
         :dynamic_memory_enabled,
+        :highly_available, :host_cluster_name,
         :memory_maximum, :memory_minimum, :memory_startup,
         :notes, :processor_count,
         # The rows core's change-detect compares against the submission:
@@ -51,6 +52,10 @@ module ForemanHyperv
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
+      # The machine's own placement: a blank-path create rides SCVMM's pick
+      # back (the row's Location), so the disabled edit field shows where the
+      # machine actually landed.
+      attr[:placement_path] = vm.path if scvmm_management? && vm.path.present?
       # The current preferred-owners list, when it can be honestly offered.
       # SCVMM reads the owners from the machine's own row — the cluster's
       # role listing is the direct mechanism this path never dials.

@@ -1,10 +1,10 @@
 <% if compute_resource.scvmm_management? -%>
   <%# The SCVMM mode's disk row: the create's disk children ride the bus/lun/
-      path/name/size the wire demands (the gate refuses a row missing any); a
-      persisted row rides its row id for the save surface's removal, and its
-      knobs stay disabled — a disk is immutable except its size, which only
-      grows (the online expand; a shrink refuses). The storage placement is
-      the path the operator names; the storage classification governs the
+      name/size the wire demands (the gate refuses a row missing any; the path
+      is optional — a blank inherits the machine's own placement); a persisted
+      row rides its row id for the save surface's removal, and its knobs stay
+      disabled — a disk is immutable except its size, which only grows (the
+      online expand; a shrink refuses). The storage classification governs the
       machine above the row. %>
   <% if f.object.persisted? -%>
   <%= f.hidden_field :id %>
@@ -13,8 +13,9 @@
              help_block: _('The disk\'s name; it rides a disk added to an existing machine.') %>
   <%= number_f f, :bus, label: _('Bus'), required: true, disabled: f.object.persisted? %>
   <%= number_f f, :lun, label: _('LUN'), required: true, disabled: f.object.persisted? %>
-  <%= text_f f, :path, label: _('Path'), required: true, disabled: f.object.persisted?,
-             help_block: _('The VHD path the disk lands on — the storage placement the create carries.') %>
+  <%= text_f f, :path, label: _('Path'), disabled: f.object.persisted?,
+             help_block: _('The VHD path the disk lands on. Blank inherits the machine\'s placement — ' \
+                           'SCVMM puts it on the volume the machine landed on.') %>
   <%= byte_size_f f, :size, label: _('Size'),
            help_inline: _('Enter a whole GiB size larger than the current disk to expand.') %>
 <% else -%>

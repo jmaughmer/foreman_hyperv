@@ -24,8 +24,11 @@ module TestSupport
     end
 
     # The fog row's comparison fields (the named-change diff reads them): the
-    # row answers them exactly as the mapped row carries them.
-    %i[name notes memory_startup processor_count generation state].each do |field|
+    # row answers them exactly as the mapped row carries them — the machine's
+    # settings fields included, so the settings gates diff a real row.
+    %i[name notes memory_startup processor_count generation state
+       dynamic_memory_enabled memory_minimum memory_maximum
+       highly_available preferred_owners host_cluster_name path].each do |field|
       define_method(field) { row[field] }
     end
 

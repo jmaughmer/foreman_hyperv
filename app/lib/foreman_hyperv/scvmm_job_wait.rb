@@ -178,14 +178,20 @@ module ForemanHyperv
                                        interfaces: input[:interfaces],
                                        host_expected: Foreman::Cast.to_bool(input[:host_expected]),
                                        vm_name: input[:vm_name],
-                                       cloud: scvmm_post_create_cloud)
+                                       settings: scvmm_post_create_settings)
       cr.scvmm_finish_write_ready(input[:scvmm_id], vm_id: vm_id)
     end
 
-    # The chosen cloud rides the post-create payload: the create rates with it
-    # but cannot assign it. Key-indifferent: serialization may answer either spelling.
-    def scvmm_post_create_cloud
-      (input[:post_create_payload] || {}).with_indifferent_access[:cloud]
+    # The post-create settings ride the payload: the cloud the create rated
+    # with, the HA ask, and the ordered preferred owners. Key-indifferent:
+    # serialization may answer either spelling; an absent ask rides no key.
+    def scvmm_post_create_settings
+      payload = (input[:post_create_payload] || {}).with_indifferent_access
+      {
+        cloud: payload[:cloud],
+        highly_available: payload[:highly_available],
+        preferred_owners: payload[:preferred_owners]
+      }.compact
     end
 
     # One dial per tick: the resource is found once and its client memoized

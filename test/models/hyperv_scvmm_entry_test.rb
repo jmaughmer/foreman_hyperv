@@ -412,14 +412,20 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
                     attributes: { id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c61', name: 'vm-1',
                                   computer_name: 'node1', generation: 2, dynamic_memory_enabled: false,
                                   memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,
-                                  memory_startup: 536_870_912, notes: 'owners', processor_count: 1 },
+                                  memory_startup: 536_870_912, notes: 'owners', processor_count: 1,
+                                  highly_available: true, host_cluster_name: 'cluster-1' },
                     hard_drives: [], interfaces: [],
                     foreman_firmware_type: 'uefi', tpm_enabled: false,
+                    path: 'C:\\ClusterStorage\\Volume1\\vm-1',
                     preferred_owners: %w[node1 node2])
     vm.expects(:load_display_summary!).once.returns(false)
 
     attrs = cr.vm_compute_attributes(vm)
 
     assert_equal %w[node1 node2], attrs[:preferred_owners]
+    assert_equal true, attrs[:highly_available], 'the HA select hydrates from the row'
+    assert_equal 'cluster-1', attrs[:host_cluster_name], 'the owner list names the machine\'s cluster'
+    assert_equal 'C:\\ClusterStorage\\Volume1\\vm-1', attrs[:placement_path],
+                 'the machine\'s own placement rides back (a blank-path create\'s pick included)'
   end
 end

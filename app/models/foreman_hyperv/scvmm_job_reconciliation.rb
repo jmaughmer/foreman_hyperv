@@ -47,10 +47,10 @@ module ForemanHyperv
     # finish call lands every deferred write, maps the verified adapters onto
     # the host's NICs, and powers on when asked.
     # rubocop:disable-next Metrics/ParameterLists -- the action's frozen call names each field
-    def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, cloud: nil)
+    def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, settings: {})
       row = client.get_scvmm_vm(id: scvmm_id)
       host = scvmm_reconcile_host_uuid(row, host_expected: host_expected, vm_name: vm_name)
-      result = client.finish_scvmm_vm(**scvmm_finish_payload(row, scvmm_id, interfaces, cloud))
+      result = client.finish_scvmm_vm(**scvmm_finish_payload(row, scvmm_id, interfaces, settings))
       # The finish answer names both identities for the materialized machine:
       # the hint cache fills from it like every other read that does.
       scvmm_remember_ids([result[:vm]])
@@ -169,31 +169,42 @@ module ForemanHyperv
     # The wait's scheduling: the deadline rides the resource's configured job
     # wait, and a host create says so — the wait reconciles against the host's
     # committed row, while a bare resource create has none to wait for. The
-    # chosen cloud rides the post-create payload: the create rates with it but
-    # cannot assign it (no New-SCVirtualMachine set carries -Cloud), so the
-    # finisher's Set- step does the assignment.
+    # post-create settings ride the payload: the chosen cloud rates but cannot
+    # be assigned by the create (no New-SCVirtualMachine set carries -Cloud),
+    # and the HA ask + preferred owners ride the finisher's Set- step — the
+    # wire carries them only there.
     # rubocop:disable-next Metrics/ParameterLists -- the wait's frozen input vocabulary names each field
-    def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, cloud)
+    def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
       ForemanTasks.async_task(
         ForemanHyperv::ScvmmJobWait,
         compute_resource_id: id, job_id: job[:id], scvmm_id: row[:scvmm_id].presence || row[:id],
         vm_name: row[:name], deadline_at: Time.now.to_i + effective_scvmm_job_timeout,
         host_expected: host_expected, start_after: start, interfaces: interfaces,
-        post_create_payload: { cloud: cloud.presence }
+        post_create_payload: scvmm_post_create_payload(attr)
       )
     end
 
-    # The finisher's ONE payload: the machine's two identities, the cloud the
-    # create rated with but could not assign, Foreman's known MACs, and the
-    # ordered adapter rows (composed children: MAC ask, pool, VLAN, IP family).
-    def scvmm_finish_payload(row, scvmm_id, interfaces, cloud)
+    # The post-create settings the create could not assign, in the finish
+    # payload's own key shape; an absent ask rides no key at all.
+    def scvmm_post_create_payload(attr)
+      {
+        cloud: attr[:cloud_id].presence,
+        highly_available: scvmm_tri_state(attr[:highly_available]),
+        preferred_owners: scvmm_owner_list(attr[:preferred_owners]).presence
+      }.compact
+    end
+
+    # The finisher's ONE payload: the machine's two identities, Foreman's
+    # known MACs, the ordered adapter rows (composed children: MAC ask, pool,
+    # VLAN, IP family), and the post-create settings (the cloud the create
+    # rated with, the HA ask, the ordered preferred owners).
+    def scvmm_finish_payload(row, scvmm_id, interfaces, settings)
       {
         id: row[:id].presence || scvmm_id,
         scvmm_id: row[:scvmm_id].presence || scvmm_id,
         network_adapters: scvmm_finish_adapter_rows(interfaces),
-        avoid_macs: scvmm_foreman_known_macs,
-        cloud: cloud.presence
-      }
+        avoid_macs: scvmm_foreman_known_macs
+      }.merge(settings.compact)
     end
 
     def scvmm_finish_adapter_rows(interfaces)

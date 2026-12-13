@@ -679,6 +679,62 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_includes html, '45 GB free / 90 GB', 'the CSV\'s free space rides the label'
   end
 
+  # The machine settings ride the shared form surface: the dynamic-memory
+  # toggle (the shared JS drives the min/max pair), the three-state HA select,
+  # and — on edit, from the machine's own cluster's fabric hosts — the
+  # preferred-owner list in its failover priority order.
+  test 'the scvmm form carries the dynamic-memory, HA, and owner settings' do
+    scvmm_cr = build_scvmm_cr
+    scvmm_cr.stubs(:scvmm_clusters).returns([{ id: 'c1', name: 'cluster-1' }])
+    scvmm_cr.stubs(:scvmm_hosts).returns(
+      [{ id: 'h1', name: 'node-a', host_cluster_id: 'c1' },
+       { id: 'h2', name: 'node-b', host_cluster_id: 'c1' }]
+    )
+    attrs = OpenStruct.new(host_cluster_name: 'cluster-1', preferred_owners: ['node-b'],
+                           dynamic_memory_enabled: true, memory_minimum: 1.gigabyte,
+                           memory_maximum: 4.gigabytes, highly_available: nil)
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
+    locals = { f: f, compute_resource: scvmm_cr, new_host: false, new_vm: false }
+
+    html = render_partial('compute_resources_vms/form/hyperv/base_scvmm', locals: locals)
+
+    assert_includes html, 'host_compute_attributes_dynamic_memory_enabled', 'the dynamic-memory checkbox'
+    assert_includes html, 'host_compute_attributes_memory_minimum', 'the minimum rides the toggle'
+    assert_includes html, 'host_compute_attributes_memory_maximum', 'the maximum rides the toggle'
+    assert_includes html, 'host_compute_attributes_highly_available', 'the HA select'
+    assert_includes html, 'Automatic (clustered host + CSV)', 'the three-state select names Automatic'
+    assert_includes html, 'host_compute_attributes_preferred_owners', 'the owner list'
+    owner_select = html[%r{<select[^>]*name="[^"]*preferred_owners[^"]*"[^>]*>.*?</select>}m]
+    refute_nil owner_select, 'the owner multi-select renders'
+    lead = owner_select.index('value="node-b"')
+    rest = owner_select.index('value="node-a"')
+    refute_nil lead, 'the current owner rides an option'
+    refute_nil rest, 'the cluster\'s remaining hosts ride options'
+    assert_operator lead, :<, rest, 'the current owner leads: an untouched save re-submits the same order'
+  end
+
+  # The placement path and the disk path are both optional: SCVMM picks the
+  # machine's volume (the roomiest free CSV, or the first volume that fits),
+  # and a pathless disk inherits the machine's own placement.
+  test 'the scvmm placement and disk paths render optional' do
+    scvmm_cr = build_scvmm_cr
+    f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', scvmm_cr.new_vm, @view, {})
+    locals = { f: f, compute_resource: scvmm_cr, new_host: true, new_vm: true }
+
+    html = render_partial('compute_resources_vms/form/hyperv/base_scvmm', locals: locals)
+    placement = html[/<input[^>]*name="[^"]*\[placement_path\]"[^>]*>/]
+    refute_nil placement, 'the placement path field renders'
+    assert_no_match(/required/, placement, 'the placement path is optional: SCVMM picks a volume')
+
+    attrs = OpenStruct.new(name: 'data1', bus: 0, lun: 1, size: 32.gigabytes)
+    vf = ActionView::Helpers::FormBuilder.new('host[volumes_attributes][0]', attrs, @view, {})
+    volume = render_partial('compute_resources_vms/form/hyperv/volume',
+                            locals: { f: vf, compute_resource: scvmm_cr, new_host: true, new_vm: true })
+    disk_path = volume[/<input[^>]*name="[^"]*\[path\]"[^>]*>/]
+    refute_nil disk_path, 'the disk path field renders'
+    assert_no_match(/required/, disk_path, 'a pathless disk inherits the machine placement')
+  end
+
   test 'the direct disk form and boot-disk dropdown label what the rows name' do
     domain = ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume1', 'C:\\ClusterStorage\\Volume1',
                                                          90.gigabytes, 45.gigabytes, nil)

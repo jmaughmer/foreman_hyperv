@@ -13,7 +13,7 @@ module ForemanHyperv
     BYTES_PER_GIB = 1_073_741_824
 
     VOLUME_REFUSAL =
-      N_('An SCVMM disk must name the bus, the lun, the path, and the disk\'s name (missing: %<keys>s); ' \
+      N_('An SCVMM disk must name the bus, the lun, and the disk\'s name (missing: %<keys>s); ' \
          'nothing was asked of the SCVMM server and nothing was created.')
     STORAGE_CLASSIFICATION_NO_DISK_REFUSAL =
       N_('A storage classification governs the machine\'s disks: the create named one but carries no ' \
@@ -39,7 +39,9 @@ module ForemanHyperv
       end
 
       volumes.each do |volume|
-        missing = %i[bus lun path name].reject { |key| volume[key].present? }
+        # The disk's path is optional: a blank inherits the machine's own
+        # placement (the create's disk child falls back to the machine's path).
+        missing = %i[bus lun name].reject { |key| volume[key].present? }
         next if missing.empty?
 
         raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', '))
@@ -81,7 +83,9 @@ module ForemanHyperv
           next
         end
 
-        missing = %i[bus lun path name].reject { |key| volume[key].present? }
+        # The disk's path is optional here too: a blank inherits the
+        # machine's own placement (the add verb carries no -Path without one).
+        missing = %i[bus lun name].reject { |key| volume[key].present? }
         raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
 
         client.add_scvmm_vm_hard_disk_drive(id: scvmm_wire_id(vm), bus: volume[:bus], lun: volume[:lun],

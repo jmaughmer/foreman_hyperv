@@ -64,8 +64,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     Nic::Base.stubs(:where).returns(nic_relation)
     # The fabric answers an empty world unless a test names one: the gates
     # read the typed readers, never the wire, for membership.
-    %i[scvmm_clouds scvmm_hosts scvmm_host_groups scvmm_vm_templates
-       scvmm_hardware_profiles scvmm_storage_classifications].each do |reader|
+    %i[scvmm_clouds scvmm_hosts scvmm_host_groups scvmm_clusters scvmm_csvs
+       scvmm_vm_templates scvmm_hardware_profiles scvmm_storage_classifications].each do |reader|
       cr.stubs(reader).returns([])
     end
     cr.stubs(:drop_cluster_route)
@@ -353,10 +353,10 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr = build_scvmm_cr
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.create_vm(create_attrs(dynamic_memory_enabled: true))
+      cr.create_vm(create_attrs(tpm_enabled: true))
     end
 
-    assert_includes error.message, 'dynamic_memory_enabled'
+    assert_includes error.message, 'tpm_enabled'
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
   end
 
@@ -384,9 +384,22 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       cr.create_vm(create_attrs(volumes_attributes: { '0' => { bus: 0, lun: 0 } }))
     end
 
-    assert_includes error.message, 'path'
     assert_includes error.message, 'name'
+    assert_not_includes error.message, 'path', 'the disk path is optional — it inherits the machine placement'
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_disk_row_without_a_path_rides_the_machines_own_placement
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    cr.create_vm(create_attrs(volumes_attributes: { '0' => { bus: '0', lun: '1', name: 'data1',
+                                                             size: 32 * GIB } }))
+
+    drives = cr.client.last_kwargs(:new_scvmm_vm)[:hard_drives]
+    assert_equal 1, drives.size
+    assert_not drives.first.key?(:path), 'a blank path rides no -Path: SCVMM places the disk itself'
+    assert_equal 'data1', drives.first[:file_name]
   end
 
   # ---- the disk surface: the create's children, the save walk, the expand ----
@@ -600,18 +613,19 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal '', cr.client.last_kwargs(:set_scvmm_vm)[:description], 'a blank clears the description'
   end
 
-  def test_the_rollback_replays_false_and_the_nonblank_list_still_refuses
+  def test_the_rollback_replays_false_and_the_true_form_still_refuses
     cr = build_scvmm_cr(
       get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
 
-    # Core's rollback replay carries the setting's false form: it rides through.
+    # Core's rollback replay carries the setting's false form: it rides through
+    # (a nil row reads as false, so a replayed false is no change either).
+    cr.save_vm(VM_GUID, tpm_enabled: false)
     cr.save_vm(VM_GUID, dynamic_memory_enabled: false)
     assert_equal 0, cr.client.call_count(:set_scvmm_vm)
 
-    # The true form and a non-blank list still refuse.
+    # The true form still refuses: the wire has no TPM parameter on any set.
     assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, tpm_enabled: true) }
-    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, preferred_owners: ['operator']) }
   end
 
   def test_the_edit_gates_secure_boot_on_the_machines_generation
@@ -833,6 +847,254 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_includes error.message, 'vm-1'
     assert_includes error.message, SCVMM_ID
     assert_equal 0, cr.client.call_count(:start_scvmm_vm), 'no power-on for an orphan'
+  end
+
+  # ---- the machine settings: dynamic memory, HA, preferred owners --------------
+
+  CLUSTER_ID = 'c1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+
+  def clustered_host_row(name: 'node-a', cluster_id: CLUSTER_ID)
+    { id: HOST_ID, name: name, host_group_id: GROUP_ID, host_cluster_id: cluster_id }
+  end
+
+  def standalone_host_row
+    { id: HOST_ID, name: 'node-a', host_group_id: GROUP_ID, host_cluster_id: nil }
+  end
+
+  def test_the_create_carries_the_dynamic_memory_trio
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    cr.create_vm(create_attrs(dynamic_memory_enabled: 'true',
+                              memory_minimum: 1 * 1024 * 1024 * 1024,
+                              memory_maximum: 4 * 1024 * 1024 * 1024))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal true, intent[:dynamic_memory_enabled]
+    assert_equal 1024, intent[:memory_minimum], 'the wire\'s own unit is whole MB'
+    assert_equal 4096, intent[:memory_maximum]
+  end
+
+  def test_the_create_refuses_dynamic_memory_out_of_bounds
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(dynamic_memory_enabled: 'true', memory_startup: 512 * 1024 * 1024,
+                                memory_minimum: 1 * 1024 * 1024 * 1024,
+                                memory_maximum: 4 * 1024 * 1024 * 1024))
+    end
+
+    assert_includes error.message, 'Dynamic memory'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_create_refuses_highly_available_on_a_standalone_host
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_hosts).returns([standalone_host_row])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_host: 'node-a', highly_available: 'true'))
+    end
+
+    assert_includes error.message, 'failover cluster'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_create_refuses_highly_available_when_the_scope_names_no_clustered_host
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_hosts).returns([standalone_host_row])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(highly_available: 'true'))
+    end
+
+    assert_includes error.message, 'failover cluster'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_create_refuses_highly_available_off_a_cluster_shared_volume
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_hosts).returns([clustered_host_row])
+    cr.stubs(:scvmm_csvs).returns([{ cluster_name: 'cluster-1', name: 'CSV1' }])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(vm_host: 'node-a', highly_available: 'true',
+                                placement_path: 'C:\\Nope\\volume9'))
+    end
+
+    assert_includes error.message, 'cluster shared volume'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_create_rides_highly_available_and_owners_on_the_post_create_payload
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_hosts).returns([clustered_host_row])
+    t0 = Time.now.utc
+    Time.stubs(:now).returns(t0)
+    cr.stubs(:effective_scvmm_job_timeout).returns(1800)
+    wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
+                   deadline_at: t0.to_i + 1800, host_expected: false, start_after: false, interfaces: [],
+                   post_create_payload: { cloud: CLOUD_ID, highly_available: true,
+                                          preferred_owners: ['node-a'] } }
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
+
+    cr.create_vm(create_attrs(highly_available: 'true', preferred_owners: ['node-a']))
+  end
+
+  def test_the_create_refuses_duplicate_preferred_owners
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(preferred_owners: %w[node-a node-a]))
+    end
+
+    assert_includes error.message, 'more than once'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_create_refuses_preferred_owners_the_fabric_does_not_name
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(preferred_owners: ['node-z']))
+    end
+
+    assert_includes error.message, 'Preferred owners'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_the_save_carries_the_dynamic_memory_settings_on_an_off_machine
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
+                                   dynamic_memory_enabled: false, memory_startup: 2 * 1024 * 1024 * 1024 } },
+      set_scvmm_vm: { id: VM_GUID }
+    )
+
+    cr.save_vm(VM_GUID, dynamic_memory_enabled: 'true',
+                        memory_minimum: 1 * 1024 * 1024 * 1024,
+                        memory_maximum: 4 * 1024 * 1024 * 1024)
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm)
+    assert_equal true, kwargs[:dynamic_memory_enabled]
+    assert_equal 1024, kwargs[:memory_minimum]
+    assert_equal 4096, kwargs[:memory_maximum]
+  end
+
+  def test_the_save_refuses_vm_off_settings_on_a_running_machine
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running,
+                                   dynamic_memory_enabled: false, memory_startup: 2 * 1024 * 1024 * 1024 } }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, dynamic_memory_enabled: 'true',
+                          memory_minimum: 1 * 1024 * 1024 * 1024,
+                          memory_maximum: 4 * 1024 * 1024 * 1024)
+    end
+
+    assert_includes error.message, 'dynamic_memory_enabled'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_the_save_carries_reordered_preferred_owners_verbatim
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
+                                   host_cluster_name: 'cluster-1',
+                                   preferred_owners: %w[node-b node-a] } },
+      set_scvmm_vm: { id: VM_GUID }
+    )
+    cr.stubs(:scvmm_clusters).returns([{ id: CLUSTER_ID, name: 'cluster-1' }])
+    cr.stubs(:scvmm_hosts).returns([clustered_host_row(name: 'node-a'),
+                                    clustered_host_row(name: 'node-b')])
+
+    cr.save_vm(VM_GUID, preferred_owners: %w[node-a node-b])
+
+    assert_equal %w[node-a node-b], cr.client.last_kwargs(:set_scvmm_vm)[:preferred_owners],
+                 'the failover priority order rides verbatim — never sorted'
+  end
+
+  def test_the_save_leaves_an_unchanged_owner_list_absent
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
+                                   host_cluster_name: 'cluster-1',
+                                   preferred_owners: ['node-a'] } }
+    )
+    cr.stubs(:scvmm_clusters).returns([{ id: CLUSTER_ID, name: 'cluster-1' }])
+    cr.stubs(:scvmm_hosts).returns([clustered_host_row])
+
+    cr.save_vm(VM_GUID, preferred_owners: ['node-a'])
+
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm), 'an unchanged list rides no write'
+  end
+
+  def test_the_save_refuses_preferred_owners_outside_the_machines_cluster
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
+                                   host_cluster_name: 'cluster-1' } }
+    )
+    cr.stubs(:scvmm_clusters).returns([{ id: CLUSTER_ID, name: 'cluster-1' },
+                                       { id: 'other-cluster-id', name: 'cluster-2' }])
+    cr.stubs(:scvmm_hosts).returns([clustered_host_row(name: 'node-a'),
+                                    clustered_host_row(name: 'node-x', cluster_id: 'other-cluster-id')])
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, preferred_owners: ['node-x']) }
+
+    assert_includes error.message, 'Preferred owners'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_the_save_refuses_highly_available_on_a_standalone_machine
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
+                                   host_cluster_name: nil } }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, highly_available: 'true') }
+
+    assert_includes error.message, 'failover cluster'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_the_save_refuses_dynamic_memory_out_of_bounds_on_an_off_machine
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
+                                   dynamic_memory_enabled: true, memory_startup: 2 * 1024 * 1024 * 1024,
+                                   memory_minimum: 3 * 1024 * 1024 * 1024,
+                                   memory_maximum: 4 * 1024 * 1024 * 1024 } }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, dynamic_memory_enabled: 'true', memory_startup: 2 * 1024 * 1024 * 1024)
+    end
+
+    assert_includes error.message, 'Dynamic memory'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_the_finisher_carries_the_post_create_settings
+    # The row carries no VMId: the finisher's identity reconcile finds no
+    # machine to correct and the finish payload rides straight through.
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { SCVMM_ID => { scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      finish_scvmm_vm: { vm: { id: VM_GUID }, network_adapters: [], steps: [], completed: true }
+    )
+
+    cr.scvmm_finish_job_wait(SCVMM_ID, start_after: false, interfaces: [], host_expected: false,
+                                       vm_name: 'vm-1',
+                                       settings: { cloud: CLOUD_ID, highly_available: true,
+                                                   preferred_owners: ['node-a'] })
+
+    kwargs = cr.client.last_kwargs(:finish_scvmm_vm)
+    assert_equal CLOUD_ID, kwargs[:cloud]
+    assert_equal true, kwargs[:highly_available]
+    assert_equal ['node-a'], kwargs[:preferred_owners]
   end
 
   # The finisher's call form, pinned in one place: the frozen identity plus

@@ -11,6 +11,7 @@
     clouds = compute_resource.scvmm_clouds
     host_groups = compute_resource.scvmm_host_groups
     hosts = compute_resource.scvmm_hosts
+    clusters = compute_resource.scvmm_clusters
     templates = compute_resource.scvmm_vm_templates
     profiles = compute_resource.scvmm_hardware_profiles
     classifications = compute_resource.scvmm_storage_classifications
@@ -18,6 +19,7 @@
     clouds = []
     host_groups = []
     hosts = []
+    clusters = []
     templates = []
     profiles = []
     classifications = []
@@ -59,8 +61,24 @@
 <%= select_f f, :vm_host, host_choices, :first, :last, { include_blank: true },
              label: _('Host'), disabled: !new_host,
              help_inline: _('Leave blank to let SCVMM rate the scope\'s hosts and place the machine on the best-rated one.') %>
-<%= text_f f, :placement_path, label: _('Placement path'), required: new_host, disabled: !new_host,
-           help_block: _('The placement path a host-deployed create requires — the machine\'s configuration home on the host it lands on.') %>
+<%= text_f f, :placement_path, label: _('Placement path'), disabled: !new_host,
+           help_block: _('The placement path a host-deployed create lands on — the machine\'s configuration home. ' \
+                         'Blank lets SCVMM pick: the roomiest free volume on the target\'s cluster, or the first ' \
+                         'volume that fits on a standalone host.') %>
+
+<%# Preferred owners: the edit surface only (the create path has no cluster
+    role yet), from the machine's own cluster's fabric hosts — never the
+    direct mode's node listing. The current owners lead in their priority
+    order; the list order is the failover priority. %>
+<% owner_rows = compute_resource.scvmm_cluster_hosts(f.object.host_cluster_name, clusters, hosts) -%>
+<% owner_choices = compute_resource.scvmm_owner_choices(f.object.preferred_owners, owner_rows) -%>
+<% if owner_choices.any? -%>
+<%= select_f f, :preferred_owners, owner_choices, :to_s, :to_s,
+             { selected: Array(f.object.preferred_owners) },
+             { multiple: true, label: _('Preferred owners'), label_size: 'col-md-2',
+               help_inline: _('Nodes the cluster may run this machine on. Leave the list empty to allow any ' \
+                              'node; the list order is the failover priority. Applies only while the machine is off.') } -%>
+<% end -%>
 
 <%# The image surface the :image capability adds: a template clone or a blank
     machine on a hardware profile. Create-only, like the placement scope. -%>
@@ -87,8 +105,10 @@
     radio_button_f f, :foreman_firmware, { :checked => (firmware_type == type), :disabled => !enabled, :value => type, :text => _(name) }
   end.join(' ').html_safe
 end %>
-<%# The frozen verbs cannot carry dynamic memory, TPM, or preferred owners —
-    the form never renders what the create would refuse naming the key. -%>
+<%# TPM is the one ask the frozen verbs cannot carry — no parameter exists on
+    any New/Set set (measured) — so the form never renders what every save
+    would refuse naming the key. Dynamic memory, the HA ask, and the preferred
+    owners ride the create/finish/set verbs, gated by the fabric. -%>
 <%# Boot-disk provisioning: the plugin owns the iso_upload_storage writer in
     BOTH modes (the bootdisk seam reads it); in SCVMM mode the choices are the
     derived CSV storage roots the fabric names, labelled with the CSV's free
@@ -106,6 +126,14 @@ end %>
 
 <%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
 <%= byte_size_f f, :memory_startup, label: _('Memory (Startup)'), label_size: 'col-md-2' %>
+<%= checkbox_f f, :dynamic_memory_enabled, { label: _('Use Dynamic Memory'), onchange: 'hypervDynamicMemoryChange(this);' }, 'true', 'false' %>
+<%= byte_size_f f, :memory_maximum, class: 'col-md-2', label: _('Memory Maximum'), disabled: !f.object.dynamic_memory_enabled %>
+<%= byte_size_f f, :memory_minimum, class: 'col-md-2', label: _('Memory Minimum'), disabled: !f.object.dynamic_memory_enabled %>
+<%= select_f f, :highly_available, [['', _('Automatic (clustered host + CSV)')], ['true', _('Yes')], ['false', _('No')]], :first, :last,
+             { selected: f.object.highly_available.nil? ? '' : f.object.highly_available.to_s },
+             { label: _('Highly available'), label_size: 'col-md-2',
+               help_inline: _('Whether the cluster fails this machine over; Automatic lets SCVMM decide from ' \
+                              'the placement. Applies only while the machine is off.') } %>
 
 <% checked = params[:host] && params[:host][:compute_attributes] && params[:host][:compute_attributes][:start] || '1' -%>
 <%= checkbox_f f, :start, { checked: (checked == '1'), help_inline: _("Power ON this machine"), label: _('Start'), label_size: "col-md-2"} if new_host && controller_name != "compute_attributes" %>
