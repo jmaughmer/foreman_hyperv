@@ -1,8 +1,9 @@
-// The helpers both host-form surfaces share: the dynamic-memory toggle, the
-// byte sizings, and the DOM-built option rebuild. ES5 on purpose — the lint
-// gate runs the repo's eslintrc, whose default ecmaVersion is 5.
+// The helpers the host and VM form surfaces share: the dynamic-memory toggle,
+// the byte sizings, and the DOM-built option rebuild. ES5 on purpose — the
+// lint gate runs the repo's eslintrc, whose default ecmaVersion is 5.
 
-// The dynamic-memory checkbox drives the min/max pair in both nesting shapes:
+// The dynamic-memory checkbox drives the min/max pair in every nesting shape
+// it renders in — the host form's two wrappers and the VM form's own fields:
 // checked enables them, unchecked disables. The save-time gate is the
 // enforcement; the toggle only keeps the form honest.
 function hypervDynamicMemoryChange(item) {
@@ -11,6 +12,8 @@ function hypervDynamicMemoryChange(item) {
     '#host_compute_attributes_memory_minimum',
     '#compute_attribute_vm_attrs_memory_maximum',
     '#compute_attribute_vm_attrs_memory_minimum',
+    '#vm_memory_maximum',
+    '#vm_memory_minimum',
   ];
 
   if (item.checked) {
