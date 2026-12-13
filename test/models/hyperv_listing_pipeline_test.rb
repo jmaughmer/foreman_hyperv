@@ -51,7 +51,13 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   PLAIN = 'cccc1111-2222-3333-4444-555566667777'
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
 
-  VmDouble = Struct.new(:id, :name, keyword_init: true)
+  VmDouble = Struct.new(:id, :name, keyword_init: true) do
+    # The wire shape: the rows hop serializes inside itself, and the consumer
+    # rehydrates from plain attributes.
+    def attributes
+      { id: id, name: name }
+    end
+  end
   NodeDouble = Struct.new(:name)
 
   # Rails.logger is Foreman::SilencedLogger (a SimpleDelegator over the
@@ -211,6 +217,12 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
         raise TypeError, 'no implicit conversion of nil into Hash' if filters.nil?
 
         @fog.all_rows
+      end
+
+      # The consumer's rehydrate: plain attributes become the listing's rows,
+      # bound to the request's own client — no remote read.
+      def load(rows)
+        Array(rows).map { |row| VmDouble.new(id: row[:id], name: row[:name]) }
       end
     end
   end
@@ -376,9 +388,24 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     ids = listed_ids(cr, host: 'somewhere')
 
     assert_equal [VM_WEB01, PLAIN, NODE2_VM], ids, 'the union still forms from a filtered call'
-    assert_equal 1, @pipeline_fog.rows_calls, 'the speculative read happened...'
+    assert_equal 0, @pipeline_fog.rows_calls,
+                 'the speculative rows hop never starts: a filtered listing re-reads with its own filters'
     assert_equal 1, @client_fog.rows_calls,
-                 '...but the filtered listing re-read through the resource client, fresh'
+                 'the filtered listing re-read through the resource client, fresh'
+  end
+
+  def test_the_row_list_crosses_the_future_as_plain_attributes
+    overlap = Overlap.new
+    cr = build_cr(overlap: overlap)
+    pipeline = ForemanHyperv::ListingPipeline.start(cr)
+
+    rows = pipeline.take_rows
+
+    assert_equal [VM_WEB01, PLAIN], rows.pluck(:id),
+                 'the rows future carries plain attributes: a lazy collection would load through ' \
+                 'the closed hop client and open a shell nothing closes'
+    assert rows.all?(Hash), 'plain data crosses the future'
+    assert_equal 1, @pipeline_fog.rows_calls, 'the collection was read once, inside the hop'
   end
 
   def test_a_pipeline_that_cannot_compose_degrades_to_todays_sequential_path

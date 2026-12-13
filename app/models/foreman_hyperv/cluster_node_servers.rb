@@ -75,7 +75,16 @@ module ForemanHyperv
     end
 
     def pipelined_rows
-      ForemanHyperv::LaneTake.take(@cr.name, 'rows read', 're-reading the endpoint live') { @pipeline&.take_rows }
+      raw = ForemanHyperv::LaneTake.take(@cr.name, 'rows read', 're-reading the endpoint live') do
+        @pipeline&.take_rows
+      end
+      return nil if raw.nil?
+
+      # The hop's rows cross the future as plain attributes (a lazy collection
+      # would load through the closed hop client and open a shell nothing
+      # closes); rehydrate them onto the request's own client — the
+      # cached_cluster_nodes idiom.
+      @cr.client.servers.load(raw)
     end
 
     # Asked once per listing. A hop that raised is named and re-read live; a

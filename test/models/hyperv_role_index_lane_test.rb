@@ -32,7 +32,13 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   HA_VM = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
 
-  VmDouble = Struct.new(:id, :name, :path, keyword_init: true)
+  VmDouble = Struct.new(:id, :name, :path, keyword_init: true) do
+    # The wire shape: the rows hop serializes inside itself, and the consumer
+    # rehydrates from plain attributes.
+    def attributes
+      { id: id, name: name, path: path }
+    end
+  end
   NodeDouble = Struct.new(:name)
   # A cluster model shaped like fog's: the cache block in Hyperv#clusters
   # maps its models to attributes, and endpoint_cluster reads .name back.
@@ -203,6 +209,12 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
         raise TypeError, 'no implicit conversion of nil into Hash' if filters.nil?
 
         @fog.all_rows
+      end
+
+      # The consumer's rehydrate: plain attributes become the listing's rows,
+      # bound to the request's own client — no remote read.
+      def load(rows)
+        Array(rows).map { |row| VmDouble.new(id: row[:id], name: row[:name], path: row[:path]) }
       end
     end
 
@@ -410,14 +422,13 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                  'no listing, no pipeline traffic at all'
   end
 
-  # ---- 7: the lane is claim-once and start-once, like every other hop ----
+  # ---- 7: the lane starts on demand and is claimed once, like every hop ----
 
-  def test_the_role_lane_starts_once_and_is_taken_once
+  def test_the_role_lane_starts_on_demand_and_is_taken_once
     overlap = Overlap.new
-    # The confident stand-alone keeps the lane unstarted: the cold probe's
-    # false answer chains nothing. The reader is injected at construction —
-    # a start with no reader allocates no slot at all — so the manual starts
-    # below drive the lane through the reader the pipeline holds.
+    # The confident stand-alone keeps the cold probe's false answer chained to
+    # nothing. The reader is injected at construction — a start with no reader
+    # allocates no slot at all — so the lane below is the take's own doing.
     cr = build_cr(overlap: overlap, supports: false)
     reads = 0
     pipeline = ForemanHyperv::ListingPipeline.new(cr) do |_client|
@@ -425,14 +436,14 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
       %w[first]
     end
 
-    assert_nil pipeline.take_role_lane, 'a listing that never gated cluster has no lane to take'
-
-    pipeline.start_role_lane
-    pipeline.start_role_lane
-
-    assert_equal %w[first], pipeline.take_role_lane, 'the first start wins; a re-evaluated gate cannot double-dial'
+    # The take is the caller's cue to start: a listing that never reads
+    # registration data pays no fourth client for the lane.
+    assert_equal %w[first], pipeline.take_role_lane, 'the first take starts the lane and receives it'
     assert_nil pipeline.take_role_lane, 'the answer is claimed once; a later consumer re-reads live'
+
+    # A re-evaluated start cannot double-dial the lane that already answered.
+    pipeline.start_role_lane
     sleep 0.05
-    assert_equal 1, reads, 'the second start ran nothing'
+    assert_equal 1, reads, 'the re-evaluated start ran nothing'
   end
 end

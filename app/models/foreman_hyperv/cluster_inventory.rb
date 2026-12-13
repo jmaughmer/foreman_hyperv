@@ -153,10 +153,17 @@ module ForemanHyperv
     end
 
     # Each node through its own node client; an unreachable node stays in the
-    # list with only its name.
+    # list with only its name. Memoized per instance: one request walks the
+    # node ladder once, however many listings ask for it.
     def cluster_backed_hosts(cluster = nil)
       return client.hosts.all unless cluster
 
+      @cluster_backed_hosts ||= {}
+      key = cluster.name.to_s
+      @cluster_backed_hosts[key] ||= build_cluster_backed_hosts(cluster)
+    end
+
+    def build_cluster_backed_hosts(cluster)
       nodes = cached_cluster_nodes(cluster)
       answers = read_node_hosts(nodes, cluster)
       nodes.each_with_index.map do |node, index|
@@ -263,6 +270,15 @@ module ForemanHyperv
     # raised or a cluster listing that failed to answer must not pin the
     # listings under either shape.
     def hyperv_cache_scope
+      return @hyperv_cache_scope if defined?(@hyperv_cache_scope)
+
+      @hyperv_cache_scope = compute_hyperv_cache_scope
+    end
+
+    # The scope's own walk: a probe that raised pins nil for the instance (a
+    # flapped verdict reads live and caches nothing), and the fingerprint
+    # rides any connection edit.
+    def compute_hyperv_cache_scope
       verdict = cluster_endpoint?
       return nil if @cluster_probe_raised
 
@@ -287,10 +303,12 @@ module ForemanHyperv
     # a read may succeed inside, or the SCVMM management mode/server/port —
     # reads live. The three SCVMM keys ride every fingerprint so a mode
     # switch or server/port edit invalidates the cached answers, fabric
-    # included.
+    # included. The key passphrase rides pre-hashed: the raw secret never
+    # joins the material string.
     def connection_fingerprint(*extra)
       material = [url, user, password, hyperv_ssl_verify, hyperv_ca_trust_path, hyperv_transport,
-                  hyperv_realm, hyperv_service, hyperv_client_cert, hyperv_client_key, hyperv_key_pass,
+                  hyperv_realm, hyperv_service, hyperv_client_cert, hyperv_client_key,
+                  OpenSSL::Digest::SHA256.hexdigest(hyperv_key_pass.to_s),
                   hyperv_operation_timeout, hyperv_receive_timeout,
                   hyperv_management_mode, hyperv_scvmm_server, hyperv_scvmm_port, *extra].join("\u0000")
       key = Rails.application.key_generator.generate_key('foreman_hyperv/cache-fingerprint', 32)

@@ -124,19 +124,19 @@ module ForemanHyperv
     end
 
     def bootdisk_ticket_key(vm_id)
-      "#{BOOTDISK_TICKET_PREFIX}#{vm_id}"
+      "#{BOOTDISK_TICKET_PREFIX}#{vm_id.to_s.downcase}"
     end
 
     def bootdisk_power_key(vm_id)
-      "#{BOOTDISK_POWER_PREFIX}#{vm_id}"
+      "#{BOOTDISK_POWER_PREFIX}#{vm_id.to_s.downcase}"
     end
 
     def bootdisk_task_key(vm_id)
-      "#{BOOTDISK_TASK_PREFIX}#{vm_id}"
+      "#{BOOTDISK_TASK_PREFIX}#{vm_id.to_s.downcase}"
     end
 
     def bootdisk_attach_key(vm_id)
-      "#{BOOTDISK_ATTACH_PREFIX}#{vm_id}"
+      "#{BOOTDISK_ATTACH_PREFIX}#{vm_id.to_s.downcase}"
     end
 
     def bootdisk_alias_key(vm_id)

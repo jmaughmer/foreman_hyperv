@@ -220,9 +220,16 @@ module ForemanHyperv
 
     def placement_storage_domains(cluster)
       # An identifier that names no cluster answers "no domains", not a crash:
-      # a nil cluster has no volumes to sweep.
+      # a nil cluster has no volumes to sweep. Memoized per instance: one
+      # request sweeps the cluster's volumes once, however many forms ask.
       return [[], []] if cluster.nil?
 
+      @placement_storage_domains ||= {}
+      key = cluster.name.to_s
+      @placement_storage_domains[key] ||= classify_placement_storage_domains(cluster)
+    end
+
+    def classify_placement_storage_domains(cluster)
       offered = []
       excluded = []
       cached_shared_volumes(cluster).each do |volume|

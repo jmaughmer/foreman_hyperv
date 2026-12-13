@@ -76,40 +76,51 @@ module ForemanHyperv
     private
 
     # Fans out node switch reads on a bounded thread pool. Unanswered hold nil.
+    # Warm cache hits resolve inline: a host the cache already answers pays no
+    # worker slot and no fresh client — the pool dials only the cold nodes.
     def read_node_switches(hosts)
       answers = Array.new(hosts.size)
-      queue = Queue.new
+      work = []
       hosts.each_with_index do |host, index|
-        swapped = host.service.equal?(client)
-        queue << [index, swapped ? own_client_host(host) : host, swapped]
+        cached = cache.cache_enabled? ? cache.read(switches_cache_key(host)) : nil
+        if cached
+          answers[index] = client.switches.load(cached)
+        else
+          work << [index, host]
+        end
       end
-      workers = [hosts.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
+      return answers if work.empty?
+
+      queue = Queue.new
+      work.each { |item| queue << item }
+      workers = [work.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
         Thread.new do
           Rails.application.executor.wrap do
             until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
-              index, worker_host, swapped = item
-              answers[index] =
-                begin
-                  switches(worker_host)
-                rescue StandardError => e
-                  Rails.logger.warn "Hyper-V switches for #{worker_host.name} could not be read: " \
-                                    "#{e.message.lines.first}"
-                  nil
-                ensure
-                  if swapped
-                    begin
-                      worker_host.service.close
-                    rescue StandardError
-                      nil
-                    end
-                  end
-                end
+              index, host = item
+              answers[index] = cold_node_switches(host)
             end
           end
         end
       end
       workers.each(&:join)
       hosts.each_with_index.to_h { |host, index| [host.name, answers[index]] }
+    end
+
+    # The cold read on the worker's own client: the fresh client is composed
+    # inside the begin, so the ensure's close contains its whole lifetime — a
+    # worker that dies mid-item leaks no client.
+    def cold_node_switches(host)
+      worker_host = own_client_host(host)
+      begin
+        switches(worker_host)
+      rescue StandardError => e
+        Rails.logger.warn "Hyper-V switches for #{host.name} could not be read: " \
+                          "#{e.message.lines.first}"
+        nil
+      ensure
+        worker_host.service.close unless worker_host.equal?(host)
+      end
     end
 
     def api_networks(list)

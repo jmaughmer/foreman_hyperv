@@ -55,16 +55,19 @@ module ForemanHyperv
     # compose). +verdict+ is the membership answer the caller already holds:
     # +true+ starts the reads at t=0 with no probe to wait for; +nil+ (cold)
     # starts the probe and chains the reads behind its CLUSTER answer. The
-    # block answers the roles from the fourth fresh client.
-    def self.start(compute_resource, verdict: nil, &role_reader)
-      new(compute_resource, verdict: verdict, &role_reader)
+    # block answers the roles from the fourth fresh client. +rows+ false
+    # skips the speculative endpoint-rows hop: a filtered listing never
+    # consumes it (it re-reads with its own filters), so the hop would pay a
+    # shell for an answer nothing walks.
+    def self.start(compute_resource, verdict: nil, rows: true, &role_reader)
+      new(compute_resource, verdict: verdict, rows: rows, &role_reader)
     rescue StandardError => e
       Rails.logger.warn "Hyper-V listing pipeline for #{compute_resource.name} could not start: " \
                         "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
     end
 
-    def initialize(compute_resource, verdict: nil, &role_reader)
+    def initialize(compute_resource, verdict: nil, rows: true, &role_reader)
       @compute_resource = compute_resource
       @role_reader = role_reader
       @role_mutex = Mutex.new
@@ -72,15 +75,17 @@ module ForemanHyperv
       @probe = take_slot(Future.new)
       @nodes = take_slot(Future.new)
       @rows = take_slot(Future.new)
+      settle_unstarted(@rows) unless rows
 
       case verdict
       when true
         # The verdict is already known: no probe to wait for. The probe slot
         # settles so a taker — the verdict cache expiring mid-request —
-        # degrades to asking the endpoint directly.
+        # degrades to asking the endpoint directly. The role lane stays
+        # unstarted: a listing that never reads registration data (the
+        # Associate VMs walk) pays no fourth client for it.
         settle_unstarted(@probe)
         start_nodes_and_rows_hops
-        start_role_lane
       when false
         # A confident stand-alone pays nothing: nothing starts, and every slot
         # settles so a stray taker degrades instead of blocking.
@@ -104,9 +109,7 @@ module ForemanHyperv
       take(@rows)
     end
 
-    # Idempotent: a re-evaluated gate cannot double-dial, and with no role
-    # reader there is nothing to allocate — the slot never exists and taking
-    # the lane answers nil, the consumer's cue to read the roles synchronously.
+    # Idempotent: a re-evaluated gate cannot double-dial.
     def start_role_lane
       fresh = @role_mutex.synchronize do
         next false if @role_reader.nil? || @role_slot
@@ -128,8 +131,13 @@ module ForemanHyperv
       nil
     end
 
-    # The lane's roles raw, or nil when no lane was started (or was taken).
+    # The lane's roles, started on demand: the lane exists only when a caller
+    # actually reads registration data, and taking it is that caller's cue to
+    # start (and wait for) it. With no role reader there is nothing to
+    # allocate — the slot never exists and taking answers nil, the consumer's
+    # cue to read the roles synchronously.
     def take_role_lane
+      start_role_lane
       slot = @role_mutex.synchronize { @role_slot }
       return nil unless slot
 
@@ -155,10 +163,7 @@ module ForemanHyperv
               close_hop_client(hop_client)
             end
           end
-        if answer
-          start_nodes_and_rows_hops
-          start_role_lane
-        end
+        start_nodes_and_rows_hops if answer
         answer
       ensure
         settle_unstarted(@nodes)
@@ -184,10 +189,11 @@ module ForemanHyperv
       start_hop(@rows) do
         hop_client = @compute_resource.fresh_endpoint_client
         begin
-          # The rows ride as data: their models are bound to a client that
-          # closes when this hop ends. Consumers read loaded attributes; a
-          # consumer that needs to dial re-reads through the request client.
-          hop_client.servers.all({})
+          # The rows cross the future as PLAIN attributes, read inside the hop:
+          # a lazy collection loads through the closed hop client and opens a
+          # WinRM shell nothing ever closes. The consumer rehydrates them onto
+          # the request's own client (the cached_cluster_nodes idiom).
+          hop_client.servers.all({}).map(&:attributes)
         ensure
           close_hop_client(hop_client)
         end
@@ -205,12 +211,12 @@ module ForemanHyperv
     end
 
     def take_slot(future)
-      { future: future, pending: true, started: false, mutex: Mutex.new }
+      { future: future, pending: true, started: false, thread: nil, mutex: Mutex.new }
     end
 
     def start_hop(slot)
       slot[:started] = true
-      Thread.new do
+      slot[:thread] = Thread.new do
         Rails.application.executor.wrap do
           slot[:future].complete(yield)
         rescue Exception => e # rubocop:disable Lint/RescueException
@@ -227,6 +233,9 @@ module ForemanHyperv
 
     # Claim-once: the first consumer waits and receives the answer; later
     # consumers get nil and re-read live. The wait happens outside the mutex.
+    # The hop thread is reaped here: it has answered, and its exit (the client
+    # close) is bounded by the hop client's own contract waits — no hop thread
+    # outlives the request that took its answer.
     def take(slot)
       claimed = slot[:mutex].synchronize do
         if slot[:pending]
@@ -236,7 +245,9 @@ module ForemanHyperv
       end
       return nil unless claimed
 
-      slot[:future].value
+      value = slot[:future].value
+      slot[:thread]&.join
+      value
     end
 
     def close_hop_client(client)

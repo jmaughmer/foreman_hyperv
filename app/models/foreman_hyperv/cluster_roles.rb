@@ -111,8 +111,12 @@ module ForemanHyperv
 
     private
 
+    # The route's own key rides the connection fingerprint: any connection
+    # edit reads live, and a route resolved under one set of credentials never
+    # answers a lookup under another.
     def cluster_route_cache_key(uuid)
-      "foreman_hyperv/cluster-machine-route/#{id}/#{uuid.to_s.strip.downcase}"
+      "foreman_hyperv/cluster-machine-route/#{id}/#{uuid.to_s.strip.downcase}/" \
+        "#{connection_fingerprint(hyperv_node_overrides)}"
     end
 
     # The cluster's roles keyed by BOTH identities that name a machine: the
