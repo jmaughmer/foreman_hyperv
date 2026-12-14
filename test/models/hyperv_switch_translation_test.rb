@@ -131,6 +131,38 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
                     'is the miss, not the answer'
   end
 
+  # The routed create: the machine lands on another node, so the compound's
+  # switch read would ride THAT node — but the row's GUID is the endpoint's
+  # (the form's listing is the endpoint's), and the target answers the same
+  # name with its OWN guid. The endpoint's listing is the translation source;
+  # the shared name is what rides.
+  test 'a routed create carries the shared name, translating the endpoint GUID through the endpoint listing' do
+    cr = ForemanHyperv::Hyperv.new(name: 'routed-cr', url: CR_URL,
+                                   user: 'admin@lab.example.com', password: 'password')
+    target = mock('target node host')
+    cr.stubs(:endpoint_switch_list).returns([{ id: ENDPOINT_SWITCH_GUID, name: 'External' }])
+    cr.stubs(:switches).returns([FakeSwitch.new('External', FOREIGN_SWITCH_GUID)])
+    cr.stubs(:client).returns(mock('endpoint client'))
+    node_client = mock('node client')
+    node_hosts = mock('node hosts')
+    node_hosts.stubs(:first).returns(target)
+    node_client.stubs(:hosts).returns(node_hosts)
+
+    attrs = {
+      interfaces_attributes: {
+        '0' => { switch_id: ENDPOINT_SWITCH_GUID, vlan_operation_mode: 'Untagged' }
+      }
+    }
+    interfaces = cr.send(:compound_interface_rows, attrs)
+
+    rows = cr.send(:compound_adapter_rows, interfaces, Array.new(interfaces.size), node_client)
+
+    assert_equal 'External', rows.first[:switch_name],
+                 'the endpoint GUID the form stored translates to the name the target answers ' \
+                 'by name — the endpoint listing is the source, never the target node GUID'
+    refute rows.first.key?(:switch_id), 'the GUID does not ride: the shared name replaces it'
+  end
+
   test 'an edit resolves the endpoint GUID to the shared name the same way' do
     cr = build_cr
     nic = FakeNic.new

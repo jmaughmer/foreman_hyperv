@@ -53,19 +53,26 @@ module ForemanHyperv
       end
     end
 
-    # A switch GUID names one node's switch; translate back to the shared name
-    # so fog dials Get-VMSwitch -Name on the node the machine lives on. The
-    # read rides the machine's own node: a routed create asks THAT node's
-    # switches — the GUID names its fabric.
+    # Switches are per-node (same NAME, own GUID per node); the row's GUID
+    # rides the endpoint's listing, so translate there first, then the node's.
     def resolve_nic_switch(iface, switch_host = nil)
       iface ||= {}
       guid = iface[:switch_id].presence
       return iface unless guid
 
-      shared = switches(switch_host).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }
-      return iface unless shared
+      name = switch_name_for(guid, switch_host)
+      return iface unless name
 
-      iface.merge(switch_name: shared.name).except(:switch_id)
+      iface.merge(switch_name: name).except(:switch_id)
+    end
+
+    def switch_name_for(guid, switch_host = nil)
+      guid = guid.to_s
+      return nil if guid.strip.empty?
+
+      named = endpoint_switch_list&.find { |sw| sw[:id].to_s.casecmp?(guid) }&.fetch(:name)
+      named ||= switches(switch_host).detect { |sw| sw.id.to_s.casecmp?(guid) }&.name if switch_host
+      named
     end
 
     def update_interfaces(vm, attr)
@@ -329,15 +336,8 @@ module ForemanHyperv
       node_host(service)
     end
 
-    # The held machine's lazy switch-name translation: the read rides the
-    # machine's own node — a routed create's switch GUIDs name the fabric of
-    # the node the machine was built on.
     def wire_switch_name_resolver(vm)
-      vm.switch_name_resolver = lambda do |guid|
-        next if guid.blank?
-
-        switches(switch_host_for(vm)).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }&.name
-      end
+      vm.switch_name_resolver = lambda { |guid| switch_name_for(guid, switch_host_for(vm)) }
     end
   end
 end
