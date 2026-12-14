@@ -163,6 +163,37 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     refute rows.first.key?(:switch_id), 'the GUID does not ride: the shared name replaces it'
   end
 
+  # The fallback arm of the resolution order: the endpoint listing answers
+  # nothing for the row GUID (a silent endpoint, or a row built against the
+  # node itself — an API client can name a switch no endpoint listing knows),
+  # and the row carries the target node's own GUID. That node's listing is the
+  # one table that knows it, so it answers.
+  test 'a row carrying a GUID only the target listing answers resolves through it' do
+    cr = ForemanHyperv::Hyperv.new(name: 'target-guid-cr', url: CR_URL,
+                                   user: 'admin@lab.example.com', password: 'password')
+    target = mock('target node host')
+    cr.stubs(:endpoint_switch_list).returns([])
+    cr.stubs(:switches).returns([FakeSwitch.new('External', FOREIGN_SWITCH_GUID)])
+    cr.stubs(:client).returns(mock('endpoint client'))
+    node_client = mock('node client')
+    node_hosts = mock('node hosts')
+    node_hosts.stubs(:first).returns(target)
+    node_client.stubs(:hosts).returns(node_hosts)
+
+    attrs = {
+      interfaces_attributes: {
+        '0' => { switch_id: FOREIGN_SWITCH_GUID, vlan_operation_mode: 'Untagged' }
+      }
+    }
+    interfaces = cr.send(:compound_interface_rows, attrs)
+
+    rows = cr.send(:compound_adapter_rows, interfaces, Array.new(interfaces.size), node_client)
+
+    assert_equal 'External', rows.first[:switch_name],
+                 'the node listing answers the row GUID it knows — the silent endpoint does not strand it'
+    refute rows.first.key?(:switch_id), 'the GUID does not ride: the shared name replaces it'
+  end
+
   test 'an edit resolves the endpoint GUID to the shared name the same way' do
     cr = build_cr
     nic = FakeNic.new
