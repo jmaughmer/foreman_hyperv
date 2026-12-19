@@ -436,19 +436,32 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal [{ vm_network: NETWORK_ID, mac_address_pool: MAC_POOL_ID }], intent[:network_adapters]
   end
 
-  # Every MAC Foreman knows seeds the picker's taken set — normalized, the
-  # malformed and blank dropped.
-  def test_the_create_rides_the_foreman_known_macs_as_avoid
-    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+  # The MACs Foreman knows reach the picker normalized, only when a pool is
+  # asked to pick, and only those inside that pool's own range.
+  def known_macs_sent(nic, pool = {})
+    cr = build_scvmm_cr({ new_scvmm_vm: completed_answer },
+                        scvmm_mac_pools: [{ id: MAC_POOL_ID, name: 'mac-pool-1', available_addresses: 100 }.merge(pool)])
     relation = stub('nic-relation')
     relation.stubs(:not).returns(relation)
-    relation.stubs(:pluck).returns(['00:16:d3:cc:00:1a', 'garbage', nil])
+    relation.stubs(:pluck).returns(['00:16:d3:cc:00:1a', '00:16:d3:dd:00:1a', 'garbage', nil])
     Nic::Base.stubs(:where).returns(relation)
+    handoff_interfaces(cr, create_attrs({ vm_network_id: NETWORK_ID }.merge(nic)))
+    cr.client.last_kwargs(:new_scvmm_vm)[:avoid_macs]
+  end
 
-    handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID))
+  def test_a_pool_create_avoids_the_macs_foreman_knows
+    assert_equal ['00:16:d3:cc:00:1a', '00:16:d3:dd:00:1a'], known_macs_sent({ mac_address_pool_id: MAC_POOL_ID }),
+                 'a pool with no known range keeps every MAC'
+  end
 
-    intent = cr.client.last_kwargs(:new_scvmm_vm)
-    assert_equal ['00:16:d3:cc:00:1a'], intent[:avoid_macs]
+  def test_a_create_without_a_pool_sends_no_macs
+    assert_empty known_macs_sent({})
+  end
+
+  def test_macs_outside_the_pool_range_are_not_sent
+    range = { mac_address_range_start: '00:16:D3:CC:00:00', mac_address_range_end: '00:16:D3:CC:FF:FF' }
+
+    assert_equal ['00:16:d3:cc:00:1a'], known_macs_sent({ mac_address_pool_id: MAC_POOL_ID }, range)
   end
 
   # The create's own MAC answers pin the wire row that composed each child:

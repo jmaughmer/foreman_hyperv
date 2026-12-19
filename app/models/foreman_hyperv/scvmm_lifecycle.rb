@@ -282,7 +282,7 @@ module ForemanHyperv
         cpu_count: scvmm_cpu_count(attr),
         network_adapters: pairs.map(&:first),
         hard_drives: scvmm_compose_disk_children(volumes, attr),
-        avoid_macs: scvmm_foreman_known_macs
+        avoid_macs: scvmm_foreman_known_macs(pairs.map(&:first))
       }
     end
 
@@ -342,14 +342,24 @@ module ForemanHyperv
       server
     end
 
-    # Every MAC Foreman already knows — the picker's taken set starts there,
-    # so a create never answers an address another machine holds. The
-    # normalization drops the malformed and the all-zero; fog re-normalizes
-    # every entry into its bare-hex taken set.
-    def scvmm_foreman_known_macs
-      Nic::Base.where.not(mac: [nil, '']).pluck(:mac).filter_map do |mac|
+    # MACs the SCVMM pool must not hand out again; only a named pool picks one.
+    def scvmm_foreman_known_macs(rows)
+      refs = rows.filter_map { |row| row[:mac_address_pool] }.uniq
+      return [] if refs.empty?
+
+      macs = Nic::Base.where.not(mac: [nil, '']).pluck(:mac).uniq.filter_map do |mac|
         FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac)
       end
+      ranges = refs.map { |ref| scvmm_mac_pool_range(ref) }
+      return macs if ranges.any?(&:nil?)
+
+      macs.select { |mac| ranges.any? { |range| range.cover?(mac.delete(':').hex) } }
+    end
+
+    def scvmm_mac_pool_range(ref)
+      pool = scvmm_find_fabric(scvmm_mac_pools, :mac_pools, ref) || {}
+      first, last = pool.values_at(:mac_address_range_start, :mac_address_range_end).map { |mac| mac.to_s.delete(':-') }
+      first.hex..last.hex unless first.empty? || last.empty?
     end
 
     # The create's own MAC answers, each pinned to the position of the wire

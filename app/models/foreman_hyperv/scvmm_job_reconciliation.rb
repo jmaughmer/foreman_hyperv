@@ -194,16 +194,14 @@ module ForemanHyperv
       }.compact
     end
 
-    # The finisher's ONE payload: the machine's two identities, Foreman's
-    # known MACs, the ordered adapter rows (composed children: MAC ask, pool,
-    # VLAN, IP family), and the post-create settings (the cloud the create
-    # rated with, the HA ask, the ordered preferred owners).
+    # The finisher's ONE payload: the machine's two identities, the ordered
+    # adapter rows (MAC ask, pool, VLAN, IP family), and the post-create
+    # settings (the cloud, the HA ask, the ordered preferred owners).
     def scvmm_finish_payload(row, scvmm_id, interfaces, settings)
       {
         id: row[:id].presence || scvmm_id,
         scvmm_id: row[:scvmm_id].presence || scvmm_id,
-        network_adapters: scvmm_finish_adapter_rows(interfaces),
-        avoid_macs: scvmm_foreman_known_macs
+        network_adapters: scvmm_finish_adapter_rows(interfaces)
       }.merge(settings.compact)
     end
 
