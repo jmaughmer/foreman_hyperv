@@ -837,6 +837,28 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_equal false, rows.first[:is_legacy], 'the explicit intent rides the Add as a boolean'
   end
 
+  def test_a_private_vlan_is_refused_before_anything_is_built
+    fog = allow_standalone(GateFog.new)
+    cr, = build_cr(fog: fog)
+
+    assert_raises(Foreman::Exception) do
+      cr.create_vm(create_attrs(interfaces_attributes: { '0' => { vlan_operation_mode: 'Private' } }))
+    end
+
+    assert_empty fog.compound_calls
+  end
+
+  def test_a_create_sends_the_mac_foreman_registered
+    fog = allow_standalone(GateFog.new)
+    cr, = build_cr(fog: fog)
+
+    cr.create_vm(create_attrs(interfaces_attributes: { '0' => { mac: '00:16:3e:aa:bb:cc' }, '1' => {} }))
+
+    macs = fog.compound_calls.last[:network_adapters].map { |row| row[:static_mac_address] }
+    assert_equal '00163EAABBCC', macs.first
+    assert_match(/\A\h{12}\z/, macs.last, 'an adapter without a MAC still gets a static one')
+  end
+
   # --- the strand record ------------------------------------------------------------
 
   def test_the_strand_record_is_written_to_the_log_once_with_the_answer_it_lacks

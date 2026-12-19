@@ -43,6 +43,18 @@ module ForemanHyperv
       end
     end
 
+    # fog can set Private mode only on an adapter that already exists.
+    def refuse_private_vlan_on_create(attr)
+      rows = nested_attributes_for :interfaces, attr[:interfaces_attributes]
+      rows = rows.reject do |iface|
+        ActiveModel::Type::Boolean.new.cast(iface[:_destroy]) == true || iface[:_delete].to_s == '1'
+      end
+      return if rows.none? { |iface| (iface[:compute_attributes] || iface)[:vlan_operation_mode].to_s == 'Private' }
+
+      raise Foreman::Exception,
+            _('Private VLAN mode can be set only on an existing virtual machine. Create the machine first, then edit it.')
+    end
+
     def validate_private_vlan(compute)
       raise Foreman::Exception, _('Interface is missing primary VLAN') unless compute[:primary_vlan_id].to_i.positive?
 

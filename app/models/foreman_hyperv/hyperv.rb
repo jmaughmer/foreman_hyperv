@@ -228,6 +228,7 @@ module ForemanHyperv
       apply_firmware_attributes(attr)
 
       validate_vm(attr, new: true)
+      refuse_private_vlan_on_create(attr)
       validate_interfaces(attr)
       validate_volumes(attr)
 

@@ -10,6 +10,7 @@
 
 <%= select_f f, :vlan_operation_mode, hyperv_vlan_modes, :first, :last, {},
   label: _('VLAN mode'), label_size: 'col-md-3', size: 'col-md-8',
+  help_inline: _('Private mode can be set only on an existing machine.'),
   onchange: 'hypervVLANModeChange(this);' %>
 
 <%# If Access mode %>
