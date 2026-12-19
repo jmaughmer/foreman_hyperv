@@ -140,23 +140,22 @@ module ForemanHyperv
       return nil if errors.any?
 
       vm = client.servers.new(vm_instance_defaults.merge(attr))
-      scvmm_preview_children(vm, attr)
+      preview_children(vm, attr)
       vm
     end
 
-    # The NIC/disk children materialize from the nested attributes exactly as
-    # the direct arm's preview does, so a stored compute attribute set
-    # round-trips through the compute-profile form's rows.
-    def scvmm_preview_children(vm, attr)
+    # The preview's adapters and disks, for both management modes. Foreman's own
+    # row keys share the payload; only keys the fog model declares are set.
+    def preview_children(vm, attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       vm.network_adapters =
-        interfaces.map { |iface| scvmm_preview_child(Fog::Hyperv::Compute::NetworkAdapter, vm, iface) }
+        interfaces.map { |iface| preview_child(Fog::Hyperv::Compute::NetworkAdapter, vm, iface) }
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       vm.hard_drives =
-        volumes.map { |volume| scvmm_preview_child(Fog::Hyperv::Compute::HardDrive, vm, volume) }
+        volumes.map { |volume| preview_child(Fog::Hyperv::Compute::HardDrive, vm, volume) }
     end
 
-    def scvmm_preview_child(klass, vm, row)
+    def preview_child(klass, vm, row)
       row.delete :id
       compute = row[:compute_attributes] || row
       klass.new(service: vm.service, vm: vm).tap do |child|

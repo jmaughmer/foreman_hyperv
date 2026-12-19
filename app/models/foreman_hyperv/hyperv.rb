@@ -181,35 +181,7 @@ module ForemanHyperv
       # like pretty_vm_attrs tolerate that).
       return nil if vm.nil?
 
-      iface_nested_attrs = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      vm.network_adapters = iface_nested_attrs.map do |iface|
-        iface.delete :id
-        # The form nests the provider's own keys under compute_attributes —
-        # the validators read the same shape; the top level carries
-        # Foreman's NIC keys.
-        compute = iface[:compute_attributes] || iface
-        Fog::Hyperv::Compute::NetworkAdapter.new(service: vm.service, vm: vm).tap do |nic|
-          compute.select { |_, v| v.present? }.each do |k, v|
-            # Foreman's own NIC keys ride the same payload; fog's adapter
-            # answers the keys it declares, and nothing else is this
-            # object's to set.
-            next unless nic.respond_to?(:"#{k}=")
-
-            nic.send(:"#{k}=", v)
-          end
-        end
-      end
-      volume_nested_attrs = nested_attributes_for :volumes, attr[:volumes_attributes]
-      vm.hard_drives = volume_nested_attrs.map do |volume_attr|
-        volume_attr.delete :id
-        Fog::Hyperv::Compute::HardDrive.new(service: vm.service, vm: vm).tap do |hdd|
-          volume_attr.select { |_, v| v.present? }.each do |k, v|
-            next unless hdd.respond_to?(:"#{k}=")
-
-            hdd.send(:"#{k}=", v)
-          end
-        end
-      end
+      preview_children(vm, attr)
       vm
     end
 
