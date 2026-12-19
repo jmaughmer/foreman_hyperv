@@ -11,6 +11,21 @@ module ForemanHyperv
 
     protected
 
+    # Core and this plugin read '1', the web form's removal flag. An API client sends
+    # true, so every disk row gets the one spelling here. Like core, a removed row
+    # that names no disk is dropped.
+    def nested_attributes_for(type, opts)
+      rows = super
+      return rows unless type.to_s == 'volumes'
+
+      rows.each { |row| row[:_delete] = '1' if volume_removal?(row) }
+      rows.reject { |row| volume_removal?(row) && row[:id].blank? && row[:identity].blank? }
+    end
+
+    def volume_removal?(row)
+      Foreman::Cast.to_bool(row[:_delete]) == true || Foreman::Cast.to_bool(row[:_destroy]) == true
+    end
+
     def validate_volumes(attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       volumes.reject! { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }

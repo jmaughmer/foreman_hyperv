@@ -888,7 +888,8 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     cr.create_vm(create_attrs(volumes_attributes: {
                                 '0' => { basename: 'disk-a', size_bytes: 1024 },
                                 '1' => { basename: '', size_bytes: 0, _delete: '1' },
-                                '2' => { basename: 'disk-c', size_bytes: 1024, _destroy: '1' }
+                                '2' => { basename: 'disk-c', size_bytes: 1024, _destroy: '1' },
+                                '3' => { basename: 'disk-d', size_bytes: 1024, _delete: true }
                               }))
 
     paths = fog.compound_calls.last[:hard_drives].pluck(:path)

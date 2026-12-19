@@ -582,11 +582,13 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   end
 
   def test_the_save_removes_a_marked_disk
-    cr = saved_drive_cr(32 * GIB)
+    ['1', true, 'true'].each do |flag|
+      cr = saved_drive_cr(32 * GIB)
 
-    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, _delete: '1' } })
+      cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, _delete: flag } })
 
-    assert_equal DRIVE_ID, drive_row(cr, 'remove')[:hard_disk_drive_id]
+      assert_equal DRIVE_ID, drive_row(cr, 'remove')[:hard_disk_drive_id], flag.inspect
+    end
   end
 
   def test_the_removal_of_a_disk_that_is_gone_changes_nothing

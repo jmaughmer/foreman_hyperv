@@ -123,10 +123,10 @@ module ForemanHyperv
     # update on its own — the deep diff never sees a removal's old row.
     def structural_change?(new_cmp)
       new_cmp[:volumes_attributes]&.each_value do |hdd|
-        if hdd[:id].present? && hdd[:_delete] == '1'
+        if hdd[:id].present? && volume_removal?(hdd)
           Rails.logger.debug 'Scheduling compute instance update because a volume was removed'
           return true
-        elsif hdd[:id].blank? && hdd[:_delete] != '1'
+        elsif hdd[:id].blank? && !volume_removal?(hdd)
           Rails.logger.debug 'Scheduling compute instance update because a new volume was added'
           return true
         end

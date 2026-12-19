@@ -659,6 +659,33 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_empty vm.vhds.created, 'a removal builds nothing'
   end
 
+  def test_every_removal_flag_of_an_api_row_removes_the_disk_and_adds_none
+    [{ _delete: true }, { _delete: 'true' }, { _delete: 1 }, { _delete: '1' }, { _destroy: true }].each do |flag|
+      vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+      drive = stub('drive', id: GHOST_GUID, path: 'C:\\VMs\\raw-api-row\\disk-a.vhdx')
+      vm.hard_drives = RawApiHardDrives.new([drive])
+      cr = volume_cr(vm)
+      cr.stubs(:folder_deletion_path).returns(nil)
+      cr.stubs(:drive_deletion_allowed?).returns(true)
+      drive.expects(:destroy).with(underlying: true).once
+
+      call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: GHOST_GUID, **flag },
+                                                            '1' => { basename: 'disk-b', size_bytes: 1, **flag } }))
+
+      assert_empty vm.vhds.created, flag.inspect
+    end
+  end
+
+  def test_a_disk_row_that_is_kept_is_never_read_as_a_removal
+    cr, = build_cr
+    [false, 'false', 0, '0', '', nil].each do |flag|
+      rows = cr.send(:nested_attributes_for, :volumes, { '0' => { id: GHOST_GUID, _delete: flag } })
+
+      assert_equal 1, rows.size
+      assert_not_equal '1', rows.first[:_delete], flag.inspect
+    end
+  end
+
   def test_a_resize_of_a_drive_the_machine_does_not_carry_refuses_clearly
     vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     cr = volume_cr(vm)
@@ -1133,6 +1160,21 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   # union would schedule an update for every edit. What the walk must read is
   # the fog vocabulary both sides hold — and the rows the old side now
   # carries, nested the way the form nests them.
+  def test_update_required_reads_every_removal_flag_of_a_disk
+    cr, = build_cr
+    old = { volumes_attributes: { '0' => { id: '1', basename: 'disk-a' } } }
+
+    ['1', true, 'true', 1].each do |flag|
+      removed = { volumes_attributes: { '0' => { id: '1', _delete: flag } } }
+      unborn = { volumes_attributes: { '1' => { basename: 'disk-b', _delete: flag } } }
+
+      assert cr.update_required?(old, removed), flag.inspect
+      assert_not cr.update_required?(old, unborn), 'a new row that is removed again changes nothing'
+    end
+    kept = { volumes_attributes: { '0' => { id: '1', _delete: false } } }
+    assert_not cr.update_required?(old, kept)
+  end
+
   def test_update_required_reads_a_resize_the_top_arms_cannot_see
     cr, = build_cr
     old = { volumes_attributes: { '0' => { id: '1', basename: 'disk-a', size_bytes: 1_073_741_824 } } }
