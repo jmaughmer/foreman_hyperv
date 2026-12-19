@@ -402,6 +402,14 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     assert_equal 'http://node2.example.com:5985/wsman', cr.send(:node_endpoint, OWNER_NODE)
   end
 
+  def test_an_override_may_name_a_host_with_an_underscore
+    cr, = build_cr(overrides: 'hv_02 = hv_02.example.com:5985')
+    cr.valid?
+
+    assert_empty cr.errors[:hyperv_node_overrides]
+    assert_equal 'http://hv_02.example.com:5985/wsman', cr.send(:node_endpoint, 'HV_02')
+  end
+
   def test_an_override_never_makes_the_address_read_run
     fog = CrFog.new(address_answer: nil)
     cr, = build_cr(overrides: "node2 = #{DISCOVERED_IP}", fog: fog)

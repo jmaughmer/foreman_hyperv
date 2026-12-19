@@ -116,7 +116,7 @@ module ForemanHyperv
 
       errors.add(:hyperv_scvmm_server,
                  format(_('%{value} is not one host name or address (letters, digits, dots, hyphens, ' \
-                          'or a bracketed IPv6) — refused, not repaired'), value: value.inspect))
+                          'underscores, or a bracketed IPv6) — refused, not repaired'), value: value.inspect))
     end
 
     def hyperv_scvmm_port_shape
