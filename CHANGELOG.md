@@ -76,6 +76,9 @@
   the answer under a key that Foreman removes, so every switch stayed selectable.
 - Offer every power action of Foreman: reset, power cycle and forced power off
   failed, and a soft reboot cut the power.
+- Accept a host in a nested host group of the chosen SCVMM host group, and check
+  that the path of a highly-available machine is really on a cluster shared
+  volume. A path that only contained the name of a volume was accepted.
 - Round-trip the SCVMM identity through the fog extensions: adapters carry
   their fabric keys (core's change-detect sees an SCVMM NIC change), and the
   input gate's identifier lists carry the fabric references, stricter than the

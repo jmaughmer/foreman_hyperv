@@ -966,6 +966,35 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
   end
 
+  # A volume name inside another name is not the volume.
+  def test_a_path_that_only_contains_a_volume_name_is_not_on_the_volume
+    ['D:\\Volume1\\vm-1', 'C:\\ClusterStorage\\Volume10\\vm-1'].each do |path|
+      cr = build_scvmm_cr
+      cr.stubs(:scvmm_clouds).returns([cloud_row])
+      cr.stubs(:scvmm_hosts).returns([clustered_host_row])
+      cr.stubs(:scvmm_csvs).returns([{ cluster_name: 'cluster-1', name: 'C:\\ClusterStorage\\Volume1' }])
+
+      assert_raises(ForemanHyperv::OperationRefused, path) do
+        cr.create_vm(create_attrs(vm_host: 'node-a', highly_available: 'true', placement_path: path))
+      end
+    end
+  end
+
+  def test_a_host_in_a_nested_group_is_in_the_scope_of_the_parent_group
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_host_groups).returns([{ id: GROUP_ID, name: 'All Hosts', path: 'All Hosts' },
+                                          { id: 'child', name: 'Lab', path: 'All Hosts\\Lab' },
+                                          { id: 'other', name: 'All Hosts 2', path: 'All Hosts 2' }])
+    cr.stubs(:scvmm_hosts).returns([{ id: HOST_ID, name: 'node1', host_group_id: 'CHILD', host_cluster_id: CLUSTER_ID },
+                                    { id: 'h2', name: 'node2', host_group_id: 'other', host_cluster_id: CLUSTER_ID }])
+    scope = { cloud_id: nil, host_group_id: GROUP_ID }
+
+    cr.create_vm(create_attrs(scope.merge(vm_host: 'node1', highly_available: 'true')))
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+    assert_equal ['node1'], cr.send(:scvmm_scope_hosts, scope).pluck(:name)
+    assert_raises(ForemanHyperv::OperationRefused) { cr.create_vm(create_attrs(scope.merge(vm_host: 'node2'))) }
+  end
+
   def test_the_create_rides_highly_available_and_owners_on_the_post_create_payload
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])

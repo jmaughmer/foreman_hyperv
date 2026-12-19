@@ -192,11 +192,8 @@ module ForemanHyperv
       raise scvmm_refusal(:host_missing, value: ref) unless host
       return if cloud_row.nil? && group_row.nil?
 
-      in_scope = if cloud_row
-                   scvmm_ids(cloud_row[:host_group_ids]).include?(host[:host_group_id].to_s.downcase)
-                 else
-                   host[:host_group_id].to_s.casecmp(group_row[:id].to_s).zero?
-                 end
+      group_ids = cloud_row ? scvmm_ids(cloud_row[:host_group_ids]) : scvmm_group_tree_ids(group_row)
+      in_scope = group_ids.include?(host[:host_group_id].to_s.downcase)
       # The echoed value rides Text.sanitize: the refusal reaches Foreman's
       # sprintf, and a stray % or control character in a value must not join it.
       safe_ref = ForemanHyperv::Text.sanitize(ref)

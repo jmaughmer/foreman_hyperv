@@ -146,21 +146,31 @@ module ForemanHyperv
       path = attr[:placement_path].to_s.strip
       return if path.empty?
 
-      names = scvmm_csvs.map { |row| row[:name].to_s.strip }.reject(&:empty?)
-      return if names.empty?
+      roots = scvmm_storage_roots
+      return if roots.empty?
 
-      on_csv = names.any? { |name| path.downcase.include?(name.downcase) }
-      return if on_csv
+      asked = normalize_windows_path(path).downcase
+      return if roots.any? { |root| asked == root.downcase || asked.start_with?("#{root.downcase}\\") }
 
       raise ForemanHyperv::OperationRefused,
             format(_(HA_CSV_REFUSAL), value: ForemanHyperv::Text.sanitize(path))
     end
 
-    # The hosts a rated scope can place on: the group's own hosts, or the
-    # cloud's host groups' hosts.
+    # The ids of a host group and of every group below it.
+    def scvmm_group_tree_ids(group)
+      path = group[:path].to_s.downcase
+      nested = scvmm_host_groups.select { |row| path.present? && row[:path].to_s.downcase.start_with?("#{path}\\") }
+      [group, *nested].map { |row| row[:id].to_s.downcase }
+    end
+
+    # The hosts a rated scope can place on: the hosts of the group and of the
+    # groups below it, or the cloud's host groups' hosts.
     def scvmm_scope_hosts(attr)
-      group_id = attr[:host_group_id].presence
-      return scvmm_hosts.select { |row| row[:host_group_id].to_s.casecmp(group_id.to_s).zero? } if group_id
+      group = attr[:host_group_id].presence && scvmm_find_fabric(scvmm_host_groups, :host_groups, attr[:host_group_id])
+      if group
+        ids = scvmm_group_tree_ids(group)
+        return scvmm_hosts.select { |row| ids.include?(row[:host_group_id].to_s.downcase) }
+      end
 
       cloud = attr[:cloud_id].presence && scvmm_find_fabric(scvmm_clouds, :clouds, attr[:cloud_id])
       return scvmm_hosts if cloud.nil?
