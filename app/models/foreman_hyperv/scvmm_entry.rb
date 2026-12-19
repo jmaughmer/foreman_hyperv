@@ -208,7 +208,7 @@ module ForemanHyperv
       end
       return if entries.empty?
 
-      entries.each { |key, value| Rails.cache.write(key, value, expires_in: SCVMM_ID_CACHE_TTL) }
+      Rails.cache.write_multi(entries.to_h, expires_in: SCVMM_ID_CACHE_TTL)
     end
 
     # Both identities of a machine, for every verb that targets it. The SCVMM

@@ -23,5 +23,10 @@ module TestSupport
       @store[key] = value
       true
     end
+
+    def write_multi(entries, **opts)
+      entries.each { |key, value| write(key, value, **opts) }
+      true
+    end
   end
 end
