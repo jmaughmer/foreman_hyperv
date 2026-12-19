@@ -193,7 +193,7 @@ module ForemanHyperv
       taken = adapters.filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
       taken |= in_use_macs_on_this_host(vm)
       taken |= assigned_macs_on_this_resource
-      taken
+      taken.to_set
     end
 
     # The MACs the host itself answers for, read once over the machine's own

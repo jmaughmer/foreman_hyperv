@@ -196,7 +196,7 @@ module ForemanHyperv
       return macs if interfaces.empty?
 
       bounds = compound_mac_range(build_client)
-      taken = mac_inventory_on(build_client) | assigned_macs_on_this_resource
+      taken = (mac_inventory_on(build_client) | assigned_macs_on_this_resource).to_set
       min, max = bounds || [0, 0]
       span = bounds ? max - min + 1 : 0
       start = bounds ? Zlib.crc32(machine_name.to_s) % span : 0
