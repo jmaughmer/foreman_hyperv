@@ -76,8 +76,8 @@
 <%= select_f f, :preferred_owners, owner_choices, :to_s, :to_s,
              { selected: Array(f.object.preferred_owners) },
              { multiple: true, label: _('Preferred owners'), label_size: 'col-md-2',
-               help_inline: _('Nodes the cluster may run this machine on. Leave the list empty to allow any ' \
-                              'node; the list order is the failover priority. Applies only while the machine is off.') } -%>
+               help_inline: _('Nodes the cluster may run this machine on, in failover priority order. To allow any ' \
+                              'node again, clear the list in the VMM console. Applies only while the machine is off.') } -%>
 <% end -%>
 
 <%# The image surface the :image capability adds: a template clone or a blank

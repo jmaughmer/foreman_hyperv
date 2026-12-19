@@ -37,6 +37,9 @@ module ForemanHyperv
       N_('Preferred owners name the same host more than once (%{value}) — the cluster keeps one ' \
          'entry per host, so list each owner once. Nothing was asked of the SCVMM server and ' \
          'nothing was changed.')
+    OWNERS_CLEAR_REFUSAL =
+      N_('The preferred owner list cannot be cleared from Foreman. Clear it in the VMM console. ' \
+         'Nothing was changed.')
     VM_OFF_RUNNING_REFUSAL =
       N_('The settings %{keys} apply only while the machine is off; it is running, and the edit is ' \
          'refused rather than auto-stopping it. Stop the machine, then edit it.')
@@ -276,6 +279,7 @@ module ForemanHyperv
       owners = scvmm_owner_list(attr[:preferred_owners])
       current = scvmm_owner_list(vm.preferred_owners)
       return if owners.map(&:downcase) == current.map(&:downcase)
+      raise ForemanHyperv::OperationRefused, _(OWNERS_CLEAR_REFUSAL) if owners.empty?
 
       scvmm_validate_preferred_owners!(attr, cluster_name: vm.host_cluster_name)
       changes[:preferred_owners] = owners

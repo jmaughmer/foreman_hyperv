@@ -1034,6 +1034,19 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:set_scvmm_vm), 'an unchanged list rides no write'
   end
 
+  def test_the_save_refuses_to_clear_the_owner_list
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
+                                   host_cluster_name: 'cluster-1',
+                                   preferred_owners: ['node-a'] } }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, preferred_owners: ['']) }
+
+    assert_includes error.message, 'VMM console'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+  end
+
   def test_the_save_refuses_preferred_owners_outside_the_machines_cluster
     cr = build_scvmm_cr(
       get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
