@@ -94,6 +94,12 @@ module ForemanHyperv
             new_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(new_v.to_s))
           end
 
+          if k == :preferred_owners
+            # A multiple select always submits one blank entry as well.
+            old_v = Array(old_v).reject(&:blank?)
+            new_v = Array(new_v).reject(&:blank?)
+          end
+
           if old_v.is_a?(Hash) && new_v.is_a?(Hash)
             deep_update_required.call(k_path, old_v, new_v)
           elsif old_v.to_s != new_v.to_s
