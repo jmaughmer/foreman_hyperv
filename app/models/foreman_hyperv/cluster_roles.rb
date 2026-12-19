@@ -81,10 +81,7 @@ module ForemanHyperv
       read_vm_on_node(uuid, node_name)
     rescue Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError, ForemanHyperv::OperationRefused => e
       drop_cluster_route(uuid)
-      rerouted = vm_from_cluster_owner(uuid)
-      raise e unless rerouted
-
-      rerouted
+      vm_from_cluster_owner(uuid) || vm_on_another_node(uuid) || raise(e)
     end
 
     # Read one machine from a specific cluster node through that node's own

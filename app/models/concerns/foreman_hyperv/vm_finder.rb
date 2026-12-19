@@ -30,17 +30,18 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       find_vm_by_uuid_core(uuid)
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError => e
-      vm = vm_from_cluster_owner(uuid)
-      raise e unless vm
-
-      vm
+      vm_from_cluster_owner(uuid) || vm_on_another_node(uuid) || raise(e)
     end
 
     # The machine a change acts on: always the real read, never a stand-in.
+    # A miss counts only when every node answered.
     def find_vm_for_change(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       node = cluster_route_identity(uuid)
       node ? read_routed_vm(uuid, node) : find_real_vm_by_uuid(uuid)
+    rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
+      refuse_unfinished_search!(uuid)
+      raise
     end
 
     private

@@ -67,6 +67,11 @@
   on every save. Choosing UEFI Secure Boot still turns it on.
 - Accept VLAN 0, the value SCVMM reports for an untagged adapter, as no VLAN.
   An edit of an imported machine sends it back, and the save was refused.
+- Find a machine that is not clustered on whichever cluster node has it, for the
+  machine page, edits, power actions and deletes.
+- Refuse to delete a host while a cluster node that could still have its machine
+  does not answer. The machine used to stay behind, with the host gone from
+  Foreman.
 - Round-trip the SCVMM identity through the fog extensions: adapters carry
   their fabric keys (core's change-detect sees an SCVMM NIC change), and the
   input gate's identifier lists carry the fabric references, stricter than the

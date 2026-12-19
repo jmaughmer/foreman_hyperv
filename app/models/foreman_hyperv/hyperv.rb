@@ -8,6 +8,7 @@ module ForemanHyperv
     include ForemanHyperv::SafeDestroy
     include ForemanHyperv::NodeAddressing
     include ForemanHyperv::ClusterRoles
+    include ForemanHyperv::NodeSearch
     include ForemanHyperv::ClusterRegistration
     include ForemanHyperv::ClusterPlacement
     include ForemanHyperv::TransportSettings
@@ -253,6 +254,7 @@ module ForemanHyperv
       vm = create_machine_compound(attr, build_client: build_client, computer: computer,
                                          config_root: config_root, start: start,
                                          created_disk_rows: created_disk_rows)
+      cache_cluster_route(vm.id, attr[:computer_name]) if routed_via_node
 
       # The role goes on last, once storage is where every node can reach it.
       # Success is proven by reading the role back, not by the Add's exception.
