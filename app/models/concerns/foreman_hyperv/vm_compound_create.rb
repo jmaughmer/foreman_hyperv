@@ -210,15 +210,11 @@ module ForemanHyperv
           next
         end
 
-        while cursor < span
-          candidate = format('%012X', min + ((start + cursor) % span))
-          cursor += 1
-          next if taken.include?(candidate)
+        candidate, cursor = next_free_mac(min, span, start, cursor, taken)
+        next if candidate.nil?
 
-          taken << candidate
-          macs[index] = candidate
-          break
-        end
+        taken << candidate
+        macs[index] = candidate
       end
       macs
     end

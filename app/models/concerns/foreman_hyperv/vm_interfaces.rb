@@ -238,6 +238,17 @@ module ForemanHyperv
       []
     end
 
+    # The next address of the walk that nobody holds, and the moved cursor.
+    # The address is nil once the range is used up.
+    def next_free_mac(min, span, start, cursor, taken)
+      while cursor < span
+        candidate = format('%012X', min + ((start + cursor) % span))
+        cursor += 1
+        return [candidate, cursor] unless taken.include?(candidate)
+      end
+      [nil, cursor]
+    end
+
     # One walk over the range, shared across the machine's adapters: each
     # dynamic adapter takes the next address the walk offers. A taken address
     # is stepped over WITHOUT spending a wire attempt, so a block of taken MACs
@@ -251,10 +262,9 @@ module ForemanHyperv
 
         attempts = 0
         pinned = false
-        while cursor < span && !pinned && attempts < Hyperv::MAC_ASSIGN_ATTEMPTS
-          candidate = format('%012X', min + ((start + cursor) % span))
-          cursor += 1
-          next if taken.include?(candidate)
+        while !pinned && attempts < Hyperv::MAC_ASSIGN_ATTEMPTS
+          candidate, cursor = next_free_mac(min, span, start, cursor, taken)
+          break if candidate.nil?
 
           attempts += 1
           begin
