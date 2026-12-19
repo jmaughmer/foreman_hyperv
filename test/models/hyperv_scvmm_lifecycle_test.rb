@@ -457,8 +457,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
                                                        path: 'C:\\ClusterStorage\\Volume1\\vm-1\\data1',
                                                        size: 32 * GIB } })
 
-    kwargs = cr.client.last_kwargs(:add_scvmm_vm_hard_disk_drive)
-    assert_equal VM_GUID, kwargs[:id]
+    assert_equal VM_GUID, cr.client.last_kwargs(:edit_scvmm_vm_devices)[:id]
+    kwargs = drive_row(cr, 'add')
     assert_equal 'data1', kwargs[:file_name]
     assert_equal '0', kwargs[:bus]
     assert_equal '1', kwargs[:lun]
@@ -472,9 +472,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
     cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, size: 64 * GIB } })
 
-    kwargs = cr.client.last_kwargs(:expand_scvmm_vm_hard_disk_drive)
-    assert_equal VM_GUID, kwargs[:id]
-    assert_equal SCVMM_ID, kwargs[:scvmm_id]
+    assert_equal [VM_GUID, SCVMM_ID], cr.client.last_kwargs(:edit_scvmm_vm_devices).values_at(:id, :scvmm_id)
+    kwargs = drive_row(cr, 'expand')
     assert_equal DRIVE_ID, kwargs[:hard_disk_drive_id]
     assert_equal 64 * GIB, kwargs[:size]
   end
@@ -487,7 +486,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'Shrinking'
-    assert_equal 0, cr.client.call_count(:expand_scvmm_vm_hard_disk_drive)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_a_fractional_disk_expansion_refuses_before_any_wire
@@ -498,7 +497,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'whole GiB'
-    assert_equal 0, cr.client.call_count(:expand_scvmm_vm_hard_disk_drive)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_unchanged_disk_size_makes_no_wire_call
@@ -506,13 +505,14 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
     cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, size: 32 * GIB } })
 
-    assert_equal 0, cr.client.call_count(:expand_scvmm_vm_hard_disk_drive)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
     assert_equal 0, cr.client.call_count(:set_scvmm_vm)
   end
 
   def test_a_disk_the_machine_does_not_carry_refuses_the_resize
     cr = build_scvmm_cr(
-      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', hard_drives: [] } }
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      get_scvmm_vm_display_summary: { hard_drives: [] }
     )
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
@@ -520,16 +520,23 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'not on the machine'
-    assert_equal 0, cr.client.call_count(:expand_scvmm_vm_hard_disk_drive)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # The machine carrying the one drive the resize comparison reads.
   def saved_drive_cr(current_bytes)
     build_scvmm_cr(
-      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1',
-                                   hard_drives: [TestSupport::ScvmmLifecycleDriveDouble.new(DRIVE_ID,
-                                                                                            size: current_bytes)] } }
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      get_scvmm_vm_display_summary: { hard_drives: [{ id: DRIVE_ID, size: current_bytes }] }
     )
+  end
+
+  # The one disk row of the one device call.
+  def drive_row(cr, action)
+    assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices), 'an edit makes one device call'
+    rows = cr.client.last_kwargs(:edit_scvmm_vm_devices)[:hard_drives]
+    assert_equal [action], rows.map { |row| row[:action] }
+    rows.first
   end
 
   # ---- the save ------------------------------------------------------------------
@@ -575,14 +582,19 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   end
 
   def test_the_save_removes_a_marked_disk
-    cr = build_scvmm_cr(
-      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
-    )
-    drive_id = '3a4b5c6d-7e8f-4091-a2b3-c4d5e6f70819'
+    cr = saved_drive_cr(32 * GIB)
 
-    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: drive_id, _delete: '1' } })
+    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, _delete: '1' } })
 
-    assert_equal drive_id, cr.client.last_kwargs(:remove_scvmm_vm_hard_disk_drive)[:hard_disk_drive_id]
+    assert_equal DRIVE_ID, drive_row(cr, 'remove')[:hard_disk_drive_id]
+  end
+
+  def test_the_removal_of_a_disk_that_is_gone_changes_nothing
+    cr = saved_drive_cr(32 * GIB)
+
+    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: VM_GUID, _delete: '1' } })
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # ---- the edit's named changes: the diff, the notes, the secure boot, the gates ----
@@ -1140,7 +1152,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal SCVMM_ID, kwargs[:scvmm_id]
     assert_equal 'pool-1', kwargs[:network_adapters].first[:mac_address_pool]
     assert_equal 1, cr.client.call_count(:finish_scvmm_vm), 'ONE finish call lands every deferred write'
-    %i[grant_scvmm_mac_address set_scvmm_vm_network_adapter set_scvmm_vm].each do |verb|
+    %i[edit_scvmm_vm_devices set_scvmm_vm].each do |verb|
       assert_equal 0, cr.client.call_count(verb), "the finisher's idempotent step replaces #{verb}"
     end
   end

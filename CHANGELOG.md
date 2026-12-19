@@ -30,6 +30,10 @@
   static, or pool), static IP pools (subnet membership, address family, and
   an exhausted pool refusing before the wire), and NIC add/update/remove with
   grant revocation — all validated against the cached fabric before any wire.
+- Save every adapter and disk change of an edited SCVMM machine in one remote
+  call. All rows are checked before anything is written, a step that fails is
+  named in the error, and an adapter added without a MAC address or a MAC
+  address pool is refused, because it would get a dynamic address.
 - Carry the machine settings the control plane can: dynamic memory (with its
   minimum and maximum), the high-availability ask, and the cluster's preferred
   owners (in the cluster's priority order, never sorted). TPM is refused

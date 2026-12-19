@@ -440,7 +440,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   # asked to pick, and only those inside that pool's own range.
   def known_macs_sent(nic, pool = {})
     cr = build_scvmm_cr({ new_scvmm_vm: completed_answer },
-                        scvmm_mac_pools: [{ id: MAC_POOL_ID, name: 'mac-pool-1', available_addresses: 100 }.merge(pool)])
+                        scvmm_mac_pools: [{ id: MAC_POOL_ID, name: 'mac-pool-1',
+                                            available_addresses: 100 }.merge(pool)])
     relation = stub('nic-relation')
     relation.stubs(:not).returns(relation)
     relation.stubs(:pluck).returns(['00:16:d3:cc:00:1a', '00:16:d3:dd:00:1a', 'garbage', nil])
@@ -500,7 +501,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'Dynamic MAC addresses are not supported'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # The create's pool grant rides the finisher's ONE call: the payload's
@@ -517,7 +518,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     entry = cr.client.last_kwargs(:finish_scvmm_vm)[:network_adapters].first
     assert_equal MAC_POOL_ID, entry[:mac_address_pool]
     assert_nil entry[:mac_address], 'a picker\'s pick verifies from the live adapter — no ask rides'
-    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address), 'the grant is the finisher\'s idempotent step'
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices), 'the grant is the finisher\'s idempotent step'
   end
 
   def test_an_explicit_static_mac_rides_the_finish_payload
@@ -596,6 +597,14 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     build_scvmm_cr({ get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } } }.merge(answers))
   end
 
+  # The one adapter row of the one device call.
+  def device_row(cr, action)
+    assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices), 'an edit makes one device call'
+    rows = cr.client.last_kwargs(:edit_scvmm_vm_devices)[:network_adapters]
+    assert_equal [action], rows.map { |row| row[:action] }
+    rows.first
+  end
+
   def test_a_removed_nic_revokes_its_granted_addresses_first
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
                                                                        ipv4_address_pool_id: IP_POOL_ID,
@@ -603,10 +612,17 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, _destroy: '1' } })
 
-    revocations = cr.client.kwargs_for(:revoke_scvmm_ip_address)
-    assert_equal 1, revocations.size
-    assert_equal '192.0.2.10', revocations.first[:ip_address]
-    assert_equal 1, cr.client.call_count(:remove_scvmm_vm_network_adapter)
+    row = device_row(cr, 'remove')
+    assert_equal ADAPTER_ID, row[:network_adapter_id]
+    assert_equal ['192.0.2.10'], row[:revoke_ip_addresses]
+  end
+
+  def test_the_removal_of_an_adapter_that_is_gone_changes_nothing
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, _destroy: '1' } })
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_every_call_of_an_adapter_edit_names_both_machine_ids
@@ -614,11 +630,10 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [row] })
 
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, _destroy: '1' },
-                                                 '1' => { vm_network_id: NETWORK_ID } })
+                                                 '1' => { vm_network_id: NETWORK_ID, mac_address: EXPLICIT_MAC } })
 
-    calls = cr.client.calls.select { |request, _kwargs| request.to_s.match?(/adapter|address|display_summary/) }
-    assert_includes calls.map(&:first), :add_scvmm_vm_network_adapter
-    assert_includes calls.map(&:first), :revoke_scvmm_ip_address
+    calls = cr.client.calls.select { |request, _kwargs| request.to_s.match?(/devices|display_summary/) }
+    assert_equal %i[get_scvmm_vm_display_summary edit_scvmm_vm_devices], calls.map(&:first)
     calls.each do |request, kwargs|
       assert_equal [VM_GUID, SCVMM_ID], kwargs.values_at(:id, :scvmm_id), "#{request} must pass both ids"
     end
@@ -637,9 +652,10 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_subnet_id: SUBNET_ID,
                                                           ipv4_address_pool_id: IP_POOL_2_ID } })
 
-    assert_equal 1, cr.client.call_count(:revoke_scvmm_ip_address)
-    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
-    assert_equal 1, cr.client.call_count(:grant_scvmm_ip_address)
+    row = device_row(cr, 'set')
+    assert_equal ['192.0.2.10'], row[:revoke_ip_addresses]
+    assert_equal SUBNET_ID, row[:vm_subnet]
+    assert_equal IP_POOL_2_ID, row[:ipv4_address_pool]
   end
 
   # The form's empty VLAN vocabulary is the gate's own "no VLAN intent": an
@@ -651,7 +667,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vlan_id: '',
                                                           vlan_enabled: '' } })
 
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter),
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices),
                  'an edit that carries no change composes no empty Set-'
   end
 
@@ -662,7 +678,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
                                                           vm_network_id: NETWORK_ID,
                                                           vlan_id: '100' } })
 
-    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'set')
     assert_equal '100', kwargs[:vlan_id]
     assert_equal true, kwargs[:vlans_enabled], 'a VLAN id without the flag rides the flag'
   end
@@ -675,7 +691,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vlan_id: '' } })
 
-    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'set')
     assert_equal false, kwargs[:vlans_enabled]
     assert_not kwargs.key?(:vlan_id)
   end
@@ -691,7 +707,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'cannot be cleared'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # An adapter already holding the family on the SAME pool keeps
@@ -708,9 +724,10 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
                                                           vm_subnet_id: SUBNET_ID,
                                                           ipv4_address_pool_id: IP_POOL_ID } })
 
-    assert_equal 0, cr.client.call_count(:revoke_scvmm_ip_address)
-    assert_equal 0, cr.client.call_count(:grant_scvmm_ip_address)
-    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    row = device_row(cr, 'set')
+    assert_equal SUBNET_ID, row[:vm_subnet]
+    assert_empty row[:revoke_ip_addresses]
+    assert_not row.key?(:ipv4_address_pool)
   end
 
   # A repool revokes ONLY the changed family — the untouched family
@@ -730,10 +747,10 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_subnet_id: SUBNET_ID,
                                                           ipv4_address_pool_id: IP_POOL_2_ID } })
 
-    revocations = cr.client.kwargs_for(:revoke_scvmm_ip_address)
-    assert_equal 1, revocations.size, 'only the changed family is revoked'
-    assert_equal '192.0.2.10', revocations.first[:ip_address]
-    assert_equal 1, cr.client.call_count(:grant_scvmm_ip_address)
+    row = device_row(cr, 'set')
+    assert_equal ['192.0.2.10'], row[:revoke_ip_addresses], 'only the changed family is revoked'
+    assert_equal IP_POOL_2_ID, row[:ipv4_address_pool]
+    assert_not row.key?(:ipv6_address_pool)
   end
 
   # A MAC grant the row already answers is held, never re-granted: the
@@ -746,8 +763,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           mac_address: EXPLICIT_MAC } })
 
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
-    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_edit_naming_the_mac_pool_the_adapter_was_already_granted_from_grants_nothing
@@ -758,8 +774,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           mac_address_pool_id: MAC_POOL_ID } })
 
-    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # An edit naming a DIFFERENT static MAC rides the set verbs' path (the
@@ -771,9 +786,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           mac_address: '00-16-D3-CC-00-2B' } })
 
-    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'set')
     assert_equal '00-16-D3-CC-00-2B', kwargs[:mac_address]
-    assert_equal 'Static', kwargs[:mac_address_type]
   end
 
   # Foreman's registered MAC is an ask too — off, it writes static when it
@@ -786,9 +800,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           registered_mac: '00:16:d3:cc:00:2b' } })
 
-    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'set')
     assert_equal '00:16:d3:cc:00:2b', kwargs[:mac_address]
-    assert_equal 'Static', kwargs[:mac_address_type]
   end
 
   def test_an_edit_repeating_the_registered_mac_the_adapter_holds_sets_nothing
@@ -799,8 +812,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           registered_mac: '00:16:d3:cc:00:1a' } })
 
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
-    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # A running machine never rebinds a static MAC under power — the change
@@ -816,7 +828,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'Stop the virtual machine'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_edit_repeating_the_mac_while_running_neither_refuses_nor_writes
@@ -827,7 +839,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           registered_mac: '00:16:d3:cc:00:1a' } })
 
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # A running DYNAMIC adapter with a named MAC defers: the write waits for
@@ -839,8 +851,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           registered_mac: '00:16:d3:cc:00:2b' } })
 
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
-    assert_equal 0, cr.client.call_count(:grant_scvmm_mac_address)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # A Static type WITHOUT a pool silently becomes dynamic — the type ask and the
@@ -878,13 +889,84 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   end
 
   def test_a_new_nic_row_adds_then_grants
-    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
-                  add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
 
     cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { mac_address_pool_id: MAC_POOL_ID } })
 
-    assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
-    assert_equal 1, cr.client.call_count(:grant_scvmm_mac_address)
+    assert_equal MAC_POOL_ID, device_row(cr, 'add')[:mac_address_pool]
+  end
+
+  # A dynamic address is one Foreman does not know: the add asks for a MAC.
+  def test_a_new_nic_row_without_a_mac_or_a_pool_refuses_before_any_wire
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, processor_count: 4, interfaces_attributes: { '1' => { vm_network_id: NETWORK_ID } })
+    end
+
+    assert_includes error.message, 'needs a MAC address'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
+  end
+
+  # ---- one read and one write, whatever the number of rows ----------------------
+
+  DRIVE_ID = '5c6d7e8f-9a0b-41c2-d3e4-f5a6b7c8d9e0'
+  SECOND_ADAPTER_ID = '1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9'
+  GIB = 1_073_741_824
+
+  def device_summary
+    { network_adapters: [{ id: ADAPTER_ID, mac_address: '00-16-D3-CC-00-1A' },
+                         { id: SECOND_ADAPTER_ID, mac_address: '00-16-D3-CC-00-1B' }],
+      hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] }
+  end
+
+  def test_four_adapters_and_two_disks_cost_one_read_and_one_write
+    cr = saved_cr(get_scvmm_vm_display_summary: device_summary)
+
+    cr.save_vm(VM_GUID,
+               interfaces_attributes: {
+                 '0' => { identity: ADAPTER_ID, vm_network_id: NETWORK_ID },
+                 '1' => { identity: SECOND_ADAPTER_ID, _destroy: '1' },
+                 '2' => { vm_network_id: NETWORK_ID, registered_mac: '00:16:d3:cc:00:1c' },
+                 '3' => { vm_network_id: NETWORK_ID, registered_mac: '00:16:d3:cc:00:1d' }
+               },
+               volumes_attributes: { '0' => { id: DRIVE_ID, size: 64 * GIB },
+                                     '1' => { bus: '0', lun: '2', name: 'data2', size: GIB } })
+
+    assert_equal 1, cr.client.call_count(:get_scvmm_vm_display_summary)
+    assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices)
+    sent = cr.client.last_kwargs(:edit_scvmm_vm_devices)
+    assert_equal %w[set remove add add], sent[:network_adapters].map { |row| row[:action] }
+    assert_equal %w[expand add], sent[:hard_drives].map { |row| row[:action] }
+  end
+
+  def test_a_refused_row_stops_the_whole_save_before_any_write
+    cr = saved_cr(get_scvmm_vm_display_summary: device_summary)
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, processor_count: 4,
+                          interfaces_attributes: { '0' => { identity: ADAPTER_ID, _destroy: '1' } },
+                          volumes_attributes: { '0' => { id: DRIVE_ID, size: 16 * GIB } })
+    end
+
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
+  end
+
+  def test_an_unfinished_device_edit_names_the_failed_step
+    steps = [{ name: 'remove_adapter', target: "adapter #{ADAPTER_ID}", result: 'done', message: nil },
+             { name: 'expand_disk', target: "disk #{DRIVE_ID}", result: 'failed', message: 'the disk is busy' }]
+    cr = saved_cr(get_scvmm_vm_display_summary: device_summary,
+                  edit_scvmm_vm_devices: { steps: steps, completed: false })
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, _destroy: '1' } },
+                          volumes_attributes: { '0' => { id: DRIVE_ID, size: 64 * GIB } })
+    end
+
+    assert_includes error.message, "expand_disk (disk #{DRIVE_ID}): the disk is busy"
+    assert_includes error.message, 'already on the machine'
   end
 
   def test_an_update_of_a_refused_intent_never_reaches_the_wire
@@ -897,7 +979,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
       cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                             vm_network_id: unknown_network } })
     end
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   # ---- the edit seam's LS immutability: a bind/rebind/unbind refuses, the
@@ -923,8 +1005,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     assert_includes error.message, 'cannot be changed'
     assert_includes error.message, 'recreate'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
-    assert_equal 0, cr.client.call_count(:revoke_scvmm_ip_address)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_edit_in_the_compute_attributes_shape_refuses_the_same_rebind
@@ -936,7 +1017,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'cannot be changed'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_edit_that_clears_the_logical_switch_refuses_the_unbind
@@ -947,7 +1028,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'cannot be changed'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_edit_that_names_a_switch_the_adapter_does_not_have_refuses_the_bind
@@ -959,7 +1040,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'cannot be changed'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_edit_against_an_unanswered_adapter_row_refuses_the_ls_ask_fail_closed
@@ -971,7 +1052,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'cannot be changed'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_edit_that_names_the_binding_the_adapter_already_carries_proceeds
@@ -984,7 +1065,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     # composes no Set- at all — Set- carries no LS parameter, so the edit
     # rides no wire. The test below pins that a Set- riding a real edit
     # still never mispasses a binding.
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_an_edit_that_resubmits_the_switch_and_its_port_classification_proceeds
@@ -993,7 +1074,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, logical_switch_id: SWITCH_ID,
                                                           port_classification_id: PORT_CLASS_ID } })
 
-    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'set')
     assert_equal PORT_CLASS_ID, kwargs[:port_classification]
   end
 
@@ -1003,8 +1084,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
                                                           vm_network_id: NETWORK_ID } })
 
-    assert_equal 1, cr.client.call_count(:set_scvmm_vm_network_adapter)
-    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'set')
     assert_not kwargs.key?(:logical_switch)
     assert_not kwargs.key?(:logical_network)
   end
@@ -1021,7 +1101,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     assert_includes error.message, 'cannot be added'
     assert_includes error.message, 'refused, not dropped'
-    assert_equal 0, cr.client.call_count(:add_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_a_new_nic_row_in_the_compute_attributes_shape_refuses_the_same_ask
@@ -1033,17 +1113,15 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'cannot be added'
-    assert_equal 0, cr.client.call_count(:add_scvmm_vm_network_adapter)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
   def test_a_new_nic_row_without_a_logical_switch_rides_without_the_carry
-    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
-                  add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
 
-    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { vm_network_id: NETWORK_ID } })
+    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { vm_network_id: NETWORK_ID, mac_address: EXPLICIT_MAC } })
 
-    assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
-    kwargs = cr.client.last_kwargs(:add_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'add')
     assert_equal NETWORK_ID, kwargs[:vm_network], 'the network ask rides the add verb'
     assert_not kwargs.key?(:logical_switch), 'the wire-dead carry is deleted, not renamed'
     assert_not kwargs.key?(:logical_network)
@@ -1054,25 +1132,22 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   # save_vm. The flat row above pins the LS absence; this pins the network
   # RIDE through the production shape end-to-end.
   def test_a_host_update_row_in_its_production_shape_carries_the_network_to_the_add_verb
-    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
-                  add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
 
     cr.save_vm(VM_GUID, 'interfaces_attributes' => { '1' =>
-      { 'compute_attributes' => { 'vm_network_id' => NETWORK_ID } } })
+      { 'registered_mac' => '00:16:d3:cc:00:1c', 'compute_attributes' => { 'vm_network_id' => NETWORK_ID } } })
 
-    assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
-    kwargs = cr.client.last_kwargs(:add_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'add')
     assert_equal NETWORK_ID, kwargs[:vm_network], 'the network ask reaches the verb'
+    assert_equal '00:16:d3:cc:00:1c', kwargs[:mac_address], 'the adapter gets the MAC address Foreman holds'
   end
 
   def test_a_new_nic_row_with_a_blank_logical_switch_asks_nothing_and_rides
-    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] },
-                  add_scvmm_vm_network_adapter: { id: ADAPTER_ID, mac_address_type: 'Dynamic' })
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
 
-    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { logical_switch_id: '' } })
+    cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { logical_switch_id: '', mac_address: EXPLICIT_MAC } })
 
-    assert_equal 1, cr.client.call_count(:add_scvmm_vm_network_adapter)
-    kwargs = cr.client.last_kwargs(:add_scvmm_vm_network_adapter)
+    kwargs = device_row(cr, 'add')
     assert_not kwargs.key?(:logical_switch)
   end
 end

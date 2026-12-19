@@ -44,16 +44,15 @@ module ContractHelper
   # switch_hosts is the plugin's own API route and JSON field, backed by
   # switch_hosts_map reading `switches`.
   # The three SCVMM management-mode reads joined when the plugin began
-  # consuming them (the read-path phase), the fourteen lifecycle/NIC/
+  # consuming them (the read-path phase), the lifecycle/NIC/
   # pool/disk requests joined with the lifecycle phase: the compound create
   # and its answer map, the edit/removal/power verbs, the job read behind the
-  # Dynflow wait, the NIC CRUD with its grant coupling, and the disk add/
-  # removal. refresh_scvmm_vm joined with the bootdisk phase (the hybrid
+  # Dynflow wait, and the one device edit that carries every adapter and disk
+  # change. refresh_scvmm_vm joined with the bootdisk phase (the hybrid
   # sync — attach mandatory, eject best-effort). The 0.3.0 remediation
   # extended the list (contract first): the power-status fan-out reads
   # (get_scvmm_vm_states/get_vm_states), the one-script create finisher, the
-  # batch adapter MAC read, the disk expand verb (now wired into Edit Host),
-  # the compound direct/cluster create, the checkpoint visibility/cleanup
+  # batch adapter MAC read, the compound direct/cluster create, the checkpoint visibility/cleanup
   # pair in both modes, and the warm-session pool's reuse gate (reusable? —
   # a capability probe, not a request: the double answers it from the same
   # answers hash the scripted requests ride). The nine without a fog
@@ -69,11 +68,9 @@ module ContractHelper
     get_scvmm_server_info get_scvmm_fabric get_scvmm_vm
     new_scvmm_vm set_scvmm_vm remove_scvmm_vm start_scvmm_vm
     get_scvmm_vm_display_summary get_scvmm_job
-    add_scvmm_vm_network_adapter set_scvmm_vm_network_adapter remove_scvmm_vm_network_adapter
-    grant_scvmm_mac_address grant_scvmm_ip_address revoke_scvmm_ip_address
-    add_scvmm_vm_hard_disk_drive remove_scvmm_vm_hard_disk_drive refresh_scvmm_vm
+    edit_scvmm_vm_devices refresh_scvmm_vm
     get_scvmm_vm_states finish_scvmm_vm get_scvmm_vm_network_adapters
-    expand_scvmm_vm_hard_disk_drive get_vm_states new_vm_compound
+    get_vm_states new_vm_compound
     get_vm_checkpoints remove_vm_checkpoint get_scvmm_vm_checkpoints
     remove_scvmm_vm_checkpoint reusable?
   ].freeze

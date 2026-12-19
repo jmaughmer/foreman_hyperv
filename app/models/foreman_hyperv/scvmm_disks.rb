@@ -1,12 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM disk surface: the create's disk children, the save path's
-  # add/remove/resize walk, and the refusals each rides. The lifecycle owns
-  # the machine; this owns the disks' wire composition — the controller axis
-  # and file name the cmdlet's parameter sets demand, the storage
-  # classification that governs them, and the online expand: the one knob a
-  # persisted disk may change (SCVMM never shrinks a virtual disk).
+  # The SCVMM disk rows: the create's disk children, the add, remove and expand
+  # rows of an edit, and the refusals of both. ScvmmDeviceEdits sends an edit's
+  # rows in one call. A disk can grow, never shrink.
   module ScvmmDisks
     extend ActiveSupport::Concern
 
@@ -64,54 +61,46 @@ module ForemanHyperv
       end
     end
 
-    # The save-path disk edit: removals take the drive by its SCVMM identity;
-    # new rows carry the wire's full composition; a persisted row whose size
-    # grew rides the expand verb.
-    def scvmm_update_volumes(vm, attr)
-      volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
-      drives = nil
-      volumes.each do |volume|
-        identity = volume[:identity].presence || volume[:id]
-        if volume[:_destroy] == '1' || volume[:_delete] == '1'
-          client.remove_scvmm_vm_hard_disk_drive(**scvmm_vm_ref(vm), hard_disk_drive_id: identity) if identity
-          next
+    # One row per disk that changes. An unchanged size is no change (the form
+    # sends every disk's current size on each save), and neither is the removal
+    # of a disk that is already gone.
+    def scvmm_drive_edits(volumes, drives)
+      volumes.filter_map do |volume|
+        identity = scvmm_drive_identity(volume)
+        drive = drives.find { |row| row[:id].to_s.casecmp(identity.to_s).zero? }
+        if scvmm_marked_for_removal?(volume)
+          { action: 'remove', hard_disk_drive_id: identity } if drive
+        elsif identity
+          scvmm_drive_expansion(identity, volume, drive) if volume[:size].present?
+        else
+          scvmm_drive_addition(volume)
         end
-
-        if identity.present?
-          drives ||= vm.hard_drives
-          scvmm_resize_drive(vm, identity, volume, drives) if volume[:size].present?
-          next
-        end
-
-        # The disk's path is optional here too: a blank inherits the
-        # machine's own placement (the add verb carries no -Path without one).
-        missing = %i[bus lun name].reject { |key| volume[key].present? }
-        raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
-
-        client.add_scvmm_vm_hard_disk_drive(
-          **scvmm_vm_ref(vm), bus: volume[:bus], lun: volume[:lun],
-                              controller_type: volume[:controller_type], path: volume[:path],
-                              file_name: volume[:name], size: volume[:size],
-                              storage_classification: attr[:storage_classification_id].presence
-        )
       end
     end
 
-    # The online expand: the drive's own size is the comparison, the
-    # whole-GiB bound is the wire's unit, and a shrink refuses. An unchanged
-    # size is a no-op — the form re-submits the disk's current size on every
-    # save, and the wire pays no read for it.
-    def scvmm_resize_drive(vm, identity, volume, drives)
+    def scvmm_drive_identity(volume)
+      volume[:identity].presence || volume[:id].presence
+    end
+
+    def scvmm_drive_expansion(identity, volume, drive)
       new_bytes = volume[:size].to_i
-      drive = drives.find { |hd| hd.id.to_s.casecmp(identity.to_s).zero? }
       raise ForemanHyperv::OperationRefused, _(DISK_IDENTITY_REFUSAL) unless drive
 
-      current_bytes = drive.size.to_i
+      current_bytes = drive[:size].to_i
       return if new_bytes == current_bytes
       raise ForemanHyperv::OperationRefused, _(DISK_SHRINK_REFUSAL) if new_bytes < current_bytes
       raise ForemanHyperv::OperationRefused, _(DISK_EXPAND_GIB_REFUSAL) unless (new_bytes % BYTES_PER_GIB).zero?
 
-      client.expand_scvmm_vm_hard_disk_drive(**scvmm_vm_ref(vm), hard_disk_drive_id: identity, size: new_bytes)
+      { action: 'expand', hard_disk_drive_id: identity, size: new_bytes }
+    end
+
+    # The path is optional: without one the disk goes beside the machine's own.
+    def scvmm_drive_addition(volume)
+      missing = %i[bus lun name].reject { |key| volume[key].present? }
+      raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
+
+      { action: 'add', bus: volume[:bus], lun: volume[:lun], controller_type: volume[:controller_type],
+        path: volume[:path], file_name: volume[:name], size: volume[:size] }
     end
   end
 end

@@ -1,13 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM NIC writes: the save-path adapter CRUD with its grant
-  # revocations, and the job wait's NIC reconciliation. A pool or an explicit
-  # static MAC targets an ALREADY-CREATED adapter (Grant-SCMACAddress assigns
-  # to an existing adapter, never a create parameter), so the grants ride
-  # after the add — and a removal or a re-pool revokes the granted addresses
-  # first. Post-create grants ride the finisher's ONE call (fog's idempotent
-  # steps); the gates live in ScvmmInterfaces, re-gated at every write.
+  # The SCVMM adapter rows of a machine edit, and the job wait's NIC
+  # reconciliation. Each row passes every gate here; ScvmmDeviceEdits sends all
+  # of them in one call. The gates live in ScvmmInterfaces.
   module ScvmmNicWrites
     extend ActiveSupport::Concern
 
@@ -48,12 +44,18 @@ module ForemanHyperv
          'network field would be silently ignored. The clear was refused, not dropped — remove ' \
          'the adapter and add one without the network, or change the binding in the VMM console.')
 
-    # The grant families the adapter row answers: the pool the row holds, the
-    # addresses it holds, and Foreman's own address for it. One table serves
-    # the revoke and the grant legs, so the two can never disagree.
+    # Every adapter is static, with a MAC address that Foreman or a pool supplies.
+    SCVMM_MAC_REQUIRED_REFUSAL =
+      N_('A network adapter added to an SCVMM machine needs a MAC address or a MAC address pool: without ' \
+         'one the adapter would get a dynamic address that Foreman does not know. Nothing was changed.')
+
+    # Per address family: the pool and addresses of the adapter's row, Foreman's
+    # own address, and fog's two grant keys.
     IP_FAMILIES = [
-      { pool: :ipv4_address_pool_id, addresses: :ipv4_addresses, address: :ip },
-      { pool: :ipv6_address_pool_id, addresses: :ipv6_addresses, address: :ip6 }
+      { pool: :ipv4_address_pool_id, addresses: :ipv4_addresses, address: :ip,
+        grant: :ipv4_address_pool, grant_address: :ip_address },
+      { pool: :ipv6_address_pool_id, addresses: :ipv6_addresses, address: :ip6,
+        grant: :ipv6_address_pool, grant_address: :ip6_address }
     ].freeze
 
     protected
@@ -86,56 +88,78 @@ module ForemanHyperv
       logger.warn "Hyperv #{name}: #{adapters.size} adapter(s) != #{nics.size} interface(s); extras unmapped"
     end
 
-    # The save-path NIC edit: removals revoke their granted IP first, updates
-    # re-gate and re-pool, new rows add-then-grant. One adapter read serves
-    # every row that names an existing identity.
-    def scvmm_update_interfaces(vm, attr)
-      interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      return if interfaces.empty?
-
-      touched = interfaces.any? { |iface| scvmm_nic_compute(iface)[:identity].present? }
-      adapters_by_id = touched ? scvmm_adapters_by_id(vm) : {}
-      interfaces.each do |interface|
-        compute = scvmm_nic_compute(interface)
-        if interface[:_destroy] == '1' || interface[:_delete] == '1'
-          scvmm_remove_nic(vm, compute, adapters_by_id) if compute[:identity].present?
-          next
-        end
-        next if compute[:identity].blank? && interface[:id].present?
-
-        if compute[:identity].present?
-          scvmm_update_nic(vm, compute, adapters_by_id)
-        else
-          scvmm_add_nic(vm, compute)
-        end
-      end
-    end
-
     private
 
-    # The grants, in the probe's order: the static MAC (the ask — an explicit
-    # address or Foreman's registered one — then the pool grant) then the IP
-    # pools (Foreman-IP-first). The row is the adapter's CURRENT state on an
-    # edit: a grant the row already answers is held, never re-granted (a
-    # retry must never double-allocate the pool), and a deferred MAC ask (the
-    # running machine's guard) holds the set leg alone.
-    def scvmm_apply_nic_grants(vm, adapter, compute, row: nil, mac_deferred: false)
-      adapter_id = adapter[:id]
-      ask = mac_deferred ? nil : scvmm_nic_mac_ask(compute)
-      if ask
-        scvmm_set_static_mac(vm, adapter_id, ask) unless scvmm_mac_already_held?(row, ask)
-      elsif (pool = compute[:mac_address_pool_id].presence)
-        unless scvmm_pool_grant_held?(row, pool)
-          client.grant_scvmm_mac_address(**scvmm_vm_ref(vm), network_adapter_id: adapter_id,
-                                                             mac_address_pool: pool)
+    # One row per adapter that changes. Left alone: a row that Foreman stores but
+    # no adapter answers for (an id without an identity), and the removal of an
+    # adapter that is already gone, so a failed save can be repeated.
+    def scvmm_adapter_edits(vm, interfaces, adapters)
+      adapters_by_id = adapters.index_by { |adapter| adapter[:id].to_s.downcase }
+      interfaces.filter_map do |interface|
+        compute = scvmm_nic_compute(interface)
+        identity = compute[:identity].presence
+        row = adapters_by_id[identity.to_s.downcase]
+        if scvmm_marked_for_removal?(interface)
+          scvmm_adapter_removal(identity, row) if row
+        elsif identity
+          scvmm_adapter_change(vm, compute, row)
+        elsif interface[:id].blank?
+          scvmm_adapter_addition(compute)
         end
       end
-      scvmm_grant_ip_pools(vm, adapter_id, compute, row)
     end
 
-    def scvmm_set_static_mac(vm, adapter_id, explicit)
-      client.set_scvmm_vm_network_adapter(**scvmm_vm_ref(vm), network_adapter_id: adapter_id,
-                                                              mac_address: explicit, mac_address_type: 'Static')
+    # A removed adapter gives back every address it holds from a pool.
+    def scvmm_adapter_removal(identity, row)
+      held = IP_FAMILIES.select { |family| row[family[:pool]] }
+      { action: 'remove', network_adapter_id: identity,
+        revoke_ip_addresses: held.flat_map { |family| Array(row[family[:addresses]]) } }
+    end
+
+    def scvmm_adapter_change(vm, compute, row)
+      scvmm_gate_nic(compute)
+      scvmm_refuse_logical_switch_edit!(compute, row)
+      scvmm_refuse_network_clear!(compute, row)
+      mac_deferred = scvmm_gate_running_mac!(vm, compute, row)
+      edits = scvmm_nic_edits(compute)
+      scvmm_apply_vlan_clear!(edits, compute, row)
+      edits.merge!(scvmm_mac_edit(compute, row)) unless mac_deferred
+      edits.merge!(scvmm_ip_edit(compute, row))
+      released = scvmm_changed_pool_addresses(compute, row)
+      return if edits.empty? && released.empty?
+
+      { action: 'set', network_adapter_id: compute[:identity], revoke_ip_addresses: released, **edits }
+    end
+
+    def scvmm_adapter_addition(compute)
+      scvmm_gate_nic(compute)
+      scvmm_refuse_logical_switch_add!(compute)
+      mac = scvmm_mac_edit(compute, nil)
+      raise ForemanHyperv::OperationRefused, _(SCVMM_MAC_REQUIRED_REFUSAL) if mac.empty?
+
+      { action: 'add', **scvmm_nic_edits(compute), **mac, **scvmm_ip_edit(compute, nil) }
+    end
+
+    # An address or a pool the adapter already answers for is never asked again:
+    # a second save must not take a second address.
+    def scvmm_mac_edit(compute, row)
+      ask = scvmm_nic_mac_ask(compute)
+      return scvmm_mac_already_held?(row, ask) ? {} : { mac_address: ask } if ask
+
+      pool = compute[:mac_address_pool_id].presence
+      pool && !scvmm_pool_grant_held?(row, pool) ? { mac_address_pool: pool } : {}
+    end
+
+    def scvmm_ip_edit(compute, row)
+      IP_FAMILIES.each_with_object({}) do |family, edits|
+        pool = compute[family[:pool]].presence
+        next unless pool
+        next if row && row[family[:pool]].to_s.casecmp(pool.to_s).zero? && row[family[:addresses]].present?
+
+        edits[family[:grant]] = pool
+        address = compute[family[:address]].presence
+        edits[family[:grant_address]] = address if address
+      end
     end
 
     def scvmm_mac_already_held?(row, explicit)
@@ -150,49 +174,6 @@ module ForemanHyperv
     # match rides): separators and casing are not differences.
     def scvmm_mac_compare(value)
       value.to_s.delete(':-').downcase
-    end
-
-    # Grant only what changed — an adapter already holding an
-    # address of the family on the SAME pool keeps it.
-    def scvmm_grant_ip_pools(vm, adapter_id, compute, row = nil)
-      IP_FAMILIES.each do |family|
-        pool = compute[family[:pool]].presence
-        next unless pool
-        next if row && row[family[:pool]].to_s.casecmp(pool.to_s).zero? && row[family[:addresses]].present?
-
-        client.grant_scvmm_ip_address(**scvmm_vm_ref(vm), network_adapter_id: adapter_id,
-                                                          ip_address_pool: pool,
-                                                          ip_address: compute[family[:address]].presence)
-      end
-    end
-
-    def scvmm_adapters_by_id(vm)
-      summary = client.get_scvmm_vm_display_summary(**scvmm_vm_ref(vm))
-      Array(summary[:network_adapters]).index_by { |adapter| adapter[:id].to_s.downcase }
-    end
-
-    # Removal revokes the granted addresses first, then takes the adapter.
-    def scvmm_remove_nic(vm, compute, adapters_by_id)
-      identity = compute[:identity]
-      row = adapters_by_id[identity.to_s.downcase]
-      scvmm_revoke_ip_grants(vm, identity, row) if row
-      client.remove_scvmm_vm_network_adapter(**scvmm_vm_ref(vm), network_adapter_id: identity)
-    end
-
-    def scvmm_update_nic(vm, compute, adapters_by_id)
-      identity = compute[:identity]
-      scvmm_gate_nic(compute)
-      row = adapters_by_id[identity.to_s.downcase]
-      scvmm_refuse_logical_switch_edit!(compute, row)
-      scvmm_refuse_network_clear!(compute, row)
-      mac_deferred = scvmm_gate_running_mac!(vm, compute, row)
-      edits = scvmm_nic_edits(compute)
-      scvmm_apply_vlan_clear!(edits, compute, row)
-      scvmm_revoke_changed_families(vm, identity, row, compute)
-      scvmm_write_nic_edits(vm, identity, edits)
-      return unless scvmm_nic_needs_grant?(compute)
-
-      scvmm_apply_nic_grants(vm, { id: identity }, compute, row: row, mac_deferred: mac_deferred)
     end
 
     # The running machine's MAC guard: a named MAC that differs from the
@@ -212,21 +193,6 @@ module ForemanHyperv
       logger.warn "Hyperv #{name}: the machine is running and the adapter is dynamic; " \
                   "the static MAC ask for adapter #{compute[:identity]} defers until the machine is off"
       true
-    end
-
-    # The set verb rides only an edit that carries one — a
-    # grant-only edit never composes an empty Set-.
-    def scvmm_write_nic_edits(vm, identity, edits)
-      return unless edits.any?
-
-      client.set_scvmm_vm_network_adapter(**scvmm_vm_ref(vm), network_adapter_id: identity, **edits)
-    end
-
-    def scvmm_add_nic(vm, compute)
-      scvmm_gate_nic(compute)
-      scvmm_refuse_logical_switch_add!(compute)
-      adapter = client.add_scvmm_vm_network_adapter(**scvmm_vm_ref(vm), **scvmm_nic_edits(compute))
-      scvmm_apply_nic_grants(vm, adapter, compute) if scvmm_nic_needs_grant?(compute)
     end
 
     # The edit seam's LS immutability (the SPLIT's refusal leg): the binding
@@ -300,20 +266,13 @@ module ForemanHyperv
       value.is_a?(String) && value.strip.empty? ? nil : value
     end
 
-    # Revoke ONLY the family whose pool the edit changed — a pool
-    # cleared or repooled returns the addresses it granted; an untouched family
-    # keeps its allocation. The family changed when the edit names the pool key
-    # and the named pool differs from the one the adapter holds (blank names no
-    # pool: clearing the field is the clear ask). An edit that never names the
-    # key carries no pool intent and changes nothing.
-    def scvmm_revoke_changed_families(vm, identity, row, compute)
-      return unless row
+    # The addresses of each family whose pool the edit changes or clears. An edit
+    # that never names the pool key changes nothing.
+    def scvmm_changed_pool_addresses(compute, row)
+      return [] unless row
 
-      IP_FAMILIES.each do |family|
-        next unless scvmm_family_pool_changed?(row, compute, family[:pool])
-
-        scvmm_revoke_addresses(vm, identity, row[family[:addresses]])
-      end
+      IP_FAMILIES.select { |family| scvmm_family_pool_changed?(row, compute, family[:pool]) }
+                 .flat_map { |family| Array(row[family[:addresses]]) }
     end
 
     def scvmm_family_pool_changed?(row, compute, pool_key)
@@ -321,22 +280,6 @@ module ForemanHyperv
       return false if row[pool_key].blank?
 
       compute[pool_key].blank? || !row[pool_key].to_s.casecmp(compute[pool_key].to_s).zero?
-    end
-
-    # The removal path revokes EVERY family the adapter holds — the adapter
-    # leaves the machine, and no allocation may outlive it.
-    def scvmm_revoke_ip_grants(vm, identity, row)
-      IP_FAMILIES.each do |family|
-        next unless row[family[:pool]]
-
-        scvmm_revoke_addresses(vm, identity, row[family[:addresses]])
-      end
-    end
-
-    def scvmm_revoke_addresses(vm, identity, addresses)
-      Array(addresses).each do |address|
-        client.revoke_scvmm_ip_address(**scvmm_vm_ref(vm), network_adapter_id: identity, ip_address: address)
-      end
     end
   end
 end

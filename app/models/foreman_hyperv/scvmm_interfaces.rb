@@ -5,8 +5,8 @@ module ForemanHyperv
   # intent rides BEFORE any wire, checked against the cached fabric. A
   # node-direct mutation drifts the fabric and leaks pool allocations, so
   # SCVMM mode routes every NIC change through these gates — the direct
-  # host-range MAC walk never runs in this mode. The grant-coupled writes
-  # ride ScvmmNicWrites.
+  # host-range MAC walk never runs in this mode. ScvmmNicWrites
+  # builds the rows of an edit.
   module ScvmmInterfaces
     extend ActiveSupport::Concern
 
@@ -315,11 +315,6 @@ module ForemanHyperv
       return false if pool[:is_ipv6].nil?
 
       pool[:is_ipv6] != ipv6
-    end
-
-    def scvmm_nic_needs_grant?(compute)
-      scvmm_nic_mac_ask(compute).present? || compute[:mac_address_pool_id].presence ||
-        compute[:ipv4_address_pool_id].presence || compute[:ipv6_address_pool_id].presence
     end
   end
 end

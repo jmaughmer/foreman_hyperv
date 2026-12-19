@@ -8,17 +8,13 @@
 # those suites need on top of the same request names.
 module TestSupport
   class ScvmmLifecycleServerDouble
-    attr_reader :row, :id, :scvmm_id, :starts, :reloads, :hard_drives
+    attr_reader :row, :id, :scvmm_id, :starts, :reloads
     attr_accessor :scvmm_job_id, :scvmm_status, :scvmm_planned_macs
 
-    def initialize(row, hard_drives: nil)
+    def initialize(row)
       @row = row
       @id = row[:id]
       @scvmm_id = row[:scvmm_id]
-      # The scripted row may carry the machine's drives (the double answers
-      # the child collection the resize comparison reads); an explicit list
-      # wins over the row's.
-      @hard_drives = hard_drives || row[:hard_drives] || []
       @starts = 0
       @reloads = 0
     end
@@ -50,29 +46,20 @@ module TestSupport
     end
   end
 
-  class ScvmmLifecycleDriveDouble
-    attr_reader :id, :size
-
-    def initialize(id, size:)
-      @id = id
-      @size = size
-    end
-  end
-
   class ScvmmLifecycleFogDouble
     REQUESTS = %i[
       new_scvmm_vm set_scvmm_vm remove_scvmm_vm start_scvmm_vm
       get_scvmm_vm get_scvmm_vm_display_summary get_scvmm_job get_scvmm_fabric
-      add_scvmm_vm_network_adapter set_scvmm_vm_network_adapter remove_scvmm_vm_network_adapter
-      grant_scvmm_mac_address grant_scvmm_ip_address revoke_scvmm_ip_address
-      add_scvmm_vm_hard_disk_drive remove_scvmm_vm_hard_disk_drive expand_scvmm_vm_hard_disk_drive
-      finish_scvmm_vm
+      edit_scvmm_vm_devices finish_scvmm_vm
     ].freeze
 
     # The finisher's default answer: a completed run with no adapters — the
     # post-create grants, MACs, and steps are fog's own contract now, and the
     # finisher tests pin the payload instead.
     FINISH_COMPLETED = { vm: {}, network_adapters: [], steps: [], completed: true }.freeze
+
+    # The device edit's default answer: every step done.
+    DEVICES_COMPLETED = { steps: [], completed: true }.freeze
 
     attr_reader :calls
 
@@ -86,7 +73,7 @@ module TestSupport
 
       define_method(request) do |**kwargs|
         @calls << [request, kwargs]
-        answer = @answers.fetch(request, {})
+        answer = @answers.fetch(request, request == :edit_scvmm_vm_devices ? DEVICES_COMPLETED : {})
         raise answer if answer.is_a?(Exception)
 
         answer
