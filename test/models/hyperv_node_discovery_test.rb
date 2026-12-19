@@ -380,6 +380,28 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     assert_equal "http://#{DISCOVERED_IP}:5985/wsman", cr.send(:node_endpoint, OWNER_NODE)
   end
 
+  def test_kerberos_dials_a_node_by_its_full_name
+    [{ hyperv_transport: 'kerberos' }, { hyperv_realm: 'EXAMPLE.COM' }].each do |settings|
+      cr, fog = build_cr
+      cr.assign_attributes(settings)
+
+      assert_equal 'http://node2.example.com:5985/wsman', cr.send(:node_endpoint, OWNER_NODE)
+      assert_equal 'http://node2.lab.example.com:5985/wsman', cr.send(:node_endpoint, 'node2.lab.example.com')
+      assert_empty fog.run_cmd_calls, 'the name needs no address read'
+    end
+  end
+
+  def test_kerberos_takes_the_domain_from_the_endpoint_report_or_refuses
+    cr, fog = build_cr(url: 'http://node1:5985/wsman')
+    cr.hyperv_transport = 'kerberos'
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    assert_includes error.message, 'hyperv_node_overrides'
+
+    fog.define_singleton_method(:local_host_names) { ['node1', 'node1.example.com'] }
+    assert_equal 'http://node2.example.com:5985/wsman', cr.send(:node_endpoint, OWNER_NODE)
+  end
+
   def test_an_override_never_makes_the_address_read_run
     fog = CrFog.new(address_answer: nil)
     cr, = build_cr(overrides: "node2 = #{DISCOVERED_IP}", fog: fog)

@@ -51,6 +51,11 @@ module ForemanHyperv
       N_('its client-role address %{address} is not a plain IPv4 address, and ' \
          'this plugin dials discovered nodes by IPv4 only.')
 
+    NODE_ADDRESS_NO_DOMAIN =
+      N_('Kerberos needs the full name of the node, and the URL of the compute ' \
+         'resource gives no domain for it. Use the full name of a node in the ' \
+         'URL, or add a hyperv_node_overrides entry with the full name.')
+
     ROUTED_CONFIG_ROOT_REFUSAL =
       N_('Refusing to create the virtual machine on the routed node ' \
          '%{node}: the node answers no virtual machine config root, and the ' \
@@ -248,9 +253,25 @@ module ForemanHyperv
       @cluster_node_addresses
     end
 
+    # There is no Kerberos ticket for an IP address, so the node is dialed by its full
+    # name: its own, or its short name with the domain of the endpoint.
+    def kerberos_node_name(node)
+      return node if node.include?('.')
+
+      names = [endpoint_host_name]
+      names += Array(client.local_host_names) if client.respond_to?(:local_host_names)
+      full = names.compact.find { |name| name.include?('.') && !Fog::Hyperv::Utils::HostInput.ip_literal?(name) }
+      return "#{node}.#{full.split('.', 2).last}" if full
+
+      raise ForemanHyperv::OperationRefused.new(NODE_ADDRESS_REFUSAL, node: sanitize_text(node),
+                                                                      reason: sanitize_text(_(NODE_ADDRESS_NO_DOMAIN)))
+    end
+
     # An interface counts for placement traffic only when its network carries Role = 3.
     def discover_node_address(node_name)
       node = node_name.to_s.strip.downcase.delete_suffix('.')
+      return kerberos_node_name(node) if kerberos_transport?
+
       # Forces the memoised read; the refusal, if any, rides its result.
       cluster_node_addresses
       if @cluster_node_address_refusal

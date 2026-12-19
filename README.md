@@ -118,6 +118,8 @@ stand-alone resource answers from its endpoint alone. A clustered resource
 learns the other nodes' unqualified names from cluster reads and routes
 per-node work through `hyperv_node_overrides` or the address the cluster gives
 that node; a node with neither is refused its per-node reads, fail-closed.
+With Kerberos, which has no tickets for IP addresses, a node is dialed by its
+full name in the domain of the endpoint. Use a node's full name in the URL.
 
 Foreman 5.0 has no `compute_resources/:id/test` endpoint and hammer does not
 list the provider, so verify resources over the API:

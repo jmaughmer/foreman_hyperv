@@ -154,6 +154,11 @@ module ForemanHyperv
       attrs[:hyperv_cache_ttl_seconds] = whole_seconds(value)
     end
 
+    # fog chooses Kerberos by itself when only a realm is given.
+    def kerberos_transport?
+      hyperv_transport == 'kerberos' || (hyperv_transport.blank? && hyperv_realm.present?)
+    end
+
     # Composition only: building the client never dials for the endpoint's self-reported names.
     # With hyperv_keep_session on, the client is checked out of (and checked
     # back into, at request end) the warm-session pool under the connection's

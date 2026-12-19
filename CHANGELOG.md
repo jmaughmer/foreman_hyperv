@@ -79,6 +79,8 @@
 - Accept a host in a nested host group of the chosen SCVMM host group, and check
   that the path of a highly-available machine is really on a cluster shared
   volume. A path that only contained the name of a volume was accepted.
+- Reach the other nodes of a cluster by name when the compute resource uses
+  Kerberos. They were dialed by IP address, for which Kerberos has no ticket.
 - Round-trip the SCVMM identity through the fog extensions: adapters carry
   their fabric keys (core's change-detect sees an SCVMM NIC change), and the
   input gate's identifier lists carry the fabric references, stricter than the
