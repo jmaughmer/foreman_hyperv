@@ -55,12 +55,11 @@
              help_inline: _('Required on a software-defined network, or a VLAN network carrying more than one subnet; a VLAN-backed network takes its VLAN from the chosen subnet.') %>
 
 <%= select_f f, :logical_switch_id, switch_choices, :first, :last, { include_blank: true },
-             label: _('Logical switch'), onchange: 'hypervScvmmSwitchChange(this);',
-             data: { hyperv_scvmm_fabric_url: fabric_url },
-             help_inline: _('The logical switch the adapter connects to; it must reach the placement host.') %>
+             label: _('Logical switch'),
+             help_inline: _('The logical switch the adapter connects to. SCVMM checks during the create that it reaches the host.') %>
 <%= select_f f, :port_classification_id, classification_choices, :first, :last, { include_blank: true },
              label: _('Port classification'),
-             help_inline: _('Must be attached to the named logical switch.') %>
+             help_inline: _('SCVMM checks during the create that it is attached to the logical switch.') %>
 
 <%# MAC allocation: every SCVMM adapter is static — an explicit address, or
     a blank MAC the picker answers from the named pool (the two are mutually

@@ -175,30 +175,6 @@ function hypervScvmmSubnetChange(item) {
   });
 }
 
-// Logical Switch → the port classifications attached to it. With no switch
-// named every classification stands (the gate checks attachment only against
-// a named switch).
-function hypervScvmmSwitchChange(item) {
-  var row = hypervScvmmRow(item);
-  var url = $(item).data('hyperv-scvmm-fabric-url');
-  hypervScvmmFabric(url, function (fabric) {
-    if (!fabric) { return; }
-    var switchRow = hypervScvmmFindFabric(fabric.logical_switches || [], $(item).val());
-    var classifications = fabric.port_classifications || [];
-    if (switchRow) {
-      // The GUIDs are case-insensitive on the wire and the form answers both
-      // casings — compare lowercased on both sides.
-      var attached = (switchRow.port_classification_ids || []).map(function (id) {
-        return String(id).toLowerCase();
-      });
-      classifications = classifications.filter(function (row) {
-        return attached.indexOf(String(row.id).toLowerCase()) !== -1;
-      });
-    }
-    hypervScvmmFillOptions(row.find('select[name$="[port_classification_id]"]'), classifications);
-  });
-}
-
 // The address families: the type select drives its group — dynamic disables
 // the static answers, so the payload never contradicts the type. Every SCVMM
 // MAC is static, so the MAC group carries no type select at all.
@@ -224,9 +200,6 @@ $(document).ready(function () {
   });
   $('select[name$="[vm_subnet_id]"]').each(function () {
     if (String($(this).val() || '') !== '') { hypervScvmmSubnetChange(this); }
-  });
-  $('select[name$="[logical_switch_id]"]').each(function () {
-    if (String($(this).val() || '') !== '') { hypervScvmmSwitchChange(this); }
   });
   $('select[name$="[ipv4_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv4'); });
   $('select[name$="[ipv6_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv6'); });

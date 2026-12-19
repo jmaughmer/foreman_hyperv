@@ -29,11 +29,8 @@ module ForemanHyperv
       subnet_missing: N_('The VM Subnet %{value} is not one of this fabric\'s VM Subnets; nothing was attached'),
       subnet_membership: N_('The VM Subnet %{value} belongs to a different VM network than the adapter\'s'),
       switch_missing: N_('The logical switch %{value} is not one of this fabric\'s logical switches'),
-      switch_host: N_('The logical switch %{value} is not deployed on the host named for placement'),
       port_classification_missing: N_('The port classification %{value} is not one of this fabric\'s port ' \
                                       'classifications'),
-      port_classification_attachment: N_('The port classification %{value} is not attached to the logical ' \
-                                         'switch named for the adapter'),
       vlan_range: N_('A manual VLAN must be a number between 1 and 4094'),
       vlan_isolation: N_('A manual 802.1Q VLAN is refused on a %{isolation} VM network: the fabric owns ' \
                          'the VLAN there and a manual override drifts the machine out of SCVMM\'s model'),
@@ -66,8 +63,7 @@ module ForemanHyperv
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       interfaces.reject! { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
       cloud_ref = attr[:cloud_id].presence
-      target_host = scvmm_target_host(attr)
-      interfaces.each { |iface| scvmm_gate_nic(scvmm_nic_compute(iface), cloud_ref, target_host) }
+      interfaces.each { |iface| scvmm_gate_nic(scvmm_nic_compute(iface), cloud_ref) }
       interfaces
     end
 
@@ -143,27 +139,19 @@ module ForemanHyperv
       subnet
     end
 
-    # Gate 3 — the logical switch exists (and reaches the named host), and a
-    # named port classification is attached to it.
-    def scvmm_gate_logical_switch(compute, target_host_id)
-      logical_switch = nil
-      if (ref = compute[:logical_switch_id].presence)
-        logical_switch = scvmm_find_fabric(scvmm_logical_switches, :logical_switches, ref)
-        raise scvmm_refusal(:switch_missing, value: ref) unless logical_switch
-
-        if target_host_id && scvmm_ids(logical_switch[:host_ids]).exclude?(target_host_id.to_s.downcase)
-          raise scvmm_refusal(:switch_host, value: ref)
-        end
+    # Gate 3 — the logical switch and the port classification exist. SCVMM
+    # checks host reach and attachment during the create.
+    def scvmm_gate_logical_switch(compute)
+      switch = compute[:logical_switch_id].presence
+      if switch && !scvmm_find_fabric(scvmm_logical_switches, :logical_switches, switch)
+        raise scvmm_refusal(:switch_missing, value: switch)
       end
 
-      return unless (pc_ref = compute[:port_classification_id].presence)
+      classification = compute[:port_classification_id].presence
+      return unless classification
+      return if scvmm_find_fabric(scvmm_port_classifications, :port_classifications, classification)
 
-      classification = scvmm_find_fabric(scvmm_port_classifications, :port_classifications, pc_ref)
-      raise scvmm_refusal(:port_classification_missing, value: pc_ref) unless classification
-      return unless logical_switch
-      return if scvmm_ids(logical_switch[:port_classification_ids]).include?(classification[:id].to_s.downcase)
-
-      raise scvmm_refusal(:port_classification_attachment, value: pc_ref)
+      raise scvmm_refusal(:port_classification_missing, value: classification)
     end
 
     # Gate 4 — isolation-aware VLAN: NoIsolation allows a manual 802.1Q, a
@@ -182,9 +170,8 @@ module ForemanHyperv
       end
     end
 
-    # Gate 5 — MAC allocation: dynamic is the default, static is an explicit
-    # address or a pool; the two static answers are mutually exclusive and an
-    # exhausted pool refuses before the wire.
+    # Gate 5 — MAC allocation: every adapter is static, from an explicit
+    # address or a pool, never both. An exhausted pool refuses.
     def scvmm_gate_mac(compute)
       type = compute[:mac_address_type].to_s.strip
       raise ForemanHyperv::OperationRefused, format(_(REFUSAL[:mac_dynamic])) if type.casecmp('dynamic').zero?
@@ -211,10 +198,10 @@ module ForemanHyperv
 
     private
 
-    def scvmm_gate_nic(compute, cloud_ref = nil, target_host_id = nil)
+    def scvmm_gate_nic(compute, cloud_ref = nil)
       network = scvmm_gate_vm_network(compute, cloud_ref)
       subnet = scvmm_gate_vm_subnet(compute, network)
-      scvmm_gate_logical_switch(compute, target_host_id)
+      scvmm_gate_logical_switch(compute)
       scvmm_gate_vlan(compute, network, subnet)
       scvmm_gate_mac(compute)
       scvmm_gate_ip_pools(compute, subnet)
@@ -231,18 +218,6 @@ module ForemanHyperv
       return iface unless attrs.is_a?(Hash)
 
       iface.slice(:ip, :ip6, :registered_mac).merge(attrs)
-    end
-
-    # The explicitly named host, as the fabric knows it — the switch-deployment
-    # check's target. Blank (the rating resolves the host) names no target.
-    def scvmm_target_host(attr)
-      ref = attr[:vm_host].presence
-      return nil unless ref
-
-      host = scvmm_find_fabric(scvmm_hosts, :hosts, ref)
-      raise scvmm_refusal(:host_missing, value: ref) unless host
-
-      host[:id]
     end
 
     # The echoed value rides Text.sanitize: a refusal reaches Foreman's

@@ -72,8 +72,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
       scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: [] }],
       scvmm_vm_networks: [{ id: NETWORK_ID, name: 'net-1', isolation_type: 'NoIsolation' }],
       scvmm_vm_subnets: [{ id: SUBNET_ID, name: 'subnet-1', vm_network_id: NETWORK_ID, subnet_vlans: [100] }],
-      scvmm_logical_switches: [{ id: SWITCH_ID, name: 'switch-1', host_ids: [],
-                                 port_classification_ids: [PORT_CLASS_ID] }],
+      scvmm_logical_switches: [{ id: SWITCH_ID, name: 'switch-1' }],
       scvmm_port_classifications: [{ id: PORT_CLASS_ID, name: 'pc-1' }],
       scvmm_mac_pools: [{ id: MAC_POOL_ID, name: 'mac-pool-1', available_addresses: 100 }],
       scvmm_ip_pools: [{ id: IP_POOL_ID, name: 'ip-pool-1', vm_subnet_id: SUBNET_ID,
@@ -243,32 +242,22 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
   end
 
-  def test_a_port_classification_not_attached_to_the_switch_refuses
-    cr = build_scvmm_cr({}, scvmm_port_classifications: [{ id: OTHER_PORT_CLASS_ID, name: 'pc-other' }])
-
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.create_vm(create_attrs(logical_switch_id: SWITCH_ID, port_classification_id: OTHER_PORT_CLASS_ID))
-    end
-
-    assert_includes error.message, 'not attached'
-    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
-  end
-
-  def test_a_switch_not_deployed_on_the_named_host_refuses
+  # The fabric never answers which hosts a switch reaches or which port
+  # classifications are attached to it, so neither may refuse a create.
+  def test_a_switch_with_a_named_host_and_a_port_classification_creates
     cr = build_scvmm_cr(
-      {},
+      { new_scvmm_vm: completed_answer },
       scvmm_clouds: [{ id: CLOUD_ID, name: 'cloud-1', host_group_ids: ['grp-1'] }],
       scvmm_hosts: [{ id: 'host-id-1', name: 'node1', host_group_id: 'grp-1' }],
-      scvmm_logical_switches: [{ id: SWITCH_ID, name: 'switch-1', host_ids: ['other-host'],
-                                 port_classification_ids: [PORT_CLASS_ID] }]
+      scvmm_port_classifications: [{ id: OTHER_PORT_CLASS_ID, name: 'pc-other' }]
     )
 
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.create_vm(create_attrs({ logical_switch_id: SWITCH_ID }, vm_host: 'node1'))
-    end
+    handoff_interfaces(cr, create_attrs({ vm_network_id: NETWORK_ID, logical_switch_id: SWITCH_ID,
+                                          port_classification_id: OTHER_PORT_CLASS_ID }, vm_host: 'node1'))
 
-    assert_includes error.message, 'not deployed'
-    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+    adapter = cr.client.last_kwargs(:new_scvmm_vm)[:network_adapters].first
+    assert_equal SWITCH_ID, adapter[:logical_switch]
+    assert_equal OTHER_PORT_CLASS_ID, adapter[:port_classification]
   end
 
   # ---- gate 4: isolation-aware VLAN ----------------------------------------------
@@ -891,8 +880,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     adapters.first[:logical_switch_id] = current if current
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: adapters })
     cr.stubs(:scvmm_logical_switches).returns(
-      [{ id: SWITCH_ID, name: 'switch-1', host_ids: [], port_classification_ids: [PORT_CLASS_ID] },
-       { id: OTHER_SWITCH_ID, name: 'switch-2', host_ids: [], port_classification_ids: [] }]
+      [{ id: SWITCH_ID, name: 'switch-1' }, { id: OTHER_SWITCH_ID, name: 'switch-2' }]
     )
     cr
   end
@@ -969,6 +957,16 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     # rides no wire. The test below pins that a Set- riding a real edit
     # still never mispasses a binding.
     assert_equal 0, cr.client.call_count(:set_scvmm_vm_network_adapter)
+  end
+
+  def test_an_edit_that_resubmits_the_switch_and_its_port_classification_proceeds
+    cr = saved_ls_cr
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, logical_switch_id: SWITCH_ID,
+                                                          port_classification_id: PORT_CLASS_ID } })
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm_network_adapter)
+    assert_equal PORT_CLASS_ID, kwargs[:port_classification]
   end
 
   def test_an_edit_that_names_no_logical_switch_rides_without_touching_the_binding
