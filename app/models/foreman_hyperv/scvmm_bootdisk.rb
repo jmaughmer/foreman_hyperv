@@ -352,13 +352,13 @@ module ForemanHyperv
     end
 
     def scvmm_refresh_after_attach(vm_id)
-      client.refresh_scvmm_vm(id: vm_id)
+      client.refresh_scvmm_vm(**{ id: vm_id, scvmm_id: cached_scvmm_id(vm_id) }.compact)
     rescue StandardError => e
       raise ForemanHyperv::OperationRefused, format(_(SCVMM_ATTACH_SYNC_REFUSAL), error: e.class)
     end
 
     def scvmm_refresh_after_eject(vm_id)
-      client.refresh_scvmm_vm(id: vm_id)
+      client.refresh_scvmm_vm(**{ id: vm_id, scvmm_id: cached_scvmm_id(vm_id) }.compact)
     rescue StandardError => e
       logger.warn "Hyperv #{name}: the SCVMM control plane could not re-read #{vm_id} after the " \
                   "boot disk eject (#{e.class}); SCVMM's model may lag the node until it can"

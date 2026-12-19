@@ -596,6 +596,21 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:remove_scvmm_vm_network_adapter)
   end
 
+  def test_every_call_of_an_adapter_edit_names_both_machine_ids
+    row = { id: ADAPTER_ID, ipv4_address_pool_id: IP_POOL_ID, ipv4_addresses: ['192.0.2.10'] }
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [row] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, _destroy: '1' },
+                                                 '1' => { vm_network_id: NETWORK_ID } })
+
+    calls = cr.client.calls.select { |request, _kwargs| request.to_s.match?(/adapter|address|display_summary/) }
+    assert_includes calls.map(&:first), :add_scvmm_vm_network_adapter
+    assert_includes calls.map(&:first), :revoke_scvmm_ip_address
+    calls.each do |request, kwargs|
+      assert_equal [VM_GUID, SCVMM_ID], kwargs.values_at(:id, :scvmm_id), "#{request} must pass both ids"
+    end
+  end
+
   def test_an_updated_nic_re_gates_and_re_pools_with_revocation
     cr = build_scvmm_cr(
       { get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },

@@ -211,6 +211,12 @@ module ForemanHyperv
       entries.each { |key, value| Rails.cache.write(key, value, expires_in: SCVMM_ID_CACHE_TTL) }
     end
 
+    # Both identities of a machine, for every verb that targets it. The SCVMM
+    # ID lets fog use an indexed lookup instead of listing every VM.
+    def scvmm_vm_ref(vm)
+      { id: scvmm_wire_id(vm), scvmm_id: vm.scvmm_id.presence }
+    end
+
     def cached_scvmm_id(vmid)
       Rails.cache.read(scvmm_id_cache_key(vmid.to_s.downcase))
     end

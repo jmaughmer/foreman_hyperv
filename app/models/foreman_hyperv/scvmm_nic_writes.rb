@@ -126,16 +126,16 @@ module ForemanHyperv
         scvmm_set_static_mac(vm, adapter_id, ask) unless scvmm_mac_already_held?(row, ask)
       elsif (pool = compute[:mac_address_pool_id].presence)
         unless scvmm_pool_grant_held?(row, pool)
-          client.grant_scvmm_mac_address(id: scvmm_wire_id(vm), network_adapter_id: adapter_id,
-                                         mac_address_pool: pool)
+          client.grant_scvmm_mac_address(**scvmm_vm_ref(vm), network_adapter_id: adapter_id,
+                                                             mac_address_pool: pool)
         end
       end
       scvmm_grant_ip_pools(vm, adapter_id, compute, row)
     end
 
     def scvmm_set_static_mac(vm, adapter_id, explicit)
-      client.set_scvmm_vm_network_adapter(id: scvmm_wire_id(vm), network_adapter_id: adapter_id,
-                                          mac_address: explicit, mac_address_type: 'Static')
+      client.set_scvmm_vm_network_adapter(**scvmm_vm_ref(vm), network_adapter_id: adapter_id,
+                                                              mac_address: explicit, mac_address_type: 'Static')
     end
 
     def scvmm_mac_already_held?(row, explicit)
@@ -160,13 +160,14 @@ module ForemanHyperv
         next unless pool
         next if row && row[family[:pool]].to_s.casecmp(pool.to_s).zero? && row[family[:addresses]].present?
 
-        client.grant_scvmm_ip_address(id: scvmm_wire_id(vm), network_adapter_id: adapter_id,
-                                      ip_address_pool: pool, ip_address: compute[family[:address]].presence)
+        client.grant_scvmm_ip_address(**scvmm_vm_ref(vm), network_adapter_id: adapter_id,
+                                                          ip_address_pool: pool,
+                                                          ip_address: compute[family[:address]].presence)
       end
     end
 
     def scvmm_adapters_by_id(vm)
-      summary = client.get_scvmm_vm_display_summary(id: scvmm_wire_id(vm))
+      summary = client.get_scvmm_vm_display_summary(**scvmm_vm_ref(vm))
       Array(summary[:network_adapters]).index_by { |adapter| adapter[:id].to_s.downcase }
     end
 
@@ -175,7 +176,7 @@ module ForemanHyperv
       identity = compute[:identity]
       row = adapters_by_id[identity.to_s.downcase]
       scvmm_revoke_ip_grants(vm, identity, row) if row
-      client.remove_scvmm_vm_network_adapter(id: scvmm_wire_id(vm), network_adapter_id: identity)
+      client.remove_scvmm_vm_network_adapter(**scvmm_vm_ref(vm), network_adapter_id: identity)
     end
 
     def scvmm_update_nic(vm, compute, adapters_by_id)
@@ -218,13 +219,13 @@ module ForemanHyperv
     def scvmm_write_nic_edits(vm, identity, edits)
       return unless edits.any?
 
-      client.set_scvmm_vm_network_adapter(id: scvmm_wire_id(vm), network_adapter_id: identity, **edits)
+      client.set_scvmm_vm_network_adapter(**scvmm_vm_ref(vm), network_adapter_id: identity, **edits)
     end
 
     def scvmm_add_nic(vm, compute)
       scvmm_gate_nic(compute)
       scvmm_refuse_logical_switch_add!(compute)
-      adapter = client.add_scvmm_vm_network_adapter(id: scvmm_wire_id(vm), **scvmm_nic_edits(compute))
+      adapter = client.add_scvmm_vm_network_adapter(**scvmm_vm_ref(vm), **scvmm_nic_edits(compute))
       scvmm_apply_nic_grants(vm, adapter, compute) if scvmm_nic_needs_grant?(compute)
     end
 
@@ -311,10 +312,7 @@ module ForemanHyperv
       IP_FAMILIES.each do |family|
         next unless scvmm_family_pool_changed?(row, compute, family[:pool])
 
-        Array(row[family[:addresses]]).each do |address|
-          client.revoke_scvmm_ip_address(id: scvmm_wire_id(vm), network_adapter_id: identity,
-                                         ip_address: address)
-        end
+        scvmm_revoke_addresses(vm, identity, row[family[:addresses]])
       end
     end
 
@@ -328,14 +326,16 @@ module ForemanHyperv
     # The removal path revokes EVERY family the adapter holds — the adapter
     # leaves the machine, and no allocation may outlive it.
     def scvmm_revoke_ip_grants(vm, identity, row)
-      [{ pool: :ipv4_address_pool_id, addresses: :ipv4_addresses },
-       { pool: :ipv6_address_pool_id, addresses: :ipv6_addresses }].each do |grant|
-        next unless row[grant[:pool]]
+      IP_FAMILIES.each do |family|
+        next unless row[family[:pool]]
 
-        Array(row[grant[:addresses]]).each do |address|
-          client.revoke_scvmm_ip_address(id: scvmm_wire_id(vm), network_adapter_id: identity,
-                                         ip_address: address)
-        end
+        scvmm_revoke_addresses(vm, identity, row[family[:addresses]])
+      end
+    end
+
+    def scvmm_revoke_addresses(vm, identity, addresses)
+      Array(addresses).each do |address|
+        client.revoke_scvmm_ip_address(**scvmm_vm_ref(vm), network_adapter_id: identity, ip_address: address)
       end
     end
   end

@@ -116,7 +116,7 @@ module ForemanHyperv
       # The machine's own SCVMM-id hint rides the verb: the row answers the
       # indexed -ID fast path instead of the full scan.
       reply = nil
-      reply = client.set_scvmm_vm(id: scvmm_wire_id(vm), scvmm_id: vm.scvmm_id.presence, **changes) if changes.any?
+      reply = client.set_scvmm_vm(**scvmm_vm_ref(vm), **changes) if changes.any?
       scvmm_update_interfaces(vm, attr) if attr.key?(:interfaces_attributes)
       scvmm_update_volumes(vm, attr) if attr.key?(:volumes_attributes)
       if reply

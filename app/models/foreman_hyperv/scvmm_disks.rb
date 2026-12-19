@@ -73,7 +73,7 @@ module ForemanHyperv
       volumes.each do |volume|
         identity = volume[:identity].presence || volume[:id]
         if volume[:_destroy] == '1' || volume[:_delete] == '1'
-          client.remove_scvmm_vm_hard_disk_drive(id: scvmm_wire_id(vm), hard_disk_drive_id: identity) if identity
+          client.remove_scvmm_vm_hard_disk_drive(**scvmm_vm_ref(vm), hard_disk_drive_id: identity) if identity
           next
         end
 
@@ -88,10 +88,12 @@ module ForemanHyperv
         missing = %i[bus lun name].reject { |key| volume[key].present? }
         raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
 
-        client.add_scvmm_vm_hard_disk_drive(id: scvmm_wire_id(vm), bus: volume[:bus], lun: volume[:lun],
-                                            controller_type: volume[:controller_type], path: volume[:path],
-                                            file_name: volume[:name], size: volume[:size],
-                                            storage_classification: attr[:storage_classification_id].presence)
+        client.add_scvmm_vm_hard_disk_drive(
+          **scvmm_vm_ref(vm), bus: volume[:bus], lun: volume[:lun],
+                              controller_type: volume[:controller_type], path: volume[:path],
+                              file_name: volume[:name], size: volume[:size],
+                              storage_classification: attr[:storage_classification_id].presence
+        )
       end
     end
 
@@ -109,8 +111,7 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, _(DISK_SHRINK_REFUSAL) if new_bytes < current_bytes
       raise ForemanHyperv::OperationRefused, _(DISK_EXPAND_GIB_REFUSAL) unless (new_bytes % BYTES_PER_GIB).zero?
 
-      client.expand_scvmm_vm_hard_disk_drive(id: scvmm_wire_id(vm), scvmm_id: vm.scvmm_id,
-                                             hard_disk_drive_id: identity, size: new_bytes)
+      client.expand_scvmm_vm_hard_disk_drive(**scvmm_vm_ref(vm), hard_disk_drive_id: identity, size: new_bytes)
     end
   end
 end
