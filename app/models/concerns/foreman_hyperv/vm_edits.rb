@@ -150,7 +150,7 @@ module ForemanHyperv
       dynamic = adapters.select { |adapter| adapter[:mac_address_type].to_s.casecmp?('dynamic') }
                         .map { |adapter| adapter[:identity].to_s.downcase }
       (new_rows || {}).values.any? do |row|
-        row[:mac].present? && dynamic.include?(row.dig(:compute_attributes, :identity).to_s.downcase)
+        row[:mac].present? && dynamic.include?((row[:compute_attributes] || row)[:identity].to_s.downcase)
       end
     end
 

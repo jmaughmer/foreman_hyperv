@@ -1174,6 +1174,9 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert cr.update_required?(old.call('Dynamic'), form), 'the save makes the adapter static'
     assert_not cr.update_required?(old.call('Static'), form)
     assert_not cr.update_required?(old.call(nil), form), 'a direct machine has no type'
+
+    flat = { interfaces_attributes: { '0' => { id: '5', registered_mac: '00:16:d3:cc:00:1a', identity: 'nic-1' } } }
+    assert cr.update_required?(old.call('Dynamic'), flat), 'an API row may name the adapter at the top level'
   end
 
   def test_update_required_reads_a_nested_vlan_mode_switch

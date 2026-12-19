@@ -5,10 +5,7 @@ module ForemanHyperv
     extend ActiveSupport::Concern
 
     def update(attributes = {})
-      # The form posts string keys; code calls symbolise. Both are the
-      # submission, and the compute side must see the NIC rows either way.
-      compute_asked = attributes.key?('compute_attributes') || attributes.key?(:compute_attributes)
-      hyperv_add_attributes(attributes) if provider == 'Hyper-V' && compute_asked
+      hyperv_add_attributes(attributes) if provider == 'Hyper-V' && hyperv_machine_edit?(attributes)
 
       super
     end
@@ -18,8 +15,8 @@ module ForemanHyperv
     # compares an empty compute side and the edit seam's refusal stays
     # unreachable. `!new_record?` keeps the certified create path unchanged.
     def attributes=(new_attributes)
-      compute_asked = new_attributes.key?('compute_attributes') || new_attributes.key?(:compute_attributes)
-      hyperv_add_attributes(new_attributes) if provider == 'Hyper-V' && compute_asked && !new_record?
+      saved_host = provider == 'Hyper-V' && !new_record?
+      hyperv_add_attributes(new_attributes) if saved_host && hyperv_machine_edit?(new_attributes)
 
       super
     end
@@ -184,6 +181,33 @@ module ForemanHyperv
       end
     end
 
+    # Foreman updates the machine only when the submission has compute attributes, under
+    # either key spelling. An API request without them can still remove an adapter or
+    # change an SCVMM adapter's MAC, and the machine must not keep the old state.
+    def hyperv_machine_edit?(attributes)
+      return true if attributes.key?('compute_attributes') || attributes.key?(:compute_attributes)
+      return false if uuid.blank?
+
+      ifaces = attributes['interfaces_attributes'] || attributes[:interfaces_attributes]
+      rows = ifaces.is_a?(Hash) ? ifaces.values : Array(ifaces)
+      rows.any? { |row| hyperv_adapter_row?(row) && hyperv_adapter_edit?(row.to_h.transform_keys(&:to_s)) }
+    end
+
+    def hyperv_adapter_edit?(row)
+      nic = hyperv_stored_nic(row['id'])
+      return false unless nic
+      return true if hyperv_removal?(row)
+
+      mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(row['mac'])
+      compute_resource&.scvmm_management? && mac.present? &&
+        mac != FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac)
+    end
+
+    # The cast Rails itself uses to decide that a submitted row is a removal.
+    def hyperv_removal?(row)
+      ActiveModel::Type::Boolean.new.cast(row['_destroy']) == true
+    end
+
     def hyperv_add_attributes(attributes)
       ifaces = attributes['interfaces_attributes'] || attributes[:interfaces_attributes]
       return unless ifaces.respond_to?(:each)
@@ -191,7 +215,11 @@ module ForemanHyperv
       # The compute side may arrive under either spelling; mutate the
       # submission's own hash so super sees the rows, never a duplicate key.
       compute = attributes['compute_attributes'] || attributes[:compute_attributes]
-      compute ||= attributes['compute_attributes'] = {}
+      if compute.nil?
+        # The API's hash stores a copy of what it is given, so read the stored one back.
+        attributes['compute_attributes'] = {}
+        compute = attributes['compute_attributes']
+      end
       compute['interfaces_attributes'] ||= {}
 
       # The web form posts an indexed hash; the Foreman API posts an array.
@@ -237,7 +265,8 @@ module ForemanHyperv
     # The submitted row keeps everything for nested-attributes assignment.
     def wire_row(interface, scvmm: false)
       gate = ForemanHyperv::InputValidation::NIC_KEYS.map(&:to_s) - %w[tag attached_to]
-      row = interface.to_h.transform_keys(&:to_s).slice(*gate)
+      row = name_stored_adapter(interface.to_h.transform_keys(&:to_s).slice(*gate))
+      row['_destroy'] = '1' if hyperv_removal?(row)
       # SCVMM: Foreman's own MAC rides as :registered_mac — the explicit-MAC
       # gate never sees :mac beside a named pool, and the ask vocabulary stays
       # one key. Direct rows keep :mac; their gates carry no such exclusion.
@@ -249,6 +278,25 @@ module ForemanHyperv
         row['stored_mac'] = stored if stored.present?
       end
       row
+    end
+
+    # An API client may name an interface by its Foreman id alone. Foreman stores
+    # the adapter's own id with the interface, and the save path needs that one.
+    def name_stored_adapter(row)
+      nested = row['compute_attributes']
+      compute = nested || row
+      nic = hyperv_stored_nic(row['id'])
+      return row if nic.nil? || (compute['identity'] || compute[:identity]).present?
+
+      identity = (nic.compute_attributes || {})['identity'].presence
+      if identity.nil?
+        logger.warn "Interface #{nic.id} of #{name} has no known network adapter, so this request changes none"
+        return row
+      end
+      return row.merge('compute_attributes' => nested.to_h.merge('identity' => identity)) if nested
+
+      # In a flat row, name is Foreman's DNS name. It must not rename the adapter.
+      row.except('name').merge('identity' => identity)
     end
   end
 end

@@ -53,10 +53,11 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   # The MAC legs carry the write-back's shape: the address, its writer, and
   # the save! the landed MAC records.
   class FakeNicRecord
-    attr_reader :id, :mac
+    attr_reader :id, :mac, :compute_attributes
 
-    def initialize(id, physical: true, mac: nil)
+    def initialize(id, physical: true, mac: nil, identity: nil)
       @id = id
+      @compute_attributes = identity ? { 'identity' => identity } : {}
       @physical = physical
       @mac = mac
       @saved = false
@@ -84,7 +85,7 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   class FakeHost
     prepend ForemanHyperv::HostManagedExtensions
 
-    attr_accessor :provider, :compute_resource, :name, :sync_error, :vm, :provision_method
+    attr_accessor :provider, :compute_resource, :name, :sync_error, :vm, :provision_method, :uuid
     attr_writer :interfaces, :super_answer, :new_record
     attr_reader :failures, :updated, :assigned, :mac_match_ran, :power_up_ran
 
@@ -403,6 +404,84 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     copied = attributes['compute_attributes']['interfaces_attributes']
     assert_equal %w[0 1], copied.keys
     assert_equal 'sw1', copied['1']['switch_name'], 'the gapped row rides its dense index'
+  end
+
+  # ---- an API row that names its interface by the Foreman id alone ------------
+
+  MACHINE_EDIT = { 'compute_attributes' => {} }.freeze
+
+  def stored_host(scvmm: true)
+    host = build_host
+    host.uuid = 'vm-1'
+    host.compute_resource.scvmm = scvmm
+    host.interfaces = [FakeNicRecord.new(7, mac: '00:16:d3:cc:00:1a', identity: 'a-1'), FakeNicRecord.new(8)]
+    host
+  end
+
+  # The API controller assigns a hash with indifferent access, which copies what it stores.
+  def rest_rows(host, rows, extra = {})
+    payload = { 'interfaces_attributes' => rows }.merge(extra).with_indifferent_access
+    host.attributes = payload
+    payload.dig('compute_attributes', 'interfaces_attributes')
+  end
+
+  def test_a_removal_by_foreman_id_names_the_adapter_to_remove
+    [true, false].each do |scvmm|
+      [true, 1, '1', 'true'].each do |flag|
+        rows = rest_rows(stored_host(scvmm: scvmm), [{ 'id' => 7, '_destroy' => flag }], MACHINE_EDIT)
+
+        assert_equal '1', rows['0']['_destroy'], flag.inspect
+        assert_equal 'a-1', rows['0']['identity']
+      end
+    end
+  end
+
+  def test_a_row_that_is_kept_is_never_read_as_a_removal
+    [false, 0, '0', 'false', '', nil].each do |flag|
+      rows = rest_rows(stored_host, [{ 'id' => 7, '_destroy' => flag }], MACHINE_EDIT)
+
+      assert_not_equal '1', rows['0']['_destroy'], flag.inspect
+    end
+  end
+
+  def test_a_nested_row_gets_the_stored_adapter_and_keeps_a_named_one
+    rows = rest_rows(stored_host, [{ 'id' => 7, 'compute_attributes' => { 'vm_network_id' => 'net-1' } },
+                                   { 'id' => 7, 'compute_attributes' => { 'identity' => 'a-9' } }], MACHINE_EDIT)
+
+    assert_equal({ 'vm_network_id' => 'net-1', 'identity' => 'a-1' }, rows['0']['compute_attributes'])
+    assert_equal({ 'identity' => 'a-9' }, rows['1']['compute_attributes'])
+  end
+
+  def test_a_flat_row_does_not_rename_the_adapter_to_the_dns_name
+    rows = rest_rows(stored_host, [{ 'id' => 7, 'name' => 'web01.example.com' }], MACHINE_EDIT)
+
+    assert_equal({ 'id' => 7, 'stored_mac' => '00:16:d3:cc:00:1a', 'identity' => 'a-1' }, rows['0'])
+  end
+
+  def test_an_interface_without_a_known_adapter_names_none
+    rows = rest_rows(stored_host, [{ 'id' => 8, '_destroy' => true }], MACHINE_EDIT)
+
+    assert_equal({ 'id' => 8, '_destroy' => '1' }, rows['0'])
+  end
+
+  def test_a_removal_without_compute_attributes_still_reaches_the_machine
+    [true, false].each do |scvmm|
+      rows = rest_rows(stored_host(scvmm: scvmm), [{ 'id' => 7, '_destroy' => true }])
+
+      assert_equal %w[1 a-1], rows['0'].values_at('_destroy', 'identity')
+    end
+  end
+
+  def test_a_new_mac_without_compute_attributes_still_reaches_an_scvmm_machine
+    rows = rest_rows(stored_host, [{ 'id' => 7, 'mac' => '00:16:d3:cc:00:2b' }])
+
+    assert_equal %w[00:16:d3:cc:00:2b a-1], rows['0'].values_at('registered_mac', 'identity')
+  end
+
+  def test_other_requests_without_compute_attributes_do_not_touch_the_machine
+    assert_nil rest_rows(stored_host, [{ 'id' => 7, 'mac' => '00-16-D3-CC-00-1A', 'ip' => '192.0.2.7' }])
+    assert_nil rest_rows(stored_host, [{ 'type' => 'Nic::Managed', 'mac' => '00:16:d3:cc:00:2b' }])
+    assert_nil rest_rows(stored_host.tap { |host| host.uuid = nil }, [{ 'id' => 7, '_destroy' => true }])
   end
 
   def test_an_array_submission_is_copied_under_string_indexes

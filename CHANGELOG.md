@@ -39,6 +39,12 @@
   that first got its address from a pool. An adapter that SCVMM reports as
   Dynamic, or with another address than Foreman has, gets Foreman's address as
   Static at the next save while the machine is off.
+- Remove the network adapter when an API update of the host removes an
+  interface by its Foreman ID. The request used to delete the interface in
+  Foreman and leave the adapter on the machine, unless it also named the
+  adapter's own ID, wrote the flag as "1", and sent compute attributes. Other
+  changes to such a row now reach the adapter as well, and so does a new MAC
+  address on an SCVMM machine.
 - Carry the machine settings the control plane can: dynamic memory (with its
   minimum and maximum), the high-availability ask, and the cluster's preferred
   owners (in the cluster's priority order, never sorted). TPM is refused
