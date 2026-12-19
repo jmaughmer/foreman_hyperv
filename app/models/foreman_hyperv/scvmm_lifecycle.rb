@@ -102,9 +102,9 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
-      # The firmware merge rides the edit WITHOUT the generation: a machine's
-      # generation is a create-time fact the verb cannot carry.
-      attr = apply_firmware_attributes(attr, set_generation: false) if attr[:foreman_firmware].present?
+      # SCVMM does not report Secure Boot to the form, so only an explicit choice may write it.
+      secure_boot_chosen = attr[:foreman_firmware].to_s == 'uefi_secure_boot'
+      attr = apply_firmware_attributes(attr, set_generation: false) if secure_boot_chosen
       scvmm_refuse_unsupported_vm_keys!(attr)
       scvmm_refuse_flat_nic_keys!(attr)
       attr.delete :start

@@ -659,6 +659,26 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 0, cr2.client.call_count(:set_scvmm_vm)
   end
 
+  # The form cannot show the current Secure Boot setting, so it offers plain UEFI.
+  def test_a_form_save_that_keeps_uefi_leaves_secure_boot_alone
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', notes: 'old', generation: :UEFI } },
+      set_scvmm_vm: { id: VM_GUID }
+    )
+
+    cr.save_vm(VM_GUID, 'foreman_firmware' => 'uefi', 'notes' => 'new')
+
+    kwargs = cr.client.last_kwargs(:set_scvmm_vm)
+    assert_equal 'new', kwargs[:description]
+    assert_not kwargs.key?(:secure_boot_enabled), 'an untouched firmware choice must not turn Secure Boot off'
+
+    cr.save_vm(VM_GUID, 'foreman_firmware' => 'uefi_secure_boot')
+    assert_equal true, cr.client.last_kwargs(:set_scvmm_vm)[:secure_boot_enabled]
+
+    cr.save_vm(VM_GUID, secure_boot_enabled: false)
+    assert_equal false, cr.client.last_kwargs(:set_scvmm_vm)[:secure_boot_enabled], 'an explicit API request still can'
+  end
+
   def test_the_edit_refuses_zero_memory_and_cpu
     cr = build_scvmm_cr(
       get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
