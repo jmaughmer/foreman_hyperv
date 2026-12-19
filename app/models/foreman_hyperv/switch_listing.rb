@@ -91,19 +91,10 @@ module ForemanHyperv
       end
       return hosts.each_with_index.to_h { |host, index| [host.name, answers[index]] } if work.empty?
 
-      queue = Queue.new
-      work.each { |item| queue << item }
-      workers = [work.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
-        Thread.new do
-          Rails.application.executor.wrap do
-            until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
-              index, host = item
-              answers[index] = cold_node_switches(host)
-            end
-          end
-        end
+      reads = BoundedFanOut.map(work, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |(_index, host), _position|
+        cold_node_switches(host)
       end
-      workers.each(&:join)
+      work.zip(reads) { |(index, _host), found| answers[index] = found }
       hosts.each_with_index.to_h { |host, index| [host.name, answers[index]] }
     end
 

@@ -200,19 +200,11 @@ module ForemanHyperv
       end
       return answers if work.empty?
 
-      queue = Queue.new
-      work.each { |item| queue << item }
-      workers = [work.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
-        Thread.new do
-          Rails.application.executor.wrap do
-            until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
-              index, node, node_client = item
-              answers[index] = cold_node_host(node, node_client, cluster, fingerprint)
-            end
-          end
-        end
+      reads = BoundedFanOut.map(work, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |item, _position|
+        _index, node, node_client = item
+        cold_node_host(node, node_client, cluster, fingerprint)
       end
-      workers.each(&:join)
+      work.zip(reads) { |item, host| answers[item.first] = host }
       answers
     end
 

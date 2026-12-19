@@ -144,30 +144,14 @@ module ForemanHyperv
     # rule holds by construction; the endpoint's refusal is re-raised on the
     # caller's thread, and anything the inner rescue does not cover escapes join.
     def read_concurrently(sources)
-      answers = Array.new(sources.size) { { vms: [] } }
-      queue = Queue.new
-      sources.each_with_index { |source, index| queue << [index, source] }
-      workers = [sources.size, MAX_CONCURRENT_NODE_READS].min.times.map do
-        Thread.new do
-          Rails.application.executor.wrap do
-            until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
-              index, source = item
-              answers[index] =
-                begin
-                  { vms: source[:read].call }
-                rescue StandardError => e
-                  if index.zero?
-                    { error: e }
-                  else
-                    log_node_failure(source[:node], e)
-                    { vms: [], missing: source[:node].to_s }
-                  end
-                end
-            end
-          end
-        end
+      answers = BoundedFanOut.map(sources, limit: MAX_CONCURRENT_NODE_READS) do |source, index|
+        { vms: source[:read].call }
+      rescue StandardError => e
+        next { error: e } if index.zero?
+
+        log_node_failure(source[:node], e)
+        { vms: [], missing: source[:node].to_s }
       end
-      workers.each(&:join)
       @dropped_nodes.concat(answers.filter_map { |answer| answer[:missing] })
       answers
     end

@@ -86,22 +86,9 @@ module ForemanHyperv
     # bounded worker pool. A node that will not answer costs its own rows —
     # its machines answer the window's :missing and the real read decides.
     def cluster_power_state_rows
-      sources = cluster_state_sources
-      answers = Array.new(sources.size) { [] }
-      queue = Queue.new
-      sources.each_with_index { |source, index| queue << [index, source] }
-      workers = [sources.size, ClusterNodeServers::MAX_CONCURRENT_NODE_READS].min.times.map do
-        Thread.new do
-          Rails.application.executor.wrap do
-            until (item = ForemanHyperv::QueueDrain.pop(queue)).nil?
-              index, source = item
-              answers[index] = power_state_read(source, index)
-            end
-          end
-        end
-      end
-      workers.each(&:join)
-      answers.flatten
+      BoundedFanOut.map(cluster_state_sources, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |source, index|
+        power_state_read(source, index)
+      end.flatten
     end
 
     def power_state_read(source, index)
