@@ -118,6 +118,13 @@ module ForemanHyperv
     end
 
     config.to_prepare do
+      # Core owns this permission, so the plugin only adds its two read actions to it.
+      viewer = Foreman::AccessControl.permission(:view_compute_resources)
+      if viewer
+        reads = %w[api/v2/compute_resources/switch_hosts api/v2/compute_resources/scvmm_fabric]
+        viewer.actions.concat(reads - viewer.actions)
+      end
+
       require 'fog/hyperv'
 
       require 'fog/hyperv/compute/models/server'

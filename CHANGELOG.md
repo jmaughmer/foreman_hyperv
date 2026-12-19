@@ -85,6 +85,8 @@
   direct mode machine is changed, as SCVMM mode already did.
 - Link a new interface to the adapter on its switch, not to an adapter without a
   switch that happens to come first.
+- Let a user with the `view_compute_resources` permission read `switch_hosts` and
+  `scvmm_fabric`. Both answered 403 to everyone except administrators.
 - Round-trip the SCVMM identity through the fog extensions: adapters carry
   their fabric keys (core's change-detect sees an SCVMM NIC change), and the
   input gate's identifier lists carry the fabric references, stricter than the
