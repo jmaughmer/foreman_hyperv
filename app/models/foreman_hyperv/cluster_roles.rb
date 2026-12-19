@@ -161,9 +161,7 @@ module ForemanHyperv
 
     # The lane's read body, on the pipeline's own fresh client (the
     # one-client-one-thread WinRM rule), normalized like the sequential read.
-    # The Index walks the roles for MEMBERSHIP, not owners: the per-group
-    # owner read is skipped (preferred names answer empty), and Show/Edit's
-    # per-machine reads — the ones that need owners — carry the default.
+    # The VM list needs membership only, so it skips the per-group owner read.
     def pipelined_role_read(roles_client)
       Array(roles_client.cluster_virtual_machine_roles.all(include_owners: false)).flatten.compact
     end
@@ -193,12 +191,55 @@ module ForemanHyperv
 
     # The roles listing retried once on a raise — the same flap, the same
     # pause. A read that raises through the retry re-raises the original error.
-    # The Index's membership walk skips the per-group owner read; the
-    # per-machine reads that need owners carry the default.
+    # Pages about one machine use cluster_role_with_owners instead.
     def read_cluster_roles
       read_through_flap(FLAP_READ_ATTEMPTS) do
         Array(client.cluster_virtual_machine_roles.all(include_owners: false)).flatten.compact
       end
+    end
+
+    # One machine's role with its owners, read once per request. Answers the
+    # role, :no_role, :not_a_cluster, or nil when the read failed.
+    def cluster_role_with_owners(vm)
+      @cluster_roles_with_owners ||= {}
+      key = vm.id.to_s.downcase
+      return @cluster_roles_with_owners[key] if @cluster_roles_with_owners.key?(key)
+
+      @cluster_roles_with_owners[key] = read_cluster_role_with_owners(vm)
+    end
+
+    def forget_cluster_role_with_owners(vm)
+      @cluster_roles_with_owners&.delete(vm.id.to_s.downcase)
+    end
+
+    # The same four answers from the bulk index, which carries no owners.
+    def indexed_cluster_role(vm)
+      roles = cluster_role_index
+      return roles if roles.nil? || roles == :not_a_cluster
+
+      roles[vm.id.to_s.downcase] || roles["#{ROLE_NAME_PREFIX}#{vm.name}"] || :no_role
+    end
+
+    def read_cluster_role_with_owners(vm)
+      membership = cluster_membership_confirmed?
+      return :not_a_cluster if membership == false
+      return nil if membership.nil?
+
+      roles = read_through_flap(FLAP_READ_ATTEMPTS) do
+        Array(client.cluster_virtual_machine_roles.all(vm_id: vm.id)).flatten.compact
+      end
+      roles.find { |role| role_of_vm?(role, vm) } || :no_role
+    rescue StandardError => e
+      logger.warn "The cluster role of virtual machine #{vm.id} could not be read: #{e.class}: " \
+                  "#{e.message.to_s.lines.first.to_s.strip}"
+      nil
+    end
+
+    def role_of_vm?(role, vm)
+      role_id = role.virtual_machine_id
+      return role_id.to_s.casecmp(vm.id.to_s).zero? if role_id.present?
+
+      role.name.to_s.casecmp("#{ROLE_NAME_PREFIX}#{vm.name}").zero?
     end
 
     # The pause between retry attempts, on its own method so tests pin the CALLS
@@ -250,16 +291,7 @@ module ForemanHyperv
     # machine's id, or when the id is empty and the role's name matches.
     def readback_finds_role?(vm)
       roles = Array(client.cluster_virtual_machine_roles.all(vm_id: vm.id)).flatten.compact
-      wanted_role_name = "#{ROLE_NAME_PREFIX}#{vm.name}"
-      found = roles.any? do |role|
-        role_id = role.virtual_machine_id
-        if role_id.presence
-          role_id.to_s.casecmp(vm.id.to_s).zero?
-        else
-          role.name.to_s.casecmp(wanted_role_name).zero?
-        end
-      end
-      [found, nil]
+      [roles.any? { |role| role_of_vm?(role, vm) }, nil]
     rescue StandardError => e
       # A readback that cannot answer is not an absent readback.
       [false, e]

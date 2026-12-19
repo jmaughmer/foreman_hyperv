@@ -536,7 +536,7 @@ class HypervAutoFailbackTest < ActiveSupport::TestCase
   def test_an_edit_host_failback_ask_on_a_confident_stand_alone_refuses
     fog = EditFog.new([])
     cr = edit_cr(fog)
-    cr.stubs(:cluster_role_index).returns(:not_a_cluster)
+    cr.stubs(:cluster_role_with_owners).returns(:not_a_cluster)
 
     assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_WEB01, edit_attr('true')) }
 

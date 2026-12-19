@@ -58,7 +58,7 @@ module ForemanHyperv
       # role never reported the property (nil is the honest "no answer yet",
       # and a checked box is a change from it); the SCVMM form carries its own
       # HA ask and names no failback.
-      registration = scvmm_management? ? nil : vm_registration(vm)
+      registration = scvmm_management? ? nil : vm_registration(vm, with_owners: true)
       attr[:auto_failback] = registration.auto_failback if registration&.state == :clustered
       # The machine's own placement: a blank-path create rides SCVMM's pick
       # back (the row's Location), so the disabled edit field shows where the

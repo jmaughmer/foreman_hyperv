@@ -67,16 +67,23 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
   end
 
   class RolesDouble
-    attr_reader :calls
+    attr_reader :calls, :filters
 
     def initialize(roles)
       @roles = roles
       @calls = 0
+      @filters = []
     end
 
-    def all(_filters = nil)
+    # Like fog: a read that did not ask for owners answers none.
+    def all(filters = nil)
       @calls += 1
-      @roles
+      @filters << filters
+      return @roles unless filters.is_a?(Hash) && filters[:include_owners] == false
+
+      @roles.map do |role|
+        role.dup.tap { |copy| copy.attributes = role.attributes.merge(preferred_node_names: nil) }
+      end
     end
   end
 
@@ -244,7 +251,7 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     roles = RolesDouble.new([role])
     cr = build_cr(ContractFogDouble.new(roles))
 
-    registration = cr.vm_registration(ha_vm)
+    registration = cr.vm_registration(ha_vm, with_owners: true)
     ha = cr.cluster_ha_settings(ha_vm)
 
     assert_equal :clustered, registration.state
@@ -307,11 +314,12 @@ class HypervHaSettingsTest < ActiveSupport::TestCase
     roles = RolesDouble.new([role])
     cr = build_cr(ContractFogDouble.new(roles))
 
-    registration = cr.vm_registration(ha_vm)
+    registration = cr.vm_registration(ha_vm, with_owners: true)
     ha = cr.cluster_ha_settings(ha_vm)
 
     assert_equal :clustered, registration.state
     assert_predicate ha, :found?
+    assert_equal [{ vm_id: ha_vm.id }], roles.filters, 'one read, filtered to this machine'
     assert_equal 1, roles.calls,
                  'one page render reads the cluster role listing exactly once, whichever columns consume it'
   end

@@ -42,20 +42,19 @@ module ForemanHyperv
          'role of its own. Nothing was changed.')
 
     # No id, a raising cluster, or an unaskable fog answer :unknown — never a stand-alone verdict.
-    def vm_registration(vm)
+    # with_owners: true reads this one machine's role; the VM list uses the bulk index.
+    def vm_registration(vm, with_owners: false)
       return scvmm_registration(vm) if scvmm_management?
 
       return Registration.new(state: :unknown) if vm.id.blank?
 
-      roles = cluster_role_index
-      return Registration.new(state: :unknown) if roles.nil?
-      return Registration.new(state: :standalone_no_cluster, owner_node: reading_node(vm)) if roles == :not_a_cluster
+      role = with_owners ? cluster_role_with_owners(vm) : indexed_cluster_role(vm)
+      return Registration.new(state: :unknown) if role.nil?
+      return Registration.new(state: :standalone_no_cluster, owner_node: reading_node(vm)) if role == :not_a_cluster
 
-      role = roles[vm.id.to_s.downcase] || roles["#{ClusterRoles::ROLE_NAME_PREFIX}#{vm.name}"]
-      if role
-        failback = role.auto_failback
+      unless role == :no_role
         return Registration.new(state: :clustered, owner_node: role.owner_node,
-                                cluster_name: endpoint_cluster&.name, auto_failback: failback)
+                                cluster_name: endpoint_cluster&.name, auto_failback: role.auto_failback)
       end
 
       if vm.path.to_s.include?('\\ClusterStorage\\')
@@ -149,11 +148,8 @@ module ForemanHyperv
       # pause entirely. A cold verdict still probes once, memoised.
       return HASettings.new(state: :not_found) if cached_cluster_verdict == false
 
-      roles = cluster_role_index
-      return HASettings.new(state: :not_found) if roles.nil? || roles == :not_a_cluster
-
-      role = roles[vm.id.to_s.downcase] || roles["#{ClusterRoles::ROLE_NAME_PREFIX}#{vm.name}"]
-      return HASettings.new(state: :not_found) unless role
+      role = cluster_role_with_owners(vm)
+      return HASettings.new(state: :not_found) if role.nil? || role.is_a?(Symbol)
 
       attrs = role.attributes
       HASettings.new(state: :found,
@@ -200,6 +196,7 @@ module ForemanHyperv
         end
 
       client.set_cluster_virtual_machine_role_owner_nodes(id: vm.id, owner_nodes: canonical, computer_name: nil)
+            .tap { forget_cluster_role_with_owners(vm) }
     rescue Fog::Hyperv::Errors::RolePropertyWriteRefused, Fog::Hyperv::Errors::ClusterRoleNotFound => e
       # fog's own refusal text rides as-is: it is not a template this plugin
       # owns, so it is sanitized (no % left to crash the message read) rather
@@ -240,19 +237,16 @@ module ForemanHyperv
     # (cluster_owner_choices), so an untouched save submits equal.
     def apply_preferred_owners(vm, submitted)
       names = Array(submitted).map { |node| node.to_s.strip }.reject(&:empty?)
-      ha = cluster_ha_settings(vm)
-      unless ha.found?
-        # A submission that names owners must not vanish: a failed role read
-        # refuses, and a confident stand-alone endpoint has no role to own.
-        roles = cluster_role_index
-        if names.any? && (roles.nil? || roles == :not_a_cluster)
-          raise ForemanHyperv::OperationRefused, OWNERS_ROLE_UNKNOWN_REFUSAL
-        end
+      role = cluster_role_with_owners(vm)
+      # Without a readable role (including a stand-alone machine on a cluster node),
+      # an edit that names owners must refuse instead of silently vanishing.
+      if role.nil? || role.is_a?(Symbol)
+        raise ForemanHyperv::OperationRefused, OWNERS_ROLE_UNKNOWN_REFUSAL if names.any?
 
         return
       end
 
-      current = ha.preferred_node_names
+      current = role.attributes[:preferred_node_names]
       return if current.is_a?(Array) && names.map(&:downcase) == current.map { |node| node.to_s.downcase }
 
       set_cluster_vm_preferred_owners(vm, names)
@@ -263,7 +257,7 @@ module ForemanHyperv
     # carries its own HA ask, and a machine the cluster reports no role for has
     # no failback setting to change — the ask refuses there.
     def apply_auto_failback(vm, value)
-      registration = scvmm_management? ? nil : vm_registration(vm)
+      registration = scvmm_management? ? nil : vm_registration(vm, with_owners: true)
       raise ForemanHyperv::OperationRefused, FAILBACK_EDIT_REFUSAL unless registration&.state == :clustered
 
       asked = Foreman::Cast.to_bool(value)
@@ -274,6 +268,7 @@ module ForemanHyperv
 
     def set_cluster_vm_auto_failback(vm, asked)
       client.set_cluster_virtual_machine_role_auto_failback(id: vm.id, auto_failback: asked, computer_name: nil)
+            .tap { forget_cluster_role_with_owners(vm) }
     rescue Fog::Hyperv::Errors::RolePropertyWriteRefused, Fog::Hyperv::Errors::ClusterRoleNotFound => e
       # fog's own refusal text rides as-is: it is not a template this plugin
       # owns, so it is sanitized rather than wrapped in a refusal of our own.

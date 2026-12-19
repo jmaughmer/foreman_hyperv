@@ -58,9 +58,14 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
       @calls = 0
     end
 
-    def all(_filters = nil)
+    # Like fog: a read that did not ask for owners answers none.
+    def all(filters = nil)
       @calls += 1
-      @roles
+      return @roles unless filters.is_a?(Hash) && filters[:include_owners] == false
+
+      @roles.map do |role|
+        role.dup.tap { |copy| copy.attributes = role.attributes.merge(preferred_node_names: nil) }
+      end
     end
   end
 
@@ -234,7 +239,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     cr.stubs(:validate_placement!)
     cr.stubs(:update_interfaces)
     cr.stubs(:update_volumes)
-    cr.stubs(:cluster_role_index).returns(roles.index_by { |role| role.virtual_machine_id.to_s.downcase })
+    cr.stubs(:cluster_role_with_owners).returns(roles.first || :no_role)
     [cr, vm]
   end
 
@@ -257,6 +262,16 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     cr.save_vm(VM_ID, edit_attr(%w[NODE1 node2]))
 
     assert_empty fog.writes
+  end
+
+  def test_clearing_the_selection_writes_the_empty_list
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr, = edit_cr(fog, roles: [owners_role(preferred: ['node1'])])
+
+    cr.save_vm(VM_ID, edit_attr(['']))
+
+    assert_equal 1, fog.writes.size
+    assert_empty fog.writes.first[:owner_nodes]
   end
 
   def test_a_form_without_the_control_changes_no_owners
@@ -300,10 +315,19 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     assert_equal %w[node2 node1], fog.writes.first[:owner_nodes]
   end
 
+  def test_an_owners_edit_on_a_machine_without_a_role_refuses
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr, = edit_cr(fog, roles: [])
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(%w[node2])) }
+
+    assert_empty fog.writes, 'a stand-alone machine on a cluster host has no role to own'
+  end
+
   def test_an_owners_edit_on_an_unreadable_role_refuses_instead_of_vanishing
     fog = OwnersFog.new(RolesDouble.new([]))
     cr, = edit_cr(fog, roles: [])
-    cr.stubs(:cluster_role_index).returns(nil)
+    cr.stubs(:cluster_role_with_owners).returns(nil)
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(%w[node2])) }
 
@@ -314,7 +338,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   def test_an_owners_edit_on_a_confident_stand_alone_refuses
     fog = OwnersFog.new(RolesDouble.new([]))
     cr, = edit_cr(fog, roles: [])
-    cr.stubs(:cluster_role_index).returns(:not_a_cluster)
+    cr.stubs(:cluster_role_with_owners).returns(:not_a_cluster)
 
     assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(%w[node2])) }
 
@@ -324,7 +348,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   def test_an_empty_stale_owners_key_never_bricks_a_save_on_an_unreadable_index
     fog = OwnersFog.new(RolesDouble.new([]))
     cr, = edit_cr(fog, roles: [])
-    cr.stubs(:cluster_role_index).returns(nil)
+    cr.stubs(:cluster_role_with_owners).returns(nil)
 
     cr.save_vm(VM_ID, edit_attr(['']))
 

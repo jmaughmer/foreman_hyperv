@@ -39,7 +39,7 @@
     # which would schedule a no-op update (and a refusal) on every
     # non-clustered edit — so the no-role surface renders nothing, exactly
     # like the preferred-owners control.
-    registration = new_host ? nil : compute_resource.vm_registration(f.object)
+    registration = new_host ? nil : compute_resource.vm_registration(f.object, with_owners: true)
     clustered_context = registration&.state == :clustered
     # The create form's box starts from the form object's own value (a
     # compute profile may seed it); the edit form's box starts from the
