@@ -1063,6 +1063,24 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal 1, nic.saves
   end
 
+  def test_a_new_mac_reaches_a_direct_adapter_and_an_equal_one_is_not_written
+    { '00-16-D3-CC-00-2B' => '00-16-D3-CC-00-2B', '00-16-D3-CC-00-1A' => '00:16:d3:cc:00:1a',
+      '' => '00:16:d3:cc:00:1a', nil => '00:16:d3:cc:00:1a' }.each do |asked, kept|
+      vm = RawApiVm.new({ generation: 2 }, persisted: true)
+      nic = NicRec.new(NIC_GUID)
+      nic.mac = '00:16:d3:cc:00:1a'
+      vm.network_adapters = NetworkAdaptersRec.new([nic])
+      cr, = build_cr
+      cr.unstub(:update_interfaces)
+
+      call_save_vm(cr, save_attrs(vm, interfaces_attributes: {
+                                    '0' => { id: '5', mac: asked, compute_attributes: { identity: NIC_GUID } }
+                                  }))
+
+      assert_equal kept, nic.mac, asked.inspect
+    end
+  end
+
   # The core mass-assign path receives Foreman's own NIC keys riding the
   # same payload; only the setters the fog models answer are written, and
   # the form's nested compute_attributes shape is unwrapped exactly as the
@@ -1202,6 +1220,18 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert cr.update_required?(old, changed), 'a MAC-only edit schedules the update'
     assert_not cr.update_required?(old, same), 'another spelling of the same address never does'
     assert_not cr.update_required?(old, blank), 'a blank ask folds nothing'
+  end
+
+  def test_update_required_sees_a_new_mac_of_a_direct_adapter
+    cr, = build_cr
+    adapter = Fog::Hyperv::Compute::NetworkAdapter.new(id: 'nic-1', mac_address: '0016D3CC001A')
+    adapter.stubs(:compute_attributes).returns({ identity: 'nic-1' })
+    old = cr.send(:set_vm_interfaces_attributes, stub('vm', interfaces: [adapter]), {})
+    row = ->(mac) { { interfaces_attributes: { '0' => { id: '5', mac: mac, identity: 'nic-1' } } } }
+
+    assert cr.update_required?(old, row.call('00:16:d3:cc:00:2b'))
+    assert_not cr.update_required?(old, row.call('00-16-D3-CC-00-1A')), 'another spelling is no change'
+    assert_not cr.update_required?(old, row.call('')), 'a blank field is no change'
   end
 
   def test_update_required_sees_a_dynamic_adapter_that_holds_the_right_mac

@@ -55,8 +55,10 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   class FakeNicRecord
     attr_reader :id, :mac, :compute_attributes
 
-    def initialize(id, physical: true, mac: nil, identity: nil)
+    def initialize(id, physical: true, mac: nil, identity: nil, removed: false, primary: false)
       @id = id
+      @removed = removed
+      @primary = primary
       @compute_attributes = identity ? { 'identity' => identity } : {}
       @physical = physical
       @mac = mac
@@ -65,6 +67,18 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
 
     def physical?
       @physical
+    end
+
+    def marked_for_destruction?
+      @removed
+    end
+
+    def primary?
+      @primary
+    end
+
+    def provision?
+      false
     end
 
     def mac=(value)
@@ -85,7 +99,8 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   class FakeHost
     prepend ForemanHyperv::HostManagedExtensions
 
-    attr_accessor :provider, :compute_resource, :name, :sync_error, :vm, :provision_method, :uuid
+    attr_accessor :provider, :compute_resource, :name, :sync_error, :vm, :provision_method, :uuid, :managed,
+                  :compute_object
     attr_writer :interfaces, :super_answer, :new_record
     attr_reader :failures, :updated, :assigned, :mac_match_ran, :power_up_ran
 
@@ -134,6 +149,10 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     # attributes= override runs before this and records what super receives.
     def attributes=(attrs)
       @assigned = attrs
+    end
+
+    def managed?
+      managed == true
     end
 
     # ActiveRecord's new_record?: the create guard reads it.
@@ -472,16 +491,70 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     end
   end
 
-  def test_a_new_mac_without_compute_attributes_still_reaches_an_scvmm_machine
-    rows = rest_rows(stored_host, [{ 'id' => 7, 'mac' => '00:16:d3:cc:00:2b' }])
+  def test_a_new_mac_without_compute_attributes_still_reaches_the_machine
+    { true => 'registered_mac', false => 'mac' }.each do |scvmm, key|
+      rows = rest_rows(stored_host(scvmm: scvmm), [{ 'id' => 7, 'mac' => '00:16:d3:cc:00:2b' }])
 
-    assert_equal %w[00:16:d3:cc:00:2b a-1], rows['0'].values_at('registered_mac', 'identity')
+      assert_equal %w[00:16:d3:cc:00:2b a-1], rows['0'].values_at(key, 'identity')
+    end
   end
 
   def test_other_requests_without_compute_attributes_do_not_touch_the_machine
     assert_nil rest_rows(stored_host, [{ 'id' => 7, 'mac' => '00-16-D3-CC-00-1A', 'ip' => '192.0.2.7' }])
     assert_nil rest_rows(stored_host, [{ 'type' => 'Nic::Managed', 'mac' => '00:16:d3:cc:00:2b' }])
     assert_nil rest_rows(stored_host.tap { |host| host.uuid = nil }, [{ 'id' => 7, '_destroy' => true }])
+  end
+
+  # ---- Foreman's interface API ------------------------------------------------
+
+  def test_interface_calls_that_concern_an_adapter_are_known
+    host = stored_host
+    [{ 'id' => 7, '_destroy' => true }, { 'id' => 7, 'mac' => '00:16:d3:cc:00:2b' },
+     { 'id' => 7, 'compute_attributes' => { 'vm_network_id' => 'net-1' } },
+     { 'type' => 'Nic::Managed', 'mac' => '00:16:d3:cc:00:2b' }].each do |row|
+      assert host.hyperv_interface_call?(row), row.inspect
+    end
+  end
+
+  def test_other_interface_calls_stay_with_foreman
+    [{ 'id' => 7, 'ip' => '192.0.2.7' }, { 'id' => 7, 'mac' => '00-16-D3-CC-00-1A' }, { 'type' => 'Nic::BMC' },
+     { 'type' => 'Nic::Managed', 'virtual' => true }, { 'id' => 8, '_destroy' => true }].each do |row|
+      assert_not stored_host.hyperv_interface_call?(row), row.inspect
+    end
+    new_row = { 'type' => 'Nic::Managed' }
+    assert_not stored_host.tap { |host| host.uuid = nil }.hyperv_interface_call?(new_row)
+    assert_not stored_host.tap { |host| host.provider = 'Libvirt' }.hyperv_interface_call?(new_row)
+  end
+
+  def test_an_adapter_on_the_machine_is_found_by_its_mac
+    adapter = Struct.new(:id, :mac).new('a-5', '00:16:d3:cc:00:2b')
+    host = stored_host
+    host.compute_object = Struct.new(:interfaces).new([adapter])
+
+    assert_equal 'a-5', host.hyperv_adapter_id('00-16-D3-CC-00-2B')
+    assert_nil host.hyperv_adapter_id('00:16:d3:cc:00:2c')
+    assert_nil host.hyperv_adapter_id('')
+    host.compute_object = nil
+    assert_nil host.hyperv_adapter_id('00:16:d3:cc:00:2b'), 'the machine could not be read'
+  end
+
+  def test_removing_the_primary_interface_is_refused_before_the_machine_changes
+    host = build_host
+    host.managed = true
+    host.interfaces = [FakeNicRecord.new(7, identity: 'a-1', removed: true, primary: true)]
+
+    assert_equal false, host.setComputeUpdate
+    assert_includes host.failures.first, 'cannot be removed'
+  end
+
+  def test_an_interface_that_never_had_an_adapter_can_be_removed
+    host = build_host
+    host.managed = true
+    host.interfaces = [FakeNicRecord.new(8, removed: true)]
+    host.define_singleton_method(:compute_object) { raise 'no adapter may be looked up for it' }
+
+    assert_equal true, host.setComputeUpdate, host.failures.inspect
+    assert_nil rest_rows(stored_host, [{ 'id' => 8, '_destroy' => true }]), 'the machine is not needed for it'
   end
 
   def test_an_array_submission_is_copied_under_string_indexes

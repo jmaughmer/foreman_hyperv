@@ -24,6 +24,11 @@ module ForemanHyperv
     # Foreman core names this hook camelCase; renaming would orphan the override.
     # rubocop:disable-next Naming/MethodName
     def setComputeUpdate
+      # Foreman refuses this too, but only after the adapter is gone.
+      if provider == 'Hyper-V' && hyperv_required_interface_removed?
+        return failure(_('The primary or provisioning interface of a managed host cannot be removed'))
+      end
+
       ret = super
       return ret unless ret && provider == 'Hyper-V'
 
@@ -104,7 +109,24 @@ module ForemanHyperv
       %w[light full].include?(mode) ? mode : 'full'
     end
 
+    # Whether a call of Foreman's interface API concerns an adapter of this machine.
+    def hyperv_interface_call?(row)
+      return false unless provider == 'Hyper-V' && uuid.present? && hyperv_adapter_row?(row)
+
+      row['id'].blank? || row['compute_attributes'].present? || hyperv_adapter_edit?(row)
+    end
+
+    # The id of the adapter on the machine that already has this MAC address.
+    def hyperv_adapter_id(mac)
+      wanted = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac)
+      compute_object&.interfaces.to_a.find { |adapter| adapter.mac == wanted }&.id if wanted
+    end
+
     private
+
+    def hyperv_required_interface_removed?
+      managed? && interfaces.any? { |nic| nic.marked_for_destruction? && (nic.primary? || nic.provision?) }
+    end
 
     # The deferral gate: an SCVMM-mode create whose job has not finished. The
     # job id rides the transient create-answer fog object core reuses throughout.
@@ -152,7 +174,9 @@ module ForemanHyperv
     end
 
     def hyperv_sync_interfaces
-      unmapped_ifaces = interfaces.select { |iface| iface.physical? && iface.compute_attributes['identity'].blank? }
+      unmapped_ifaces = interfaces.select do |iface|
+        iface.physical? && !iface.marked_for_destruction? && iface.compute_attributes['identity'].blank?
+      end
       return true if unmapped_ifaces.empty?
 
       logger.info "Mapping #{unmapped_ifaces.count} unknown interfaces for #{name}"
@@ -183,7 +207,7 @@ module ForemanHyperv
 
     # Foreman updates the machine only when the submission has compute attributes, under
     # either key spelling. An API request without them can still remove an adapter or
-    # change an SCVMM adapter's MAC, and the machine must not keep the old state.
+    # change its MAC, and the machine must not keep the old state.
     def hyperv_machine_edit?(attributes)
       return true if attributes.key?('compute_attributes') || attributes.key?(:compute_attributes)
       return false if uuid.blank?
@@ -196,11 +220,11 @@ module ForemanHyperv
     def hyperv_adapter_edit?(row)
       nic = hyperv_stored_nic(row['id'])
       return false unless nic
-      return true if hyperv_removal?(row)
+      # An interface that was never linked has no adapter to remove, so Foreman does it alone.
+      return hyperv_stored_identity(nic).present? if hyperv_removal?(row)
 
       mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(row['mac'])
-      compute_resource&.scvmm_management? && mac.present? &&
-        mac != FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac)
+      mac.present? && mac != FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac)
     end
 
     # The cast Rails itself uses to decide that a submitted row is a removal.
@@ -288,15 +312,20 @@ module ForemanHyperv
       nic = hyperv_stored_nic(row['id'])
       return row if nic.nil? || (compute['identity'] || compute[:identity]).present?
 
-      identity = (nic.compute_attributes || {})['identity'].presence
-      if identity.nil?
-        logger.warn "Interface #{nic.id} of #{name} has no known network adapter, so this request changes none"
-        return row
-      end
+      identity = hyperv_stored_identity(nic)
+      return row if identity.nil?
       return row.merge('compute_attributes' => nested.to_h.merge('identity' => identity)) if nested
 
       # In a flat row, name is Foreman's DNS name. It must not rename the adapter.
       row.except('name').merge('identity' => identity)
+    end
+
+    def hyperv_stored_identity(nic)
+      identity = (nic.compute_attributes || {})['identity'].presence
+      return identity if identity
+
+      logger.warn "Interface #{nic.id} of #{name} has no known network adapter, so this request changes none"
+      nil
     end
   end
 end

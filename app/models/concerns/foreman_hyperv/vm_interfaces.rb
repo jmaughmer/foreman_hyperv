@@ -124,8 +124,15 @@ module ForemanHyperv
       end
       apply_nic_writes(nic, attrs)
       apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
-      nic.mac ||= interface[:mac].presence
+      write_registered_mac(nic, interface[:mac])
       nic.save
+    end
+
+    # The adapter always has the MAC that Foreman has. An equal one is not written:
+    # Hyper-V refuses any MAC write while the machine runs.
+    def write_registered_mac(nic, mac)
+      asked = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac)
+      nic.mac = mac if asked && asked != FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac)
     end
 
     # Only an answer that actually carries an intent: a key absent or blank

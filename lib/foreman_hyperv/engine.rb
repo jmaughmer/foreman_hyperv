@@ -142,6 +142,8 @@ module ForemanHyperv
       Api::V2::ComputeResourcesController.prepend Api::V2::ComputeResourcesControllerHyperv
       Api::V2::ComputeResourcesController.include ForemanHyperv::SwitchHostsAction
 
+      Api::V2::InterfacesController.prepend Api::V2::InterfacesControllerHyperv
+
       # scvmm_fabric API: the same prepend-for-authorization, include-for-body
       # pair; the action module answers a non-SCVMM resource 422, never 500.
       Api::V2::ComputeResourcesController.include ForemanHyperv::ScvmmFabricAction

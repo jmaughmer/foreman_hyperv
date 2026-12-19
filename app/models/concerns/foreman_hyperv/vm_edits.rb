@@ -166,7 +166,8 @@ module ForemanHyperv
         asked = [iface.dig(:compute_attributes, :mac_address), iface[:mac_address], iface[:registered_mac],
                  iface[:stored_mac]]
                 .filter_map { |value| FogExtensions::Hyperv::NetworkAdapter.normalize_mac(value) }.first
-        iface[:mac] = asked if asked && iface[:mac].blank?
+        iface[:mac] = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(iface[:mac]) || asked
+        iface.delete(:mac) if iface[:mac].nil?
       end
     end
   end
