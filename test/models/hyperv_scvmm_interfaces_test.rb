@@ -493,7 +493,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   end
 
   def test_a_dynamic_mac_type_refuses_on_the_edit_too
-    cr = saved_cr
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
       cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
@@ -985,7 +985,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   end
 
   def test_an_update_of_a_refused_intent_never_reaches_the_wire
-    cr = saved_cr
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
 
     # A GUID-shaped network the fabric does not name: past the input gate
     # (GUID-only), the membership gate refuses — still before any wire.

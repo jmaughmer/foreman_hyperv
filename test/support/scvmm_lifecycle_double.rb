@@ -1,9 +1,12 @@
 # frozen_string_literal: true
 
+require_relative 'awakened_fog'
+
 # The fog world the SCVMM lifecycle and NIC-gate suites share: every consumed
 # request is scripted (an Exception answer raises, an Array answer queues) and
 # recorded, so the wire budgets and the refusal-before-wire claims are
-# counted, not inferred. The contract-drift gate is recording_client.rb's
+# counted, not inferred. A keyword the real request does not take fails the
+# test, and so does a call the test did not script. The contract-drift gate is recording_client.rb's
 # RecordingFogDouble + verify_fog_double!; this double scripts the answers
 # those suites need on top of the same request names.
 module TestSupport
@@ -61,6 +64,13 @@ module TestSupport
     # The device edit's default answer: every step done.
     DEVICES_COMPLETED = { steps: [], completed: true }.freeze
 
+    # The only requests a test may leave unscripted.
+    DEFAULTS = {
+      edit_scvmm_vm_devices: DEVICES_COMPLETED,
+      finish_scvmm_vm: FINISH_COMPLETED,
+      get_scvmm_fabric: {}.freeze
+    }.freeze
+
     attr_reader :calls
 
     def initialize(answers = {})
@@ -69,50 +79,32 @@ module TestSupport
     end
 
     REQUESTS.each do |request|
-      next if %i[get_scvmm_vm get_scvmm_job finish_scvmm_vm].include?(request)
+      next if request == :get_scvmm_vm
 
       define_method(request) do |**kwargs|
-        @calls << [request, kwargs]
-        answer = @answers.fetch(request, request == :edit_scvmm_vm_devices ? DEVICES_COMPLETED : {})
+        record(request, kwargs)
+        answer = scripted(request)
+        # An Array answer is a queue: one entry per call.
+        answer = answer.shift if answer.is_a?(Array)
         raise answer if answer.is_a?(Exception)
 
         answer
       end
     end
 
-    # The finisher's ONE call: the answer defaults to a completed run (the
-    # constant above); the finish-specific tests answer their own shape.
-    def finish_scvmm_vm(**kwargs)
-      @calls << [:finish_scvmm_vm, kwargs]
-      answer = @answers.fetch(:finish_scvmm_vm, FINISH_COMPLETED)
-      raise answer if answer.is_a?(Exception)
-
-      answer
-    end
-
     # The D3 lookup: a Hash of id=>row answers, a miss raises the sentinel.
     # The cached-SCVMM-ID hint rides the request (the plugin passes it);
     # the double answers by VMId either way.
-    def get_scvmm_vm(id: nil, scvmm_id: nil)
-      @calls << [:get_scvmm_vm, { id: id, scvmm_id: scvmm_id }]
+    def get_scvmm_vm(**kwargs)
+      record(:get_scvmm_vm, { id: nil, scvmm_id: nil }.merge(kwargs))
       rows = @answers[:get_scvmm_vm] || {}
+      id = kwargs[:id]
       return rows unless id
 
       row = rows[id]
       raise Fog::Errors::NotFound, "no virtual machine matches #{id}" if row.nil?
 
       row
-    end
-
-    # The job read: an Array answer queues (the poll's failed-read leg), a
-    # single answer repeats.
-    def get_scvmm_job(id:)
-      @calls << [:get_scvmm_job, { id: id }]
-      answer = @answers[:get_scvmm_job]
-      answer = answer.shift if answer.is_a?(Array)
-      raise answer if answer.is_a?(Exception)
-
-      answer
     end
 
     # The fog collection's .new answers the scripted server models: the class
@@ -131,6 +123,31 @@ module TestSupport
 
     def kwargs_for(request)
       @calls.filter_map { |(name, kwargs)| kwargs if name == request }
+    end
+
+    private
+
+    # Minitest::Assertion is not a StandardError, so no rescue in the code
+    # under test can hide it.
+    def scripted(request)
+      @answers.fetch(request) do
+        DEFAULTS.fetch(request) { raise Minitest::Assertion, "this test did not script an answer for #{request}" }
+      end
+    end
+
+    def record(request, kwargs)
+      real = AwakenedFog.real
+      raise Minitest::Assertion, "fog has no request #{request}" unless real.public_method_defined?(request)
+
+      takes = real.instance_method(request).parameters
+      unknown = kwargs.keys - takes.map(&:last)
+      missing = takes.filter_map { |kind, name| name if kind == :keyreq } - kwargs.keys
+      unless unknown.empty? && missing.empty?
+        raise Minitest::Assertion,
+              "#{request} was called wrongly: unknown #{unknown.inspect}, missing #{missing.inspect}"
+      end
+
+      @calls << [request, kwargs]
     end
   end
 end

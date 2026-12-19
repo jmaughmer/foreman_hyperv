@@ -739,7 +739,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   end
 
   def test_a_clean_machine_is_removed_with_the_route_and_ride_cleaned
-    cr = build_scvmm_cr
+    cr = build_scvmm_cr(remove_scvmm_vm: { removed: true })
     cr.expects(:drop_cluster_route).with(VM_GUID)
     cr.expects(:abandon_bootdisk_ride).with(VM_GUID)
 
@@ -762,6 +762,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   def test_the_destroy_forgets_the_machine_s_hint
     cr = build_scvmm_cr(
+      remove_scvmm_vm: { removed: true },
       get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     previous_cache = Rails.cache
@@ -791,6 +792,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   def test_the_finisher_reconciles_and_powers_on
     cr = build_scvmm_cr(
+      start_scvmm_vm: { started: true },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
     )
     cr.stubs(:sleep)
@@ -1208,6 +1210,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   def test_a_blank_or_all_zero_adapter_mac_preserves_the_nic_mac
     [nil, '', '00:00:00:00:00:00'].each do |raw|
       cr = build_scvmm_cr(
+        start_scvmm_vm: { started: true },
         get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
         finish_scvmm_vm: { vm: { id: VM_GUID },
                            network_adapters: [{ id: 'adapter-1', mac_address: raw }],
@@ -1232,6 +1235,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   def test_a_nic_less_template_reconciles_cleanly_and_powers_on
     cr = build_scvmm_cr(
+      start_scvmm_vm: { started: true },
       get_scvmm_vm: { SCVMM_ID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } },
       finish_scvmm_vm: { vm: { id: VM_GUID }, network_adapters: [], steps: [], completed: true }
     )

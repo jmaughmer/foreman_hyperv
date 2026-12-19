@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative 'awakened_fog'
+
 # Contract-verified test doubles. Ad-hoc Struct/stub doubles drifted
 # from the real Fog::Hyperv::Compute::Real and Host::Managed classes — that
 # drift caused a long run of regressions the suites could not see, including
@@ -76,30 +78,7 @@ module ContractHelper
   ].freeze
 
   def verify_fog_double!(double)
-    # The provider's service class is Fog::Hyperv::Compute (the constant
-    # Fog::Compute::Hyperv::Real this line first named does not exist — a dead
-    # letter helper could hide even its own NameError until a test called it).
-    # And the collection readers (servers, clusters, …) are only materialized
-    # onto Real when fog-core AWAKENS the service — the first client built.
-    # The double shadows a live client, so verify the awakened shape: one
-    # throwaway construction, whose connect builds the WinRM object without
-    # dialing anything until a command runs.
-    unless Fog::Hyperv::Compute::Real.public_method_defined?(:servers)
-      # The awakening runs fog's service .new, which takes the MOCK branch
-      # whenever anything earlier called Fog.mock! — and the mock branch
-      # never materializes the readers onto Real. Step out of mocking for
-      # the one throwaway construction, then put the coat back on: the
-      # suite's mocked world must not notice this helper ran.
-      was_mocking = Fog.mocking?
-      Fog.unmock! if was_mocking
-      begin
-        Fog::Hyperv::Compute.new(hyperv_endpoint: 'http://contract.invalid:5985/wsman',
-                                 hyperv_username: 'contract', hyperv_password: 'contract')
-      ensure
-        Fog.mock! if was_mocking
-      end
-    end
-    verify_public_contract!(Fog::Hyperv::Compute::Real, *FOG_CLIENT_CONTRACT)
+    verify_public_contract!(TestSupport::AwakenedFog.real, *FOG_CLIENT_CONTRACT)
     FOG_CLIENT_CONTRACT.each do |m|
       assert double.respond_to?(m), "fog double is missing ##{m}"
     end
