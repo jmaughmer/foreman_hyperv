@@ -7,18 +7,8 @@ module ForemanHyperv
   # power window's stand-in; every other caller gets the real read and its
   # real NotFound. The contract mirrors PowerWindow (the constructor span).
   module StatusWindow
+    extend IsolatedWindow
+
     KEY = :foreman_hyperv_status_window
-
-    def self.open
-      previous = ActiveSupport::IsolatedExecutionState[KEY]
-      ActiveSupport::IsolatedExecutionState[KEY] = true
-      yield
-    ensure
-      ActiveSupport::IsolatedExecutionState[KEY] = previous
-    end
-
-    def self.open?
-      ActiveSupport::IsolatedExecutionState[KEY] == true
-    end
   end
 end
