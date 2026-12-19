@@ -74,6 +74,8 @@
   Foreman.
 - Grey out the switches that the chosen Hyper-V host does not have. The form read
   the answer under a key that Foreman removes, so every switch stayed selectable.
+- Offer every power action of Foreman: reset, power cycle and forced power off
+  failed, and a soft reboot cut the power.
 - Round-trip the SCVMM identity through the fog extensions: adapters carry
   their fabric keys (core's change-detect sees an SCVMM NIC change), and the
   input gate's identifier lists carry the fabric references, stricter than the
