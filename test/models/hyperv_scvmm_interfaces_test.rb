@@ -792,6 +792,32 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
+  # The form keeps sending the pool, so the pool must not hide the new address.
+  def test_a_mac_changed_in_foreman_wins_over_the_pool_that_gave_the_old_one
+    summary = { network_adapters: [{ id: ADAPTER_ID, mac_address_pool_id: MAC_POOL_ID, mac_address: '0016D3CC001A' }] }
+    ask = { identity: ADAPTER_ID, mac_address_pool_id: MAC_POOL_ID }
+    cr = saved_cr(get_scvmm_vm_display_summary: summary)
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => ask.merge(registered_mac: '00:16:d3:cc:00:2b') })
+
+    row = device_row(cr, 'set')
+    assert_equal '00:16:d3:cc:00:2b', row[:mac_address]
+    assert_not row.key?(:mac_address_pool)
+
+    same = saved_cr(get_scvmm_vm_display_summary: summary)
+    same.save_vm(VM_GUID, interfaces_attributes: { '0' => ask.merge(registered_mac: '00:16:d3:cc:00:1a') })
+
+    assert_equal 0, same.client.call_count(:edit_scvmm_vm_devices), 'an unchanged address writes nothing'
+  end
+
+  def test_the_save_answers_the_mac_addresses_that_were_written
+    written = [{ action: 'add', id: ADAPTER_ID, mac_address: '00:16:d3:cc:00:2b', from_pool: true }]
+    cr = saved_cr(edit_scvmm_vm_devices: { steps: [], network_adapters: written, completed: true })
+
+    vm = cr.save_vm(VM_GUID, interfaces_attributes: { '1' => { mac_address_pool_id: MAC_POOL_ID } })
+
+    assert_equal written, vm.scvmm_written_adapters
+  end
+
   # An edit naming a DIFFERENT static MAC rides the set verbs' path (the
   # adapter's MAC changes; the running-machine refusal rides a later commit).
   def test_an_edit_naming_a_different_static_mac_sets_it

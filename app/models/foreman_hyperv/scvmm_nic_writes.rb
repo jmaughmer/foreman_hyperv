@@ -76,7 +76,9 @@ module ForemanHyperv
 
       adapters.first(nics.size).each_with_index do |adapter, index|
         nic = nics[index]
-        nic.compute_attributes = (nic.compute_attributes || {}).merge('identity' => adapter[:id].to_s)
+        # The MAC lands below; a leftover request would hide a later change of it.
+        kept = (nic.compute_attributes || {}).except('mac_address')
+        nic.compute_attributes = kept.merge('identity' => adapter[:id].to_s)
         # A powered-off dynamic-MAC adapter reports nil, "", or all-zero: the
         # guard preserves the NIC's MAC, and only the identity rides the row.
         mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(adapter[:mac_address].to_s.delete(':-'))
@@ -117,6 +119,7 @@ module ForemanHyperv
     end
 
     def scvmm_adapter_change(vm, compute, row)
+      compute = scvmm_without_answered_pool(compute, row)
       scvmm_gate_nic(compute)
       scvmm_refuse_logical_switch_edit!(compute, row)
       scvmm_refuse_network_clear!(compute, row)
@@ -140,14 +143,19 @@ module ForemanHyperv
       { action: 'add', **scvmm_nic_edits(compute), **mac, **scvmm_ip_edit(compute, nil) }
     end
 
-    # An address or a pool the adapter already answers for is never asked again:
-    # a second save must not take a second address.
+    # A second save must not take a second address. The form keeps sending the pool
+    # that gave the first one, and that pool must not hide a MAC changed in Foreman.
+    def scvmm_without_answered_pool(compute, row)
+      pool = compute[:mac_address_pool_id].presence
+      pool && scvmm_pool_grant_held?(row, pool) ? compute.merge(mac_address_pool_id: nil) : compute
+    end
+
     def scvmm_mac_edit(compute, row)
       ask = scvmm_nic_mac_ask(compute)
       return scvmm_mac_already_held?(row, ask) ? {} : { mac_address: ask } if ask
 
       pool = compute[:mac_address_pool_id].presence
-      pool && !scvmm_pool_grant_held?(row, pool) ? { mac_address_pool: pool } : {}
+      pool ? { mac_address_pool: pool } : {}
     end
 
     def scvmm_ip_edit(compute, row)

@@ -33,7 +33,10 @@
 - Save every adapter and disk change of an edited SCVMM machine in one remote
   call. All rows are checked before anything is written, a step that fails is
   named in the error, and an adapter added without a MAC address or a MAC
-  address pool is refused, because it would get a dynamic address.
+  address pool is refused, because it would get a dynamic address. The address
+  that a pool or the adapter's own field gives is stored on the Foreman
+  interface, and a MAC address changed in Foreman later is written to an adapter
+  that first got its address from a pool.
 - Carry the machine settings the control plane can: dynamic memory (with its
   minimum and maximum), the high-availability ask, and the cluster's preferred
   owners (in the cluster's priority order, never sorted). TPM is refused

@@ -105,6 +105,9 @@ module FogExtensions
       # Boot-disk media mode for the generator: 'light' or 'full'.
       attr_accessor :bootdisk_mode
 
+      # The adapters whose MAC address the last SCVMM save wrote; the host stores the addresses.
+      attr_accessor :scvmm_written_adapters
+
       # SCVMM create-form placement/image state: read by _base_scvmm and
       # round-tripped through scvmm_preview_vm; fog never persists these.
       attr_accessor :vm_host, :vm_template_id, :hardware_profile_id, :storage_classification_id

@@ -198,6 +198,58 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     assert_empty host.failures
   end
 
+  # ---- the MAC addresses an SCVMM save wrote ------------------------------------
+
+  SavedMachine = Struct.new(:scvmm_written_adapters)
+  SavedNic = Struct.new(:mac, :compute_attributes, :fresh, :saved) do
+    def physical?
+      true
+    end
+
+    def new_record?
+      fresh
+    end
+
+    def marked_for_destruction?
+      false
+    end
+
+    def save!
+      self.saved = true
+    end
+  end
+
+  def saved_host(written, *nics)
+    host = build_host(super_answer: SavedMachine.new(written))
+    host.interfaces = nics
+
+    assert_equal true, host.setComputeUpdate, host.failures.inspect
+    host
+  end
+
+  def test_a_mac_from_a_pool_is_stored_on_the_new_interface
+    stated = SavedNic.new('00:16:d3:cc:00:1c', {}, true)
+    blank = SavedNic.new('', { 'mac_address_pool_id' => 'pool-1' }, true)
+    saved_host([{ action: 'add', id: 'a-1', mac_address: '00:16:D3:CC:00:2B', from_pool: true },
+                { action: 'add', id: 'a-2', mac_address: '00:16:d3:cc:00:1c', from_pool: false }], stated, blank)
+
+    assert_equal ['00:16:d3:cc:00:2b', { 'mac_address_pool_id' => 'pool-1', 'identity' => 'a-1' }, true],
+                 [blank.mac, blank.compute_attributes, blank.saved]
+    assert_equal ['00:16:d3:cc:00:1c', { 'identity' => 'a-2' }, true],
+                 [stated.mac, stated.compute_attributes, stated.saved]
+  end
+
+  def test_a_mac_written_to_an_existing_adapter_replaces_the_stored_one
+    other = SavedNic.new('00:16:d3:cc:00:1a', { 'identity' => 'a-1' }, false)
+    nic = SavedNic.new('00:16:d3:cc:00:1b', { 'identity' => 'a-2', 'mac_address' => '00:16:d3:cc:00:2b',
+                                              'mac_address_pool_id' => 'pool-1' }, false)
+    saved_host([{ action: 'set', id: 'A-2', mac_address: '00:16:d3:cc:00:2b', from_pool: false }], other, nic)
+
+    assert_equal '00:16:d3:cc:00:2b', nic.mac
+    assert_equal %w[identity], nic.compute_attributes.keys, 'an answered request must not hide a later change'
+    assert_nil other.saved, 'the other interface is not touched'
+  end
+
   def test_other_providers_pass_the_super_answer_through
     host = build_host(provider: 'Libvirt', super_answer: false)
     host.sync_error = ArgumentError.new('the sync must not run')

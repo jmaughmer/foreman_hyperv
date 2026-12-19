@@ -38,7 +38,10 @@ module ForemanHyperv
       return if devices[:network_adapters].empty? && devices[:hard_drives].empty?
 
       result = client.edit_scvmm_vm_devices(**scvmm_vm_ref(vm), **devices)
-      return if result[:completed]
+      if result[:completed]
+        vm.scvmm_written_adapters = result[:network_adapters]
+        return
+      end
 
       details = scvmm_finish_failure_details(result)
       logger.warn "Hyperv #{name}: the SCVMM device edit did not complete: #{details}"

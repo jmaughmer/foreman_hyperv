@@ -12,7 +12,7 @@ require_relative 'awakened_fog'
 module TestSupport
   class ScvmmLifecycleServerDouble
     attr_reader :row, :id, :scvmm_id, :starts, :reloads
-    attr_accessor :scvmm_job_id, :scvmm_status, :scvmm_planned_macs
+    attr_accessor :scvmm_job_id, :scvmm_status, :scvmm_planned_macs, :scvmm_written_adapters
 
     def initialize(row)
       @row = row
@@ -62,7 +62,7 @@ module TestSupport
     FINISH_COMPLETED = { vm: {}, network_adapters: [], steps: [], completed: true }.freeze
 
     # The device edit's default answer: every step done.
-    DEVICES_COMPLETED = { steps: [], completed: true }.freeze
+    DEVICES_COMPLETED = { steps: [], network_adapters: [], completed: true }.freeze
 
     # The only requests a test may leave unscripted.
     DEFAULTS = {

@@ -30,6 +30,7 @@ module ForemanHyperv
       ret = super
       return ret unless ret && provider == 'Hyper-V'
 
+      scvmm_keep_written_macs(ret)
       hyperv_sync_interfaces
       true
     rescue StandardError => e
@@ -122,6 +123,37 @@ module ForemanHyperv
       scvmm_async_nic_deferral? && provision_method.to_s != 'bootdisk'
     end
 
+    # SCVMM picks the MAC of an adapter that takes one from a pool, and the adapter's
+    # own field can name one. Foreman stores every address that the save wrote.
+    def scvmm_keep_written_macs(machine)
+      written = machine.respond_to?(:scvmm_written_adapters) ? Array(machine.scvmm_written_adapters) : []
+      written.each do |adapter|
+        mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(adapter[:mac_address])
+        nic = scvmm_nic_for(adapter, mac)
+        next unless nic
+
+        # The address field is answered. A pool stays only if it gave this address.
+        answered = adapter[:from_pool] ? %w[mac_address] : %w[mac_address mac_address_pool_id]
+        kept = (nic.compute_attributes || {}).except(*answered)
+        nic.compute_attributes = kept.merge('identity' => adapter[:id].to_s)
+        nic.mac = mac if mac
+        nic.reset_dhcp_record_cache if nic.respond_to?(:reset_dhcp_record_cache)
+        nic.save!
+      end
+    end
+
+    # A changed adapter is known by its id. An added one is a new interface without
+    # an id: the one with its MAC, else the first that still needs a MAC.
+    def scvmm_nic_for(adapter, mac)
+      identity = ->(nic) { (nic.compute_attributes || {})['identity'].to_s }
+      nics = interfaces.select(&:physical?)
+      return nics.find { |nic| identity.call(nic).casecmp?(adapter[:id].to_s) } unless adapter[:action] == 'add'
+
+      added = nics.select { |nic| nic.new_record? && identity.call(nic).empty? && !nic.marked_for_destruction? }
+      added.find { |nic| mac && FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac) == mac } ||
+        added.find { |nic| nic.mac.blank? } || added.first
+    end
+
     def hyperv_sync_interfaces
       unmapped_ifaces = interfaces.select { |iface| iface.physical? && iface.compute_attributes['identity'].blank? }
       return true if unmapped_ifaces.empty?
@@ -142,7 +174,8 @@ module ForemanHyperv
         end
 
         logger.debug "Orchestration::Compute: nic #{nic.inspect} assigned to #{selected_nic.inspect}"
-        nic.mac ||= selected_nic.mac
+        # The form posts an empty MAC field as ''.
+        nic.mac = selected_nic.mac if nic.mac.blank?
         # save! — a NIC that cannot save leaves its identity unmapped, and
         # the silent no-op used to let the sync answer "done" on a row that
         # never landed.
