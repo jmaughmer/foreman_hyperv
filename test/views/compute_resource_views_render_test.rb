@@ -246,6 +246,20 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_includes html, 'None', 'the card answers from the count alone'
   end
 
+  test 'a user who may not destroy a machine sees the checkpoints without a delete link' do
+    stub_show_context
+    vm = vm_double
+    vm.stubs(:checkpoint_count).returns(1)
+    vm.stubs(:load_display_summary!).returns(true)
+    @cr.stubs(:vm_checkpoints).with(vm).returns([{ id: 'cp-1', name: 'before-upgrade' }])
+    User.current = users(:one)
+
+    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+
+    assert_includes html, 'before-upgrade'
+    assert_no_match(/data-confirm="Delete checkpoint/, html)
+  end
+
   test 'a nil count falls back to the lazy list, and a failed lazy read rides an honest line' do
     stub_show_context
     vm = vm_double

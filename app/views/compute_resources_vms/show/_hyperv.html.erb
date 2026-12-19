@@ -141,12 +141,14 @@
               <td><%= checkpoint[:name] %></td>
               <td>
                 <%= checkpoint[:creation_time] || checkpoint[:added_time] %>
-                <%= link_to _('Delete'),
-                            remove_vm_checkpoint_path(compute_resource_id: @compute_resource,
-                                                      id: @vm.identity,
-                                                      checkpoint_id: checkpoint[:id]),
-                            method: :delete,
-                            data: { confirm: _('Delete checkpoint %{name}?') % { name: checkpoint[:name] } } %>
+                <% if authorized_for(controller: 'compute_resources_vms', action: 'destroy', auth_object: @compute_resource) -%>
+                  <%= link_to _('Delete'),
+                              remove_vm_checkpoint_path(compute_resource_id: @compute_resource,
+                                                        id: @vm.identity,
+                                                        checkpoint_id: checkpoint[:id]),
+                              method: :delete,
+                              data: { confirm: _('Delete checkpoint %{name}?') % { name: checkpoint[:name] } } %>
+                <% end -%>
               </td>
             </tr>
           <% end -%>

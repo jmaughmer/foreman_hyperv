@@ -56,7 +56,9 @@ module ForemanHyperv
                                       'port than provisioning uses. iso_upload probes the URL ' \
                                       'for TCP reachability before staging; the node\'s own pull ' \
                                       'is the end-to-end proof. Blank with a blank unattended ' \
-                                      'URL keeps transfers dormant.'))
+                                      'URL keeps transfers dormant. A boot disk can hold tokens and ' \
+                                      'network settings, and the unattended URL is often http: use ' \
+                                      'an https URL here.'))
               setting(:hyperv_bootdisk_async_pull_mb,
                       type: :integer,
                       default: 5,
@@ -71,9 +73,9 @@ module ForemanHyperv
                       type: :string,
                       default: '',
                       full_name: N_('Hyper-V boot disk pull CA thumbprint'),
-                      description: N_('Optional SHA-256 certificate thumbprint (64 hex digits) the ' \
-                                      'Hyper-V host verifies the boot disk pull server against ' \
-                                      'before it fetches. Blank (the default) keeps the host\'s ' \
+                      description: N_('Optional SHA-256 thumbprint (64 hex digits) of the boot disk ' \
+                                      'pull server\'s certificate or of its CA, which the Hyper-V ' \
+                                      'host checks before it fetches. Blank (the default) keeps the host\'s ' \
                                       'own certificate validation; a value that is not 64 hex ' \
                                       'digits refuses the transfer before the wire.'))
               setting(:hyperv_keep_session,
