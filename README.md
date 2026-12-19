@@ -160,8 +160,10 @@ The node pulls `/bootdisk-pull/<nonce>.iso` and verifies HTTP status, byte
 count and sha256 before moving it into place; confidentiality is whatever the
 wire provides, so serve the pull over TLS where clear text is unwelcome — or
 set `hyperv_bootdisk_pull_ca_thumbprint` (global, blank default) to the
-server certificate's SHA-256 thumbprint (64 hex digits): the host then verifies
-the pull server against it before it fetches, a blank value keeps the host's
+SHA-256 thumbprint (64 hex digits) of the server certificate or of the CA that
+issued it. The host then verifies the pull server against it before it fetches;
+with a CA thumbprint the host name and the dates of the certificate must be
+right as well. A blank value keeps the host's
 own certificate validation, and a value that is not a thumbprint refuses the
 transfer before the wire. Images larger than `hyperv_bootdisk_async_pull_mb`
 (5 by default) transfer in
