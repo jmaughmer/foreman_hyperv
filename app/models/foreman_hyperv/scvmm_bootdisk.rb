@@ -233,8 +233,7 @@ module ForemanHyperv
 
     # The data plane rides the OWNING NODE's direct client: client_for_node
     # composes it at the fabric-reported identity, and the SCVMM options
-    # stay on the primary client only (the D1 posture — the data plane
-    # never changes shape).
+    # stay on the primary client only.
     def bootdisk_node_client(server)
       return super unless scvmm_management?
 
@@ -334,12 +333,6 @@ module ForemanHyperv
       []
     end
 
-    # A CSV name that names no root drops — and WARNS, naming itself with
-    # the reason: the silent drop was the trap (the
-    # path-shaped names dropped here answered roots=[] all the way to the
-    # attach). The guards stay: an empty name or a traversal segment names
-    # no root; so does a shape the gate cannot carry (a UNC share, a
-    # drive-relative spelling) — dropped, never guessed.
     # The drive-rooted shape gate: a Location without one is not a storage
     # root, and the refusal lands before any staging.
     def scvmm_hosting_root!(server, step, phase)

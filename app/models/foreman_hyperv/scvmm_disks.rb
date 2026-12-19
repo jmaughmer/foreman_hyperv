@@ -97,7 +97,7 @@ module ForemanHyperv
       end
     end
 
-    # The online expand (the D2 decision): the drive's own size is the comparison, the
+    # The online expand: the drive's own size is the comparison, the
     # whole-GiB bound is the wire's unit, and a shrink refuses. An unchanged
     # size is a no-op — the form re-submits the disk's current size on every
     # save, and the wire pays no read for it.

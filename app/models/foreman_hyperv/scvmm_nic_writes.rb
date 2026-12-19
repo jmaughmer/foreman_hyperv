@@ -49,7 +49,7 @@ module ForemanHyperv
          'the adapter and add one without the network, or change the binding in the VMM console.')
 
     # The grant families the adapter row answers: the pool the row holds, the
-    # addresses it holds, and the ask's Foreman address (D7). One table serves
+    # addresses it holds, and Foreman's own address for it. One table serves
     # the revoke and the grant legs, so the two can never disagree.
     IP_FAMILIES = [
       { pool: :ipv4_address_pool_id, addresses: :ipv4_addresses, address: :ip },

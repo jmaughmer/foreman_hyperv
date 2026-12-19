@@ -35,7 +35,7 @@ module ForemanHyperv
     end
 
     # The VMM server the control plane names; blank falls to fog's localhost
-    # default (the D1 posture: -ComputerName localhost on the VMM server itself).
+    # default (-ComputerName localhost on the VMM server itself).
     def hyperv_scvmm_server
       attrs[:hyperv_scvmm_server]
     end
@@ -60,10 +60,7 @@ module ForemanHyperv
       attrs[:hyperv_scvmm_job_timeout] = whole_seconds(value)
     end
 
-    # The wait the job wait actually rides. A legacy stored value — the
-    # pre-0.3.0 window era's seconds, every one below the new floor — reads as
-    # the default: the old number never meant the async wait, and repairing it
-    # silently would invent an operator intent the field never carried.
+    # The wait in seconds. A value below the allowed range reads as the default.
     def effective_scvmm_job_timeout
       value = hyperv_scvmm_job_timeout
       value.is_a?(Integer) && SCVMM_JOB_TIMEOUT_RANGE.cover?(value) ? value : SCVMM_JOB_TIMEOUT_DEFAULT
@@ -131,10 +128,8 @@ module ForemanHyperv
                         value: value, min: SCVMM_PORT_RANGE.min, max: SCVMM_PORT_RANGE.max))
     end
 
-    # A set timeout owes the new range; a blank one stands aside for the
-    # default. A legacy window-era value (< the floor) rides unrefused — it
-    # reads as the default, and refusing it would force a re-save on a field
-    # the operator never touched.
+    # Blank uses the default. A value below the range is accepted and reads as
+    # the default; a value above it is refused.
     def hyperv_scvmm_job_timeout_shape
       value = hyperv_scvmm_job_timeout
       return if value.nil?

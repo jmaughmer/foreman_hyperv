@@ -187,7 +187,7 @@ module ForemanHyperv
     end
 
     # Gate 6 — Static IP pools: subnet membership, address family, and
-    # availability. The Foreman-IP-first grant (D7) rides the grant step,
+    # availability. Foreman's own address is granted first, in the grant step,
     # which carries the NIC's own address when Foreman allocated one.
     def scvmm_gate_ip_pools(compute, subnet)
       scvmm_gate_static_family!(compute, :ipv4_address_type, :ipv4_address_pool_id, 'IPv4')
@@ -209,7 +209,7 @@ module ForemanHyperv
 
     # The row's own Foreman answers ride the merge — the compute
     # attributes carry the form's fabric intent, and the interface's ip/ip6
-    # (Foreman's addresses, the D7 grant's) and registered_mac must not drop
+    # (Foreman's addresses, granted first) and registered_mac must not drop
     # with it. The registered MAC rides strictly as :registered_mac — never
     # :mac — so a pool adapter's known MAC never trips Gate 5's mutual
     # exclusion.

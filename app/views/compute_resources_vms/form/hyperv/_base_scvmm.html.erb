@@ -80,8 +80,8 @@
                               'node again, clear the list in the VMM console. Applies only while the machine is off.') } -%>
 <% end -%>
 
-<%# The image surface the :image capability adds: a template clone or a blank
-    machine on a hardware profile. Create-only, like the placement scope. -%>
+<%# What the machine is made from: a template clone, or a blank machine on a
+    hardware profile. Create-only, like the placement scope. -%>
 <%= select_f f, :vm_template_id, template_choices, :first, :last, { include_blank: true },
              label: _('VM template'), disabled: !new_host,
              data: { 'scvmm-locked': !new_host },

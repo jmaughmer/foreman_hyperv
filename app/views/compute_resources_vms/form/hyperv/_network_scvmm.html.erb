@@ -71,7 +71,7 @@
              help_inline: _('Leave interface MAC blank to auto-assign a static MAC from the selected pool.') %>
 
 <%# Address families: the pool is the knob that rides the grant; Foreman's own
-    NIC address rides first (the D7 posture), else the pool allocates. %>
+    NIC address rides first, else the pool allocates. %>
 <%= select_f f, :ipv4_address_type, [['Dynamic', _('Dynamic (default)')], ['Static', _('Static')]], :first, :last,
              { include_blank: true }, label: _('IPv4 address type'),
              onchange: 'hypervScvmmAddressTypeChange(this, "ipv4");' %>

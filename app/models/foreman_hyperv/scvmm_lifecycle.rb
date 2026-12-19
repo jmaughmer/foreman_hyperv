@@ -438,9 +438,8 @@ module ForemanHyperv
       raise Foreman::Exception, _('VM lacks CPUs')
     end
 
-    # The D3 wire identity: the VMId when the machine carries one, the SCVMM
-    # ID for a machine the library still holds. Every fog request resolves
-    # either.
+    # The id fog looks the machine up by: the VM ID when it has one, else the
+    # SCVMM ID (a machine still in the library has no VM ID).
     def scvmm_wire_id(vm)
       vm.id.presence || vm.scvmm_id
     end

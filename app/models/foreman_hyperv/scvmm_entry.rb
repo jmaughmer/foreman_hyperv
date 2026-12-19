@@ -83,7 +83,7 @@ module ForemanHyperv
       client.servers(attrs)
     end
 
-    # The D3 lookup (either GUID), the miss contract core expects, and the
+    # The lookup by either id, the miss contract core expects, and the
     # route warm: the owning VMHost's FQDN lands in the cluster-route cache so
     # the data plane (the bootdisk node dial) can find the node. A live
     # ride answers before any dial — the machine may not have materialized
