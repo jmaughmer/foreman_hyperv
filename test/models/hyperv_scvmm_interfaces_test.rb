@@ -671,6 +671,21 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
                  'an edit that carries no change composes no empty Set-'
   end
 
+  # The import stores the 0 that SCVMM reports, and the edit form sends it back.
+  def test_the_zero_vlan_of_an_untagged_adapter_is_no_vlan
+    row = { id: ADAPTER_ID, vm_network_id: NETWORK_ID, vlan_enabled: false, vlan_id: 0 }
+    ask = { 'identity' => ADAPTER_ID, 'vm_network_id' => NETWORK_ID, 'vlan_id' => '0' }
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [row] })
+    cr.save_vm(VM_GUID, 'interfaces_attributes' => { '0' => { 'id' => '5', 'compute_attributes' => ask } })
+
+    assert_not device_row(cr, 'set').key?(:vlan_id)
+
+    tagged = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [row.merge(vlan_enabled: true, vlan_id: 7)] })
+    tagged.save_vm(VM_GUID, 'interfaces_attributes' => { '0' => { 'id' => '5', 'compute_attributes' => ask } })
+
+    assert_equal false, device_row(tagged, 'set')[:vlans_enabled], 'a 0 on a tagged adapter removes the VLAN'
+  end
+
   def test_a_filled_manual_vlan_rides_the_edit
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
 

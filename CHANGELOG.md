@@ -42,6 +42,8 @@
 - Keep Secure Boot as it is when an SCVMM machine is saved from the web form.
   The form cannot show the current setting, and it used to turn Secure Boot off
   on every save. Choosing UEFI Secure Boot still turns it on.
+- Accept VLAN 0, the value SCVMM reports for an untagged adapter, as no VLAN.
+  An edit of an imported machine sends it back, and the save was refused.
 - Round-trip the SCVMM identity through the fog extensions: adapters carry
   their fabric keys (core's change-detect sees an SCVMM NIC change), and the
   input gate's identifier lists carry the fabric references, stricter than the
