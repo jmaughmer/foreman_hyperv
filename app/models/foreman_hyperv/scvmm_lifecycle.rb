@@ -27,8 +27,6 @@ module ForemanHyperv
     # high availability, and preferred owners ride the create/finish/set verbs
     # (the ScvmmVMSettings gates) and are no longer refused here.
     SCVMM_UNSUPPORTED_VM_KEYS = %i[tpm_enabled].freeze
-    # The unsupported keys whose ask is a boolean: only a TRUE ask refuses; the false form replays.
-    SCVMM_BOOLEAN_UNSUPPORTED_KEYS = %i[tpm_enabled].freeze
     # Keys the create reads ONLY nested (interfaces_attributes rows): a flat
     # top-level row key is refused naming the nesting, never dropped.
     SCVMM_FLAT_NIC_KEYS = %i[
@@ -162,9 +160,9 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, format(_(PLACEMENT_BOTH_REFUSAL)) if cloud && group
 
       if cloud.blank? && group.blank?
-        # A template (or an image) IS a placement: SCVMM rates and picks a host
-        # from it. Nothing at all is the only refusal.
-        if attr[:vm_host].blank? && attr[:vm_template_id].blank? && attr[:image_id].blank?
+        # A template IS a placement: SCVMM rates and picks a host from it.
+        # Nothing at all is the only refusal.
+        if attr[:vm_host].blank? && attr[:vm_template_id].blank?
           raise ForemanHyperv::OperationRefused, format(_(PLACEMENT_NONE_REFUSAL))
         end
 
@@ -228,22 +226,12 @@ module ForemanHyperv
       scvmm_find_fabric(rows, section, ref)
     end
 
+    # Only a true ask refuses: Foreman's rollback sends the false form again.
     def scvmm_refuse_unsupported_vm_keys!(attr)
-      key = SCVMM_UNSUPPORTED_VM_KEYS.find { |k| scvmm_unsupported_key_asked?(attr, k) }
+      key = SCVMM_UNSUPPORTED_VM_KEYS.find { |k| Foreman::Cast.to_bool(attr[k]) }
       return unless key
 
       raise ForemanHyperv::OperationRefused, format(_(UNSUPPORTED_KEY_REFUSAL), key: key)
-    end
-
-    # A boolean ask refuses only when it is TRUE: core's rollback replay carries
-    # the setting's false form, and refusing that would make the replay itself
-    # fail. A non-blank list still refuses.
-    def scvmm_unsupported_key_asked?(attr, key)
-      value = attr[key]
-      return false if value.nil? || value == ''
-      return Foreman::Cast.to_bool(value) if SCVMM_BOOLEAN_UNSUPPORTED_KEYS.include?(key)
-
-      true
     end
 
     # A dedicated refusal, not UNSUPPORTED_KEY_REFUSAL: SCVMM DOES carry these
