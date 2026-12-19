@@ -17,10 +17,6 @@ module ForemanHyperv
       dynamic_memory_enabled memory_minimum memory_maximum highly_available preferred_owners
     ].freeze
 
-    DYNAMIC_MEMORY_BOUNDS_REFUSAL =
-      N_('Dynamic memory needs the startup memory between its minimum and maximum (%{minimum} MB .. ' \
-         '%{maximum} MB); the machine\'s startup memory is %{startup} MB. Nothing was asked of the ' \
-         'SCVMM server and nothing was changed.')
     HA_CLUSTER_REFUSAL =
       N_('A highly-available machine needs a failover cluster: %{value} places the machine on no ' \
          'host the fabric names in any cluster. Nothing was asked of the SCVMM server and nothing ' \
@@ -77,7 +73,6 @@ module ForemanHyperv
     # The create gate: every ask is checked against the cached fabric before
     # any wire runs — a refusal names the ask, and nothing is changed.
     def scvmm_validate_settings!(attr)
-      scvmm_validate_dynamic_memory!(attr)
       scvmm_validate_highly_available!(attr)
       scvmm_validate_preferred_owners!(attr, cluster_name: scvmm_create_cluster_name(attr))
     end
@@ -103,20 +98,6 @@ module ForemanHyperv
     # The MB-or-nothing conversion the create intent's bound keys carry.
     def scvmm_bound_mb(value)
       value.present? ? scvmm_mb(value) : nil
-    end
-
-    # The create's dynamic memory gate: the startup sits between the minimum
-    # and the maximum whenever the enabled form is asked.
-    def scvmm_validate_dynamic_memory!(attr)
-      return unless Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
-
-      startup = scvmm_mb(attr[:memory_startup])
-      minimum = scvmm_mb(attr[:memory_minimum])
-      maximum = scvmm_mb(attr[:memory_maximum])
-      return if startup.between?(minimum, maximum)
-
-      raise ForemanHyperv::OperationRefused,
-            format(_(DYNAMIC_MEMORY_BOUNDS_REFUSAL), minimum: minimum, maximum: maximum, startup: startup)
     end
 
     # The high-availability gate: a named host must sit in a failover cluster,
@@ -250,13 +231,9 @@ module ForemanHyperv
     def scvmm_dynamic_memory_bounds!(attr, vm)
       return unless Foreman::Cast.to_bool(attr.fetch(:dynamic_memory_enabled, vm.dynamic_memory_enabled))
 
-      startup = scvmm_mb(attr.key?(:memory_startup) ? attr[:memory_startup] : vm.memory_startup)
-      minimum = scvmm_mb(attr.key?(:memory_minimum) ? attr[:memory_minimum] : vm.memory_minimum)
-      maximum = scvmm_mb(attr.key?(:memory_maximum) ? attr[:memory_maximum] : vm.memory_maximum)
-      return if startup.between?(minimum, maximum)
-
-      raise ForemanHyperv::OperationRefused,
-            format(_(DYNAMIC_MEMORY_BOUNDS_REFUSAL), minimum: minimum, maximum: maximum, startup: startup)
+      refuse_memory_out_of_bounds!(*%i[memory_startup memory_minimum memory_maximum].map do |key|
+        attr.fetch(key) { vm.public_send(key) }
+      end)
     end
 
     def scvmm_bound_changes(changes, vm, attr, key)

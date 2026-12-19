@@ -1121,6 +1121,19 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'the key was scheduled, validated and answered 200 — and never written'
   end
 
+  def test_a_startup_memory_outside_the_bounds_is_refused_before_anything_changes
+    { memory_minimum: 3_221_225_472, memory_maximum: 1_610_612_736 }.each do |bound, bytes|
+      vm = RawApiVm.new({ generation: 2 }, persisted: true)
+      cr, = build_cr
+
+      error = assert_raises(ForemanHyperv::OperationRefused, bound) do
+        call_save_vm(cr, save_attrs(vm, { dynamic_memory_enabled: '1', bound => bytes }))
+      end
+      assert_includes error.message, 'startup memory'
+      assert_nil vm.dynamic_memory_enabled
+    end
+  end
+
   def test_a_dynamic_memory_toggle_still_writes_both_bounds
     vm = RawApiVm.new({ generation: 2 }, persisted: true)
     cr, = build_cr

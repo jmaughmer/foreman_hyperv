@@ -165,11 +165,13 @@ module FogExtensions
         return scvmm_network_match(fog_nics, nic_attrs) if service&.scvmm?
 
         # Limit potentials down to identical configuration, then pick the first.
-        endpoint_name = switch_name_resolver&.call(nic_attrs['switch_id'].presence)
+        switch_id = nic_attrs['switch_id'].presence
+        switch_names = [nic_attrs['switch_name'].presence, switch_name_resolver&.call(switch_id)].compact
         potential = fog_nics.select do |fn|
-          fn.switch_id == nic_attrs['switch_id'].presence ||
-            fn.switch_name == nic_attrs['switch_name'].presence ||
-            (endpoint_name.present? && fn.switch_name == endpoint_name)
+          # An interface without a switch takes an adapter without one, and only then.
+          next fn.switch_id.blank? && fn.switch_name.blank? if switch_id.nil? && switch_names.empty?
+
+          (switch_id && fn.switch_id == switch_id) || switch_names.include?(fn.switch_name)
         end
         potential.select! do |fn|
           fn.vlan_operation_mode.to_s == (nic_attrs['vlan_operation_mode'].presence || 'Untagged')

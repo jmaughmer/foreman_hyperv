@@ -79,6 +79,20 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
                  'the machine back through it and must not re-derive it from any GUID'
   end
 
+  def test_an_adapter_without_a_switch_is_not_taken_for_a_named_switch
+    loose = adapter(id: 'loose', switch_id: nil, switch_name: nil)
+    wanted = adapter(switch_id: ENDPOINT_GUID)
+
+    assert_equal ADAPTER_ID, vm_model.select_nic([loose, wanted], nic).id
+  end
+
+  def test_an_interface_without_a_switch_takes_the_adapter_without_one
+    loose = adapter(id: 'loose', switch_id: nil, switch_name: nil)
+    unplugged = NicDouble.new(mac: nil, compute_attributes: { 'switch_id' => '', 'vlan_operation_mode' => 'Untagged' })
+
+    assert_equal 'loose', vm_model.select_nic([adapter(switch_id: ENDPOINT_GUID), loose], unplugged).id
+  end
+
   def test_the_resolved_name_still_has_to_answer_the_adapter_s_switch
     vm = vm_model
     vm.switch_name_resolver = ->(_guid) { 'Mgmt' }

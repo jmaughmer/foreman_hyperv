@@ -7,6 +7,10 @@ module ForemanHyperv
   module VMAttributes
     extend ActiveSupport::Concern
 
+    MEMORY_BOUNDS_REFUSAL =
+      N_('Dynamic memory needs the startup memory between its minimum and maximum (%{minimum} MB .. ' \
+         '%{maximum} MB); the machine\'s startup memory is %{startup} MB. Nothing was changed.')
+
     def new_interface(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :nic)
       Fog::Hyperv::Compute::NetworkAdapter.new attr
@@ -107,6 +111,17 @@ module ForemanHyperv
       return unless Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
       raise Foreman::Exception, _('VM lacks memory minimum') unless attr[:memory_minimum].to_i.positive?
       raise Foreman::Exception, _('VM lacks memory maximum') unless attr[:memory_maximum].to_i.positive?
+
+      refuse_memory_out_of_bounds!(attr[:memory_startup], attr[:memory_minimum], attr[:memory_maximum])
+    end
+
+    # Hyper-V and SCVMM both refuse a startup memory outside the limits, after other changes are already made.
+    def refuse_memory_out_of_bounds!(startup, minimum, maximum)
+      startup, minimum, maximum = [startup, minimum, maximum].map { |bytes| bytes.to_i / 1.megabyte }
+      return if startup.between?(minimum, maximum)
+
+      raise ForemanHyperv::OperationRefused,
+            format(_(MEMORY_BOUNDS_REFUSAL), minimum: minimum, maximum: maximum, startup: startup)
     end
   end
 end
