@@ -195,12 +195,15 @@ module ForemanHyperv
           end
         end
 
-      client.set_cluster_virtual_machine_role_owner_nodes(id: vm.id, owner_nodes: canonical, computer_name: nil)
-            .tap { forget_cluster_role_with_owners(vm) }
+      with_role_refusals(vm) do
+        client.set_cluster_virtual_machine_role_owner_nodes(id: vm.id, owner_nodes: canonical, computer_name: nil)
+      end
+    end
+
+    # Runs one role write. fog's refusal text is shown as it is, sanitized.
+    def with_role_refusals(vm)
+      yield.tap { forget_cluster_role_with_owners(vm) }
     rescue Fog::Hyperv::Errors::RolePropertyWriteRefused, Fog::Hyperv::Errors::ClusterRoleNotFound => e
-      # fog's own refusal text rides as-is: it is not a template this plugin
-      # owns, so it is sanitized (no % left to crash the message read) rather
-      # than wrapped in a refusal template of our own.
       raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
     end
 
@@ -267,12 +270,9 @@ module ForemanHyperv
     end
 
     def set_cluster_vm_auto_failback(vm, asked)
-      client.set_cluster_virtual_machine_role_auto_failback(id: vm.id, auto_failback: asked, computer_name: nil)
-            .tap { forget_cluster_role_with_owners(vm) }
-    rescue Fog::Hyperv::Errors::RolePropertyWriteRefused, Fog::Hyperv::Errors::ClusterRoleNotFound => e
-      # fog's own refusal text rides as-is: it is not a template this plugin
-      # owns, so it is sanitized rather than wrapped in a refusal of our own.
-      raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
+      with_role_refusals(vm) do
+        client.set_cluster_virtual_machine_role_auto_failback(id: vm.id, auto_failback: asked, computer_name: nil)
+      end
     end
   end
 end
