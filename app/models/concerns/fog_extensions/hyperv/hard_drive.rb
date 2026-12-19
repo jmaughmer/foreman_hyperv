@@ -41,7 +41,7 @@ module FogExtensions
       # growth, and no-ops an unchanged size) — so identity plus the submitted
       # size are the honest change-detect facts on this channel.
       def compute_attributes
-        return attributes.slice(:id) if service&.scvmm?
+        return attributes.slice(:id, :size) if service&.scvmm?
 
         attributes
           .slice(:id)

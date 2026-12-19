@@ -118,6 +118,8 @@
 - Template (image) provisioning is not part of this release: the capability
   stays off until its guest-OS-profile surface is verified against a live
   SCVMM server.
+- Grow an SCVMM machine's disk when its size is the only change of the edit.
+  The save used to succeed and change nothing.
 - Address-from-pool is a documented headless-infeasible boundary on SCVMM
   2025's PowerShell surface — see docs/scvmm-addressing-boundary.md.
 - Managed PXE/DHCP builds need an explicit MAC at create time; documented in

@@ -193,14 +193,24 @@ class HypervScvmmAttributesTest < ActiveSupport::TestCase
   # ---- the change-detect builders: the SCVMM branches answer no direct wire ----
 
   # The disk read is the direct-mode Get-VHD an SCVMM client is not admitted to;
-  # the SCVMM branch answers identity alone and never reaches it.
-  def test_an_scvmm_disk_answers_identity_alone_and_never_reads_the_vhd
+  # the SCVMM branch answers the row's own facts and never reaches it.
+  def test_an_scvmm_disk_answers_its_id_and_size_and_never_reads_the_vhd
     service = ScvmmWireDouble.new(scvmm: true)
-    disk = Fog::Hyperv::Compute::HardDrive.new(service: service, id: DISK_ID,
+    disk = Fog::Hyperv::Compute::HardDrive.new(service: service, id: DISK_ID, size: 1_073_741_824,
                                                path: 'C:\\ClusterStorage\\Volume1\\disk1.vhd')
 
-    assert_equal({ id: DISK_ID }, disk.compute_attributes)
+    assert_equal({ id: DISK_ID, size: 1_073_741_824 }, disk.compute_attributes)
     assert_equal [:scvmm?], service.calls, 'the SCVMM disk branch reached no wire read'
+  end
+
+  def test_a_larger_scvmm_disk_alone_schedules_the_update
+    old = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => 1_073_741_824 } } }
+    same = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => '1073741824' } } }
+    larger = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => '2147483648' } } }
+
+    cr = ForemanHyperv::Hyperv.new
+    assert cr.update_required?(old, larger)
+    assert_not cr.update_required?(old, same)
   end
 
   # Direct mode is byte-unchanged: the VHD-file pair still rides.
