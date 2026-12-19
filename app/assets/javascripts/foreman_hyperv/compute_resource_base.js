@@ -69,7 +69,8 @@ function hypervSwitchHosts(hostSelect, done) {
     dataType: 'json',
     success: function (data) {
       if (gen !== hypervSwitchHostsGen) { return; }
-      var cr = (data && data.compute_resource) || {};
+      // Foreman drops the root key of the answer.
+      var cr = (data && (data.compute_resource || data)) || {};
       window.hypervSwitchHostsCache = { key: key, info: { switchHosts: cr.switch_hosts || {}, endpointSwitches: cr.endpoint_switches || null } };
       done(window.hypervSwitchHostsCache.info);
     },

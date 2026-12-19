@@ -72,6 +72,8 @@
 - Refuse to delete a host while a cluster node that could still have its machine
   does not answer. The machine used to stay behind, with the host gone from
   Foreman.
+- Grey out the switches that the chosen Hyper-V host does not have. The form read
+  the answer under a key that Foreman removes, so every switch stayed selectable.
 - Round-trip the SCVMM identity through the fog extensions: adapters carry
   their fabric keys (core's change-detect sees an SCVMM NIC change), and the
   input gate's identifier lists carry the fabric references, stricter than the

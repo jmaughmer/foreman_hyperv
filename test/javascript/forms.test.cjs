@@ -16,7 +16,8 @@ function open(html) {
   window.$ = window.jQuery = jquery(window);
   const requests = [];
   window.$.ajax = options => { requests.push(options); };
-  ['compute_resource_common.js', 'compute_resource_scvmm.js'].forEach(name => {
+  window.__ = text => text;
+  ['compute_resource_common.js', 'compute_resource_base.js', 'compute_resource_scvmm.js'].forEach(name => {
     window.eval(fs.readFileSync(path.join(SCRIPTS, name), 'utf8'));
   });
   return { window, requests, find: selector => window.document.querySelector(selector) };
@@ -84,6 +85,34 @@ test('rebuilt options keep a choice that still exists and never become markup', 
 
   window.hypervRebuildOptions(window.$('#s'), [['b', 'b']]);
   assert.equal(find('#s').value, '');
+});
+
+test('a host dims the switches it does not have', () => {
+  const answer = { id: 1, name: 'cr', switch_hosts: { NODE1: ['LAN'] }, endpoint_switches: [{ id: 'g1', name: 'LAN' }, { id: 'g2', name: 'DMZ' }] };
+  // Foreman sends the answer without a root key; a plain rabl view has one.
+  [answer, { compute_resource: answer }].forEach(payload => {
+    const { window, requests, find } = open(`
+      <select id="host" data-hyperv-switch-hosts-url="/switch_hosts"><option value="node1" selected>node1</option></select>
+      <select name="nic[switch_id]"><option value=""></option><option value="g1">LAN</option><option value="g2">DMZ</option></select>`);
+
+    window.hypervHostChange(find('#host'));
+    assert.equal(requests[0].url, '/switch_hosts');
+    requests[0].success(payload);
+    assert.equal(find('option[value="g1"]').disabled, false);
+    assert.equal(find('option[value="g2"]').disabled, true);
+    assert.equal(find('.hyperv-switch-hosts-note'), null);
+  });
+});
+
+test('a failed switch read dims nothing and says so', () => {
+  const { window, requests, find } = open(`
+    <select id="host" data-hyperv-switch-hosts-url="/switch_hosts"><option value="node1" selected>node1</option></select>
+    <select name="nic[switch_id]"><option value="g2">DMZ</option></select>`);
+
+  window.hypervHostChange(find('#host'));
+  requests[0].error();
+  assert.equal(find('option[value="g2"]').disabled, false);
+  assert.notEqual(find('.hyperv-switch-hosts-note'), null);
 });
 
 test('a network offers its own subnets and opens the VLAN field only without isolation', () => {
