@@ -106,7 +106,8 @@
 
 ### Since the last release
 
-- Support Foreman 5.0 and require Foreman 3.14 or newer.
+- Support Foreman 5.0 and require Foreman 3.14 or newer. The firmware choice
+  works with both forms of Foreman's firmware helper, which changed in 3.18.
 - Fix new VMs never being started regardless of the "Power ON this machine"
   setting; select the VM generation from the chosen firmware; stop offering
   UEFI for BIOS-based machines; stop raising on VMs without network adapters.

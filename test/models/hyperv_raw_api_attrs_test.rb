@@ -821,6 +821,28 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal 1, plain.firmware.saves
   end
 
+  # Foreman 3.14 to 3.17 take two arguments here, later versions three.
+  def test_the_firmware_choice_works_with_both_foreman_signatures
+    answer = { firmware: 'efi', secure_boot_enabled: false }
+    seen = []
+    two = ForemanHyperv::Hyperv.new
+    two.define_singleton_method(:process_firmware_attributes) do |firmware, type|
+      seen << [firmware, type]
+      answer
+    end
+    three = ForemanHyperv::Hyperv.new
+    three.define_singleton_method(:process_firmware_attributes) do |firmware, type, provision_method = nil|
+      seen << [firmware, type, provision_method]
+      answer
+    end
+
+    [two, three].each do |cr|
+      attr = cr.send(:apply_firmware_attributes, { foreman_firmware: 'uefi', provision_method: 'build' })
+      assert_equal 2, attr[:generation]
+    end
+    assert_equal [['uefi', ''], ['uefi', '', 'build']], seen
+  end
+
   def test_an_edit_without_the_flag_writes_no_firmware_at_all
     vm = RawApiVm.new({ generation: 2 }, persisted: true)
     cr, = build_cr

@@ -13,7 +13,10 @@ module ForemanHyperv
     # Turn the resolved firmware into the generation and secure-boot settings.
     def apply_firmware_attributes(attr, set_generation: true)
       firmware_type = attr.delete(:firmware_type).to_s
-      attr.merge!(process_firmware_attributes(attr[:foreman_firmware], firmware_type, attr[:provision_method]))
+      arguments = [attr[:foreman_firmware], firmware_type]
+      # Foreman takes the provision method from 3.18 on.
+      arguments << attr[:provision_method] if method(:process_firmware_attributes).parameters.size > 2
+      attr.merge!(process_firmware_attributes(*arguments))
 
       # A boot disk follows its firmware: an explicit UEFI (or Secure Boot)
       # choice rides Gen 2 with the security settings the firmware merge just
