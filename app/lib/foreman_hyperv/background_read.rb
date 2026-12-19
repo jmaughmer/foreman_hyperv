@@ -1,16 +1,15 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The bounded pool behind every background read: a stale-while-revalidate
-  # refresh must never fan out into unbounded threads — the WAN budget and the
-  # runner's cap both punish a fan-out — so a saturated pool DISCARDS rather
-  # than queues without bound. The single-flight lock keeps one refresh in
-  # flight per key; the executor wrap triggers the engine's client teardown
-  # (ClientRegistry.close_all), so a background worker never leaks a shell.
+  # The bounded pool behind every background read. A full pool refuses new
+  # work and releases its lock, so threads never grow without limit. The lock
+  # keeps one refresh per key in flight. The executor wrap closes the worker's
+  # clients (ClientRegistry.close_all), so no shell leaks.
   module BackgroundRead
     LOCK_PREFIX = 'foreman_hyperv/background-read'
 
     @synchronous = false
+    @pool_mutex = Mutex.new
 
     class << self
       # The test toggle: synchronous runs the work inline, deterministically —
@@ -18,9 +17,11 @@ module ForemanHyperv
       attr_accessor :synchronous
 
       def pool
-        @pool ||= Concurrent::ThreadPoolExecutor.new(
-          min_threads: 1, max_threads: 4, max_queue: 16, fallback_policy: :discard
-        )
+        @pool_mutex.synchronize do
+          @pool ||= Concurrent::ThreadPoolExecutor.new(
+            min_threads: 1, max_threads: 4, max_queue: 16, fallback_policy: :abort
+          )
+        end
       end
 
       # One coalesced refresh: the lock answers false to a second caller while
@@ -38,6 +39,10 @@ module ForemanHyperv
         end
         synchronous ? work.call : pool.post(&work)
         true
+      rescue Concurrent::RejectedExecutionError
+        Rails.cache.delete(lock_key)
+        Rails.logger.warn('Background Hyper-V read skipped: the queue is full')
+        false
       end
     end
 

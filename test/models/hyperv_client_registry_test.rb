@@ -323,6 +323,25 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
     end
   end
 
+  def test_reuse_never_resets_the_age_of_a_client
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      client = PooledClient.new
+      ForemanHyperv::ClientPool.birth_of(client)
+
+      travel(5.minutes) do
+        ForemanHyperv::ClientRegistry.track(client, pool_key: 'k1')
+        ForemanHyperv::ClientRegistry.close_all
+        assert_same client, ForemanHyperv::ClientPool.checkout('k1') { :fresh }
+      end
+      travel(11.minutes) do
+        ForemanHyperv::ClientRegistry.track(client, pool_key: 'k1')
+        ForemanHyperv::ClientRegistry.close_all
+        assert_equal 1, client.close_count, 'a busy session still ends at MAX_AGE'
+      end
+    end
+  end
+
   def test_a_client_born_too_old_never_waits_idle
     with_keep_session(true) do
       Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)

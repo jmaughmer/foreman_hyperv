@@ -19,8 +19,16 @@ module ForemanHyperv
     @mutex = Mutex.new
     @pid = Process.pid
     @idle = nil
+    @births = ObjectSpace::WeakMap.new
+    @births_mutex = Mutex.new
 
     class << self
+      # When this client was first seen, in whole seconds. Reuse never resets
+      # it, so MAX_AGE limits a busy session too.
+      def birth_of(client)
+        @births_mutex.synchronize { @births[client] ||= Time.now.to_i }
+      end
+
       # Answers a usable idle client for +key+, or builds one through the
       # block. A stale or unusable idle client is closed outside the mutex.
       def checkout(key)
@@ -45,7 +53,8 @@ module ForemanHyperv
       # unpoolable client closes at once; a good one waits at most IDLE_TTL
       # seconds for the next matching checkout.
       def checkin(key, client, born_at: nil)
-        if !pooled? || !client.reusable? || expired_born?(born_at)
+        born = born_at || birth_of(client)
+        if !pooled? || !client.reusable? || expired_born?(born)
           retire_client(client)
           return
         end
@@ -62,7 +71,7 @@ module ForemanHyperv
         racing = @mutex.synchronize do
           drop_if_forked
           concurrent = @idle
-          @idle = { key: key, client: client, created_at: Time.now.utc.to_f, timer: timer }
+          @idle = { key: key, client: client, created_at: born, timer: timer }
           concurrent
         end
         retire(racing)
@@ -107,6 +116,7 @@ module ForemanHyperv
         return if @pid == Process.pid
 
         @idle = nil
+        @births_mutex.synchronize { @births = ObjectSpace::WeakMap.new }
         @pid = Process.pid
       end
 

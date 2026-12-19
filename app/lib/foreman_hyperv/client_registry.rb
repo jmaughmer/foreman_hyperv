@@ -14,7 +14,7 @@ module ForemanHyperv
       # +pool_key+ marks the client as poolable: the key is the checkout key
       # ClientPool answers for the same connection.
       def track(client, pool_key: nil)
-        registry << { client: client, pool_key: pool_key, born_at: Time.now.utc.to_f }
+        registry << { client: client, pool_key: pool_key, born_at: ForemanHyperv::ClientPool.birth_of(client) }
         client
       end
 
