@@ -34,6 +34,17 @@ jobs:
       - name: Lint the plugin JavaScript
         run: npx -y eslint@8 app/assets/javascripts/foreman_hyperv/*.js
 
+  javascript-tests:
+    name: JavaScript tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-save jsdom@26 jquery@3
+      - run: node --test test/javascript/forms.test.cjs
+
   foreman-develop:
     name: Foreman develop
     uses: theforeman/actions/.github/workflows/foreman_plugin.yml@v1
