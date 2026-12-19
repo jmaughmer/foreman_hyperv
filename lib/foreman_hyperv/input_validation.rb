@@ -40,7 +40,7 @@ module ForemanHyperv
     # attached through VM Network / VM Subnet / Logical Switch / Port
     # Classification and its addresses come from the MAC / Static IP pools.
     NIC_KEYS = %i[
-      _destroy _delete id identity mac mac_address registered_mac name switch_name switch_id
+      _destroy _delete id identity mac mac_address registered_mac stored_mac name switch_name switch_id
       ip ip6
       identifier domain_id subnet_id managed primary provision execution
       tag attached_to

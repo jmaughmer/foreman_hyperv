@@ -1162,6 +1162,20 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_not cr.update_required?(old, blank), 'a blank ask folds nothing'
   end
 
+  def test_update_required_sees_a_dynamic_adapter_that_holds_the_right_mac
+    cr, = build_cr
+    old = lambda do |type|
+      { interfaces_attributes: { '0' => { mac: '00:16:d3:cc:00:1a',
+                                          compute_attributes: { identity: 'nic-1', mac_address_type: type } } } }
+    end
+    form = { interfaces_attributes: { '0' => { id: '5', stored_mac: '00:16:d3:cc:00:1a',
+                                               compute_attributes: { identity: 'nic-1' } } } }
+
+    assert cr.update_required?(old.call('Dynamic'), form), 'the save makes the adapter static'
+    assert_not cr.update_required?(old.call('Static'), form)
+    assert_not cr.update_required?(old.call(nil), form), 'a direct machine has no type'
+  end
+
   def test_update_required_reads_a_nested_vlan_mode_switch
     cr, = build_cr
     old_nested = { switch_id: 'guid-1', identity: 'nic-1', vlan_operation_mode: :Access }

@@ -207,6 +207,10 @@ module ForemanHyperv
       end
     end
 
+    def hyperv_stored_nic(id)
+      interfaces.find { |nic| nic.id.to_s == id.to_s } if id.present?
+    end
+
     # An entry describes a Hyper-V adapter only when the interface is a
     # physical one: BMC, bond, bridge and virtual (VLAN-alias) rows carry no
     # adapter, and copying them used to grow one on every host edit.
@@ -215,7 +219,7 @@ module ForemanHyperv
 
       foreman_id = entry['id'] || entry[:id]
       if foreman_id.present?
-        record = interfaces.find { |nic| nic.id.to_s == foreman_id.to_s }
+        record = hyperv_stored_nic(foreman_id)
         return record ? record.physical? : false
       end
 
@@ -240,6 +244,9 @@ module ForemanHyperv
       if scvmm
         registered = row.delete('mac')
         row['registered_mac'] = registered if registered.present? && row['registered_mac'].blank?
+        # The web form locks the MAC of a saved interface and does not send it.
+        stored = hyperv_stored_nic(row['id'])&.mac
+        row['stored_mac'] = stored if stored.present?
       end
       row
     end

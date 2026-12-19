@@ -85,6 +85,7 @@ module ForemanHyperv
       # The submission's MAC vocabulary is :registered_mac; the VM-side row
       # answers :mac — the fold makes a MAC-only edit diff.
       fold_registered_macs!(new_cmp[:interfaces_attributes])
+      return true if dynamic_adapter_to_fix?(old_cmp[:interfaces_attributes], new_cmp[:interfaces_attributes])
 
       deep_update_required = proc do |path, old, new|
         old.merge(new) do |k, old_v, new_v|
@@ -142,16 +143,28 @@ module ForemanHyperv
       false
     end
 
+    # A Dynamic SCVMM adapter whose MAC Foreman knows needs a save to become Static,
+    # even when the address itself is already right.
+    def dynamic_adapter_to_fix?(old_rows, new_rows)
+      adapters = (old_rows || {}).values.filter_map { |row| row[:compute_attributes] }
+      dynamic = adapters.select { |adapter| adapter[:mac_address_type].to_s.casecmp?('dynamic') }
+                        .map { |adapter| adapter[:identity].to_s.downcase }
+      (new_rows || {}).values.any? do |row|
+        row[:mac].present? && dynamic.include?(row.dig(:compute_attributes, :identity).to_s.downcase)
+      end
+    end
+
     # The submission's MAC vocabulary is :registered_mac; the VM-side row
     # answers :mac. Fold the submission's asked MAC (normalized — the first
-    # of the explicit form address, the row's own, or the registered one)
+    # of the explicit form address, the row's own, the registered, or the stored one)
     # onto :mac so a MAC-only edit diffs and an unchanged one never does; a
     # blank ask folds nothing.
     def fold_registered_macs!(rows)
       rows&.each_value do |iface|
         next unless iface.is_a?(Hash)
 
-        asked = [iface.dig(:compute_attributes, :mac_address), iface[:mac_address], iface[:registered_mac]]
+        asked = [iface.dig(:compute_attributes, :mac_address), iface[:mac_address], iface[:registered_mac],
+                 iface[:stored_mac]]
                 .filter_map { |value| FogExtensions::Hyperv::NetworkAdapter.normalize_mac(value) }.first
         iface[:mac] = asked if asked && iface[:mac].blank?
       end

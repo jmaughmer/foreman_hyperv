@@ -151,11 +151,17 @@ module ForemanHyperv
     end
 
     def scvmm_mac_edit(compute, row)
-      ask = scvmm_nic_mac_ask(compute)
+      ask = scvmm_nic_mac_ask(compute) || scvmm_stored_mac(compute, row)
       return scvmm_mac_already_held?(row, ask) ? {} : { mac_address: ask } if ask
 
       pool = compute[:mac_address_pool_id].presence
       pool ? { mac_address_pool: pool } : {}
+    end
+
+    # The web form sends no MAC for a saved interface, so Foreman's stored one counts,
+    # unless the row asks for a new address from a pool.
+    def scvmm_stored_mac(compute, row)
+      compute[:stored_mac].presence if row && compute[:mac_address_pool_id].blank?
     end
 
     def scvmm_ip_edit(compute, row)
@@ -170,7 +176,12 @@ module ForemanHyperv
       end
     end
 
+    # A Dynamic adapter can lose its address, so the right address alone is not enough.
     def scvmm_mac_already_held?(row, explicit)
+      scvmm_same_mac?(row, explicit) && !row[:mac_address_type].to_s.casecmp?('dynamic')
+    end
+
+    def scvmm_same_mac?(row, explicit)
       row && scvmm_mac_compare(row[:mac_address]) == scvmm_mac_compare(explicit)
     end
 
@@ -193,13 +204,16 @@ module ForemanHyperv
       state = vm.state if vm.respond_to?(:state)
       return false unless state == :Running
 
-      ask = scvmm_nic_mac_ask(compute)
+      asked = scvmm_nic_mac_ask(compute)
+      ask = asked || scvmm_stored_mac(compute, row)
       return false unless ask
       return false if scvmm_mac_already_held?(row, ask)
-      raise ForemanHyperv::OperationRefused, format(_(SCVMM_MAC_RUNNING_REFUSAL)) if row && row[:mac_address].present?
 
-      logger.warn "Hyperv #{name}: the machine is running and the adapter is dynamic; " \
-                  "the static MAC ask for adapter #{compute[:identity]} defers until the machine is off"
+      other_mac = asked && row && row[:mac_address].present? && !scvmm_same_mac?(row, asked)
+      raise ForemanHyperv::OperationRefused, format(_(SCVMM_MAC_RUNNING_REFUSAL)) if other_mac
+
+      logger.warn "Hyperv #{name}: the machine is running; the static MAC address that Foreman has " \
+                  "for adapter #{compute[:identity]} waits for a save while the machine is off"
       true
     end
 

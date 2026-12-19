@@ -215,7 +215,7 @@ module ForemanHyperv
     # exclusion.
     def scvmm_nic_compute(iface)
       attrs = iface[:compute_attributes]
-      compute = attrs.is_a?(Hash) ? iface.slice(:ip, :ip6, :registered_mac).merge(attrs) : iface
+      compute = attrs.is_a?(Hash) ? iface.slice(:ip, :ip6, :registered_mac, :stored_mac).merge(attrs) : iface
       # SCVMM reports an untagged adapter as VLAN 0, and an imported machine's form sends it back.
       compute[:vlan_id].to_s == '0' ? compute.merge(vlan_id: '') : compute
     end

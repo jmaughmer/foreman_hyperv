@@ -362,6 +362,20 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     assert_equal({ 'id' => 'nic-1', 'registered_mac' => '00:16:d3:cc:00:1a' }, row)
   end
 
+  def test_the_scvmm_wire_row_carries_the_mac_that_foreman_stores
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1', mac: '00:16:d3:cc:00:1a')]
+    row = { 'id' => 'nic-1', 'compute_attributes' => { 'identity' => 'a-1' } }
+
+    stored = [true, false].map do |scvmm|
+      host.compute_resource.scvmm = scvmm
+      host.update(attributes = { 'compute_attributes' => {}, 'interfaces_attributes' => { '0' => row } })
+      attributes['compute_attributes']['interfaces_attributes']['0']['stored_mac']
+    end
+
+    assert_equal ['00:16:d3:cc:00:1a', nil], stored, 'a direct row has no use for it'
+  end
+
   def test_the_direct_wire_row_keeps_the_mac_key
     host = build_host
     host.interfaces = [FakeNicRecord.new('nic-1')]

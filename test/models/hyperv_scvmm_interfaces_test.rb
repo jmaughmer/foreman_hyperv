@@ -895,6 +895,45 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
 
+  def dynamic_adapter_cr(state)
+    saved_cr(get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: state } },
+             get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID, mac_address: '00-16-D3-CC-00-1A',
+                                                                  mac_address_type: 'Dynamic' }] })
+  end
+
+  def test_a_dynamic_adapter_becomes_static_with_the_mac_foreman_stores
+    cr = dynamic_adapter_cr(:Off)
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { compute_attributes: { identity: ADAPTER_ID },
+                                                          stored_mac: '00:16:d3:cc:00:1a' } })
+
+    assert_equal '00:16:d3:cc:00:1a', device_row(cr, 'set')[:mac_address], 'fog writes a named address as Static'
+  end
+
+  def test_the_stored_mac_waits_while_the_machine_runs_and_a_new_one_is_refused
+    cr = dynamic_adapter_cr(:Running)
+
+    %w[00:16:d3:cc:00:1a 00:16:d3:cc:00:2b].each do |stored|
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, stored_mac: stored } })
+    end
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                            registered_mac: '00:16:d3:cc:00:2b' } })
+    end
+  end
+
+  def test_the_stored_mac_gives_way_to_a_mac_the_row_asks_for
+    cr = dynamic_adapter_cr(:Off)
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, stored_mac: '00:16:d3:cc:00:1a',
+                                                          mac_address: '00:16:d3:cc:00:2b' } })
+
+    assert_equal '00:16:d3:cc:00:2b', device_row(cr, 'set')[:mac_address]
+  end
+
   # A Static type WITHOUT a pool silently becomes dynamic — the type ask and the
   # pool answer are one decision, per family.
   def test_a_static_ipv4_without_a_pool_refuses
