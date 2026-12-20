@@ -141,10 +141,10 @@ function hypervFilterSwitchesForHost(hostSelect) {
 function hypervVLANParent(item) {
   var selectors = ['fieldset.compute_attributes', 'div.fields'];
   for (var i = 0; i < selectors.length; ++i) {
-    var found = Array.prototype.filter.call(document.querySelectorAll(selectors[i]), function (el) {
+    var matches = Array.prototype.filter.call(document.querySelectorAll(selectors[i]), function (el) {
       return el.contains(item);
-    })[0];
-    if (found) { return found; }
+    });
+    if (matches.length > 0) { return matches[matches.length - 1]; }
   }
   return undefined;
 }

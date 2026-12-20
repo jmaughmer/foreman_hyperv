@@ -14,17 +14,25 @@ module ForemanHyperv
     def initialize(compute_resource, pipeline: nil)
       @cr = compute_resource
       @pipeline = pipeline
+      @reads = {}
+      @dropped_by_filter = {}
     end
 
-    # Every machine once, the endpoint's first. Without the node list only the endpoint's
-    # machines are shown, and the page cannot name what is missing. A nil option must not be
-    # passed on.
+    # Every machine once, the endpoint's first. Memoized per filter set so repeated
+    # walks of the collection never repeat the per-node fan-out.
     def all(filters = {})
+      key = filters.is_a?(Hash) ? filters.dup.freeze : filters
+      if @reads.key?(key)
+        @cr.unreachable_cluster_computers = @dropped_by_filter[key]
+        return @reads[key]
+      end
+
       @dropped_nodes = []
       names = node_names
       if names.nil?
+        @dropped_by_filter[key] = :unreadable
         @cr.unreachable_cluster_computers = :unreadable
-        return endpoint_vms(filters)
+        return @reads[key] = endpoint_vms(filters)
       end
 
       seen = {}
@@ -32,18 +40,20 @@ module ForemanHyperv
       yield_sources(names, filters) do |vms|
         vms.each do |vm|
           id = vm.id.to_s.downcase
-          key = id.presence || :"unnamed-#{rows.size}"
-          next if seen[key]
+          row_key = id.presence || :"unnamed-#{rows.size}"
+          next if seen[row_key]
 
-          seen[key] = true
+          seen[row_key] = true
           rows << vm
         end
       end
-      @cr.unreachable_cluster_computers = @dropped_nodes.uniq
-      rows
+      dropped = @dropped_nodes.uniq
+      @dropped_by_filter[key] = dropped
+      @cr.unreachable_cluster_computers = dropped
+      @reads[key] = rows
     end
 
-    # Associate VMs walks the list with .each. One read per call.
+    # Associate VMs walks the list with .each. The nodes are read once and the rows are kept.
     def each(&block)
       return enum_for(:each) unless block
 
