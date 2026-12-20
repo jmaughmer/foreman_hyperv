@@ -42,11 +42,8 @@ module ForemanHyperv
       raise Foreman::Exception, _('Volume names need to be unique')
     end
 
-    # The basename names ONE file inside the machine's own folder, and the
-    # delete path refuses what this gate would let compose: no path, wildcard
-    # or control characters, no traversal segment, no trailing dot or space
-    # Windows would trim off the name it thinks it was given. Dots INSIDE a
-    # name are legal — FQDN-named disks are real.
+    # The name is one file in the machine's folder: no path, wildcard, control character or ..,
+    # and no final dot or space, which Windows drops. Dots inside are fine.
     def plain_filename?(basename)
       basename.match?(%r{\A[^\\/:*?"<>|\x00-\x1f]+\z}) && basename != '.' &&
         basename.exclude?('..') && !basename.match?(/[. ]\z/)
@@ -162,11 +159,8 @@ module ForemanHyperv
 
     private
 
-    # The current VHD sizes as one wire round trip (downcased path => bytes).
-    # Each path is read inside its own try/catch: one unreadable header does
-    # not end the pipeline and cost the remaining disks their sizes. A read
-    # that raises wholesale answers nil — the caller tells that apart from a
-    # hash that simply omits the paths the wire could not read.
+    # The disk sizes in one round trip (lower-case path => bytes). A disk that cannot be read is
+    # missing from the hash; nil means the whole read failed.
     def batch_vhd_sizes(vm, paths)
       return {} if paths.blank?
 

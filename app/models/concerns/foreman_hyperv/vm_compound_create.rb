@@ -3,21 +3,14 @@
 require 'zlib'
 
 module ForemanHyperv
-  # The compound direct create: ONE script composes the machine, its settings,
-  # the Gen 2 firmware + TPM, the adapters (pre-assigned static MACs, VLANs),
-  # the disks and the optional start. The answer drives the rollback without
-  # guessing: rows on success, FOG_ERROR naming the failing step and the
-  # created machine's id on failure. The cluster role stays a follow-up call —
-  # its proof needs the machine's settled storage — so the compound never
-  # carries it.
+  # Creates a machine with one script. An error names the step and the machine id, so the
+  # rollback does not guess. The cluster role is a separate call after it, because its proof
+  # needs the final storage.
   module VMCompoundCreate
     extend ActiveSupport::Concern
 
-    # A switch the translation listings do not carry, refused before the
-    # compound: the compound's vocabulary carries the switch by the NAME every
-    # node shares, and a GUID no listing answers has no honest name to ride —
-    # a row that quietly dropped it would attach the node's default switch,
-    # and the silent miss is the failure this refuses.
+    # A switch is sent by its name, so an id that no listing knows is refused; leaving it out
+    # would connect the adapter to the default switch.
     COMPOUND_SWITCH_REFUSAL =
       N_('Refusing to attach the virtual machine to the switch %{switch}: ' \
          'the switch listing that names the machine\'s network answers no ' \
@@ -27,11 +20,8 @@ module ForemanHyperv
 
     protected
 
-    # The one create call: the payload, the wire, and the answer. A FOG_ERROR
-    # rolls back by the machine's own id — the fused teardown, one shell — and
-    # re-raises as the step's error; success answers the machine model the
-    # caller's follow-ups ride. Every parameter is a distinct piece of the
-    # resolved create: none can be derived from the others.
+    # Sends the create and reads the answer. FOG_ERROR rolls back by the id in it and raises the
+    # error of the step; otherwise the machine model is returned.
     # rubocop:disable-next Metrics/ParameterLists
     def create_machine_compound(attr, build_client:, computer:, config_root:, start:, created_disk_rows:)
       interfaces = compound_interface_rows(attr)
@@ -165,12 +155,9 @@ module ForemanHyperv
       machine
     end
 
-    # The FOG_ERROR rollback: the machine's id rides the answer, so nothing is
-    # guessed. One fused shell brings the machine and this call's own disk
-    # files down; the script's guards skip files that were never created, and
-    # the folder itself stays, exactly as the scoped rollback always has. A
-    # blank id means the machine never came to be: nothing to roll back. A
-    # rollback that cannot finish warns — it must never mask the create error.
+    # Removes the machine of a failed create and the disks this call made, by the id in the
+    # answer. Without an id there is nothing to remove. A failed rollback only warns, so it
+    # never hides the create error.
     # rubocop:disable-next Metrics/ParameterLists
     def rollback_compound_failure(reply, build_client:, attr:, computer:, config_root:, vhd_paths:)
       vm_id = reply[:vm_id].to_s.strip
@@ -185,12 +172,8 @@ module ForemanHyperv
       logger.warn "The compound create's rollback could not finish: #{e.class}"
     end
 
-    # The static-MAC walk, ahead of the machine: every NIC's MAC resolved
-    # BEFORE the create — the registered MAC rides as-is, the rest step
-    # through the target node's administered range once, deduped against the
-    # host's own inventory and Foreman's. The compound carries the answers; a
-    # NIC is never created dynamic and re-pinned after the fact — except a row
-    # the walk could not place, which rides the post-create walk.
+    # Gives every adapter a static MAC before the create: its registered one, or the next free
+    # one of the node's range. An adapter that got none is handled after the create.
     def preassign_static_macs(interfaces, build_client, machine_name)
       macs = Array.new(interfaces.size)
       return macs if interfaces.empty?

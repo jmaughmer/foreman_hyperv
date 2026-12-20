@@ -32,13 +32,8 @@
     <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onchange: 'hypervHostChange(this);', data: { hyperv_switch_hosts_url: switch_hosts_api_compute_resource_path(compute_resource) } %>
   <% end -%>
   <%
-    # Failback is applied once at create (after the role add is proven) and
-    # editable on the Edit Host surface — where the cluster already answers a
-    # role for the machine. The control renders ONLY where it has an honest
-    # answer: a disabled checkbox still submits its hidden unchecked value,
-    # which would schedule a no-op update (and a refusal) on every
-    # non-clustered edit — so the no-role surface renders nothing, exactly
-    # like the preferred-owners control.
+    # Shown only at create and for a clustered machine: a disabled checkbox would still submit
+    # false and cause a change that is refused.
     registration = new_host ? nil : compute_resource.vm_registration(f.object, with_owners: true)
     clustered_context = registration&.state == :clustered
     # The create form's box starts from the form object's own value (a
@@ -56,11 +51,9 @@
                                       label_size: 'col-md-2',
                                       checked: auto_failback_current }, 'true', 'false' if new_host || clustered_context -%>
   <%
-    # Preferred owners are edited on the EDIT form only (the create path has no role yet).
-    # A nil answer renders no control rather than a selection the page cannot claim to show;
-    # the current list pre-selects, and the options lead with the current owners in the
-    # cluster's priority order — a multi-select submits in DOM order, so the option order
-    # is the order an untouched save submits.
+    # Only on Edit Host, because a new machine has no role. Not shown when the owners are
+    # unknown. The current owners come first, in their order, because a browser submits the
+    # options in this order.
     preferred_owners = new_host ? nil : compute_resource.cluster_preferred_owners_for(f.object)
     node_names = preferred_owners.nil? ? nil : compute_resource.cluster_node_names
     owner_node_choices =

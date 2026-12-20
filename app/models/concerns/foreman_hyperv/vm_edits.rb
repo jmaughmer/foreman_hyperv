@@ -154,11 +154,8 @@ module ForemanHyperv
       end
     end
 
-    # The submission's MAC vocabulary is :registered_mac; the VM-side row
-    # answers :mac. Fold the submission's asked MAC (normalized — the first
-    # of the explicit form address, the row's own, the registered, or the stored one)
-    # onto :mac so a MAC-only edit diffs and an unchanged one never does; a
-    # blank ask folds nothing.
+    # The form names the address :registered_mac, the machine :mac. Put it on :mac, so that only
+    # a real change is seen; a blank one adds nothing.
     def fold_registered_macs!(rows)
       rows&.each_value do |iface|
         next unless iface.is_a?(Hash)

@@ -46,11 +46,8 @@ function hypervFormatStorageLabel(name, freeBytes, capacityBytes) {
   return text + ' (' + free + ' free / ' + cap + ')';
 }
 
-// Rebuild a select's options from [value, text] pairs. The DOM builds every
-// option — textContent assigns, never parses — so no value or label can ever
-// inject markup (zero HTML string concatenation). A blank leads, as the
-// server-rendered selects do; the current selection survives only while the
-// new list still offers it.
+// Rebuild a select from [value, text] pairs. textContent never parses, so no name can inject
+// markup. The selection is kept when the new list still has it.
 function hypervRebuildOptions(select, pairs) {
   if (select.length === 0) { return; }
   var element = select[0];

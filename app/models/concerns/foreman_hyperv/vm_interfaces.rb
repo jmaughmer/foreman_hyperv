@@ -178,13 +178,8 @@ module ForemanHyperv
       nic.is_legacy = legacy_asked
     end
 
-    # Assign static MACs from the host's administered range; the
-    # populate-by-restart cycle answers only the adapters a walk could not pin.
-    # The listener does not refuse a duplicated static MAC at write time — it
-    # accepts the write and the collision survives as two machines answering
-    # one address — so the walk dedupes against this machine's adapters, the
-    # MACs the host itself answers for, and the MACs Foreman has answered for
-    # the resource.
+    # Gives adapters a static MAC from the host's range. Hyper-V accepts a duplicate MAC, so
+    # addresses of this machine, of the host and of this resource in Foreman are skipped.
     def assign_static_macs(vm, adapters)
       bounds = host_mac_range(vm_service(vm))
       if bounds.nil?
@@ -215,11 +210,8 @@ module ForemanHyperv
       taken.to_set
     end
 
-    # The MACs the host itself answers for, read once over the machine's own
-    # client: machines built outside Foreman stay outside Foreman's inventory,
-    # and their MACs are exactly the duplicates the DB dedupe cannot see. A
-    # read that fails degrades the walk to this machine plus Foreman's
-    # inventory — the walk still runs.
+    # The MACs in use on the host, read once; they include machines that Foreman does not know.
+    # When the read fails, only the other two lists are used.
     def in_use_macs_on_this_host(vm)
       mac_inventory_on(vm.service)
     end
@@ -249,11 +241,8 @@ module ForemanHyperv
       [nil, cursor]
     end
 
-    # One walk over the range, shared across the machine's adapters: each
-    # dynamic adapter takes the next address the walk offers. A taken address
-    # is stepped over WITHOUT spending a wire attempt, so a block of taken MACs
-    # cannot exhaust the walk; only real writes count against the cap. The
-    # cursor is shared, so no two adapters receive one MAC.
+    # One walk over the range for all adapters. Used addresses are skipped without a write, so
+    # only real writes count against the limit.
     def walk_unpinned_adapters(adapters, min, span, start, taken)
       cursor = 0
       failed = []
@@ -294,11 +283,7 @@ module ForemanHyperv
       end
     end
 
-    # The MACs Foreman has already answered for machines of this resource:
-    # the inventory it can see, normalized to the walk's colon-less hex.
-    # A machine created outside Foreman stays outside this set — the honest
-    # limit of the dedupe; the listener's own refusal would catch that one,
-    # if it refused.
+    # The MACs Foreman holds for machines of this resource, without colons.
     def assigned_macs_on_this_resource
       Nic::Managed.joins(:host)
                   .where(hosts: { compute_resource_id: id })

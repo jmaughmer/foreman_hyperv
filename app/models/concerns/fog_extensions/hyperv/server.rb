@@ -206,21 +206,9 @@ module FogExtensions
         potential.first
       end
 
-      # The SCVMM networking rung: the narrowing
-      # answers from the facts the channel carries. The display summary's NIC
-      # rows natively carry the VM network + the VLAN (vlan_enabled/vlan_id)
-      # — the match's facts ride the rows in hand, so the direct rung's
-      # separate narrowing reads (fog's vlan_setting family — the host-side
-      # Get-VMNetworkAdapterVlan compound, no SCVMM counterpart) never run
-      # here and the addressing boundary stays un-crossed — the wire's own
-      # refusal names the boundary. The operation-mode vocabulary (Untagged/Access/
-      # Trunk/Private + native/allowed/secondary) is a direct-mode shape: the
-      # SCVMM adapter surface carries no modes and the SCVMM NIC write surface
-      # accepts none (measured: vlans_enabled + vlan_id only). Each rung
-      # narrows only what the ask states — a blank VLAN ask is the gate's own
-      # "no VLAN intent" vocabulary: it narrows nothing, never demands
-      # "untagged" (a subnet-carried VLAN is a fabric fact the ask does not
-      # state). Ids compare the fabric's case-insensitive way.
+      # Matches adapters by VM network and VLAN from the display summary. The direct match reads
+      # the VLAN settings on the host, which an SCVMM client may not do, and SCVMM has no VLAN
+      # modes. A blank field narrows nothing; ids are compared without regard to case.
       def scvmm_network_match(fog_nics, nic_attrs)
         potential = fog_nics
         network_id = nic_attrs['vm_network_id'].presence

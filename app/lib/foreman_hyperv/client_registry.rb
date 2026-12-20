@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Tracks every fog client dialed during a request and closes them when it
-  # ends; a client that refuses to close is logged and skipped. A client
-  # tracked WITH a pool key hands itself to ClientPool at request end instead
-  # (the pool closes it at once while hyperv_keep_session is off), so the
-  # next request to the same endpoint can reuse the warm session.
+  # Closes every fog client opened during a request when it ends. A client with a pool key goes
+  # to ClientPool instead.
   module ClientRegistry
     KEY = :foreman_hyperv_fog_clients
 

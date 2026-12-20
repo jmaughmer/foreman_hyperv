@@ -9,12 +9,8 @@ module FogExtensions
       # not a declared fog attribute, so it stays out of the composed request.
       attr_accessor :datastore
 
-      # The SCVMM disk shape rides the form rows as plain keys — the
-      # lifecycle's gate and the wire read them from the submitted
-      # compute_attributes, never from this object — so the accessors only
-      # let the form render against it. The same posture datastore rides:
-      # not declared fog attributes, so they stay out of the composed
-      # request.
+      # The SCVMM disk fields of the form. They are plain accessors, not fog attributes, so no
+      # request of this model sends them.
       attr_accessor :bus, :lun, :size
 
       def size_bytes=(new_size)
@@ -35,11 +31,8 @@ module FogExtensions
         vhd.basename = new_basename
       end
 
-      # SCVMM: a persisted disk row is immutable across edits except its size,
-      # which grows through the online expand (the form disables the other
-      # knobs; the save surface refuses a shrink, refuses a non-whole-GiB
-      # growth, and no-ops an unchanged size) — so identity plus the submitted
-      # size are the honest change-detect facts on this channel.
+      # SCVMM: only the size of an existing disk can change, so its id and size are all that is
+      # compared.
       def compute_attributes
         return attributes.slice(:id, :size) if service&.scvmm?
 

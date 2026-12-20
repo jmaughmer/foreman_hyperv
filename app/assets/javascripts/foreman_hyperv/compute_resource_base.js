@@ -1,9 +1,6 @@
-// Selects never fire onload, so the host select's first-load dimming runs here.
-// The cluster select needs no first-load pass: a disabled one (Edit Host) changes
-// nothing, a blank one (multi-cluster) keeps the server-rendered options, and a
-// preselected one (single cluster) already shows them — the view preselects only
-// when it also renders the options.
-// Handlers are fail-open: a failed fetch or empty selection leaves the server-rendered choices standing.
+// Selects do not fire onload, so the host select is handled here. The cluster select needs
+// nothing: the server already rendered its options. When a fetch fails, the server-rendered
+// options stay.
 $(document).ready(function () {
   $('#host_compute_attributes_computer_name, #compute_attribute_vm_attrs_computer_name')
     .each(function () {

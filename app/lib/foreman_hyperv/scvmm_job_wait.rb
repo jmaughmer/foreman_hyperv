@@ -1,12 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Finishes an SCVMM create whose job outlived the create's immediate answer:
-  # polls the job on spaced ticks — the Polling mixin suspends the action
-  # between reads, so no worker thread is held — then reconciles the machine's
-  # identity, runs the deferred NIC grants and power-on, and writes the
-  # readiness marker the bootdisk pull waits on. The clients the run dials
-  # close with it.
+  # Finishes an SCVMM create whose job still runs: reads the job at intervals without holding a
+  # worker, then saves the machine's id, runs the deferred steps, and writes the marker the boot
+  # disk waits for.
   class ScvmmJobWait < ::Actions::EntryAction
     include ::Dynflow::Action::Polling
 
@@ -24,12 +21,8 @@ module ForemanHyperv
     DONE_STATES = %w[ready_to_finish failed timed_out].freeze
     RUNNING = { 'state' => 'running' }.freeze
 
-    # The frozen input vocabulary — compute_resource_id, job_id, scvmm_id,
-    # vm_name, deadline_at, host_expected, start_after, interfaces,
-    # post_create_payload — as ONE positional Hash: the task chain flattens a
-    # keyword call to positionals on the way to plan (measured on the pinned
-    # stack: Ruby 3 bundles keywords at a *args boundary, and the execution
-    # plan serializes and splats positionally), so the Hash IS the contract.
+    # +args+ is one positional Hash: the task chain serializes the input and would turn keywords
+    # into positional arguments.
     def plan(args = {})
       # plan_self is what puts a RUN step in the execution plan (the
       # BootdiskPull lesson, verbatim): an input-only override leaves the task
@@ -80,11 +73,8 @@ module ForemanHyperv
 
     private
 
-    # One read of the job and the verdict it composes. A read that cannot
-    # answer is not a failed job (the wait keeps polling — one unreachable
-    # read proves nothing); a job fog reports GONE is terminal on the spot.
-    # The deadline fails the wait cleanly rather than reporting an
-    # indeterminate success.
+    # One read of the job. A failed read keeps polling, a job that is gone ends the wait, and
+    # the deadline fails it.
     def poll_job_state
       return timed_out_state if Time.now.to_i >= input[:deadline_at].to_i
 
@@ -160,11 +150,8 @@ module ForemanHyperv
       { 'state' => 'timed_out', 'error' => details }
     end
 
-    # The completion: a failure or a timeout raises with the job's own
-    # sanitized detail (never an indeterminate success); readiness
-    # reconciles once — a resumed action finds the marker already written and
-    # answers it, so the reconciliation runs once per finish whatever the
-    # restart count.
+    # A failed or late job raises with the job's own error. The machine is reconciled once; a
+    # resumed action finds the marker.
     def finish_scvmm_wait!
       task = external_task || {}
       raise Foreman::Exception, task['error'].to_s unless task['state'] == 'ready_to_finish'

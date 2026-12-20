@@ -1,16 +1,10 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The opt-in warm-session pool: ONE idle fog client per process, checked
-  # out by connection key and checked in at request end (ClientRegistry's
-  # completion hook), so the next request to the same endpoint reuses a warm
-  # WinRM pipeline instead of paying authentication and module import again.
-  # Inert while hyperv_keep_session is off. Three invariants keep it from
-  # becoming a shell leak: a client is never closed under the mutex; the
-  # idle timer re-checks object identity before closing; and after a fork
-  # the pool drops its entries without closing them (the sockets belong to
-  # the parent, and closing a duped descriptor can tear the parent's live
-  # connection down).
+  # Keeps one idle fog client per process, so the next request to the same endpoint reuses its
+  # WinRM session. Off unless hyperv_keep_session is on. Clients are closed outside the mutex,
+  # the idle timer closes only the client it was started for, and a forked child drops its
+  # entries without closing them: the sockets belong to the parent.
   module ClientPool
     # The idle expiry and the age past which a candidate is stale.
     IDLE_TTL = 90

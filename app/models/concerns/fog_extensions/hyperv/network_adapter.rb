@@ -20,12 +20,8 @@ module FogExtensions
         ipv4_address_type ipv4_address_pool_id ipv6_address_type ipv6_address_pool_id vlan_enabled vlan_id
       ].freeze
 
-      # One MAC reading for every path that needs one — the model's reader
-      # and the association's batch rows answer identically: nil for an
-      # unassigned (all-zero) or malformed MAC, else the lower-case colon
-      # form. Every separator spelling (colon, hyphen, dot, bare hex)
-      # normalizes; a colon-form MAC must never reach to_i(16) as if it were
-      # bare hex — the string stops at the first colon and reads as zero.
+      # The one way to read a MAC address: lower case with colons, or nil when it is all zeros
+      # or malformed. Every separator is accepted.
       def self.normalize_mac(value)
         raw = value.to_s.strip
         return nil if raw.empty?

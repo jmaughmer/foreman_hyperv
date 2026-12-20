@@ -1,10 +1,5 @@
-// The SCVMM form's cascades: ONE fabric fetch per form render — the server's
-// fingerprint-keyed cache answers it (cold 1 shell, warm 0), the page's
-// server-side render and the endpoint riding the same read — and every cascade
-// reads off that one answer, never fanning out per field. A failed fetch fails
-// open: the server-rendered choices stand, and the save-time model gates are
-// the enforcement. ES5 on purpose — the lint gate runs the repo's eslintrc,
-// whose default ecmaVersion is 5.
+// The SCVMM form. One fabric fetch serves every select; when it fails, the server-rendered
+// options stay and the save checks them. ES5, because eslint runs with ecmaVersion 5.
 
 // The fabric answer, fetched once per URL: in-flight callers queue behind the
 // one request, a generation number makes the newest request own the form (the
@@ -91,14 +86,9 @@ function hypervScvmmFindFabric(rows, id) {
   return null;
 }
 
-// The placement scope is one-or-the-other: naming one clears and dims the
-// other (the create gate refuses both — the UI never submits the pair). The
-// sweeps are gone: SCVMM 2025 models no cloud-to-network relation and no
-// cloud-to-classification relation to sweep by, so every network and every
-// classification stays selectable — the server-rendered choices stand and
-// the create gate is the enforcement. A locked select is create-only and
-// disabled on Edit Host: its scope stands — never clear its partner, never
-// re-enable it.
+// A machine is placed in a cloud or in a host group: choosing one clears and disables the other.
+// Networks and classifications are not filtered, because SCVMM has no relation to filter by. A
+// locked select (Edit Host) is never changed.
 function hypervScvmmPlacementScopeChange(item, kind) {
   if ($(item).data('scvmm-locked') === true) { return; }
 
@@ -183,13 +173,8 @@ function hypervScvmmAddressTypeChange(item, family) {
   hypervScvmmToggle(row.find('[data-hyperv-scvmm-' + family + '-static]'), $(item).val() === 'Static');
 }
 
-// The selects never fire onload: the first-load pass runs every cascade that
-// has a preselected value to cascade from, so an edit form renders
-// consistently before anyone touches it. The fetch cascades stay silent
-// where their select is empty — nothing to cascade, and the
-// server-rendered choices stand instead of being wiped by an empty pass.
-// The one fabric fetch serves every cascade that fires — in-flight callers
-// queue behind it.
+// Selects do not fire onload: update every select that depends on a preselected value. An empty
+// select changes nothing.
 $(document).ready(function () {
   $('select[name$="[cloud_id]"], select[name$="[host_group_id]"]').each(function () {
     var kind = String($(this).attr('name')).indexOf('host_group_id') !== -1 ? 'host_group' : 'cloud';

@@ -1,19 +1,14 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The boot disk ride's claim machinery: the cache ticket that names
-  # a transfer in flight, its task id and deferred power mark, the
-  # dispatch that starts the async pull, and the retire path that
-  # takes all three down together. The ISO verbs and the pull steps
-  # stay in BootdiskProvisioning; this is the claim they ride.
+  # Who owns a running boot disk transfer: the cache ticket, its task id and the power-on it
+  # holds back. The ISO steps are in BootdiskProvisioning.
   module BootdiskTickets
     extend ActiveSupport::Concern
 
-    # Async ride: while an async transfer owns a machine, the cache entry under
-    # this key names it; the power step writes its own deferred-on key rather
-    # than rewriting the ticket (a read-modify-write would race the release).
-    # The attach key is build-scoped, not ride-scoped: it names the exact host
-    # path the boot disk was mounted at, and the eject looks for it there.
+    # A ticket names a running transfer. The power step writes its own key, because rewriting
+    # the ticket could race its release. The attach key is per build: the eject looks for the
+    # disk under the path it holds.
     BOOTDISK_TICKET_PREFIX = 'foreman_hyperv/bootdisk_pull/'
     BOOTDISK_POWER_PREFIX = 'foreman_hyperv/bootdisk_power/'
     BOOTDISK_TASK_PREFIX = 'foreman_hyperv/bootdisk_task/'
@@ -46,11 +41,8 @@ module ForemanHyperv
       nil
     end
 
-    # The host record rolled back under a live ride: the build's boot disk is
-    # not wanted, and the pull task must not attach or power for a build
-    # Foreman has abandoned. The orchestration seam on the host rides this —
-    # core's rollback calls the del counterpart, which has no send into
-    # private machinery.
+    # The host was rolled back while its boot disk was still being copied: the task must not
+    # attach or start anything. Public because the host's rollback calls it.
     def abandon_bootdisk_ride!(uuid)
       abandon_bootdisk_ride(uuid)
     end
@@ -159,12 +151,8 @@ module ForemanHyperv
       logger.warn "Hyperv #{name}: the boot disk identity alias for #{vm_id} could not be written (#{e.message})"
     end
 
-    # The claim, its deferred power mark and its task id leave together: a
-    # failed ride abandons the deferred power with it, and the build's power
-    # step re-runs on retry (start_vm's deferral documents the same contract).
-    # The alias leaves with them; an alias only retireable from the other
-    # identity's call form rides its TTL (a stale alias resolves to a dead
-    # ticket, which answers nil — never a false claim).
+    # The ticket, the held power-on and the task id go together; the power step runs again on a
+    # retry. An alias may stay until it expires, which is harmless: it leads to no ticket.
     def release_bootdisk_claim(vm_id)
       canonical = canonical_bootdisk_id(vm_id)
       [bootdisk_ticket_key(canonical), bootdisk_power_key(canonical), bootdisk_task_key(canonical),

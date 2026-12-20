@@ -1,11 +1,6 @@
 <% if compute_resource.scvmm_management? -%>
-  <%# The SCVMM mode's disk row: the create's disk children ride the bus/lun/
-      name/size the wire demands (the gate refuses a row missing any; the path
-      is optional — a blank inherits the machine's own placement); a persisted
-      row rides its row id for the save surface's removal, and its knobs stay
-      disabled — a disk is immutable except its size, which only grows (the
-      online expand; a shrink refuses). The storage classification governs the
-      machine above the row. %>
+  <%# A disk of an SCVMM machine. A new one needs bus, lun, name and size; the path may be
+      blank. An existing one can only grow or be removed. %>
   <% if f.object.persisted? -%>
   <%= f.hidden_field :id %>
   <% end -%>

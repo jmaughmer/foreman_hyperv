@@ -21,11 +21,8 @@ module ForemanHyperv
 
     protected
 
-    # Start the speculative endpoint-side reads once per resource instance.
-    # The verdict the page already holds decides what starts: a known cluster
-    # starts the node read at t=0, a cold start chains it behind the probe's
-    # CLUSTER answer. The rows hop is lazy inside the pipeline (a filtered
-    # listing never walks it) and the role listing rides the lane on demand.
+    # Starts the slow reads of the list early. A known cluster reads its nodes at once;
+    # otherwise the cluster probe runs first. Machines and roles are read only when asked for.
     def launch_listing_pipeline
       @listing_pipeline = ListingPipeline.start(self, verdict: cached_cluster_verdict) do |roles_client|
         pipelined_role_read(roles_client)

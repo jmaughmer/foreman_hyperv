@@ -1,13 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The switch_hosts action bolted onto core's compute-resources controller
-  # via include; authorization rides the prepended Hyperv module. The api
-  # block rides the method itself: Apipie's Concern captures it on definition
-  # and copies it onto every controller that includes this one, so it must
-  # not sit in an included block — and ActiveSupport::Concern is extended
-  # AFTER Apipie so its zero-arg `included` serves the block below while
-  # delegating the one-arg include hook to Apipie's transfer.
+  # Adds switch_hosts to core's compute resources controller. The api block must stay on the
+  # method: Apipie copies it to each controller that includes this. ActiveSupport::Concern is
+  # extended after Apipie, so both include hooks run.
   module SwitchHostsAction
     extend Apipie::DSL::Concern
     extend ActiveSupport::Concern

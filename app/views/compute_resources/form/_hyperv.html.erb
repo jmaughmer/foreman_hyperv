@@ -2,11 +2,8 @@
 <%= text_f f, :user, label: _('User') %>
 <%= password_f f, :password, label: _('Password') %>
 
-<%# The management mode picks what the control plane dials with. The SCVMM
-    fields render hidden while the mode is direct; a hidden field submits
-    empty and the writers normalize, so a mode switch never leaks a stale
-    value. The mode toggle rides the plugin's JS (fail-open: without it the
-    server-rendered visibility stands). %>
+<%# SCVMM fields are hidden in direct mode and submit empty. Without JavaScript the
+    server-rendered state stays. %>
 <%= javascript_include_tag('foreman_hyperv/compute_resource_base.js') %>
 <%= select_f f, :hyperv_management_mode,
              [['', _('Direct (Hyper-V on the WinRM endpoint)')],

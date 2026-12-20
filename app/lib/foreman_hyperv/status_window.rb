@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The span of a status-only read: core's PowerManager::PowerStatus#power_state
-  # (the Hosts-page badge) is the one caller whose timeout budget the cached
-  # stand-in must not blow — only inside it may the SCVMM finder answer the
-  # power window's stand-in; every other caller gets the real read and its
-  # real NotFound. The contract mirrors PowerWindow (the constructor span).
+  # True while the Hosts page reads a power state. Only then may the finder answer from the
+  # cached states; every other caller gets the real read. Built like PowerWindow.
   module StatusWindow
     extend IsolatedWindow
 

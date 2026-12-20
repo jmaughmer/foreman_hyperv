@@ -71,11 +71,8 @@ module ForemanHyperv
                      compute_resource: compute_resource, name: name, e: e), e
     end
 
-    # Core's rollback rewrites the queued action's set… to del… and calls it
-    # (orchestration.rb's execute: "rollback are expected to replace set with
-    # del in the method name") — without this counterpart the rollback logs
-    # "invalid method delBootdiskPowerUp" and the machine this task powered on
-    # keeps booting a build Foreman has rolled back.
+    # Core's rollback calls the del… twin of a queued set… step. Without it, the machine this
+    # task started would keep booting a build that Foreman rolled back.
     def delBootdiskPowerUp # rubocop:disable Naming/MethodName
       logger.info "Rolling back the boot disk power-up for #{uuid} on #{name}"
       if compute_resource.live_bootdisk_ticket(uuid).present?

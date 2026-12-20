@@ -108,11 +108,8 @@
 </div>
 
 <div class='col-md-12'>
-  <%# The checkpoint count rides the display read's one shell: a machine with
-      no checkpoints pays no extra WinRM call — the card answers from the
-      count alone. A nil count (the leg failed) falls back to the lazy read,
-      the same way every other failed section does; a failed lazy read rides
-      an honest line, never a dead page. %>
+  <%# The number of checkpoints comes with the display read, so a machine without any needs no
+      extra call. When it is unknown the list is read; an error there shows a message. %>
   <% checkpoint_count = @vm.checkpoint_count -%>
   <table class="<%= table_css_classes %>">
     <thead>

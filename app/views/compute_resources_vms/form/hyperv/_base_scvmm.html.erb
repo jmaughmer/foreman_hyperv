@@ -1,8 +1,5 @@
-<%# The SCVMM mode's base form: placement, image, and hardware ride the
-    control plane's cached fabric (one read cold, none warm — the same cache
-    the scvmm_fabric API endpoint answers). A failed fabric read rides the
-    warning banner: the form renders degraded, never a 500 mid-form. The
-    direct-mode _base stays byte-identical for direct resources. %>
+<%# The machine form in SCVMM mode, from the cached fabric. When the read fails the form shows
+    a warning and empty lists. %>
 <%= javascript_include_tag('foreman_hyperv/compute_resource_common.js') %>
 <%= javascript_include_tag('foreman_hyperv/compute_resource_scvmm.js') %>
 <%
@@ -35,11 +32,8 @@
 -%>
 <%= render partial: 'compute_resources_vms/form/hyperv/errors', locals: { failures: fabric_errors } %>
 
-<%# Placement scope: a cloud xor a host group (the JS clears the other; the
-    create gate refuses both). A blank host rides the rating pre-step. These
-    are create-only knobs — the SCVMM save surface carries named changes only,
-    and placement is not among them — so they render disabled on edit, the
-    direct form's posture for its create-only selects. -%>
+<%# A cloud or a host group; the create refuses both. Without a host SCVMM picks one. The
+    placement cannot change later, so the fields are disabled on edit. -%>
 <%= select_f f, :cloud_id, cloud_choices, :first, :last, { include_blank: true },
              label: _('Cloud'), onchange: 'hypervScvmmPlacementScopeChange(this, "cloud");',
              disabled: !new_host,

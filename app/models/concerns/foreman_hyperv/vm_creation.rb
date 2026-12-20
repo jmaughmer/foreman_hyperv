@@ -20,13 +20,9 @@ module ForemanHyperv
       )
     end
 
-    # The failed create comes down in ONE fused shell: the role (when one was
-    # added), the stop, the unregister and this call's own disk files. The
-    # folder verdict is the script's own: a disk file that could not be proved
-    # safe keeps the folder with it, and a clean rollback removes the folder
-    # too — the same decision the read-then-delete rollback made, made on the
-    # host's own state. A rollback that cannot finish warns — it must never
-    # mask the create error.
+    # Removes a failed create in one shell: the role, the machine, the disks of this call and
+    # the folder. The script keeps the folder when a disk in it could not be proved safe. A
+    # failed rollback only warns, so it never hides the create error.
     def rollback_failed_create(vm, created_vhd_paths:, role_added:)
       return unless vm&.persisted?
 

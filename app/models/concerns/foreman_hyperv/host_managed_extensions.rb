@@ -54,12 +54,8 @@ module ForemanHyperv
       true
     end
 
-    # The picker's chosen MACs land on Foreman's NICs while the job still
-    # runs — the create's own answer carries them, and the build's TFTP/DHCP/
-    # PXE configs must be written with the exact static MACs before any
-    # power-on. Each chosen row pins the position of the wire row that
-    # composed its child; Foreman's physical interfaces answer in the same
-    # submission order.
+    # The MACs SCVMM chose are saved while the job still runs, so TFTP, DHCP and PXE are written
+    # with them. The rows come back in the order the interfaces were sent.
     def scvmm_write_back_chosen_macs
       chosen = Array(vm.scvmm_planned_macs)
       return if chosen.empty?
@@ -84,11 +80,8 @@ module ForemanHyperv
       true
     end
 
-    # Light mode renders bootdisk-scope templates so the ISO carries only boot
-    # bits; the machine fetches its kernel from the smart proxy. It stays an
-    # explicit opt-in: unstated firmware IS bios for this provider (bootdisk with
-    # automatic firmware is created Gen 1), and a config-only ISO is unbootable
-    # through the BIOS isolinux path — so the default is the full disk.
+    # Light mode renders bootdisk templates, so the ISO holds only what boots. It must be
+    # chosen: automatic firmware is BIOS here, and such an ISO does not boot on BIOS.
     def bootdisk_generate_iso_image
       return super unless provider == 'Hyper-V' && bootdisk_media_mode == 'light'
       return super unless build? && provisioning_template(kind: :PXELinux) && provisioning_template(kind: :PXEGrub2)
@@ -246,11 +239,8 @@ module ForemanHyperv
       end
       compute['interfaces_attributes'] ||= {}
 
-      # The web form posts an indexed hash; the Foreman API posts an array.
-      # The rows that ride are filtered FIRST and numbered DENSELY after: fog
-      # builds its rows with index.to_s, and change-detect merges the two
-      # sides on exact keys — numbering before the filter leaves a gapped
-      # row's old index on the wire, where it never meets its fog row.
+      # The form sends a hash, the API an array. Rows are filtered first and numbered after,
+      # because fog numbers without gaps and the rows are matched by that number.
       rows = ifaces.is_a?(Hash) ? ifaces.values : ifaces
       rows = rows.select { |interface| hyperv_adapter_row?(interface) }
       scvmm = compute_resource&.scvmm_management?
@@ -280,13 +270,8 @@ module ForemanHyperv
         !Foreman::Cast.to_bool(entry['virtual'] || entry[:virtual])
     end
 
-    # The compute-side copy carries only the keys the validation gate itself
-    # accepts — the same fixpoint validate_hash! enforces on every row, so a
-    # wire row can never be refused for a key it carries. The form-facing
-    # labels (the tag, the attachment) stay on the host side; the leak class
-    # the review found (type, subnet6_id, virtual, link, mtu — keys the gate
-    # does not know) dies here instead of refusing the whole Edit Host save.
-    # The submitted row keeps everything for nested-attributes assignment.
+    # Only the keys that validate_hash! accepts go to the compute side, so a host field such as
+    # type or mtu never refuses the save. The submitted row keeps all keys.
     def wire_row(interface, scvmm: false)
       gate = ForemanHyperv::InputValidation::NIC_KEYS.map(&:to_s) - %w[tag attached_to]
       row = name_stored_adapter(interface.to_h.transform_keys(&:to_s).slice(*gate))

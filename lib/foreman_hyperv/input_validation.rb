@@ -4,20 +4,15 @@
 require 'fog/hyperv/constants'
 
 module ForemanHyperv
-  # The structural gate in front of fog-hyperv, run at the entry of every
-  # method that takes user text. Quoting lives at the wire boundary, so this
-  # gate curates only SHAPE whose violation changes meaning: id shapes, the
-  # resource-owned keys, and the fixed key lists the send() dispatch needs.
-  # Refusal, never sanitisation; the message names the field, never echoes the value.
+  # Checks every text of the user before it reaches fog-hyperv: ids, keys the resource owns, and
+  # the keys that may be set. Quoting is done by fog. A bad value is refused, never repaired,
+  # and never repeated in the message.
   module InputValidation
     # A value accepted here is exactly a value fog's Servers#get takes down its id branch.
     GUID_PATTERN = /\A#{Fog::Hyperv::GUID}\z/i
 
-    # Keys whose value addresses a machine or switch on the wire; GUID-shaped
-    # only. The SCVMM fabric references join: fog resolves them name-or-GUID,
-    # the plugin's gate is stricter — the form answers ids from the fabric API.
-    # The create-time references (template, hardware profile, storage
-    # classification, guest OS profile) ride the same GUID-only contract.
+    # Keys that must hold a GUID. fog would also take a name for the SCVMM ones, but the form
+    # always sends ids.
     GUID_KEYS = %i[
       vm_id switch_id
       cloud_id host_group_id

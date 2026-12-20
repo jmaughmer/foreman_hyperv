@@ -157,11 +157,7 @@ module ForemanHyperv
       # pair; the action module answers a non-SCVMM resource 422, never 500.
       Api::V2::ComputeResourcesController.include ForemanHyperv::ScvmmFabricAction
 
-      # The SCVMM mode's entry branches ride a PREPENDED module so hyperv.rb
-      # stays at its per-file cap; the included concerns sit last in the class
-      # body, so their available_* overrides win over ClusterInventory and
-      # SwitchListing. Prepended here (after the class body's includes) the
-      # branch module wins over the body's own methods.
+      # Prepended, so its methods win over those of the class body.
       ForemanHyperv::Hyperv.prepend ForemanHyperv::ScvmmEntry
 
       # The SCVMM lifecycle + NIC concerns ride the same to_prepare: included
