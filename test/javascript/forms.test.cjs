@@ -189,3 +189,21 @@ test('a cloud clears and closes the host group, but a locked select changes noth
   edit.window.hypervScvmmPlacementScopeChange(edit.find('[name="vm[cloud_id]"]'), 'cloud');
   assert.equal(edit.find('[name="vm[host_group_id]"]').value, 'g');
 });
+
+test('changing VLAN mode on one NIC row never hides or disables another NIC row', () => {
+  const row = id => `
+    <div class="fields" id="${id}">
+      <select class="mode"><option value="Untagged">Untagged</option><option value="Access">Access</option></select>
+      <div data-hyperv-vlan-mode="access" class="hide"><input class="access-vlan" disabled></div>
+    </div>`;
+  const { window, find } = open(`<div class="fields" id="outer">${row('nic1')}${row('nic2')}</div>`);
+
+  find('#nic1 .mode').value = 'Access';
+  window.hypervVLANModeChange(find('#nic1 .mode'));
+  assert.equal(find('#nic1 .access-vlan').disabled, false);
+
+  find('#nic2 .mode').value = 'Untagged';
+  window.hypervVLANModeChange(find('#nic2 .mode'));
+  assert.equal(find('#nic1 .access-vlan').disabled, false, 'NIC 1 stays enabled when NIC 2 changes');
+  assert.equal(find('#nic2 .access-vlan').disabled, true);
+});

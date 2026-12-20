@@ -102,6 +102,17 @@ class CheckpointsControllerTest < ActiveSupport::TestCase
     controller.send(:find_vm)
   end
 
+  def test_a_non_hyperv_compute_resource_answers_not_found
+    controller = controller_for
+    other_cr = stub('other_cr')
+    scope = stub('scope')
+    scope.stubs(:find).with(7).returns(other_cr)
+    ComputeResource.stubs(:authorized).returns(scope)
+    controller.expects(:not_found).once
+
+    controller.send(:find_compute_resource)
+  end
+
   def test_an_identifier_the_door_refused_is_not_found_not_a_server_error
     controller = controller_for
     cr = stub('cr')
