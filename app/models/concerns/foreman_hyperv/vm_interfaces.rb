@@ -186,7 +186,7 @@ module ForemanHyperv
     # MACs the host itself answers for, and the MACs Foreman has answered for
     # the resource.
     def assign_static_macs(vm, adapters)
-      bounds = hypervisor_mac_range(vm)
+      bounds = host_mac_range(vm_service(vm))
       if bounds.nil?
         logger.warn 'The host MAC range did not answer; new adapters take the populate-by-restart path'
         return populate_macs_by_restart(vm)
@@ -309,16 +309,17 @@ module ForemanHyperv
       []
     end
 
-    # The host's administered MAC range as integers, or nil when it does not
-    # answer. A machine built on a routed node reads THAT node's own range —
-    # every Hyper-V node administers its own — over the machine's own client;
-    # an unreadable node report refuses the range (the populate-by-restart
-    # path answers) rather than borrow a different node's bounds.
-    def hypervisor_mac_range(vm = nil)
-      host = vm ? mac_range_host(vm) : hypervisor
-      min = host.mac_address_minimum.to_s.delete(':').upcase
-      max = host.mac_address_maximum.to_s.delete(':').upcase
-      return nil unless /\A\h{12}\z/.match?(min) && /\A\h{12}\z/.match?(max)
+    # The MAC range of the host behind +service+ as integers, or nil when it does not
+    # answer. Every Hyper-V node has its own range, so a routed machine never takes the
+    # range of another node.
+    def host_mac_range(service)
+      host = if service.respond_to?(:hosts) && !service.equal?(client)
+               node_host(service) || service.hosts.new({})
+             else
+               hypervisor
+             end
+      min, max = [host.mac_address_minimum, host.mac_address_maximum].map { |mac| mac.to_s.delete(':') }
+      return nil unless [min, max].all?(/\A\h{12}\z/)
 
       bounds = [min.to_i(16), max.to_i(16)]
       bounds if bounds[0] <= bounds[1]
@@ -333,25 +334,9 @@ module ForemanHyperv
       vm.service if vm.respond_to?(:service)
     end
 
-    # The machine's own node's host report — routed creates only: the machine's
-    # client IS the target node's. The resource's own client answers the
-    # endpoint's cached report.
-    def mac_range_host(vm)
-      service = vm_service(vm)
-      return hypervisor unless service.respond_to?(:hosts) && !service.equal?(client)
-
-      node_host(service) || service.hosts.new({})
-    end
-
-    # The target node's host report, memoized per service in the request: the
-    # MAC range and the switch names both read it inside one create. A nil
-    # answer stays memoized — a report that did not answer is not re-asked
-    # within the request.
+    # The host report of a node, or nil when it cannot be read.
     def node_host(service)
-      @node_hosts ||= {}.compare_by_identity
-      return @node_hosts[service] if @node_hosts.key?(service)
-
-      @node_hosts[service] = service.hosts.first
+      remember_node_host(service)
     rescue StandardError
       nil
     end

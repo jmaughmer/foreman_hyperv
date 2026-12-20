@@ -33,15 +33,7 @@
   profile_choices = profiles.map { |row| [row[:id], row[:name]] }
   classification_choices = classifications.map { |row| [row[:id], row[:name]] }
 -%>
-<% fabric_errors.each do |err| -%>
-<div class="alert alert-warning alert-dismissable">
-  <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
-  <%# The banner carries the sanitized user-facing message only: the raw
-      PowerShell stdout (PSError's #info) can name paths, accounts, and
-      internals the browser must not see. -%>
-  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= ForemanHyperv::Text.sanitize(err.message) %></span>
-</div>
-<% end -%>
+<%= render partial: 'compute_resources_vms/form/hyperv/errors', locals: { failures: fabric_errors } %>
 
 <%# Placement scope: a cloud xor a host group (the JS clears the other; the
     create gate refuses both). A blank host rides the rating pre-step. These
@@ -94,41 +86,14 @@
              label: _('Storage classification'), disabled: !new_host,
              help_inline: _('The storage classification the machine\'s disks are governed by; the fabric must name it.') %>
 
-<%
-  firmware_type = compute_resource.firmware_type(f.object.foreman_firmware, f.object.secure_boot_enabled)
--%>
-<%= field(f, :foreman_firmware, :label => _('Firmware'), :label_help => _("Choose 'Automatic' to set the firmware based on the PXE loader of the host. If no PXE loader is selected, firmware defaults to BIOS."), :label_size => "col-md-2") do
-  compute_resource.firmware_types.collect do |type, name|
-    enabled = new_vm
-    enabled ||= firmware_type != 'bios' && type.to_s.start_with?('uefi')
-
-    radio_button_f f, :foreman_firmware, { :checked => (firmware_type == type), :disabled => !enabled, :value => type, :text => _(name) }
-  end.join(' ').html_safe
-end %>
+<%= render partial: 'compute_resources_vms/form/hyperv/firmware',
+           locals: { f: f, compute_resource: compute_resource, new_vm: new_vm } %>
 <%# TPM is the one ask the frozen verbs cannot carry — no parameter exists on
     any New/Set set on the wire — so the form never renders what every save
     would refuse naming the key. Dynamic memory, the HA ask, and the preferred
     owners ride the create/finish/set verbs, gated by the fabric. -%>
-<%# Boot-disk provisioning: the plugin owns the iso_upload_storage writer in
-    BOTH modes (the bootdisk seam reads it); in SCVMM mode the choices are the
-    derived CSV storage roots the fabric names, labelled with the CSV's free
-    space / capacity where it answers them. -%>
-<% storage_choices = compute_resource.bootdisk_storage_choices.map { |row| [row.id, hyperv_storage_domain_label(row)] } -%>
-<%= select_f f, :iso_upload_storage, storage_choices, :first, :last,
-             { include_blank: _('The storage the machine is placed on') },
-             label: _('Boot disk storage'), label_size: 'col-md-2',
-             help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the fabric names.') %>
-<%= select_f f, :bootdisk_mode, [['light', _('Small config image (the machine fetches its kernel)')],
-                                 ['full', _('Complete ISO image')]], :first, :last,
-             { include_blank: _('Complete ISO image (default)') },
-             label: _('Boot disk media'), label_size: 'col-md-2',
-             help_inline: _('Has effect only for boot disk provisioning.') %>
-
-<%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
-<%= byte_size_f f, :memory_startup, label: _('Memory (Startup)'), label_size: 'col-md-2' %>
-<%= checkbox_f f, :dynamic_memory_enabled, { label: _('Use Dynamic Memory'), onchange: 'hypervDynamicMemoryChange(this);' }, 'true', 'false' %>
-<%= byte_size_f f, :memory_maximum, class: 'col-md-2', label: _('Memory Maximum'), disabled: !f.object.dynamic_memory_enabled %>
-<%= byte_size_f f, :memory_minimum, class: 'col-md-2', label: _('Memory Minimum'), disabled: !f.object.dynamic_memory_enabled %>
+<%= render partial: 'compute_resources_vms/form/hyperv/boot_disk_and_memory',
+           locals: { f: f, compute_resource: compute_resource } %>
 <%= select_f f, :highly_available, [['', _('Automatic (clustered host + CSV)')], ['true', _('Yes')], ['false', _('No')]], :first, :last,
              { selected: f.object.highly_available.nil? ? '' : f.object.highly_available.to_s },
              { label: _('Highly available'), label_size: 'col-md-2',

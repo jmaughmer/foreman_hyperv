@@ -13,6 +13,13 @@ module FogExtensions
       VLAN_TOKEN_REFUSAL =
         N_('Refusing the VLAN list: %{token} is not a range of one or two numbers between 1 and 4094')
 
+      # What an adapter is connected to in SCVMM; core compares these to find an edit.
+      SCVMM_KEYS = %i[
+        vm_network_id vm_network_name vm_subnet_id vm_subnet_name logical_switch_id logical_switch_name
+        port_classification_id port_classification_name mac_address_type mac_address_pool_id
+        ipv4_address_type ipv4_address_pool_id ipv6_address_type ipv6_address_pool_id vlan_enabled vlan_id
+      ].freeze
+
       # One MAC reading for every path that needs one — the model's reader
       # and the association's batch rows answer identically: nil for an
       # unassigned (all-zero) or malformed MAC, else the lower-case colon
@@ -122,25 +129,8 @@ module FogExtensions
         return scvmm_compute_attributes if service&.scvmm?
 
         attributes
-          .slice(
-            :id,
-            :switch_id,
-            # The SCVMM fabric identity rides the submission row: a bare row
-            # (the form's nested attributes) carries no service, so the
-            # service-gated SCVMM answer never runs for it and THIS slice is
-            # the change-detect vehicle — core compares these rows against the
-            # submission, so an SCVMM NIC edit is the update that schedules
-            # it. A direct-mode model answers none of the keys: the slice
-            # drops them there and the compact keeps that answer byte-identical.
-            :vm_network_id, :vm_network_name,
-            :vm_subnet_id, :vm_subnet_name,
-            :logical_switch_id, :logical_switch_name,
-            :port_classification_id, :port_classification_name,
-            :mac_address_type, :mac_address_pool_id,
-            :ipv4_address_type, :ipv4_address_pool_id,
-            :ipv6_address_type, :ipv6_address_pool_id,
-            :vlan_enabled, :vlan_id
-          )
+          # A row of the form has no service, so an SCVMM row comes through here as well.
+          .slice(:id, :switch_id, *SCVMM_KEYS)
           .merge(
             # The form addresses the row by identity; the VLAN readers are the
             # nil-normalised truth — fog's own keys are operation_mode and
@@ -193,17 +183,7 @@ module FogExtensions
       # unreachable. The VLAN readers ride a wire read this channel never answers.
       def scvmm_compute_attributes
         attributes
-          .slice(
-            :id,
-            :vm_network_id, :vm_network_name,
-            :vm_subnet_id, :vm_subnet_name,
-            :logical_switch_id, :logical_switch_name,
-            :port_classification_id, :port_classification_name,
-            :mac_address_type, :mac_address_pool_id,
-            :ipv4_address_type, :ipv4_address_pool_id,
-            :ipv6_address_type, :ipv6_address_pool_id,
-            :vlan_enabled, :vlan_id
-          )
+          .slice(:id, *SCVMM_KEYS)
           .merge(identity: id)
       end
 

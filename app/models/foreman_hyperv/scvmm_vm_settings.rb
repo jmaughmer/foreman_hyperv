@@ -92,7 +92,7 @@ module ForemanHyperv
     # The whole-MB conversion the wire's own parameter names carry (the rows
     # answer bytes).
     def scvmm_mb(value)
-      value.to_i / ScvmmLifecycle::BYTES_PER_MB
+      value.to_i / 1.megabyte
     end
 
     # The MB-or-nothing conversion the create intent's bound keys carry.

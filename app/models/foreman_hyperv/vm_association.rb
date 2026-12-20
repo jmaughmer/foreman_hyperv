@@ -45,15 +45,7 @@ module ForemanHyperv
 
       raw = vm.service.get_vm_network_adapter(all: true, computer_name: vm.computer_name,
                                               _return_fields: %i[vm_id mac_address])
-      rows = raw.is_a?(Array) ? raw : [raw].compact
-      rows.each_with_object({}) do |row, grouped|
-        next unless row.is_a?(Hash) && row[:vm_id].present?
-
-        mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(row[:mac_address])
-        next if mac.nil?
-
-        (grouped[row[:vm_id].to_s.downcase] ||= []) << mac
-      end
+      macs_by_machine(raw)
     rescue StandardError => e
       Rails.logger.warn "Hyper-V adapter batch for node #{vm.computer_name} of cluster #{name} " \
                         "could not be read: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
@@ -71,19 +63,24 @@ module ForemanHyperv
 
       @scvmm_node_adapter_macs = begin
         raw = client.get_scvmm_vm_network_adapters
-        rows = raw.is_a?(Array) ? raw : [raw].compact
-        rows.each_with_object({}) do |row, grouped|
-          next unless row.is_a?(Hash) && row[:vm_id].present?
-
-          mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(row[:mac_address])
-          next if mac.nil?
-
-          (grouped[row[:vm_id].to_s.downcase] ||= []) << mac
-        end
+        macs_by_machine(raw)
       rescue StandardError => e
         Rails.logger.warn('The SCVMM adapter batch could not be read: ' \
                           "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}")
         nil
+      end
+    end
+
+    # MAC addresses by machine id. One adapter comes back as a bare Hash.
+    def macs_by_machine(raw)
+      rows = raw.is_a?(Array) ? raw : [raw].compact
+      rows.each_with_object({}) do |row, grouped|
+        next unless row.is_a?(Hash) && row[:vm_id].present?
+
+        mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(row[:mac_address])
+        next if mac.nil?
+
+        (grouped[row[:vm_id].to_s.downcase] ||= []) << mac
       end
     end
   end

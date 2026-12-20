@@ -195,7 +195,7 @@ module ForemanHyperv
       macs = Array.new(interfaces.size)
       return macs if interfaces.empty?
 
-      bounds = compound_mac_range(build_client)
+      bounds = host_mac_range(build_client)
       taken = (mac_inventory_on(build_client) | assigned_macs_on_this_resource).to_set
       min, max = bounds || [0, 0]
       span = bounds ? max - min + 1 : 0
@@ -224,26 +224,6 @@ module ForemanHyperv
     def registered_mac(iface)
       compute = iface[:compute_attributes] || iface
       FogExtensions::Hyperv::NetworkAdapter.normalize_mac(compute[:mac])&.delete(':')&.upcase
-    end
-
-    # The target node's administered MAC range as integers, or nil when it
-    # does not answer: the routed create reads THAT node's own range (the
-    # report the config root already resolved), the endpoint's own the default.
-    def compound_mac_range(build_client)
-      host = if build_client.equal?(client)
-               hypervisor
-             else
-               node_host(build_client) || build_client.hosts.new({})
-             end
-      min = host.mac_address_minimum.to_s.delete(':').upcase
-      max = host.mac_address_maximum.to_s.delete(':').upcase
-      return nil unless /\A\h{12}\z/.match?(min) && /\A\h{12}\z/.match?(max)
-
-      bounds = [min.to_i(16), max.to_i(16)]
-      bounds if bounds[0] <= bounds[1]
-    rescue StandardError => e
-      logger.warn "The host MAC range read failed: #{e.class}"
-      nil
     end
   end
 end

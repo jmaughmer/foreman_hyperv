@@ -188,10 +188,8 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused.new(ROUTED_CONFIG_ROOT_REFUSAL, node: sanitize_text(node_name))
     end
 
-    # The node's host report, read WITHOUT the graceful rescue: the config
-    # root's transport failure travels up untouched, and the report it did
-    # answer stays memoized for the reads that follow inside one create (the
-    # MAC range reads the same report through node_host).
+    # The host report of a node, read once per request. A failed read raises;
+    # node_host answers nil for it instead.
     def remember_node_host(node_client)
       @node_hosts ||= {}.compare_by_identity
       return @node_hosts[node_client] if @node_hosts.key?(node_client)

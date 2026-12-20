@@ -18,8 +18,6 @@ module ForemanHyperv
       N_('Secure Boot is a Generation 2 machine setting: the machine is a Generation 1 machine, so the ' \
          'secure boot change was refused, not dropped, and nothing was changed.')
 
-    BYTES_PER_MB = 1_048_576
-
     # The key the frozen SCVMM verb surface cannot carry: naming it is
     # refused, never silently dropped. The wire has NO TPM parameter on ANY
     # New/Set set — the ask ships refused, and only the true form
@@ -305,7 +303,7 @@ module ForemanHyperv
     end
 
     def scvmm_memory_mb(attr)
-      mb = attr[:memory_startup].to_i / BYTES_PER_MB
+      mb = scvmm_mb(attr[:memory_startup])
       mb.positive? ? mb : nil
     end
 
@@ -401,8 +399,8 @@ module ForemanHyperv
     def scvmm_memory_change(changes, vm, attr)
       return unless attr.key?(:memory_startup)
 
-      mb = attr[:memory_startup].to_i / BYTES_PER_MB
-      changes[:memory] = mb if mb != vm.memory_startup.to_i / BYTES_PER_MB
+      mb = scvmm_mb(attr[:memory_startup])
+      changes[:memory] = mb if mb != scvmm_mb(vm.memory_startup)
     end
 
     def scvmm_cpu_change(changes, vm, attr)

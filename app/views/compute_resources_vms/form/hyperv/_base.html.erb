@@ -73,51 +73,17 @@
                    help_inline: _('Nodes the cluster may run this machine on. Leave the list empty to allow any node; the instance list shows what the cluster reports.') } -%>
   <% end -%>
 <% end -%>
-<% cluster_errors.each do |err| -%>
-<div class="alert alert-warning alert-dismissable">
-  <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
-  <%# The banner carries the sanitized user-facing message only: the raw
-      PowerShell stdout (PSError's #info) can name paths, accounts, and
-      internals the browser must not see. -%>
-  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= ForemanHyperv::Text.sanitize(err.message) %></span>
-</div>
-<% end -%>
+<%= render partial: 'compute_resources_vms/form/hyperv/errors', locals: { failures: cluster_errors } %>
 
-<%
-  firmware_type = compute_resource.firmware_type(f.object.foreman_firmware, f.object.secure_boot_enabled)
--%>
-<%= field(f, :foreman_firmware, :label => _('Firmware'), :label_help => _("Choose 'Automatic' to set the firmware based on the PXE loader of the host. If no PXE loader is selected, firmware defaults to BIOS."), :label_size => "col-md-2") do
-  compute_resource.firmware_types.collect do |type, name|
-    enabled = new_vm
-    enabled ||= firmware_type != 'bios' && type.to_s.start_with?('uefi')
-
-    radio_button_f f, :foreman_firmware, { :checked => (firmware_type == type), :disabled => !enabled, :value => type, :text => _(name) }
-  end.join(' ').html_safe
-end %>
+<%= render partial: 'compute_resources_vms/form/hyperv/firmware',
+           locals: { f: f, compute_resource: compute_resource, new_vm: new_vm } %>
 <%= checkbox_f f, :tpm_enabled, { help_inline: _('Add Virtual TPM module to the VM.'),
                                   label: _('Virtual TPM'),
                                   label_help: _('Only compatible with UEFI firmware.'),
                                   label_size: 'col-md-2' } %>
 <%= select_f f, :boot_device, hyperv_boot_devices, :first, :last, {}, label: _('Boot device'), label_help: _('Has effect only for network based provisioning'), class: 'col-md-2' if new_vm %>
-<%# Boot-disk provisioning: the generated ISO lands on one host-reported root and the
-    media mode picks the config image or the complete ISO. Blank rides the machine's own root. -%>
-<% storage_choices = compute_resource.bootdisk_storage_choices.map { |row| [row.id, hyperv_storage_domain_label(row)] } -%>
-<%= select_f f, :iso_upload_storage, storage_choices, :first, :last,
-             { include_blank: _('The storage the machine is placed on') },
-             label: _('Boot disk storage'), label_size: 'col-md-2',
-             help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the host reports.') %>
-<%= select_f f, :bootdisk_mode, [['light', _('Small config image (the machine fetches its kernel)')],
-                                 ['full', _('Complete ISO image')]], :first, :last,
-             { include_blank: _('Complete ISO image (default)') },
-             label: _('Boot disk media'), label_size: 'col-md-2',
-             help_inline: _('Has effect only for boot disk provisioning.') %>
-
-<%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
-<%= byte_size_f f, :memory_startup, label: _('Memory (Startup)'), label_size: 'col-md-2' %>
-
-<%= checkbox_f f, :dynamic_memory_enabled, { label: _('Use Dynamic Memory'), onchange: 'hypervDynamicMemoryChange(this);' }, 'true', 'false' %>
-<%= byte_size_f f, :memory_maximum, class: 'col-md-2', label: _('Memory Maximum'), disabled: !f.object.dynamic_memory_enabled %>
-<%= byte_size_f f, :memory_minimum, class: 'col-md-2', label: _('Memory Minimum'), disabled: !f.object.dynamic_memory_enabled %>
+<%= render partial: 'compute_resources_vms/form/hyperv/boot_disk_and_memory',
+           locals: { f: f, compute_resource: compute_resource } %>
 
 <% checked = params[:host] && params[:host][:compute_attributes] && params[:host][:compute_attributes][:start] || '1' -%>
 <%= checkbox_f f, :start, { checked: (checked == '1'), help_inline: _("Power ON this machine"), label: _('Start'), label_size: "col-md-2"} if new_host && controller_name != "compute_attributes" %>
