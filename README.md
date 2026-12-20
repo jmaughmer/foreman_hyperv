@@ -170,6 +170,11 @@ transfer before the wire. Images larger than `hyperv_bootdisk_async_pull_mb`
 a background task so a slow pull never holds a build worker; `0` transfers
 everything inline, and a task that fails to start falls back to inline.
 
+A pull over plain `http` works by default and writes a warning to the Foreman
+log. Set `hyperv_bootdisk_allow_http_pull` to No to refuse it. With a
+thumbprint set, only an `https` pull URL is accepted, because `http` has no
+certificate to check.
+
 Failure modes: a misconfigured or unreachable pull URL is refused before a
 byte is staged; an aborted pull leaves its `.part` file on the host, out of
 reach of the Foreman-side sweep until the next pull overwrites it; the hourly

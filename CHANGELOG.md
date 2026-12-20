@@ -136,6 +136,10 @@
   discovered addresses stay the documented IPv4-only dial), a five-megabyte
   async-pull threshold, and the resumable, nonce-named part file the host's
   fetch rides.
+- Refuse a boot disk pull over http when a CA thumbprint is set, because http
+  has no certificate to check. Without a thumbprint http still works and writes
+  a warning to the log; the new setting hyperv_bootdisk_allow_http_pull
+  (default true) can forbid it.
 - Add the opt-in warm-session pool (hyperv_keep_session, default false): one
   idle WinRM session per Foreman process, reused by the next request to the
   same endpoint; off closes every session at request end.

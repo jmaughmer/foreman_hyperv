@@ -234,7 +234,29 @@ module ForemanHyperv
                   'Nothing was staged.')
         end
 
+        enforce_transfer_scheme!(base)
         "#{base.chomp('/')}/bootdisk-pull"
+      end
+
+      def enforce_transfer_scheme!(base)
+        uri = URI.parse(base)
+        return if uri.scheme == 'https'
+        raise ForemanHyperv::OperationRefused, _('The boot disk pull URL must use https or http.') unless uri.scheme == 'http'
+
+        if Setting[:hyperv_bootdisk_pull_ca_thumbprint].to_s.strip.present?
+          raise ForemanHyperv::OperationRefused,
+                _('The boot disk pull is refused: hyperv_bootdisk_pull_ca_thumbprint requires an https pull URL.')
+        end
+
+        if Setting[:hyperv_bootdisk_allow_http_pull] == false
+          raise ForemanHyperv::OperationRefused,
+                _('The boot disk pull is refused: hyperv_bootdisk_allow_http_pull is set to No. ' \
+                  'Set hyperv_bootdisk_pull_base_url to an https URL, or set hyperv_bootdisk_allow_http_pull to Yes.')
+        end
+
+        Rails.logger.warn("The boot disk is fetched from #{uri.host} over HTTP, which is not encrypted")
+      rescue URI::InvalidURIError
+        raise ForemanHyperv::OperationRefused, _('The boot disk pull URL is not a valid URL.')
       end
 
       # Every keyword is a field of the sidecar receipt; an options hash would hide the on-disk shape.

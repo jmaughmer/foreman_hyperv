@@ -38,6 +38,7 @@ module ForemanHyperv
 
     def find_compute_resource
       @compute_resource = ComputeResource.authorized(current_permission).find(params[:compute_resource_id])
+      not_found unless @compute_resource.is_a?(ForemanHyperv::Hyperv)
     rescue ActiveRecord::RecordNotFound
       not_found
     end

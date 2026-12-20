@@ -474,6 +474,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   test 'a configured CA thumbprint rides the pull as the pin the host verifies' do
     iso = make_iso(Dir.mktmpdir('bd-iso'))
     cr, fog = build_cr(FogBootdisk.new)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns('https://foreman.test')
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('ab' * 32)
 
     cr.iso_upload(iso, UUID, storage_id: 'C:\ClusterStorage\Volume1')
@@ -485,6 +486,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   test 'a thumbprint that is not a SHA-256 thumbprint refuses before the wire' do
     iso = make_iso(Dir.mktmpdir('bd-iso'))
     cr, fog = build_cr(FogBootdisk.new)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns('https://foreman.test')
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('deadbeef')
 
     error = assert_raises(ForemanHyperv::OperationRefused) do

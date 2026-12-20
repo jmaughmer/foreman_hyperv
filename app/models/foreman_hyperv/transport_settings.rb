@@ -99,7 +99,17 @@ module ForemanHyperv
 
     def hyperv_key_pass
       stored = attrs[:hyperv_key_pass]
-      stored.present? ? decrypt_field(stored.to_s) : nil
+      return nil if stored.blank?
+
+      plain = decrypt_field(stored.to_s)
+      return plain unless matches_prefix?(plain)
+
+      # Foreman answers the encrypted text itself when the encryption key does not fit.
+      logger&.warn("Hyperv #{name}: stored client key passphrase could not be decrypted, check ENCRYPTION_KEY")
+      nil
+    rescue StandardError => e
+      logger&.warn("Hyperv #{name}: stored client key passphrase could not be decrypted (#{e.class})")
+      nil
     end
 
     # A blank submission never wipes a stored passphrase: the edit form renders

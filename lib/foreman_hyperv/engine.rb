@@ -78,6 +78,14 @@ module ForemanHyperv
                                       'host checks before it fetches. Blank (the default) keeps the host\'s ' \
                                       'own certificate validation; a value that is not 64 hex ' \
                                       'digits refuses the transfer before the wire.'))
+              setting(:hyperv_bootdisk_allow_http_pull,
+                      type: :boolean,
+                      default: true,
+                      full_name: N_('Allow boot disk pulls over HTTP'),
+                      description: N_('Let Hyper-V hosts fetch boot disks over unencrypted HTTP. ' \
+                                      'A boot disk can hold tokens and network settings. Set this to ' \
+                                      'No to accept only an https URL. With a CA thumbprint set, ' \
+                                      'HTTP is always refused.'))
               setting(:hyperv_keep_session,
                       type: :boolean,
                       default: false,
