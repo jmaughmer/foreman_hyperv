@@ -5,7 +5,7 @@ module ForemanHyperv
   # node concurrently; a node that raised answers nil (unknown), never empty.
   module SwitchListing
     def switches(host)
-      host ||= hypervisors.first
+      host ||= default_switch_host
       # The cluster-listing flap answers an empty hypervisor list: there is no
       # node to dial, and the honest answer is no switches — logged, never
       # cached, and retried on the next call.
@@ -74,6 +74,17 @@ module ForemanHyperv
     end
 
     private
+
+    # On a cluster with a cold hypervisor cache, reuse the endpoint host so
+    # switches(nil) does not fan out WinRM host+switch reads across every node.
+    def default_switch_host
+      return hypervisors.first unless cluster_endpoint?
+      return nil if endpoint_cluster.nil?
+      return hypervisors.first if cache.cache_enabled? && cache.read(hypervisors_cache_key)
+
+      host = hypervisor
+      host.name.present? ? host : nil
+    end
 
     # Fans out node switch reads on a bounded thread pool. Unanswered hold nil.
     # Warm cache hits resolve inline: a host the cache already answers pays no

@@ -35,6 +35,15 @@ module ForemanHyperv
       cluster_backed_hosts(cluster)
     end
 
+    # Edit Host disables the computer-name select, so reading node names from the
+    # cluster avoids fanning out per-node WinRM host+switch probes on a cold edit.
+    def edit_form_computers(cluster_name = nil)
+      cluster = cluster_named(cluster_name)
+      return hypervisors if cluster.nil?
+
+      Array(cached_cluster_nodes(cluster))
+    end
+
     # Internal control flow: tells the cache "this answer came from a FAILED
     # read — write nothing". Never crosses a public boundary.
     class ClustersUnread < StandardError; end
@@ -256,7 +265,7 @@ module ForemanHyperv
 
     # Nil when unreadable: zero is a different claim from unreadable.
     def cluster_node_count(cluster)
-      cached_cluster_nodes(cluster).count
+      Array(cached_cluster_nodes(cluster)).count
     rescue StandardError
       nil
     end
