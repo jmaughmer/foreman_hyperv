@@ -9,10 +9,6 @@ module FogExtensions
       # not a declared fog attribute, so it stays out of the composed request.
       attr_accessor :datastore
 
-      # The SCVMM disk fields of the form. They are plain accessors, not fog attributes, so no
-      # request of this model sends them.
-      attr_accessor :bus, :lun, :size
-
       def size_bytes=(new_size)
         raise ArgumentError, _("Can't modify a physical disk") if disk
 

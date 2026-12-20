@@ -101,6 +101,11 @@ class HypervRoutedConfigRootTest < ActiveSupport::TestCase
       @attrs[:name]
     end
 
+    # The route cache reads the rehydrated machine's id.
+    def id
+      @attrs[:id]
+    end
+
     def network_adapters
       @network_adapters ||= EmptyAdapters.new
     end

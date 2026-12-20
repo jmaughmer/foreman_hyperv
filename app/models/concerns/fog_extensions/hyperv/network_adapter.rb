@@ -178,9 +178,7 @@ module FogExtensions
       # hide a nil-to-bind change, leaving the edit seam's logical-switch refusal
       # unreachable. The VLAN readers ride a wire read this channel never answers.
       def scvmm_compute_attributes
-        attributes
-          .slice(:id, *SCVMM_KEYS)
-          .merge(identity: id)
+        SCVMM_KEYS.index_with { |key| attributes[key] }.merge(id: id, identity: id)
       end
 
       def parse_vlan_list(list)

@@ -30,6 +30,9 @@ class InterfacesControllerHypervTest < ActiveSupport::TestCase
     @host = Host::Managed.new(name: 'web01.example.com')
     @nic = Nic::Managed.new(mac: '00:16:d3:cc:00:1a')
     @nic.id = 7
+    # An unsaved row would answer new_record? true, so the module's
+    # find(&:new_record?) would mistake it for the freshly added one.
+    @nic.stubs(:new_record?).returns(false)
     @nic.stubs(:host).returns(@host)
     @host.stubs(:hyperv_interface_call?).returns(true)
     @host.stubs(:authorized?).returns(true)

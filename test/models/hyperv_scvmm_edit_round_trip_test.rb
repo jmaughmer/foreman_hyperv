@@ -22,7 +22,6 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
   alias assert_not refute
 
-  FORMS = File.expand_path('../../app/views/compute_resources_vms/form/hyperv', __dir__)
   GIB = 1024 * 1024 * 1024
   VM_GUID = '6cc7ff7b-2d34-4b52-8f97-5f0fef77e04e'
   SCVMM_ID = '0f9e8d7c-6b5a-4938-2c1b-0a9f8e7d6c5b'
@@ -158,9 +157,19 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
                                             'compute_attributes' => ADAPTER_FORM.merge(changes) } } }
   end
 
-  # The fields of one form that a person can change on an existing host.
+  # The fields of one form that a person can change on an existing host. The
+  # plugin test tree is deployed apart from the plugin, so the partials are
+  # read from the engine root the running app carries.
+  def forms_dir
+    if defined?(ForemanHyperv::Engine)
+      ForemanHyperv::Engine.root.join('app/views/compute_resources_vms/form/hyperv').to_s
+    else
+      File.expand_path('../../app/views/compute_resources_vms/form/hyperv', __dir__)
+    end
+  end
+
   def editable_fields(form)
-    File.read(File.join(FORMS, form)).scan(/<%=.*?%>/m)
+    File.read(File.join(forms_dir, form)).scan(/<%=.*?%>/m)
         .reject { |tag| tag.include?('!new_host') || tag.include?('if new_host') }
         .filter_map { |tag| tag[/\bf, :(\w+)/, 1] }.sort
   end

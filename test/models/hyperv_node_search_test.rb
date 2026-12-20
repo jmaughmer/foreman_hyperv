@@ -8,6 +8,11 @@ class HypervNodeSearchTest < ActiveSupport::TestCase
   VM_GUID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
   ADDRESSES = { 'NODE2' => '192.0.2.67', 'NODE3' => '192.0.2.68' }.freeze
 
+  # The route cache is process-wide: a discovered route from one test would
+  # answer the next test's lookup.
+  setup { Rails.cache.clear }
+  teardown { Rails.cache.clear }
+
   # A client whose machine read answers a machine, raises, or has no machine.
   class NodeClient
     attr_reader :reads

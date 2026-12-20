@@ -252,9 +252,10 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     vm.stubs(:checkpoint_count).returns(1)
     vm.stubs(:load_display_summary!).returns(true)
     @cr.stubs(:vm_checkpoints).with(vm).returns([{ id: 'cp-1', name: 'before-upgrade' }])
-    User.current = users(:one)
-
-    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+    viewer = User.new(login: 'viewer', admin: false)
+    html = User.as(viewer) do
+      render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+    end
 
     assert_includes html, 'before-upgrade'
     assert_no_match(/data-confirm="Delete checkpoint/, html)
@@ -269,7 +270,9 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
       [{ id: 'cp-1', name: 'before-upgrade', creation_time: '2026-01-01T00:00:00.0000000Z' }]
     )
 
-    html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+    html = User.as_anonymous_admin do
+      render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
+    end
 
     assert_includes html, 'before-upgrade'
     assert_includes html, '2026-01-01T00:00:00.0000000Z'
