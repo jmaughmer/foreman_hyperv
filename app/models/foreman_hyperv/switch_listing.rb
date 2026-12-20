@@ -62,7 +62,7 @@ module ForemanHyperv
     def endpoint_switch_list
       return @endpoint_switch_list if defined?(@endpoint_switch_list)
 
-      @endpoint_switch_list = switches(nil).map { |sw| { id: sw.id, name: sw.name } }
+      @endpoint_switch_list = switches(nil).map { |sw| { id: sw.id, name: sw.name } }.freeze
     rescue StandardError => e
       Rails.logger.warn "Hyper-V switches for the endpoint could not be read: #{e.message.lines.first}"
       nil
@@ -91,9 +91,10 @@ module ForemanHyperv
       end
       return hosts.each_with_index.to_h { |host, index| [host.name, answers[index]] } if work.empty?
 
-      reads = BoundedFanOut.map(work, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |(_index, host), _position|
-        cold_node_switches(host)
-      end
+      reads =
+        BoundedFanOut.map(work, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |(_index, host), _position|
+          cold_node_switches(host)
+        end
       work.zip(reads) { |(index, _host), found| answers[index] = found }
       hosts.each_with_index.to_h { |host, index| [host.name, answers[index]] }
     end

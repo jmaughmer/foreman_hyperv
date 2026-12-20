@@ -601,7 +601,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   def device_row(cr, action)
     assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices), 'an edit makes one device call'
     rows = cr.client.last_kwargs(:edit_scvmm_vm_devices)[:network_adapters]
-    assert_equal [action], rows.map { |row| row[:action] }
+    assert_equal [action], rows.pluck(:action)
     rows.first
   end
 
@@ -1017,8 +1017,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:get_scvmm_vm_display_summary)
     assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices)
     sent = cr.client.last_kwargs(:edit_scvmm_vm_devices)
-    assert_equal %w[set remove add add], sent[:network_adapters].map { |row| row[:action] }
-    assert_equal %w[expand add], sent[:hard_drives].map { |row| row[:action] }
+    assert_equal %w[set remove add add], sent[:network_adapters].pluck(:action)
+    assert_equal %w[expand add], sent[:hard_drives].pluck(:action)
   end
 
   def test_a_refused_row_stops_the_whole_save_before_any_write

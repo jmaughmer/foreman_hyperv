@@ -854,7 +854,7 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
 
     cr.create_vm(create_attrs(interfaces_attributes: { '0' => { mac: '00:16:3e:aa:bb:cc' }, '1' => {} }))
 
-    macs = fog.compound_calls.last[:network_adapters].map { |row| row[:static_mac_address] }
+    macs = fog.compound_calls.last[:network_adapters].pluck(:static_mac_address)
     assert_equal '00163EAABBCC', macs.first
     assert_match(/\A\h{12}\z/, macs.last, 'an adapter without a MAC still gets a static one')
   end

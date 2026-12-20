@@ -535,7 +535,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   def drive_row(cr, action)
     assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices), 'an edit makes one device call'
     rows = cr.client.last_kwargs(:edit_scvmm_vm_devices)[:hard_drives]
-    assert_equal [action], rows.map { |row| row[:action] }
+    assert_equal [action], rows.pluck(:action)
     rows.first
   end
 

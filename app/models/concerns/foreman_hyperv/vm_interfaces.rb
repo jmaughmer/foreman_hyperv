@@ -52,7 +52,8 @@ module ForemanHyperv
       return if rows.none? { |iface| (iface[:compute_attributes] || iface)[:vlan_operation_mode].to_s == 'Private' }
 
       raise Foreman::Exception,
-            _('Private VLAN mode can be set only on an existing virtual machine. Create the machine first, then edit it.')
+            _('Private VLAN mode can be set only on an existing virtual machine. ' \
+              'Create the machine first, then edit it.')
     end
 
     def validate_private_vlan(compute)
@@ -336,7 +337,7 @@ module ForemanHyperv
     end
 
     def wire_switch_name_resolver(vm)
-      vm.switch_name_resolver = lambda { |guid| switch_name_for(guid, switch_host_for(vm)) }
+      vm.switch_name_resolver = ->(guid) { switch_name_for(guid, switch_host_for(vm)) }
     end
   end
 end

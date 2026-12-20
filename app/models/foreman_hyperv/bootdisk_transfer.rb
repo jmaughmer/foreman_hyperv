@@ -241,7 +241,9 @@ module ForemanHyperv
       def enforce_transfer_scheme!(base)
         uri = URI.parse(base)
         return if uri.scheme == 'https'
-        raise ForemanHyperv::OperationRefused, _('The boot disk pull URL must use https or http.') unless uri.scheme == 'http'
+        unless uri.scheme == 'http'
+          raise ForemanHyperv::OperationRefused, _('The boot disk pull URL must use https or http.')
+        end
 
         if Setting[:hyperv_bootdisk_pull_ca_thumbprint].to_s.strip.present?
           raise ForemanHyperv::OperationRefused,

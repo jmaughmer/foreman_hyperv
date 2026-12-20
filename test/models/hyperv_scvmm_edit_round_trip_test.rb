@@ -149,7 +149,7 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
     nic = Fog::Hyperv::Compute::NetworkAdapter.new(service: ScvmmService.new, **ADAPTER)
     vm = stub('vm', attributes: MACHINE, hard_drives: [], interfaces: [nic], foreman_firmware_type: 'uefi',
                     tpm_enabled: nil, path: nil, preferred_owners: MACHINE[:preferred_owners],
-                    'load_display_summary!': true)
+                    load_display_summary!: true)
     @cr.vm_compute_attributes(vm)
   end
 

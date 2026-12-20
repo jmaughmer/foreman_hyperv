@@ -14,6 +14,8 @@ class BoundedFanOutTest < ActiveSupport::TestCase
   end
 
   def test_an_error_the_block_does_not_rescue_reaches_the_caller
-    assert_raises(ArgumentError) { ForemanHyperv::BoundedFanOut.map([1], limit: 1) { raise ArgumentError } }
+    assert_raises(ArgumentError) do
+      ForemanHyperv::BoundedFanOut.map([2], limit: 1) { |item, _index| raise ArgumentError, 'boom' if item == 2 }
+    end
   end
 end
