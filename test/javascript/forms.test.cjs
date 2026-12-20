@@ -70,7 +70,9 @@ test('a storage label shows the sizes only when both are known', () => {
   const { window } = open('');
   const gib = 1073741824;
 
-  assert.equal(window.hypervFormatStorageLabel('Volume1', 50 * gib, 90 * gib), 'Volume1 (50.0 GB free / 90.0 GB)');
+  assert.equal(window.hypervFormatStorageLabel('Volume1', 50 * gib, 90 * gib), 'Volume1 (50 GB free / 90 GB)');
+  assert.equal(window.hypervFormatStorageLabel('Volume1', 50.5 * gib, 90 * gib), 'Volume1 (50.5 GB free / 90 GB)');
+  assert.equal(window.hypervFormatStorageLabel('Volume1', 931.5 * gib, 1536 * gib), 'Volume1 (932 GB free / 1.5 TB)');
   assert.equal(window.hypervFormatStorageLabel('Volume1', null, 90 * gib), 'Volume1');
   assert.equal(window.hypervFormatStorageLabel(undefined, 0, 0), '');
 });

@@ -53,8 +53,9 @@ function hypervSwitchHosts(hostSelect, done) {
   var cluster = $cluster.length ? ($cluster.val() || '') : '';
   var key = url + '|' + cluster;
 
-  if (window.hypervSwitchHostsCache && window.hypervSwitchHostsCache.key === key) {
-    done(window.hypervSwitchHostsCache.info);
+  window.hypervSwitchHostsCache = window.hypervSwitchHostsCache || {};
+  if (Object.prototype.hasOwnProperty.call(window.hypervSwitchHostsCache, key)) {
+    done(window.hypervSwitchHostsCache[key]);
     return;
   }
 
@@ -68,8 +69,9 @@ function hypervSwitchHosts(hostSelect, done) {
       if (gen !== hypervSwitchHostsGen) { return; }
       // Foreman drops the root key of the answer.
       var cr = (data && (data.compute_resource || data)) || {};
-      window.hypervSwitchHostsCache = { key: key, info: { switchHosts: cr.switch_hosts || {}, endpointSwitches: cr.endpoint_switches || null } };
-      done(window.hypervSwitchHostsCache.info);
+      var info = { switchHosts: cr.switch_hosts || {}, endpointSwitches: cr.endpoint_switches || null };
+      window.hypervSwitchHostsCache[key] = info;
+      done(info);
     },
     error: function () {
       // Failed reads are not cached; the caller fails open.

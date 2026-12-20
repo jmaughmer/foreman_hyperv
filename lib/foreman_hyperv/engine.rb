@@ -171,6 +171,7 @@ module ForemanHyperv
       # The SCVMM lifecycle + NIC concerns ride the same to_prepare: included
       # after the class body (so any override of theirs wins), and under the
       # prepended entry (which owns the mode branches and delegates to them).
+      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmPlacementGating
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmLifecycle
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmDisks
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmJobReconciliation

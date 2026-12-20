@@ -27,21 +27,27 @@ function hypervDynamicMemoryChange(item) {
   }
 }
 
-// Positive bytes to "90.0 GB" (one decimal); anything else answers null so
-// the caller degrades to the bare name rather than guess.
-function hypervFormatGiB(bytes) {
+// Positive bytes to "90 GB" or "1.5 TB", the same text as Ruby's number_to_human_size
+// (three digits). Anything else answers null.
+function hypervFormatBytes(bytes) {
+  var units = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB'];
   var num = Number(bytes);
+  var unit = 0;
   if (!isFinite(num) || num <= 0) { return null; }
-  return (num / 1073741824).toFixed(1) + ' GB';
+  while (num >= 1024 && unit < units.length - 1) {
+    num /= 1024;
+    unit += 1;
+  }
+  return Number(num.toPrecision(3)) + ' ' + units[unit];
 }
 
-// A storage option's text: "Volume1 (90.0 GB free / 90.0 GB)" when the row
+// A storage option's text: "Volume1 (45 GB free / 90 GB)" when the row
 // names both sizings, the bare name otherwise. The option's VALUE always
 // stays the raw name/root — the label is display only.
 function hypervFormatStorageLabel(name, freeBytes, capacityBytes) {
   var text = name === undefined || name === null ? '' : String(name);
-  var free = hypervFormatGiB(freeBytes);
-  var cap = hypervFormatGiB(capacityBytes);
+  var free = hypervFormatBytes(freeBytes);
+  var cap = hypervFormatBytes(capacityBytes);
   if (free === null || cap === null) { return text; }
   return text + ' (' + free + ' free / ' + cap + ')';
 }
