@@ -7,6 +7,7 @@
 <%= javascript_include_tag("foreman_hyperv/compute_resource_common.js") %>
 <%= javascript_include_tag("foreman_hyperv/compute_resource_base.js") %>
 <%
+  f.object.load_display_summary! if !new_host && f.object.respond_to?(:load_display_summary!) && f.object.persisted?
   cluster_errors = []
   begin
     clusters = compute_resource.clusters.map(&:name)

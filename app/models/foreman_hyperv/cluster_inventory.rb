@@ -207,15 +207,27 @@ module ForemanHyperv
     end
 
     def cold_node_host(node, node_client, cluster, fingerprint)
-      host = node_client.hosts.first
-      attributes = host&.attributes
-      cache.write(node_hosts_cache_key(node.name, fingerprint), attributes) if attributes && cache.cache_enabled?
-      piggyback_switch_cache(host)
-      host
+      with_node_shell(node_client) do
+        host = node_client.hosts.first
+        attributes = host&.attributes
+        if attributes && cache.cache_enabled?
+          cache.write(node_hosts_cache_key(node.name, fingerprint), attributes)
+          if endpoint_serves_node?(node.name) || (node_client.respond_to?(:hyperv_endpoint) &&
+                                                  node_client.hyperv_endpoint.to_s.casecmp?(url.to_s))
+            cache.write(hypervisor_cache_key, attributes)
+          end
+        end
+        piggyback_switch_cache(host)
+        host
+      end
     rescue StandardError => e
       Rails.logger.warn "Hyper-V node #{node.name} is in cluster #{cluster.name} " \
                         "but not reachable over WinRM: #{e.message.lines.first}"
       nil
+    end
+
+    def with_node_shell(node_client, &block)
+      node_client.respond_to?(:with_reusable_shell) ? node_client.with_reusable_shell(&block) : yield
     end
 
     # The client of the node is open, so its switches are read and cached as well. A failed read
