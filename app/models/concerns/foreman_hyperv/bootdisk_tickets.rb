@@ -13,10 +13,7 @@ module ForemanHyperv
     BOOTDISK_POWER_PREFIX = 'foreman_hyperv/bootdisk_power/'
     BOOTDISK_TASK_PREFIX = 'foreman_hyperv/bootdisk_task/'
     BOOTDISK_ATTACH_PREFIX = 'foreman_hyperv/bootdisk_attach/'
-    # The reconciled-identity alias: the ticket is keyed by the frozen
-    # SCVMM id, but once the job wait reconciles the host, every later lookup
-    # arrives under the materialized VMId — the alias names the ticket from
-    # either identity.
+    # Maps a reconciled Hyper-V VMId back to the SCVMM id that keys its bootdisk ticket.
     BOOTDISK_ALIAS_PREFIX = 'foreman_hyperv/bootdisk_alias/'
     BOOTDISK_TICKET_TTL = 4.hours
     BOOTDISK_ATTACH_TTL = 7.days
@@ -47,10 +44,7 @@ module ForemanHyperv
       abandon_bootdisk_ride(uuid)
     end
 
-    # The ride's machine gate: fog's own state read decides power (Set-VMDvdDrive
-    # refuses a running machine) — the real read, never the
-    # claim-backed stand-in. The row's computer_name names the node every
-    # step dials through.
+    # Reads the real VM (not the stand-in) and refuses if missing or running.
     def bootdisk_ride_check!(vm_id)
       server = bootdisk_find_machine(vm_id)
       unless server
@@ -78,10 +72,7 @@ module ForemanHyperv
 
     private
 
-    # Past the configured megabyte threshold the multi-minute pull moves to an
-    # async task, and the cache entry is the ride claim. A dispatch failure
-    # answers false and the sync pull proceeds: async is an optimization, never
-    # a new single point of failure.
+    # Hands large pulls to a background task; falls back to inline pull if dispatch fails.
     def bootdisk_ticket_async?(vm_id, staged, target:, root:, node:)
       limit = Setting[:hyperv_bootdisk_async_pull_mb].to_i
       return false if limit <= 0 || staged.bytes <= limit.megabytes

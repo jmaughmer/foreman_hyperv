@@ -56,10 +56,7 @@ module ForemanHyperv
       vm_id
     end
 
-    # The safety net: the host's uuid is corrected when the
-    # reconciled row disagrees with it. The machine was created through
-    # SCVMM; its VMId is the identity every later read rides. A host create
-    # that reconciles to no row refuses before any grant or power-on.
+    # Updates host.uuid to the reconciled Hyper-V VMId; refuses if a host create finds no row.
     def scvmm_reconcile_host_uuid(row, host_expected:, vm_name:)
       vmid = row[:id].presence
       return nil unless vmid
@@ -87,10 +84,7 @@ module ForemanHyperv
       host
     end
 
-    # Bounded retry: the host row can commit after a fast job's completion read.
-    # The identities are case-insensitive GUIDs — the wire answers them in its
-    # own casing and the row stores Foreman's — so LOWER(uuid) IN matches both
-    # sides, and a blank identity is no candidate at all.
+    # Polls briefly for a host row whose transaction may commit after a fast SCVMM job.
     def scvmm_find_committed_host(vmid, scvmm_id)
       candidates = scvmm_host_uuid_candidates(vmid, scvmm_id)
       return nil if candidates.empty?

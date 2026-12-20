@@ -38,9 +38,7 @@ module ForemanHyperv
     end
 
     def vm_compute_attributes(vm)
-      # One display-summary read hydrates the rows this projection compares
-      # against (memoized per model state — the next caller rides the answer;
-      # both modes answer it, and it fails open).
+      # Hydrate collections once so change detection sees current disks and NICs.
       vm.load_display_summary!
       attr = super.slice(
         :computer_name, :name, :generation,
@@ -48,10 +46,6 @@ module ForemanHyperv
         :highly_available, :host_cluster_name,
         :memory_maximum, :memory_minimum, :memory_startup,
         :notes, :processor_count,
-        # The rows core's change-detect compares against the submission:
-        # without them a VLAN switch or a resize never schedules the update
-        # that writes it, because there is nothing on the old side to
-        # compare against.
         :volumes_attributes, :interfaces_attributes
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type

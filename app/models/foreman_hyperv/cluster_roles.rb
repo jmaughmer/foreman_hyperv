@@ -6,10 +6,7 @@ module ForemanHyperv
   module ClusterRoles
     include ForemanHyperv::FlapRetry
 
-    # A cached cluster route names the endpoint identity that served a machine
-    # last; owners move only through live migration or failover, and every
-    # refused cached read re-routes through the role, so the TTL only bounds
-    # how long an unmoved machine keeps a stale shortcut.
+    # TTL for the cached node route shortcut (stale routes fall back to the role).
     CLUSTER_ROUTE_TTL = 4.hours
 
     # How long to wait for a new role to show up. Only a read proves the write; without proof
@@ -17,10 +14,7 @@ module ForemanHyperv
     ROLE_READBACK_BUDGET_SECONDS = 10
     ROLE_READBACK_POLL_SECONDS = 1
 
-    # Both templates take their values as Foreman::Exception params, sprintfed
-    # once at render; every value passes through sanitize_text. The first line
-    # is fog's own text, carried sanitized, with `readback-empty` where the
-    # write itself did not raise.
+    # Exception templates for unproven cluster role writes (params are sanitized).
     ROLE_STRAND_FAILURE =
       N_('Placing the virtual machine %{uuid} in the cluster did not provably succeed ' \
          '(the request reached the cluster, its outcome is unknown): %{error_class} — ' \
@@ -41,10 +35,7 @@ module ForemanHyperv
     # fallback when the role's VM-id property is not populated.
     ROLE_NAME_PREFIX = 'Virtual Machine '
 
-    # The cached cluster node that serves this machine, written by every read
-    # the cluster routed and by every bootdisk attach on a clustered resource.
-    # A shortcut only: ClusterRoutedMachine re-reads through the role the
-    # moment the cached node refuses.
+    # Cached owner node shortcut; re-reads through the cluster role on miss.
     def cluster_route_identity(uuid)
       Rails.cache.read(cluster_route_cache_key(uuid))
     end
@@ -52,9 +43,7 @@ module ForemanHyperv
     def cache_cluster_route(uuid, identity)
       return if id.blank? || uuid.blank? || identity.blank?
 
-      # Stored in canonical (lower) case: the machine states its own name
-      # however its OS spells it, while override maps, cache keys and client
-      # memos all look up lower. The raw name still rides every live call.
+      # Stored lowercased to match override maps and cache keys.
       Rails.cache.write(cluster_route_cache_key(uuid), identity.to_s.downcase, expires_in: CLUSTER_ROUTE_TTL)
     end
 
@@ -96,20 +85,14 @@ module ForemanHyperv
         "#{connection_fingerprint(hyperv_node_overrides)}"
     end
 
-    # The cluster's roles keyed by BOTH identities that name a machine: the
-    # reported machine id (case-insensitively) and the group name the cluster
-    # builds from the machine's name. :not_a_cluster and nil name different
-    # operator actions; only the empty index answers "no role".
+    # Cluster roles indexed by lowercase VM id and role name (:not_a_cluster or nil on error).
     def cluster_role_index
       return @cluster_role_index if instance_variable_defined?(:@cluster_role_index)
 
       @cluster_role_index = build_cluster_role_index
     end
 
-    # The verdicts come from LIVE reads: fog's supports_clusters? answers
-    # true/false when it could tell and nil when it could not (a transport
-    # error). A nil is unknown and stays unknown — a flap must not memoize
-    # "Stand-alone" for a clustered machine.
+    # Builds the role index from live reads; transient failures stay nil (never standalone).
     def build_cluster_role_index
       lane = take_pipelined_role_read
       return index_cluster_roles(lane) if lane
@@ -158,10 +141,7 @@ module ForemanHyperv
       end
     end
 
-    # The probe answers true/false when fog could tell and nil when it could
-    # not. A confident answer IS the verdict — fog memoises a confident false,
-    # so a second probe would read the memo after a wasted pause; only a nil
-    # earns the pause and one more ask. Two nils are unknown, never a verdict.
+    # Retries supports_clusters? once on nil (transient failure); confident true/false returns immediately.
     def cluster_membership_confirmed?
       answer = client.supports_clusters?
       return answer unless answer.nil?
@@ -318,10 +298,7 @@ module ForemanHyperv
       ForemanHyperv::Text.sanitize(text)
     end
 
-    # The machine as the node that owns it right now sees it, or nil when no
-    # cluster role claims it. The node is dialed by name; read_vm_on_node
-    # resolves behind it — the override host, the endpoint's own host for its
-    # own node, or the cluster's client-role address.
+    # Reads a VM from its current cluster owner node, or nil if no role claims it.
     def vm_from_cluster_owner(uuid)
       # Checked before the StandardError rescue can fold it into nil: a hostile
       # id must raise, not answer "no owner".

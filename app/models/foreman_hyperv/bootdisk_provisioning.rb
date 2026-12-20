@@ -1,14 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The unattended boot disk's lifecycle: attach a generated ISO, boot from it
-  # once, never again. Every step is refused rather than guessed when its
-  # precondition is not proven. Included into ForemanHyperv::Hyperv.
+  # Unattended boot-disk lifecycle: stage ISO for host pull, mount once, then detach/delete.
   module BootdiskProvisioning
-    # foreman_bootdisk calls iso_upload/iso_attach (before_build) then
-    # iso_detach/iso_delete (after_build) on the compute resource. The bytes
-    # move by the host's own HTTP pull (WinRM push is far slower than the
-    # host's pull); attach mounts and moves the DVD first in one VM-off step.
     BOOTDISK_POWER_REFUSAL =
       N_('The boot disk cannot be attached while the machine is %{state}: ' \
          'setting a DVD image and moving the boot order both require the ' \
@@ -32,17 +26,13 @@ module ForemanHyperv
     BOOTDISK_CLAIM_GONE_REFUSAL =
       N_('The boot disk transfer\'s claim expired or was retired before the task ran; rebuild the host')
 
-    # Put the generated ISO on the host's storage. The file rides, it is not
-    # pushed: stage under a one-shot nonce, the host pulls and verifies status,
-    # size and sha256 before the final name. Answers the byte count.
+    # Stages the ISO under a one-shot nonce so the host pulls and verifies it.
     def iso_upload(isofile, vm_id, options = {})
       storage_id = options[:storage_id]
       raise ArgumentError, _('iso_upload requires the generated ISO file') if isofile.blank? || !File.file?(isofile)
       raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
 
-      # The SCVMM create is async and the machine may not have materialized:
-      # the handoff is unconditional — the pull waits for the finish
-      # marker, and this request stages and answers, never polls.
+      # SCVMM creates are async, so bootdisk pulls always hand off to the task.
       return scvmm_iso_handoff(isofile, vm_id, storage_id) if scvmm_management?
 
       server = bootdisk_ride_check!(vm_id)
@@ -79,27 +69,20 @@ module ForemanHyperv
       end
     end
 
-    # The task side: download the ISO and mount it, and only then release the ticket, so a power
-    # step that comes earlier waits instead of booting without media. A task whose ticket is
-    # gone refuses. The staged file is always removed. A failure releases the ticket and raises,
-    # so the build can be retried.
+    # Task entrypoint: pull, attach, release ticket, then apply any held power-on.
     def bootdisk_finish_pull(ticket_key)
       raw = Rails.cache.read(ticket_key)
       raise ForemanHyperv::OperationRefused, BOOTDISK_CLAIM_GONE_REFUSAL if raw.blank?
 
       ticket = raw.with_indifferent_access
-      # The SCVMM pull resolves its own world: the finish marker gates
-      # it, the machine's Off state is its gate, and the placement resolves
-      # HERE — the request that staged the bytes never resolved it.
+      # Wait for the SCVMM finish marker and resolve placement before pulling.
       ticket = scvmm_bootdisk_resolve_ticket(ticket) if scvmm_management?
 
       server = bootdisk_find_machine(ticket[:vm_id])
       return bootdisk_refuse_missing_machine!(ticket) if server.nil?
 
       vm_id = ticket[:vm_id]
-      # The ticket holds the id from the create, which for SCVMM is the SCVMM id. The machine
-      # now has its Hyper-V id, and the attach needs that one. The ticket keys stay on the old
-      # id.
+      # Attach uses the Hyper-V VMId; ticket keys remain under the original create id.
       attach_vm_id = server.id
       disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
       begin
@@ -108,9 +91,7 @@ module ForemanHyperv
         # already ran the ride's gate; the direct pull's gate rides the attach.
         gated = scvmm_management? ? server : nil
         server = attach_bootdisk_iso(disk_name, attach_vm_id, storage_id: ticket[:root], server: gated)
-        # Release the ticket first, then read the power mark: a power step that comes later
-        # starts the machine itself. The read must stay inside the begin, because the ensure
-        # deletes the mark.
+        # Release the ticket before reading the power mark (ensure clears the mark).
         Rails.cache.delete(ticket_key)
         Rails.cache.delete(bootdisk_task_key(vm_id))
         power_requested = Rails.cache.read(bootdisk_power_key(vm_id))
@@ -139,19 +120,13 @@ module ForemanHyperv
       server&.start
     end
 
-    # A start during a transfer would boot without media, so it is held back and the task starts
-    # the machine. The mark has its own key. true means held back: when the transfer fails, the
-    # start is dropped and the retry does it.
+    # Defers start_vm while a bootdisk transfer ticket is active so the VM never boots without media.
     def start_vm(uuid)
       return super if live_bootdisk_ticket(uuid).blank?
 
-      # The power mark rides the ticket's own key space: a reconciled machine
-      # looks the claim up by its VMId, and the mark must land where the pull
-      # reads it.
       canonical = canonical_bootdisk_id(uuid)
       Rails.cache.write(bootdisk_power_key(canonical), true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
-      # The second read is the guard: the ticket can die between the mark and
-      # the trust (a stopped or paused task retires its claim on sight).
+      # Re-check in case the ticket expired between the two cache reads.
       if live_bootdisk_ticket(uuid).blank?
         Rails.cache.delete(bootdisk_power_key(canonical))
         return super
@@ -245,10 +220,7 @@ module ForemanHyperv
       storage_roots
     end
 
-    # The form's choices: the roots as storage-domain rows, so the dropdown
-    # can show free space where a row names it (the label helper degrades to
-    # the bare root when none does). The VALUE stays the root — the bootdisk
-    # seam's attribution reads it.
+    # Storage roots formatted as domain rows (option value stays the root path).
     def bootdisk_storage_choices
       bootdisk_storage_roots.map { |root| Hyperv::ApiStorageDomain.new(root, root, nil, nil, nil) }
     end
@@ -280,14 +252,8 @@ module ForemanHyperv
       node_client.attach_vm_boot_dvd(vm_id: vm_id, path: path,
                                      secure_boot_template: bootdisk_secure_boot_template(server),
                                      computer_name: node)
-      # The eject looks for THIS path: recording it is what keeps the eject
-      # off operator media. Best effort — a cache that cannot record falls
-      # back to the shape rule at eject time.
       record_bootdisk_attach_path(vm_id, path)
-      # The ride just proved this node serves the machine; power requests
-      # after the ride reach it without paying the endpoint-read dead end.
-      # The route is a cluster mechanism — a stand-alone resource has no role
-      # ladder behind the name to dial; SCVMM's control plane names it instead.
+      # Warm the direct-cluster node route after a proven attach.
       cache_cluster_route(vm_id, node) if node.present? && !scvmm_management? && cluster_endpoint?
       server
     end
@@ -319,12 +285,8 @@ module ForemanHyperv
       ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
     end
 
-    # The client whose WinRM endpoint IS the node holding the machine: fog
-    # models carry the client they were read through.
+    # Returns the node client carried on the fog model, or the endpoint client.
     def bootdisk_node_client(server)
-      # fog models always carry the client they were read through; one that
-      # does not answer the vocabulary at all can only have been read through
-      # the endpoint, and the endpoint client is the honest carrier for it.
       return client unless server.respond_to?(:service)
 
       server.service || client
@@ -368,9 +330,7 @@ module ForemanHyperv
       )
     end
 
-    # Blank storage_id rides the machine's own placement: the longest
-    # host-reported root its config path sits under (separator-bounded so
-    # Volume1 never answers for Volume10), else the endpoint default root.
+    # Picks the longest host-reported root containing the VM path, or the default root.
     def bootdisk_placement_root!(server, step, phase, roots)
       path = server.path.to_s
       under = roots.to_a

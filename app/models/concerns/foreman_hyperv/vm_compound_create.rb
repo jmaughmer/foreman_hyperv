@@ -85,12 +85,8 @@ module ForemanHyperv
       interfaces
     end
 
-    # The adapter rows the compound carries: the resolved switch name, the
-    # pre-assigned static MAC, the explicit legacy intent, and the VLAN the
-    # row asked for — the contract's own vocabulary, and no more.
+    # Builds adapter rows for the compound create script.
     def compound_adapter_rows(interfaces, macs, build_client)
-      # No interfaces, no rows — and no switch-host report read for rows that
-      # will never exist: the machine-less dial a routed create owes nobody.
       return [] if interfaces.empty?
 
       switch_host = compound_switch_host(build_client)

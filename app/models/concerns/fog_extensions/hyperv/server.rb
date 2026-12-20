@@ -22,10 +22,7 @@ module FogExtensions
         hard_drives
       end
 
-      # Not dead: core's fields_for keys its nested-collection path off these
-      # writers (a respond_to? on *_attributes=). Without them the new-machine
-      # form renders one phantom row and trips a local it never passes; the
-      # create path reads the nested attrs from the hash, so the sink is empty.
+      # Required by Foreman fields_for (respond_to? check); create reads the attrs hash directly.
       def interfaces_attributes=(_attributes); end
 
       def volumes_attributes=(_attributes); end
@@ -34,10 +31,7 @@ module FogExtensions
         @cluster_name
       end
 
-      # The writer stores the name and nothing else — no listing read on every
-      # mass-assign. Membership is the compute resource's own gate:
-      # validate_placement! refuses a cluster the cached listing does not name,
-      # on every new_vm/create_vm/save_vm entry.
+      # Stores cluster name without querying; validate_placement! checks membership.
       def cluster_name=(name)
         @cluster_name = name.presence&.to_s
       end
@@ -119,10 +113,7 @@ module FogExtensions
         :NetworkAdapter
       end
 
-      # The SCVMM identity round-trip: the keys the SCVMM form and core's
-      # change-detect compare an existing machine against. The SCVMM attributes
-      # ride as fog declares them (scvmm_id, cloud, host group, cluster, job);
-      # a direct-mode machine answers the core keys only.
+      # Returns core VM attributes plus SCVMM identity attributes when present.
       def compute_attributes
         attributes
           .slice(
