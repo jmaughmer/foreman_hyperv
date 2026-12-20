@@ -336,45 +336,27 @@ module ForemanHyperv
       cache.cache(key, &block)
     end
 
-    # Read once and cached as attributes: a cached answer makes no WinRM call. An object without
-    # a service uses its own getter; anything but a collection is returned as it is.
     def cached_cluster_nodes(cluster)
-      collection = cluster.service.cluster_nodes if cluster.respond_to?(:service)
-      return cluster_nodes_ladder(cluster) unless collection.respond_to?(:load)
-
-      collection.load(
-        scoped_cache(cluster_nodes_cache_key(cluster)) do
-          cluster.nodes.map(&:attributes)
-        end
-      )
+      cached_rows(cluster, :cluster_nodes, :nodes) { cluster_nodes_cache_key(cluster) }
     end
 
     def cached_shared_volumes(cluster)
-      collection = cluster.service.cluster_shared_volumes if cluster.respond_to?(:service)
-      return cluster_shared_volumes_ladder(cluster) unless collection.respond_to?(:load)
-
-      collection.load(
-        scoped_cache(shared_volumes_cache_key(cluster)) do
-          cluster.shared_volumes.map(&:attributes)
-        end
-      )
+      cached_rows(cluster, :cluster_shared_volumes, :shared_volumes) { shared_volumes_cache_key(cluster) }
     end
 
-    # The pre-seam ladder: the getter's own collection hydrates and dials —
-    # what every stand-in and proxy rides, and what passes through untouched
-    # when the answer is not a collection.
-    def cluster_nodes_ladder(cluster)
-      nodes = cluster.nodes
-      return nodes unless nodes.respond_to?(:load) && nodes.respond_to?(:all)
+    # Read once and cached as attributes: a cached answer makes no WinRM call. +request+ builds
+    # the empty collection, +getter+ reads it, and the block answers the cache key. A cluster
+    # without a service uses its own getter; anything but a collection is returned as it is.
+    def cached_rows(cluster, request, getter)
+      collection = cluster.service.public_send(request) if cluster.respond_to?(:service)
+      unless collection.respond_to?(:load)
+        collection = cluster.public_send(getter)
+        return collection unless collection.respond_to?(:load) && collection.respond_to?(:all)
 
-      nodes.load(scoped_cache(cluster_nodes_cache_key(cluster)) { nodes.all.map(&:attributes) })
-    end
+        return collection.load(scoped_cache(yield) { collection.all.map(&:attributes) })
+      end
 
-    def cluster_shared_volumes_ladder(cluster)
-      volumes = cluster.shared_volumes
-      return volumes unless volumes.respond_to?(:load) && volumes.respond_to?(:all)
-
-      volumes.load(scoped_cache(shared_volumes_cache_key(cluster)) { volumes.all.map(&:attributes) })
+      collection.load(scoped_cache(yield) { cluster.public_send(getter).map(&:attributes) })
     end
 
     # Drops a cached answer that has been shown wrong.
