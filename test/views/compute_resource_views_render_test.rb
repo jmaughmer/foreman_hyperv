@@ -613,7 +613,8 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     intent = scvmm_cr.client.last_kwargs(:new_scvmm_vm)
     assert_equal 'vm-from-form', intent[:name]
     assert_equal CLOUD_ID, intent[:cloud]
-    assert_equal [{ vm_network: NETWORK_ID, vm_subnet: SUBNET_ID }], intent[:network_adapters]
+    assert_equal [{ vm_network: NETWORK_ID, vm_subnet: SUBNET_ID,
+                    mac_address_pool: scvmm_cr.scvmm_mac_pools.first[:id] }], intent[:network_adapters]
   end
 
   def completed_answer

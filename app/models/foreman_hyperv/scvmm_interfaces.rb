@@ -10,6 +10,8 @@ module ForemanHyperv
     # 802.1Q's bounds, the same the direct VLAN writers ride.
     VLAN_RANGE = 1..4094
 
+    SCVMM_NIC_CHILD_KEYS = %i[vm_network_id vm_subnet_id logical_switch_id port_classification_id vlan_id].freeze
+
     REFUSAL = {
       network: N_('The VM network %{value} is not one of this fabric\'s VM networks; nothing was attached'),
       host_missing: N_('The host %{value} is not one of this fabric\'s hosts; nothing was asked of the server'),
@@ -62,6 +64,17 @@ module ForemanHyperv
       cloud_ref = attr[:cloud_id].presence
       interfaces.each { |iface| scvmm_gate_nic(scvmm_nic_compute(iface), cloud_ref) }
       interfaces
+    end
+
+    # Every SCVMM adapter is static: an interface on create that names neither a MAC nor a
+    # MAC pool gets the most specific non-exhausted, non-VMware pool for its placement scope.
+    def scvmm_apply_default_mac_pools(interfaces, attr)
+      return interfaces unless interfaces.any? { |iface| scvmm_nic_needs_default_mac_pool?(iface) }
+
+      pool = scvmm_default_mac_pool(attr)
+      return interfaces unless pool && pool[:id].present?
+
+      interfaces.map { |iface| scvmm_with_default_mac_pool(iface, pool[:id]) }
     end
 
     # The adapters of a new machine, each with the position of its row, so the chosen MACs get
@@ -296,6 +309,77 @@ module ForemanHyperv
       return false if pool[:is_ipv6].nil?
 
       pool[:is_ipv6] != ipv6
+    end
+
+    def scvmm_nic_needs_default_mac_pool?(iface)
+      compute = scvmm_nic_compute(iface)
+      SCVMM_NIC_CHILD_KEYS.any? { |key| compute[key].present? } &&
+        scvmm_nic_mac_ask(compute).nil? && compute[:mac_address_pool_id].blank?
+    end
+
+    def scvmm_with_default_mac_pool(iface, pool_id)
+      return iface unless scvmm_nic_needs_default_mac_pool?(iface)
+
+      attrs = iface[:compute_attributes]
+      return iface.merge(compute_attributes: attrs.merge(mac_address_pool_id: pool_id)) if attrs.is_a?(Hash)
+
+      iface.merge(mac_address_pool_id: pool_id)
+    end
+
+    def scvmm_default_mac_pool(attr)
+      candidates = scvmm_mac_pools.reject do |pool|
+        scvmm_pool_exhausted?(pool) || pool[:name].to_s.downcase.include?('vmware')
+      end
+      return nil if candidates.empty?
+
+      scvmm_target_host_group_ids(attr).each do |group_id|
+        hit = candidates.find { |pool| scvmm_ids(pool[:host_group_ids]).include?(group_id) }
+        return hit if hit
+      end
+      candidates.first
+    end
+
+    def scvmm_target_host_group_ids(attr)
+      direct = scvmm_direct_host_group_ids(attr)
+      return [] if direct.empty?
+
+      (direct + scvmm_host_group_ancestors(direct)).uniq
+    end
+
+    def scvmm_direct_host_group_ids(attr)
+      ids = []
+      ids << attr[:host_group_id] if attr[:host_group_id].present?
+      ids << scvmm_host_group_for_host(attr[:vm_host]) if attr[:vm_host].present?
+      if attr[:cloud_id].present?
+        cloud = scvmm_find(scvmm_clouds, attr[:cloud_id])
+        ids.concat(Array(cloud[:host_group_ids])) if cloud
+      end
+      scvmm_ids(ids).reject(&:empty?).uniq
+    end
+
+    def scvmm_host_group_for_host(ref)
+      wanted = ref.to_s.strip.downcase
+      host = scvmm_hosts.find do |row|
+        %i[id name fqdn computer_name].any? { |field| row[field].to_s.strip.downcase == wanted }
+      end
+      host && host[:host_group_id].presence
+    end
+
+    def scvmm_host_group_ancestors(group_ids)
+      groups = scvmm_host_groups
+      by_id = groups.index_by { |group| group[:id].to_s.downcase }
+      by_path = groups.index_by { |group| group[:path].to_s.downcase }
+      group_ids.flat_map { |gid| scvmm_ancestor_ids_for(by_id[gid], by_path) }
+    end
+
+    def scvmm_ancestor_ids_for(group, by_path)
+      segments = group && group[:path].to_s.split('\\')
+      return [] unless segments && segments.size > 1
+
+      (segments.size - 1).downto(1).filter_map do |len|
+        ancestor = by_path[segments.first(len).join('\\').downcase]
+        ancestor && ancestor[:id].to_s.downcase.presence
+      end
     end
   end
 end

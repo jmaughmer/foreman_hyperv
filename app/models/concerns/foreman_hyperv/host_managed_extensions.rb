@@ -68,7 +68,8 @@ module ForemanHyperv
         next if FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac) == mac
 
         nic.mac = mac
-        nic.save!
+        nic.reset_dhcp_record_cache if nic.respond_to?(:reset_dhcp_record_cache)
+        nic.save! if nic.persisted?
       end
     end
 

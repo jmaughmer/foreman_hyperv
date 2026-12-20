@@ -375,7 +375,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr.create_vm(create_attrs(vm_network_id: NETWORK_ID, vm_subnet_id: SUBNET_ID))
 
     intent = cr.client.last_kwargs(:new_scvmm_vm)
-    assert_equal [{ vm_network: NETWORK_ID, vm_subnet: SUBNET_ID }], intent[:network_adapters]
+    assert_equal [{ vm_network: NETWORK_ID, vm_subnet: SUBNET_ID, mac_address_pool: MAC_POOL_ID }],
+                 intent[:network_adapters]
     assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
@@ -434,6 +435,58 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     intent = cr.client.last_kwargs(:new_scvmm_vm)
     assert_equal [{ vm_network: NETWORK_ID, mac_address_pool: MAC_POOL_ID }], intent[:network_adapters]
+  end
+
+  def test_a_macless_create_picks_the_host_group_mac_pool_and_skips_vmware_pools
+    fabric = {
+      scvmm_hosts: [{ id: 'h-1', name: 'node1.example.com', host_group_id: 'hg-child' }],
+      scvmm_host_groups: [{ id: 'hg-root', name: 'All Hosts', path: 'All Hosts' },
+                          { id: 'hg-child', name: 'HVCL01', path: 'All Hosts\\HVCL01' }],
+      scvmm_mac_pools: [
+        { id: 'pool-vmw', name: 'Default VMware MAC address pool', available_addresses: 4_194_304,
+          host_group_ids: ['hg-root'] },
+        { id: 'pool-root', name: 'Default MAC address pool', available_addresses: 3_998_720,
+          host_group_ids: ['hg-root'] },
+        { id: 'pool-child', name: 'HVCL01-MAC', available_addresses: 65_536, host_group_ids: ['hg-child'] }
+      ]
+    }
+    cr = build_scvmm_cr({ new_scvmm_vm: completed_answer }, fabric)
+
+    attrs = create_attrs(vm_network_id: NETWORK_ID).merge(vm_host: 'node1.example.com', cloud_id: nil)
+    interfaces = handoff_interfaces(cr, attrs)
+
+    assert_equal [{ vm_network: NETWORK_ID, mac_address_pool: 'pool-child' }],
+                 cr.client.last_kwargs(:new_scvmm_vm)[:network_adapters]
+    assert_equal 'pool-child', interfaces.first[:mac_address_pool_id]
+  end
+
+  def test_a_macless_create_falls_back_to_ancestor_non_vmware_pool_and_skips_exhausted_pools
+    fabric = {
+      scvmm_hosts: [{ id: 'h-1', name: 'node1.example.com', host_group_id: 'hg-child' }],
+      scvmm_host_groups: [{ id: 'hg-root', name: 'All Hosts', path: 'All Hosts' },
+                          { id: 'hg-child', name: 'HVCL01', path: 'All Hosts\\HVCL01' }],
+      scvmm_mac_pools: [
+        { id: 'pool-child', name: 'HVCL01-MAC', available_addresses: 0, host_group_ids: ['hg-child'] },
+        { id: 'pool-vmw', name: 'Default VMware MAC address pool', available_addresses: 4_194_304,
+          host_group_ids: ['hg-root'] },
+        { id: 'pool-root', name: 'Default MAC address pool', available_addresses: 3_998_720,
+          host_group_ids: ['hg-root'] }
+      ]
+    }
+    cr = build_scvmm_cr({ new_scvmm_vm: completed_answer }, fabric)
+
+    cr.create_vm(create_attrs(vm_network_id: NETWORK_ID).merge(vm_host: 'node1.example.com', cloud_id: nil))
+
+    assert_equal [{ vm_network: NETWORK_ID, mac_address_pool: 'pool-root' }],
+                 cr.client.last_kwargs(:new_scvmm_vm)[:network_adapters]
+  end
+
+  def test_a_macless_create_leaves_the_adapter_unpooled_when_no_pool_is_available
+    cr = build_scvmm_cr({ new_scvmm_vm: completed_answer }, scvmm_mac_pools: [])
+
+    cr.create_vm(create_attrs(vm_network_id: NETWORK_ID))
+
+    assert_equal [{ vm_network: NETWORK_ID }], cr.client.last_kwargs(:new_scvmm_vm)[:network_adapters]
   end
 
   # The MACs Foreman knows reach the picker normalized, only when a pool is

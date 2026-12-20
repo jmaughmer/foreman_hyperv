@@ -70,6 +70,7 @@ module ForemanHyperv
       scvmm_validate_placement!(attr)
       scvmm_validate_settings!(attr)
       interfaces = scvmm_validate_interfaces(attr)
+      interfaces = scvmm_apply_default_mac_pools(interfaces, attr)
       volumes = scvmm_validate_volumes(attr)
 
       answer = scvmm_compound_create(attr, interfaces, volumes)
