@@ -731,7 +731,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [row] })
     cr.save_vm(VM_GUID, 'interfaces_attributes' => { '0' => { 'id' => '5', 'compute_attributes' => ask } })
 
-    assert_not device_row(cr, 'set').key?(:vlan_id)
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices), 'an unchanged untagged adapter writes nothing'
 
     tagged = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [row.merge(vlan_enabled: true, vlan_id: 7)] })
     tagged.save_vm(VM_GUID, 'interfaces_attributes' => { '0' => { 'id' => '5', 'compute_attributes' => ask } })

@@ -121,7 +121,7 @@ module ForemanHyperv
       scvmm_refuse_logical_switch_edit!(compute, row)
       scvmm_refuse_network_clear!(compute, row)
       mac_deferred = scvmm_gate_running_mac!(vm, compute, row)
-      edits = scvmm_nic_edits(compute)
+      edits = scvmm_nic_edits(compute, row)
       scvmm_apply_vlan_clear!(edits, compute, row)
       edits.merge!(scvmm_mac_edit(compute, row)) unless mac_deferred
       edits.merge!(scvmm_ip_edit(compute, row))
@@ -235,19 +235,36 @@ module ForemanHyperv
     end
 
     # The changes in the names of the fog request. A blank VLAN means no change, and a VLAN id
-    # turns VLANs on. The logical switch is refused before this.
-    def scvmm_nic_edits(compute)
+    # turns VLANs on. Unchanged fields on an existing adapter are omitted so no-op saves skip SCVMM.
+    def scvmm_nic_edits(compute, row = nil)
       vlan_id = scvmm_blank_to_nil(compute[:vlan_id])
       vlans_enabled = scvmm_blank_to_nil(compute[:vlan_enabled])
       vlans_enabled = true if vlans_enabled.nil? && vlan_id.present?
+      vlan_unchanged = row && scvmm_vlan_unchanged?(row, vlans_enabled, vlan_id)
 
       {
-        vm_network: compute[:vm_network_id].presence,
-        vm_subnet: compute[:vm_subnet_id].presence,
-        port_classification: compute[:port_classification_id].presence,
-        vlans_enabled: vlans_enabled,
-        vlan_id: vlan_id
+        vm_network: scvmm_changed_ref(row, :vm_network_id, compute[:vm_network_id]),
+        vm_subnet: scvmm_changed_ref(row, :vm_subnet_id, compute[:vm_subnet_id]),
+        port_classification: scvmm_changed_ref(row, :port_classification_id, compute[:port_classification_id]),
+        vlans_enabled: vlan_unchanged ? nil : vlans_enabled,
+        vlan_id: vlan_unchanged ? nil : vlan_id
       }.compact
+    end
+
+    def scvmm_changed_ref(row, key, value)
+      wanted = value.presence
+      return nil unless wanted
+      return wanted unless row
+
+      row[key].to_s.casecmp?(wanted.to_s) ? nil : wanted
+    end
+
+    def scvmm_vlan_unchanged?(row, vlans_enabled, vlan_id)
+      return false if vlans_enabled.nil? && vlan_id.nil?
+
+      same_flag = vlans_enabled.nil? || row[:vlan_enabled] == Foreman::Cast.to_bool(vlans_enabled)
+      same_id = vlan_id.nil? || row[:vlan_id].to_i == vlan_id.to_i
+      same_flag && same_id
     end
 
     # A named-blank VLAN on an adapter that carries one is a clear ask —
