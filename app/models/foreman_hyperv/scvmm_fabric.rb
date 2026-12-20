@@ -20,23 +20,29 @@ module ForemanHyperv
     # Past this fraction of a group's TTL the group serves AND refreshes in
     # the background (stale-while-revalidate).
     SCVMM_FABRIC_REVALIDATE_FRACTION = 0.8
+    # A failed fabric read memoizes briefly so one page does not re-dial it,
+    # then expires so recovery does not need a fresh call or process restart.
+    SCVMM_FABRIC_ERROR_TTL = 30
 
-    # The batched read, cached by group: one shell cold, zero warm. `fresh:
-    # true` reads live (an explicit test never rides a warm cache). Within one
-    # instance the merged answer memoizes once, and a failed read memoizes
-    # its error — a page that already saw the failure does not re-dial it.
     def scvmm_fabric(fresh: false)
-      raise @scvmm_fabric_error if !fresh && @scvmm_fabric_error
+      if !fresh && @scvmm_fabric_error
+        raise @scvmm_fabric_error if Time.now.utc.to_f - @scvmm_fabric_error_at.to_f < SCVMM_FABRIC_ERROR_TTL
+
+        @scvmm_fabric_error = nil
+        @scvmm_fabric_error_at = nil
+      end
       return @scvmm_fabric if !fresh && @scvmm_fabric
 
       begin
         fabric = scvmm_fabric_read(fresh: fresh)
       rescue StandardError => e
         @scvmm_fabric_error = e
+        @scvmm_fabric_error_at = Time.now.utc.to_f
         raise
       end
       @scvmm_fabric = fabric
       @scvmm_fabric_error = nil
+      @scvmm_fabric_error_at = nil
       fabric
     end
 

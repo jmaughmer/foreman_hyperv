@@ -168,7 +168,7 @@ module ForemanHyperv
 
     def hyperv_sync_interfaces
       unmapped_ifaces = interfaces.select do |iface|
-        iface.physical? && !iface.marked_for_destruction? && iface.compute_attributes['identity'].blank?
+        iface.physical? && !iface.marked_for_destruction? && (iface.compute_attributes || {})['identity'].blank?
       end
       return true if unmapped_ifaces.empty?
 
@@ -176,7 +176,9 @@ module ForemanHyperv
 
       self.vm = compute_object
       fog_nics = vm.interfaces.dup
-      interfaces.each { |iface| fog_nics.delete_if { |vmiface| vmiface.id == iface.compute_attributes['identity'] } }
+      interfaces.each do |iface|
+        fog_nics.delete_if { |vmiface| vmiface.id == (iface.compute_attributes || {})['identity'] }
+      end
 
       unmapped_ifaces.each do |nic|
         logger.debug "Matching #{nic.inspect} against #{fog_nics}"

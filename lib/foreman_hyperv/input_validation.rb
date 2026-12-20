@@ -133,6 +133,9 @@ module ForemanHyperv
           check_hash!(key, value, context: context)
         when Array
           value.each { |item| check_value!(key, item, context: context) }
+        else
+          # Rows of settings are expected here, so plain text or a number is refused.
+          raise unsafe(key) if value.present? && CONTEXT_KEYS.key?(child_context(key, context))
         end
       end
 
@@ -140,7 +143,9 @@ module ForemanHyperv
         child = child_context(key, context)
         if CONTEXT_KEYS.key?(child) && indexed_collection?(value)
           value.each_value do |item|
-            check_hash!(key, item, context: context) if item.is_a?(Hash)
+            raise unsafe(key) unless item.is_a?(Hash)
+
+            check_hash!(key, item, context: context)
           end
           return
         end

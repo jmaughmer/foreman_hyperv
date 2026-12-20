@@ -141,6 +141,7 @@ module ForemanHyperv
       cache.write(hypervisor_cache_key, attributes) if fresh && attributes && cache.cache_enabled?
       attributes ? nil : format(_('%{url} did not return a Hyper-V host'), url: url)
     rescue StandardError => e
+      cache.delete(hypervisor_cache_key) if fresh && cache.cache_enabled?
       e.message
     end
 
