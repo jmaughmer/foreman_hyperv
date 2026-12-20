@@ -509,7 +509,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   end
 
   def test_a_create_without_a_pool_sends_no_macs
-    assert_empty known_macs_sent({})
+    assert_empty known_macs_sent({ mac_address: EXPLICIT_MAC })
   end
 
   def test_macs_outside_the_pool_range_are_not_sent

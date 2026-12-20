@@ -69,7 +69,7 @@ module ForemanHyperv
 
         nic.mac = mac
         nic.reset_dhcp_record_cache if nic.respond_to?(:reset_dhcp_record_cache)
-        nic.save! if nic.persisted?
+        nic.save! unless nic.respond_to?(:new_record?) && nic.new_record?
       end
     end
 
