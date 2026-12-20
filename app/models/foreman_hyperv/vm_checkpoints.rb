@@ -1,12 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The show page's checkpoint surface: list one machine's checkpoints, remove
-  # one by id. The direct list rides the VM's own service (computer_name
-  # routes to the node hosting it) and the SCVMM pair rides the endpoint
-  # client; fog resolves the machine's identity either way. The count gate
-  # that keeps a checkpoint-less machine off both calls lives in the display
-  # read, which counts the checkpoints in the shell the page already pays.
+  # Lists the checkpoints of a machine and removes one. The display read counts them, so a
+  # machine without any costs no extra call.
   module VMCheckpoints
     def vm_checkpoints(vm)
       if scvmm_management?

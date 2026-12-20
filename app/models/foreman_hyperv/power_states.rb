@@ -1,17 +1,10 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The Hosts-page power-status window (every mode): ONE fleet read
-  # populates a short snapshot every status lookup answers from, single-flight
-  # coalesced per resource. The read's shape follows the mode: the SCVMM
-  # control plane answers the fleet in one read; a stand-alone node answers
-  # its own machines in one read (Get-VM covers the whole host); a cluster
-  # fans one read out per node, so 50 hosts cost one read per node, never one
-  # read per host. The lookup is TRI-STATE — the window either knows the
-  # machine, knows it is absent, or could not read; the stand-in answers
-  # accordingly and NEVER falls through to a live per-VM read storm.
-  # Power mutations invalidate immediately: Foreman calls vm.start / vm.stop
-  # on the fog model directly, bypassing the resource's save surface.
+  # The power states for the Hosts page: one read per host, or one per node of a cluster, kept
+  # for a short time and shared by all rows. A lookup answers the state, that the machine is
+  # missing, or that nothing could be read; it never starts a read per machine. A power action
+  # drops the states.
   module PowerStates
     # The snapshot's lifetime, the age past which a read is refreshed in the
     # background, the cold poll's cadence and ceiling, the invalidation mark's
@@ -80,11 +73,9 @@ module ForemanHyperv
       end
     end
 
-    # The cluster fan-out: the endpoint's own read first, then one read per
-    # node the endpoint does not serve — composed on THIS thread (the
-    # per-node clients track here and close with this worker), read under a
-    # bounded worker pool. A node that will not answer costs its own rows —
-    # its machines answer the window's :missing and the real read decides.
+    # The endpoint first, then each other node in a small pool of threads. Clients are opened on
+    # this thread, which also closes them. A node that does not answer costs only its own
+    # machines.
     def cluster_power_state_rows
       BoundedFanOut.map(cluster_state_sources, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |source, index|
         power_state_read(source, index)

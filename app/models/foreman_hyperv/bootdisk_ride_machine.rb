@@ -1,16 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The machine a boot disk ride answers with while its claim is live. Core's
-  # PowerManager::Virt constructor dials find_vm_by_uuid inside a hard
-  # 15-second Timeout before any provider hook runs, and one WinRM round trip
-  # on a satellite link exceeds that budget. The ride knows this machine's
-  # power state without asking the node: it created the machine off, its
-  # attach gate refuses anything but off, and the only start during the ride
-  # is the one the ride defers to itself. So power answers from the claim —
-  # off, instantly — and every other read passes to the real fog model the
-  # first time anything asks for it. The ride's own steps read the real
-  # machine through find_real_vm_by_uuid and never meet this class.
+  # The machine while its boot disk transfer runs. Core reads a machine inside a 15 second
+  # limit, which a slow link exceeds. The plugin created the machine off and holds back its
+  # start, so this answers off without a read; everything else reads the real machine.
   class BootdiskRideMachine < LazyMachineProxy
     # A start landing mid-ride is exactly what the deferral exists for: ask
     # the compute resource, which marks the ride while the claim is live and

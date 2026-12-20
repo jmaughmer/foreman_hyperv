@@ -79,16 +79,10 @@ module ForemanHyperv
       end
     end
 
-    # The async task's side: pull the staged bytes, mount them, and only then
-    # retire the claim. The claim stays live THROUGH the attach, so a power
-    # step landing there marks the ride instead of booting without media; the
-    # claim retires only once the media is mounted, so every later power step
-    # powers on for real, safely. A resumed task whose claim is gone refuses:
-    # it transferred and attached nothing and must not report success. The
-    # staged bytes are consumed on both outcomes; a failed pull retires the
-    # claim with the deferred power mark (a stranded claim stands every later
-    # step down for the whole TTL) and raises, so the operator retries the
-    # build.
+    # The task side: download the ISO and mount it, and only then release the ticket, so a power
+    # step that comes earlier waits instead of booting without media. A task whose ticket is
+    # gone refuses. The staged file is always removed. A failure releases the ticket and raises,
+    # so the build can be retried.
     def bootdisk_finish_pull(ticket_key)
       raw = Rails.cache.read(ticket_key)
       raise ForemanHyperv::OperationRefused, BOOTDISK_CLAIM_GONE_REFUSAL if raw.blank?
@@ -103,12 +97,9 @@ module ForemanHyperv
       return bootdisk_refuse_missing_machine!(ticket) if server.nil?
 
       vm_id = ticket[:vm_id]
-      # The ticket froze the create-time identity (the SCVMM .Id — the VM is
-      # unplaced at staging). By the pull the machine has materialized and its
-      # current identity is the Hyper-V VMId, which the direct-mode attach verbs
-      # address and under which the recorded attach path and cluster route are
-      # read back; the resolved server carries it (fog: VMId IS #id). The claim
-      # keys below stay on the frozen id — capture wrote them under it.
+      # The ticket holds the id from the create, which for SCVMM is the SCVMM id. The machine
+      # now has its Hyper-V id, and the attach needs that one. The ticket keys stay on the old
+      # id.
       attach_vm_id = server.id
       disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
       begin
@@ -117,13 +108,9 @@ module ForemanHyperv
         # already ran the ride's gate; the direct pull's gate rides the attach.
         gated = scvmm_management? ? server : nil
         server = attach_bootdisk_iso(disk_name, attach_vm_id, storage_id: ticket[:root], server: gated)
-        # The deferral window closes only once the media is mounted: from here
-        # a power step finds no live claim and powers on for real. The ticket
-        # and task id retire FIRST, so the power mark read below is the last
-        # word — a mark written between this point and the read is impossible,
-        # and the mark itself is spent whatever the start does. The read rides
-        # INSIDE the begin: the ensure's release retires the mark with the
-        # claim, so a read after it always answers nil.
+        # Release the ticket first, then read the power mark: a power step that comes later
+        # starts the machine itself. The read must stay inside the begin, because the ensure
+        # deletes the mark.
         Rails.cache.delete(ticket_key)
         Rails.cache.delete(bootdisk_task_key(vm_id))
         power_requested = Rails.cache.read(bootdisk_power_key(vm_id))
@@ -135,11 +122,8 @@ module ForemanHyperv
       true
     end
 
-    # The deferred power, gated on the build still being wanted: a host
-    # that exists and no longer builds stands the power-on down — the media
-    # comes back out and the machine stays as it is. A power mark with no host
-    # (a bare resource create) powers on; the ride's claim is already retired
-    # by the caller, so the eject is not stood down by its own guard.
+    # The held power-on, if the host still builds; otherwise the disc is ejected and the machine
+    # stays off. Without a host (a bare compute resource create) the machine starts.
     def bootdisk_power_after_pull(server, power_requested, claim_id, attach_id)
       return unless power_requested
 
@@ -155,12 +139,9 @@ module ForemanHyperv
       server&.start
     end
 
-    # Power steps landing during an async pull would boot with no media
-    # mounted, so the step marks the ride and the task powers on once the ISO
-    # is attached. The mark is its own key: a mark written onto a released
-    # ticket is a machine left off forever. The answer true means deferred,
-    # MAY BE ABANDONED: a ride whose pull fails retires the mark with the
-    # claim, and the build's power step re-runs on retry.
+    # A start during a transfer would boot without media, so it is held back and the task starts
+    # the machine. The mark has its own key. true means held back: when the transfer fails, the
+    # start is dropped and the retry does it.
     def start_vm(uuid)
       return super if live_bootdisk_ticket(uuid).blank?
 
@@ -198,12 +179,8 @@ module ForemanHyperv
       true
     end
 
-    # Eject the media and ALWAYS answer true: the answer runs inside the
-    # /unattended/built save and core fails the whole save on a falsy one.
-    # "Nothing to do" is normal; host refusals are logged, never raised. Rides
-    # the client the machine was read through. The blank-id programming error
-    # stays OUTSIDE the rescue: a swallowed refusal answering true is exactly
-    # the silent failure this suite hunts.
+    # Ejects the disc and always answers true: core fails the save of /unattended/built on
+    # false. Errors are logged; only a blank id raises.
     def iso_detach(vm_id)
       raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
 
@@ -324,12 +301,9 @@ module ForemanHyperv
                   'the eject falls back to the bootdisk shape rule'
     end
 
-    # Pull the staged bytes onto the node holding the machine — the node it
-    # reports NOW, not the one the ticket recorded (a machine that migrated
-    # between staging and the pull must pull through its owner). Any shortfall
-    # or failure raises; the caller's ensure owns the claim release (a
-    # stranded claim stands every later step down for the whole TTL). The
-    # staged source is consumed on both outcomes.
+    # Copies the ISO to the node that holds the machine now, which may not be the one in the
+    # ticket. Errors raise, and the caller releases the ticket. The staged file is always
+    # removed.
     def bootdisk_pull_staged!(server, ticket)
       node_client = bootdisk_node_client(server)
       received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target],
@@ -356,11 +330,8 @@ module ForemanHyperv
       server.service || client
     end
 
-    # The sweep rides the node holding the machine: an ISO staged for a
-    # machine on a non-endpoint node lands on that node's storage, which the
-    # endpoint's remove_files cannot see. A machine that will not answer falls
-    # back to the endpoint sweep — the roots are the same strings on every
-    # node — and says so.
+    # The node to clean up on: an ISO may be on the local storage of that node. When the machine
+    # does not answer, the endpoint is used and that is logged.
     def bootdisk_sweep_target(vm_id)
       server = bootdisk_find_machine(vm_id)
       if server.nil?
@@ -377,11 +348,8 @@ module ForemanHyperv
       server.foreman_firmware_type == 'uefi_secure_boot' ? 'MicrosoftUEFICertificateAuthority' : nil
     end
 
-    # The storage_id must sit within storage the HOST reported — a root it
-    # named exactly, or a path under one it named (fail-closed, matched
-    # case- and trailing-separator-insensitively; the separator boundary is
-    # load-bearing). An exact match answers the host's spelling; a contained
-    # path answers its own — the transfer already landed the media there.
+    # The storage_id must be a root the host reported or a path below one; case and a final
+    # separator do not matter. An exact match answers the host's spelling.
     def bootdisk_storage_root!(storage_id, step, phase, roots)
       asked = storage_id.to_s.strip.chomp('\\')
       reported = roots.to_a

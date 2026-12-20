@@ -1,14 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM mode's entry branches, PREPENDED onto the resource so they win
-  # over the class body's own methods (which sit at the per-file cap). Every
-  # branch answers `super` in direct mode, so the direct paths stay
-  # byte-identical; only an SCVMM resource takes the SCVMM arm. The
-  # lifecycle verbs delegate to the ScvmmLifecycle/ScvmmInterfaces/
-  # ScvmmNicWrites concerns; the new-machine preview builds the unsaved
-  # machine core's contract answers (the placement scope stays a create
-  # gate — a preview never refuses placement).
+  # The SCVMM side of the resource, prepended so that it wins over the methods of the class.
+  # Every method calls super in direct mode.
   module ScvmmEntry
     # The SCVMM server runs no Hyper-V WMI, so the connection probe is the
     # server-info read; an empty answer is a server that did not identify.
@@ -20,11 +14,8 @@ module ForemanHyperv
     # back from (the full scan), never a wrong machine.
     SCVMM_ID_CACHE_TTL = 4.hours
 
-    # The SCVMM connect probe: get_scvmm_server_info, never the Get-VMHost WQL
-    # the direct arm dials. One light shell, read live — the fabric (the
-    # expensive read) carries its own cache. A warm fabric already proved the
-    # control plane answers: the probe rides only an explicit (fresh) test or
-    # a cold resource.
+    # The connection test of SCVMM mode. A cached fabric already proves the connection, so the
+    # server is asked only for an explicit test or an empty cache.
     def connection_error(fresh: false)
       return super unless scvmm_management?
       return nil if !fresh && scvmm_fabric_warm?
@@ -61,35 +52,22 @@ module ForemanHyperv
       result
     end
 
-    # The new-machine preview: core's contract — the connection probe plus an
-    # unsaved machine — without the direct placement gate. The SCVMM placement
-    # scope (cloud xor host group, the fabric membership) is the CREATE gate's
-    # (ScvmmLifecycle): the preview renders the form and never refuses
-    # placement; the create enforces.
+    # An unsaved machine for the form. The placement is checked by the create, not here.
     def new_vm(attr = {})
       return super unless scvmm_management?
 
       scvmm_preview_vm(attr)
     end
 
-    # The SCVMM listing is ONE shell — the central Get-SCVirtualMachine answers
-    # every machine, so there is no per-node fan-out and no listing pipeline.
-    # The fog servers collection answers it lazily through the dispatch (get_vm
-    # rides the SCVMM listing), the shape core's vms and the stand-alone
-    # direct arm answer.
+    # One read lists every machine, so there is no read per node.
     def vms(attrs = {})
       return super unless scvmm_management?
 
       client.servers(attrs)
     end
 
-    # The lookup by either id, the miss contract core expects, and the
-    # route warm: the owning VMHost's FQDN lands in the cluster-route cache so
-    # the data plane (the bootdisk node dial) can find the node. A live
-    # ride answers before any dial — the machine may not have materialized
-    # yet, and the ride knows the machine's power state without asking.
-    # The status-only span (the Hosts-page badge) answers the window's
-    # stand-in instead — one fleet read, never a per-VM dial storm.
+    # Finds a machine by either id and remembers its host for the boot disk. A running transfer
+    # answers first, and the Hosts page gets the cached state, so neither one reads SCVMM.
     def find_vm_by_uuid(uuid)
       return super unless scvmm_management?
 

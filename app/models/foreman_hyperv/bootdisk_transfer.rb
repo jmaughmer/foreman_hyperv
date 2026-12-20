@@ -8,13 +8,10 @@ require 'socket'
 require 'uri'
 
 module ForemanHyperv
-  # The bootdisk transfer store: the handoff between the worker that GENERATES an
-  # ISO and the host that PULLS it over HTTP. The two roots are the security boundary —
-  # the SERVED root holds only final <32-hex-nonce>.iso files (anonymous-read, so the
-  # nonce is the whole URL secret) and the STAGING root (0700) holds janitor-named
-  # temps and sidecars; both must be visible to the process that answers the pull.
-  # stage() COPIES (the temp root may be a different filesystem) in this order: URL,
-  # probe, hash, chmod+fsync, rename — a refusal leaves nothing behind.
+  # Hands the ISO from the process that makes it to the one that serves it. The served folder
+  # holds only finished <32-hex-nonce>.iso files, readable by anyone who knows the name; the
+  # staging folder (0700) holds the rest. Files are copied, because the two may be on different
+  # file systems.
   module BootdiskTransfer
     Staged = Struct.new(:nonce, :url, :sha256, :bytes, keyword_init: true)
 

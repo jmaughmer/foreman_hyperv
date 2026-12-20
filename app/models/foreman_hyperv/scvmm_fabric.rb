@@ -1,15 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM fabric: the batched read cached behind the connection
-  # fingerprint, split by how often it changes — the slow sections (the
-  # configuration) ride an hour, the fast ones (membership and capacity) ride
-  # minutes — the typed readers over its sections, and the placement listings
-  # (clusters, networks, storage domains) that answer from it. A failed read
-  # is never cached — the next call re-reads rather than serving a poisoned
-  # key — and within one instance the answer and its failure memoize once.
-  # Included last, so these overrides win over ClusterInventory and
-  # SwitchListing.
+  # The SCVMM fabric in one cached read: the configuration for an hour, clusters and capacity
+  # for minutes. A failed read is not cached, but remembered in this instance. Included last, so
+  # its lists win over the direct ones.
   module ScvmmFabric
     extend ActiveSupport::Concern
 
@@ -128,11 +122,8 @@ module ForemanHyperv
       !scvmm_fabric_group_read(:fast).nil? || !scvmm_fabric_group_read(:slow).nil?
     end
 
-    # The machine's host row from the cached fabric: the fabric's hosts name
-    # the machine (computer_name match), and the row names both the cluster
-    # and the node. Zero extra reads once the fabric is warm; nil when the
-    # fabric cannot name the machine's host — the page stays blank, never a
-    # guess.
+    # The host of the machine from the cached fabric, with its cluster. nil when the fabric does
+    # not know it.
     def scvmm_host_row_for_vm(vm)
       host_name = vm.computer_name.to_s
       return nil if host_name.empty?
@@ -195,11 +186,8 @@ module ForemanHyperv
       scvmm_available_networks
     end
 
-    # The id round-trip (core passes the ids available_clusters emitted into
-    # here): resolve the cluster by id OR name, then answer its CSVs. The id
-    # a storage domain carries is the DERIVED storage root — the
-    # canonical CSV mount form — so a form pick validates against the roots
-    # the bootdisk seam answers.
+    # The volumes of a cluster, found by id or name. The id of a volume is its path, which the
+    # boot disk form also uses.
     def available_storage_domains(cluster_id = nil)
       return super unless scvmm_management?
 
@@ -298,11 +286,8 @@ module ForemanHyperv
       "#{ForemanHyperv::BackgroundRead::LOCK_PREFIX}/scvmm-fabric-#{group}/#{id}"
     end
 
-    # The gate's lookup with the create-time grace: a reference the cached
-    # fabric does not name re-reads its group live AT MOST ONCE per create (a
-    # GUID-shaped reference only — a name the cache lacks is a real miss)
-    # before the miss stands and the gate refuses as written. The grace arms
-    # with the create's tracking hash; every other context answers the cache.
+    # Finds a row in the cached fabric. A GUID that is missing is read again, once per create,
+    # because it may be new; then it is refused.
     def scvmm_find_fabric(rows, section, ref)
       found = scvmm_find(rows, ref)
       return found if found || @scvmm_fabric_reread.nil? || @scvmm_fabric_reread.key?(section)

@@ -84,11 +84,8 @@ module ForemanHyperv
       Fog::Compute.new(fog_client_options(url))
     end
 
-    # Whether the role's owner is the node this endpoint itself serves — the one
-    # rule behind the bootdisk ride, the owner-node read and the listing's skip.
-    # A miss, never a wrong machine. A cluster endpoint identifies by URL only;
-    # a standalone endpoint's own report is identity, read only on a miss and
-    # only from the resource's own client.
+    # Whether the endpoint itself is this node. A cluster endpoint is compared by its URL only;
+    # a single host may also answer with its own name.
     def endpoint_serves_node?(node_name)
       return false if node_name.blank?
 
@@ -144,11 +141,8 @@ module ForemanHyperv
       compose_node_endpoint(identity_host, identity_port)
     end
 
-    # The composition half of node_endpoint: the CR's scheme/port wrap the
-    # resolved identity, and the transport ladder runs on the composed
-    # endpoint. The SCVMM arm resolves its identity from the fabric and
-    # rides this same ladder: overrides first, then the fabric's
-    # node identity; direct-mode addressing rides it untouched.
+    # The endpoint of a node: its name or address with the scheme and port of the resource, then
+    # the transport checks. SCVMM mode uses it too.
     def compose_node_endpoint(identity_host, identity_port)
       base = begin
         URI.parse(url.to_s)
@@ -222,12 +216,8 @@ module ForemanHyperv
       SCRIPT
     end
 
-    # The address read's failure rides to the addressing gate as this carrier,
-    # never as a formatted message: Foreman::Exception#message prefixes its
-    # error code and class, and that prefix must not land mid-sentence inside
-    # the outer refusal (nor be translated twice). The carrier holds the
-    # translated, sanitized reason; the gate builds exactly one OperationRefused
-    # around it.
+    # Carries the translated reason to the place that raises. Foreman::Exception#message adds a
+    # code and a class name, which must not appear inside another message.
     class NodeAddressesUnreadable < StandardError
       attr_reader :reason
 
@@ -328,10 +318,8 @@ module ForemanHyperv
       scoped_cache(node_addresses_cache_key) { validated_cluster_address_rows }
     end
 
-    # The read and its whole refuse ladder, inside the cache block: each branch
-    # answers its own refusal, and the test order is the contract. Every
-    # failure aborts before the block answers, so nothing unvalidated is
-    # ever written.
+    # Reads the addresses and refuses in this order. Every refusal leaves the cache block, so
+    # nothing unchecked is stored.
     # rubocop:disable-next Metrics/MethodLength
     def validated_cluster_address_rows
       reply =

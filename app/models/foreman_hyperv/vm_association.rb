@@ -1,12 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Matching a listed machine to a Foreman host, the way core's Associate VMs
-  # asks: by the adapters' MACs. The walk answers one machine at a time, so
-  # the adapter reads are batched per node — one shell for every adapter on
-  # the machine's node — and a nil MAC never reaches the query: an
-  # unassigned (all-zero) adapter answers nil, and a nil element would bind
-  # any host whose primary interface has no MAC.
+  # Finds the Foreman host of a listed machine by its MACs. The adapters are read once per node.
+  # nil is never part of the query, because it would match every host without a MAC.
   module VMAssociation
     # Core calls this per listed machine. The memo is an instance variable:
     # core builds the resource per request, so it never outlives the walk.
@@ -19,11 +15,8 @@ module ForemanHyperv
 
     private
 
-    # The MACs one machine can be matched on, keyed by node — on a cluster
-    # each node's rows were read by that node's client, and the batch rides
-    # the machine's own. A node whose batch failed answers nil: the
-    # per-machine read then covers that node, and the batch is never re-run
-    # per machine.
+    # The MACs of one machine. When the read of its node failed this is nil, and the machine is
+    # read by itself.
     def associate_macs_for(vm)
       node = vm.computer_name.to_s.downcase
       by_node = (@associate_macs_by_node ||= {})
@@ -34,12 +27,8 @@ module ForemanHyperv
       macs[vm.id.to_s.downcase] || []
     end
 
-    # Every adapter on the machine's node in one read, grouped by machine id
-    # (downcased — the cluster reports GUIDs upper-case). A bare Hash is one
-    # machine's single adapter; Array() on it would pair its keys. -All also
-    # answers the management-OS adapters (an all-zero machine id): they never
-    # match a listed machine. A batch that raises warns and answers nil — the
-    # per-machine read then covers the node.
+    # The MACs of every machine on the node. Adapters of the host itself have an all-zero id and
+    # match nothing. A failed read warns and answers nil.
     def node_adapter_macs(vm)
       return scvmm_node_adapter_macs if scvmm_management?
 
@@ -52,12 +41,8 @@ module ForemanHyperv
       nil
     end
 
-    # The SCVMM batch: ONE shell answers EVERY machine's adapter MACs, so the
-    # association walk never fans out per node or per machine — the rows name
-    # the machine by both identity shapes and the MACs ride through the one
-    # normalizing path. The read memoizes ONCE, the failure included: a batch
-    # that raises warns and answers nil, and the per-machine read then covers
-    # the walk without re-running the batch per machine.
+    # The MACs of every SCVMM machine in one read, under both ids. A failed read is remembered
+    # too, so it is not repeated per machine.
     def scvmm_node_adapter_macs
       return @scvmm_node_adapter_macs if instance_variable_defined?(:@scvmm_node_adapter_macs)
 

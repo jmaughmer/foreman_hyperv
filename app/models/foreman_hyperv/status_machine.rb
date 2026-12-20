@@ -1,14 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The machine the power window answers with while a status-only read runs:
-  # the badge's timeout budget is spent on ONE fleet read, never per machine —
-  # in every mode (SCVMM control plane, stand-alone node, or the cluster's
-  # per-node fan-out). The tri-state lookup decides the answer — a known state
-  # answers from the window, a proven absence delegates to the real read, and
-  # an unavailable window answers nil: Foreman renders the machine's power as
-  # unknown without dialing it. Every other read passes to the real fog model
-  # the first time anything asks for it.
+  # The machine during a power read of the Hosts page. A known state answers from the cached
+  # states, a missing machine is read for real, and when the states could not be read the power
+  # is unknown. Everything else reads the real machine.
   class StatusMachine < LazyMachineProxy
     def ready?
       verdict, state = power_lookup

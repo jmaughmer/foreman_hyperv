@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM management mode's settings: what the control plane dials with,
-  # and what the resource refuses to be configured as. Writers normalize;
-  # validators run at save and refuse the value verbatim, never repairing it —
-  # the TransportSettings doctrine, one module over. The three fog options ride
-  # the PRIMARY client only; client_for_node stays a direct-mode node client.
+  # The settings of SCVMM mode. Values are checked when the resource is saved and never
+  # repaired. They go only to the main client, never to the client of a node.
   module ScvmmSettings
     extend ActiveSupport::Concern
 

@@ -219,12 +219,9 @@ module ForemanHyperv
       :indeterminate
     end
 
-    # Built-in cmdlets only (CLM/WDAC-safe); one JSON line per round trip.
-    # Only path constants and a GUID-validated machine id are interpolated.
-    # One verb is one script: the heredoc IS the method body; splitting it would split the AST gate's proof.
-    # The bag gains a leg property ONLY through pre-declaration: assigning a
-    # property absent from a fixed pscustomobject is a runtime failure that
-    # parses clean and passes every fake, and it only ever speaks on a real host.
+    # Built-in cmdlets only, so it runs in Constrained Language Mode. Only constants and a
+    # validated GUID are interpolated. Every property must be declared up front: setting a
+    # missing one fails, and only on a real host.
     # rubocop:disable-next Metrics/MethodLength
     def cluster_service_read_script(vm_id: nil)
       checkpoint_line = checkpoint_probe_line(vm_id)

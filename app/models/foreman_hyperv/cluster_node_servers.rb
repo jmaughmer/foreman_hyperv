@@ -1,13 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The instance list of a clustered compute resource, read across the cluster:
-  # Get-VM answers only for the node it ran on, so one read of the cluster's node
-  # list (the endpoint's own read is kept, only the other nodes are asked) is
-  # joined by machine id against one registration read per node. Reads are live,
-  # per call, like the fog collection this replaces. A node that will not answer
-  # costs its own rows and nothing else; the ENDPOINT's own refusal is fatal,
-  # because answering with the other nodes' rows would print a complete-looking page.
+  # The machines of a cluster. Get-VM answers for one node, so every node is read and the rows
+  # are joined by machine id. A node that does not answer costs only its own rows; an error of
+  # the endpoint itself is raised, because the page would look complete without its rows.
   class ClusterNodeServers
     include Enumerable
 
@@ -20,11 +16,9 @@ module ForemanHyperv
       @pipeline = pipeline
     end
 
-    # The union, endpoint node first; the same id reported by more than one node is
-    # one row, a machine whose id cannot be read is kept once. Defaults match the
-    # fog collection's own: nil must never be forwarded. When the cluster's node
-    # list cannot be read the page shows only the endpoint's rows and CANNOT NAME
-    # what it is missing.
+    # Every machine once, the endpoint's first. Without the node list only the endpoint's
+    # machines are shown, and the page cannot name what is missing. A nil option must not be
+    # passed on.
     def all(filters = {})
       @dropped_nodes = []
       names = node_names
@@ -49,12 +43,7 @@ module ForemanHyperv
       rows
     end
 
-    # Core walks the instance list with .each — the Associate VMs action
-    # iterates it directly — and the fog collection this replaces answers
-    # that. One read per each: the caller walks once per request, and a
-    # live re-read matches every other read here. The core loading hint
-    # (eager_loading) never reaches the filters: vms drops it before this
-    # class is built, and each passes none.
+    # Associate VMs walks the list with .each. One read per call.
     def each(&block)
       return enum_for(:each) unless block
 

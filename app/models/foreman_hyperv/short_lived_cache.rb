@@ -1,13 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # A compute-resource cache whose SHORT entry lifetime must not shorten the
-  # shared cache scope. Core's cache_scope writes the scope key with the
-  # calling instance's own expiry, and the scope value is a per-process uuid
-  # published only through that key: a five-minute cache re-publishing the
-  # scope every five minutes orphans every longer-lived entry the moment it
-  # expires, and the next read pays a full redial. Entries expire young here;
-  # the scope keeps the lifetime core would have given it.
+  # A cache whose short lifetime does not shorten the shared scope. Core writes the scope key
+  # with the lifetime of the caller, so a short one would drop every longer-lived entry with it.
   class ShortLivedCache < ComputeResourceCache
     attr_reader :entry_duration
 

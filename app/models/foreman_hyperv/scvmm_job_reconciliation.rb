@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The job wait's post-job work, split from the lifecycle's create arms: the
-  # reconcile that corrects the host's identity to the materialized VMId, the
-  # readiness marker the bootdisk pull waits on, the job's own error detail,
-  # and the finisher that runs the deferred grants and power-on. The action
-  # polls; this answers what completion means.
+  # What happens when the create job is done: the host gets the real machine id, the boot disk
+  # its marker, and the deferred steps run.
   module ScvmmJobReconciliation
     extend ActiveSupport::Concern
 
@@ -42,10 +39,8 @@ module ForemanHyperv
          'before the failed step is already on the machine; the host\'s edit or the VMM ' \
          'console finishes the rest.')
 
-    # The finisher (the action calls it across objects, so it is public): the
-    # identity reconciles BEFORE any write (no orphan power-on), then ONE
-    # finish call lands every deferred write, maps the verified adapters onto
-    # the host's NICs, and powers on when asked.
+    # Called by the job wait. The id is corrected before anything is written; then one call does
+    # the deferred steps and starts the machine.
     # rubocop:disable-next Metrics/ParameterLists -- the action's frozen call names each field
     def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, settings: {})
       row = client.get_scvmm_vm(id: scvmm_id)
@@ -166,13 +161,8 @@ module ForemanHyperv
 
     private
 
-    # The wait's scheduling: the deadline rides the resource's configured job
-    # wait, and a host create says so — the wait reconciles against the host's
-    # committed row, while a bare resource create has none to wait for. The
-    # post-create settings ride the payload: the chosen cloud rates but cannot
-    # be assigned by the create (no New-SCVirtualMachine set carries -Cloud),
-    # and the HA ask + preferred owners ride the finisher's Set- step — the
-    # wire carries them only there.
+    # Schedules the wait for the create job. The cloud, high availability and the preferred
+    # owners go with it, because New-SCVirtualMachine cannot set them.
     # rubocop:disable-next Metrics/ParameterLists -- the wait's frozen input vocabulary names each field
     def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
       ForemanTasks.async_task(

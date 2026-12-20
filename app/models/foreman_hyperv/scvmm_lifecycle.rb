@@ -1,12 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM lifecycle: create, save, and destroy through the control plane.
-  # The plugin owns the placement scope, the fabric membership gates, the
-  # {vm, job, indeterminate} answer map, and the post-create NIC
-  # materialization; nothing is torn down blindly. The job wait's polling and
-  # its post-job reconciliation ride ScvmmJobWait and ScvmmJobReconciliation,
-  # and the disk composition rides ScvmmDisks.
+  # Create, change and destroy in SCVMM mode: the placement, its checks, and the answer of the
+  # create. The wait for the job is in ScvmmJobWait and ScvmmJobReconciliation, the disks in
+  # ScvmmDisks.
   module ScvmmLifecycle
     extend ActiveSupport::Concern
 
@@ -18,12 +15,8 @@ module ForemanHyperv
       N_('Secure Boot is a Generation 2 machine setting: the machine is a Generation 1 machine, so the ' \
          'secure boot change was refused, not dropped, and nothing was changed.')
 
-    # The key the frozen SCVMM verb surface cannot carry: naming it is
-    # refused, never silently dropped. The wire has NO TPM parameter on ANY
-    # New/Set set — the ask ships refused, and only the true form
-    # refuses so core's rollback replay of false succeeds. Dynamic memory,
-    # high availability, and preferred owners ride the create/finish/set verbs
-    # (the ScvmmVMSettings gates) and are no longer refused here.
+    # Settings SCVMM cannot change, refused instead of dropped. Only true is refused, because
+    # core's rollback sends false.
     SCVMM_UNSUPPORTED_VM_KEYS = %i[tpm_enabled].freeze
     # Keys the create reads ONLY nested (interfaces_attributes rows): a flat
     # top-level row key is refused naming the nesting, never dropped.
@@ -124,11 +117,9 @@ module ForemanHyperv
       vm
     end
 
-    # The destroy: the checkpoint guard is the removal's own atomic step — it
-    # refuses BEFORE any mutation when the machine carries checkpoints, so no
-    # pre-read pays a shell to answer what the wire already knows — then the
-    # removal (which releases the cluster role, the machine's own disks, and
-    # the Static MAC/IP pool grants), then the hint, the route and the ride.
+    # Destroys the machine with its role, disks and pool addresses. SCVMM refuses a machine with
+    # checkpoints before any change, so nothing is read first. Then the cached data about it is
+    # removed.
     def scvmm_destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       client.remove_scvmm_vm(id: uuid, scvmm_id: cached_scvmm_id(uuid), force: false, delete_vhd: true)

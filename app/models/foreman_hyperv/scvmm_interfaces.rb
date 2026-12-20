@@ -1,12 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM NIC gates: the seven fail-closed validations every adapter
-  # intent rides BEFORE any wire, checked against the cached fabric. A
-  # node-direct mutation drifts the fabric and leaks pool allocations, so
-  # SCVMM mode routes every NIC change through these gates — the direct
-  # host-range MAC walk never runs in this mode. ScvmmNicWrites
-  # builds the rows of an edit.
+  # The checks of an SCVMM adapter, made against the cached fabric before anything is sent.
+  # Every adapter change must go through SCVMM, or its pools and its view of the machine go
+  # wrong.
   module ScvmmInterfaces
     extend ActiveSupport::Concern
 
@@ -67,15 +64,9 @@ module ForemanHyperv
       interfaces
     end
 
-    # The fog child hashes for the compound create's -JobGroup NIC children,
-    # each paired with the position of the interface row that composed it:
-    # the create's chosen-MAC answers come back by child index, and the
-    # write-back lands them on the rows in submission order. A network-less
-    # NIC is SKIPPED, not composed: SCVMM NullReferenceExceptions on a bare
-    # New-SCVirtualNetworkAdapter, and a template clone already carries its
-    # own hardware. The static MAC rides a composed child — fog composes
-    # -MACAddress/-MACAddressType Static from it, and a named pool rides for
-    # the picker.
+    # The adapters of a new machine, each with the position of its row, so the chosen MACs get
+    # back to the right interface. A row without a network is left out: SCVMM crashes on it, and
+    # a template has its own adapters.
     def scvmm_compose_nic_children(interfaces)
       interfaces.each_with_index.filter_map do |iface, position|
         compute = scvmm_nic_compute(iface)
@@ -99,11 +90,8 @@ module ForemanHyperv
       end
     end
 
-    # Gate 1 — the VM Network exists in the fabric; a named cloud must exist
-    # too. SCVMM 2025 models NO cloud↔VM-network relation (measured: no
-    # property, no cmdlet, no relation table — the fabric projection's
-    # vm_network_ids is a phantom null), so membership is not checkable and
-    # the existence check is the whole check.
+    # Gate 1: the VM network and a named cloud must exist. SCVMM has no relation between the
+    # two, so nothing more can be checked.
     def scvmm_gate_vm_network(compute, cloud_ref)
       ref = compute[:vm_network_id].presence
       return nil unless ref
@@ -207,12 +195,8 @@ module ForemanHyperv
       scvmm_gate_ip_pools(compute, subnet)
     end
 
-    # The row's own Foreman answers ride the merge — the compute
-    # attributes carry the form's fabric intent, and the interface's ip/ip6
-    # (Foreman's addresses, granted first) and registered_mac must not drop
-    # with it. The registered MAC rides strictly as :registered_mac — never
-    # :mac — so a pool adapter's known MAC never trips Gate 5's mutual
-    # exclusion.
+    # Adds Foreman's own addresses to the row. The registered MAC keeps its own key, so it never
+    # conflicts with a MAC pool in gate 5.
     def scvmm_nic_compute(iface)
       attrs = iface[:compute_attributes]
       compute = attrs.is_a?(Hash) ? iface.slice(:ip, :ip6, :registered_mac, :stored_mac).merge(attrs) : iface
@@ -268,11 +252,8 @@ module ForemanHyperv
       compute[:mac_address].presence || compute[:mac].presence
     end
 
-    # The MAC the row asks for: an explicit address first, else Foreman's own
-    # registered MAC — but a named pool IS the answer, so a registered MAC
-    # never rides beside one (the picker's pick is the answer, the grant
-    # registers it). The gate's explicit vocabulary stays narrower: a
-    # registered MAC never trips the mutual exclusion.
+    # The MAC to write: the one in the form, else the one Foreman has. With a MAC pool there is
+    # none, because the pool picks it.
     def scvmm_nic_mac_ask(compute)
       scvmm_explicit_mac(compute) ||
         (compute[:mac_address_pool_id].present? ? nil : compute[:registered_mac].presence)

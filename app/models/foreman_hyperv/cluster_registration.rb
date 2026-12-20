@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What the page says a clustered machine is, and who may own it. Besides the
-  # page's answers the module holds the preferred-owners write path
-  # (set_cluster_vm_preferred_owners / apply_preferred_owners, the save path's
-  # owners key). No destroy or disk path reads any of it, because "no role" is
-  # the answer that licenses removing disks.
+  # What the page shows about a clustered machine, and the write of its preferred owners. No
+  # destroy or disk path may read this: there, "no role" is what allows disks to be removed.
   module ClusterRegistration
     # The registration verdict for one listed machine, joined against one cluster role read.
     Registration = Struct.new(:state, :owner_node, :cluster_name, :auto_failback, keyword_init: true) do
@@ -220,12 +217,8 @@ module ForemanHyperv
       ha.preferred_node_names if ha.preferred_node_names.is_a?(Array)
     end
 
-    # The owners control's option list, ordered so the cluster's current
-    # priority reads top-down: the owned nodes first in their stored order,
-    # then the cluster's remaining nodes as the node list gives them. The
-    # control is a multi-select and a browser submits it in DOM order, so this
-    # order is also the order an untouched save submits — the write path
-    # compares against that order, and the two lists must not drift.
+    # The current owners first, in their order, then the other nodes. A browser submits a
+    # multi-select in this order, so an untouched form changes nothing.
     def cluster_owner_choices(preferred, node_names)
       return nil if node_names.nil?
 
@@ -233,11 +226,7 @@ module ForemanHyperv
       (owned + (node_names - owned)).uniq
     end
 
-    # A selection equal to the cluster's answer spends no write (case-
-    # insensitive). The list is an ORDERED priority — the cluster fails owners
-    # over in the order it stores them — so a reordering is a change even when
-    # it names the same nodes; the form's option list rides the same order
-    # (cluster_owner_choices), so an untouched save submits equal.
+    # The order is the priority, so a new order is a change. Case does not matter.
     def apply_preferred_owners(vm, submitted)
       names = Array(submitted).map { |node| node.to_s.strip }.reject(&:empty?)
       role = cluster_role_with_owners(vm)

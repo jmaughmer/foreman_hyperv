@@ -1,12 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The machine settings the SCVMM control plane carries beyond the direct
-  # twin: dynamic memory, the high-availability ask, and the preferred owners.
-  # The create gates every ask against the cached fabric before any wire; the
-  # edit diffs the machine's own row and refuses the VM-off settings on a
-  # running machine — the wire applies them only while off, and an edit never
-  # auto-stops.
+  # Dynamic memory, high availability and preferred owners in SCVMM mode. Checked against the
+  # cached fabric at create. On an edit they are refused while the machine runs, because SCVMM
+  # changes them only when it is off.
   module ScvmmVMSettings
     extend ActiveSupport::Concern
 
@@ -100,11 +97,8 @@ module ForemanHyperv
       value.present? ? scvmm_mb(value) : nil
     end
 
-    # The high-availability gate: a named host must sit in a failover cluster,
-    # a rated scope must name one clustered host for the pick to land on, and
-    # a named placement path must sit on a cluster shared volume the fabric
-    # names. A blank path rides the create's own auto-placement, which picks a
-    # CSV for a clustered host.
+    # High availability needs a clustered host (or one in the chosen scope) and a path on a
+    # cluster shared volume; a blank path is picked by the create.
     def scvmm_validate_highly_available!(attr)
       return unless scvmm_tri_state(attr[:highly_available])
 

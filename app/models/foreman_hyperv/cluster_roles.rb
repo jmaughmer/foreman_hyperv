@@ -1,12 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What the cluster's own roles say about a machine, and what may be changed.
-  # A clustered machine is two objects: the VM on its node, and a cluster ROLE
-  # deciding which nodes own it and whether the cluster moves it. Fog's write
-  # is indeterminate once sent, so nothing here trusts a write's return — the
-  # proof is a post-write read of the role keyed on the machine's id. Included
-  # into Hyperv.
+  # What the cluster's roles say about a machine, and the changes to them. A write can raise
+  # although it worked, so only a read by machine id proves it.
   module ClusterRoles
     include ForemanHyperv::FlapRetry
 
@@ -16,14 +12,8 @@ module ForemanHyperv
     # how long an unmoved machine keeps a stale shortcut.
     CLUSTER_ROUTE_TTL = 4.hours
 
-    # A fog write over WinRM is indeterminate once sent (a successful Add can
-    # raise on decoding its own empty reply), so the only proof is a post-write
-    # readback keyed on the machine's id. Unseen after the budget is spent is
-    # indeterminate; indeterminate means touch nothing. The budget bounds the
-    # whole proof-wait: the first read is immediate, later reads ride the poll
-    # gap, and the last wait never overshoots the deadline — so the create's
-    # request time stays inside the proxy's window however long the cluster
-    # takes to show the role.
+    # How long to wait for a new role to show up. Only a read proves the write; without proof
+    # nothing is removed. The limit keeps the create inside the proxy timeout.
     ROLE_READBACK_BUDGET_SECONDS = 10
     ROLE_READBACK_POLL_SECONDS = 1
 
@@ -72,11 +62,8 @@ module ForemanHyperv
       Rails.cache.delete(cluster_route_cache_key(uuid))
     end
 
-    # A cached route, read now: the named node first, the cluster role once if
-    # the route went stale — that role re-read is the door the lazy machine
-    # comes back through, and it re-warms a new route. With no owner named, the
-    # node's own error is the verdict. Both the eager finder and the lazy proxy
-    # come through here.
+    # Reads the node in the cache; when the machine has moved, the cluster role names its new
+    # node. When no node is found, the error of the cached node is raised.
     def read_routed_vm(uuid, node_name)
       read_vm_on_node(uuid, node_name)
     rescue Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError, ForemanHyperv::OperationRefused => e
@@ -84,11 +71,8 @@ module ForemanHyperv
       vm_from_cluster_owner(uuid) || vm_on_another_node(uuid) || raise(e)
     end
 
-    # Read one machine from a specific cluster node through that node's own
-    # client (or the endpoint client when the endpoint itself serves that
-    # node). The warm route stores the node NAME: a discovered address or an
-    # override host goes stale when addresses move, while the name stays the
-    # cluster's own fact and every arm re-resolves it.
+    # Reads the machine from one node. The cache holds the node name, because addresses can
+    # change.
     def read_vm_on_node(uuid, node_name)
       # The whole read ladder speaks the canonical (lower) node name: the
       # machine states its own name however its OS spells it, while
@@ -246,11 +230,8 @@ module ForemanHyperv
       sleep Hyperv::FLAP_RETRY_DELAY_SECONDS
     end
 
-    # Put the machine into the cluster and PROVE it: the write's silence is not
-    # success and its exception is not failure. Only finding the role by the
-    # machine's id in a readback answers yes. Anything else is indeterminate:
-    # the strand record goes to the log and StrandIndeterminate stops the
-    # caller from tearing anything down.
+    # Adds the role and proves it by a read. Without proof, StrandIndeterminate stops the caller
+    # from removing anything.
     def add_cluster_role_proven(vm, service: client, target: vm.computer_name)
       send_error = nil
       begin

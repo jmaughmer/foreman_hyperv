@@ -1,20 +1,11 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The listing's endpoint-side reads, started together. A first load after an
-  # idle gap otherwise pays the SUM of the cold WinRM hops; starting them at the
-  # top of the request makes the page wait for its SLOWEST hop instead. What
-  # starts when: a verdict the caller already holds true starts the node read at
-  # t=0 with no probe to wait for; a cold start runs the probe first and chains
-  # the read behind its CLUSTER answer — a stand-alone endpoint pays the gate
-  # alone, never a discarded listing. The endpoint-rows hop is LAZY (a filtered
-  # listing re-reads with its own filters and never walks it) and the role lane
-  # starts on the first read of registration data. Each hop composes its own
-  # fresh client on its own thread and closes it in an ensure — one client
-  # answers exactly one thread at a time. Every read is consumed, not discarded,
-  # by the page that started it; a future is taken at most once, so a later
-  # listing re-reads live. Fail-soft: a client that cannot compose means no
-  # pipeline and the page runs the sequential path verbatim.
+  # Runs the slow reads of the machine list in parallel, so a cold page waits for the slowest
+  # one and not for the sum. A known cluster reads its nodes at once; otherwise the cluster
+  # probe runs first. Machines and roles are read when first asked for. Each read has its own
+  # client on its own thread and is used once. When no client can be built, the page reads one
+  # after the other.
   class ListingPipeline
     # One hop's answer or error, delivered to whichever consumer takes it. The
     # error is re-raised on the CONSUMER's thread: every consumption site
@@ -53,11 +44,8 @@ module ForemanHyperv
       end
     end
 
-    # Returns nil when the pipeline cannot exist at all (a client will not
-    # compose). +verdict+ is the membership answer the caller already holds:
-    # +true+ starts the node read at t=0 with no probe to wait for; +nil+
-    # (cold) starts the probe and chains the read behind its CLUSTER answer.
-    # The block answers the roles from the fourth fresh client.
+    # nil when no client can be built. +verdict+ true means a known cluster; nil runs the probe
+    # first. The block reads the roles.
     def self.start(compute_resource, verdict: nil, &role_reader)
       new(compute_resource, verdict: verdict, &role_reader)
     rescue StandardError => e
@@ -78,11 +66,8 @@ module ForemanHyperv
 
       case verdict
       when true
-        # The verdict is already known: no probe to wait for. The probe slot
-        # settles so a taker — the verdict cache expiring mid-request —
-        # degrades to asking the endpoint directly. The rows hop stays lazy
-        # and the role lane stays unstarted: a listing that never reads them
-        # (a filtered walk, the Associate VMs walk) pays no client for them.
+        # A known cluster needs no probe. The slot is settled with nil, so a caller that still
+        # asks reads the endpoint itself.
         settle_unstarted(@probe)
         start_nodes_hop
       when false
@@ -104,11 +89,8 @@ module ForemanHyperv
       take(@nodes)
     end
 
-    # The rows hop is LAZY: a filtered listing never asks for it — it re-reads
-    # with its own filters — and a speculative start would pay a WinRM shell
-    # for an answer nothing walks. The first unfiltered demand starts it; a
-    # slot the cold ladder already settled (the probe did not confirm the
-    # cluster) never starts, and its taker degrades to the live re-read.
+    # The machines of the endpoint, read on first use, because a filtered list never needs them.
+    # A settled slot answers nil and the caller reads live.
     def take_rows
       start_rows_hop
       take(@rows)
@@ -137,11 +119,8 @@ module ForemanHyperv
       end
     end
 
-    # Idempotent: a re-evaluated gate cannot double-dial. The lane's gate is
-    # the membership answer: on a cold start it waits for the probe — bounded
-    # by the hop client's own contract waits — instead of dialling roles
-    # through an unconfirmed gate. An endpoint the gate disproved is never
-    # dialled for roles it cannot have.
+    # Starts the role read once. On a cold start it waits for the probe, so a host outside a
+    # cluster is never asked for roles.
     def start_role_lane
       wait_for_cold_verdict if @verdict.nil?
       return nil unless @verdict
@@ -174,11 +153,8 @@ module ForemanHyperv
       @probe[:thread]&.join
     end
 
-    # The lane's roles, started on demand: the lane exists only when a caller
-    # actually reads registration data, and taking it is that caller's cue to
-    # start (and wait for) it. With no role reader there is nothing to
-    # allocate — the slot never exists and taking answers nil, the consumer's
-    # cue to read the roles synchronously.
+    # The roles, started by the first caller. Without a role reader this is nil and the caller
+    # reads them itself.
     def take_role_lane
       start_role_lane
       slot = @role_mutex.synchronize { @role_slot }
@@ -189,12 +165,8 @@ module ForemanHyperv
 
     private
 
-    # The cold ladder: the probe answers first; its CLUSTER answer chains the
-    # read the cluster page needs, so the page waits for the gate plus its
-    # slowest read instead of the SUM of two cold hops. A probe that cannot
-    # answer (a raise, a killed thread) leaves the reads unstarted — the
-    # ensure settles them so any taker degrades to the sequential path instead
-    # of blocking on a hop that will never run.
+    # The probe first, then the node read. When the probe cannot answer, the waiting slots are
+    # settled so that nobody blocks.
     def start_cold_probe_hop
       start_hop(@probe) do
         answer =
@@ -234,11 +206,7 @@ module ForemanHyperv
       end
     end
 
-    # An unstarted slot settles with nil — the lane's "no answer" shape: a
-    # taker degrades to the sequential path verbatim instead of blocking on a
-    # hop that will never run. A started or already-answered slot is left
-    # alone; its hop owns the future. The slot's mutex keeps the settle and a
-    # lazy rows start from racing.
+    # Settles a slot that never started with nil. The mutex keeps this from racing with a start.
     def settle_unstarted(slot)
       slot[:mutex].synchronize do
         next if slot[:started] || slot[:future].completed?
@@ -272,11 +240,8 @@ module ForemanHyperv
       end
     end
 
-    # Claim-once: the first consumer waits and receives the answer; later
-    # consumers get nil and re-read live. The wait happens outside the mutex.
-    # The hop thread is reaped here: it has answered, and its exit (the client
-    # close) is bounded by the hop client's own contract waits — no hop thread
-    # outlives the request that took its answer.
+    # The first caller gets the answer, later ones nil. The wait is outside the mutex, and the
+    # thread is joined here.
     def take(slot)
       claimed = slot[:mutex].synchronize do
         if slot[:pending]

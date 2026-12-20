@@ -1,12 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What a destroy may delete, proven from reads rather than from names.
-  # Unregistering leaves the files on the host, and the two obvious cleanup rules
-  # are both wrong: a folder whose name merely ENDS with the machine's name is not
-  # that machine's folder, and a recursive delete on Windows PowerShell 5.1
-  # descends through child junctions into the TARGET's contents. Every answer comes
-  # from what the hypervisor reported; a read that cannot be had answers keep.
+  # What a destroy may delete, proven by reads and not by names: a folder that ends with the
+  # machine's name can belong to another machine, and a recursive delete in PowerShell 5.1
+  # follows junctions. Without proof the file is kept.
   module SafeDestroy
     # -ErrorAction Stop inside the try sends a failing read to the catch, so an
     # unreadable chain answers UNKNOWN rather than ABSENT. Get-VMSnapshot has no
@@ -41,11 +38,8 @@ module ForemanHyperv
       roots.map { |root| normalize_windows_path(root) }.reject(&:empty?).uniq
     end
 
-    # A leading UNC pair is the path's identity (\\server is not server), so
-    # it survives the collapse; the body still collapses repeated separators
-    # and drops a trailing one — except a drive root, which keeps it: 'D:\' is
-    # not 'D:' (the bare drive names the current directory on it — a different
-    # path, and a deletion target that must never be truncated into one).
+    # Keeps the two leading separators of a share and the separator of a drive root: 'D:\' is a
+    # root, 'D:' is the current folder of the drive.
     def normalize_windows_path(path)
       s = path.to_s.tr('/', '\\')
       prefix = s.start_with?('\\\\') ? '\\\\' : ''
@@ -104,11 +98,8 @@ module ForemanHyperv
       :unknown
     end
 
-    # exclude_paths: files this rollback just deleted — the cached drive rows
-    # still name them, and a deleted file must not keep the folder alive.
-    # Containment counts at any depth, because the folder delete RECURSES; a
-    # sibling folder spelled alike does not count. Normalize BEFORE splitting so a
-    # slash-spelled disk is not mistaken for one element.
+    # exclude_paths are files this rollback just deleted. A disk at any depth counts, because
+    # the folder delete is recursive. Normalize before the split, so forward slashes count too.
     def file_lives_in?(hdd, folder)
       full = normalize_windows_path(hdd.path)
       parent = normalize_windows_path(full.split('\\')[0..-2]&.join('\\'))

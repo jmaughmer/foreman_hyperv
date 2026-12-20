@@ -17,11 +17,7 @@ module ForemanHyperv
     end
     alias identity id
 
-    # Capability checks answer from the model class, never from a read:
-    # respond_to? — and the present?/blank? built on it — must not dial the
-    # machine the proxy stands in for. The plugin's fog extensions ride the
-    # Server class's own ancestor chain (the engine prepends them), so their
-    # methods count too.
+    # Answered from the model class: respond_to? and present? must not read the machine.
     def respond_to_missing?(method_name, include_private = false)
       Fog::Hyperv::Compute::Server.public_method_defined?(method_name) || super
     end

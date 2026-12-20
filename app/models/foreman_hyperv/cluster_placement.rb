@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Where a machine may be placed, checked against what the hypervisor named.
-  # computer_name must be a host the endpoint reported or a node on the cluster's
-  # unfiltered node list; cluster_name must be in the cached cluster listing; a
-  # volume must be one of that cluster's shared volumes AND placeable storage.
-  # Every membership test is answered by a read the user's string never enters.
+  # Checks where a machine may be placed against what the hypervisor reported: the host, the
+  # cluster and the shared volume. The text of the user is never part of those reads.
   module ClusterPlacement
     VOLUME_STATE_ONLINE = 2
     VOLUME_STATE_OFFLINE = 3
@@ -29,12 +26,8 @@ module ForemanHyperv
          'include it (that node answers: %{present}). Nothing was asked of ' \
          'the host and nothing was created.')
 
-    # The disk form's shared-volume sweep, once per request: the form renders
-    # a row per volume (and the Add Volume template), and every row would
-    # otherwise rebuild the same offered list and re-log the same
-    # excluded-volume lines. A read that fails answers no domains and warns
-    # once per request — never a 500 mid-form. The VM form's disk partial
-    # reads this at render time, so it is the resource's public surface.
+    # The volumes for the disk form, read once per request because every disk row asks. A failed
+    # read answers none and warns once. Public because the form calls it.
     def form_storage_domains(cluster)
       @form_storage_domains ||= {}
       key = cluster.name.to_s
@@ -195,11 +188,8 @@ module ForemanHyperv
       cluster_name ? cluster_named(cluster_name) : endpoint_cluster
     end
 
-    # One row's chosen shared volume, resolved to its domain; a row that
-    # names nothing places where the machine places. The gate has already
-    # refused what the cluster does not offer, so a name the cache no longer
-    # offers is a read that flapped between the two — the disk refuses rather
-    # than landing on the wrong CSV.
+    # The volume a disk row chose; a row without one uses the machine's. A volume that is no
+    # longer offered is refused, so the disk never lands elsewhere.
     def volume_storage(attr, volume)
       asked = volume[:datastore].presence
       return nil if asked.nil?

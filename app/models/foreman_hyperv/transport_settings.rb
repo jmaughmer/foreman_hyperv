@@ -182,11 +182,8 @@ module ForemanHyperv
       node_url.present? ? "#{key}:#{node_url}" : key
     end
 
-    # The one option bag every client is composed from. `primary: true` is the
-    # resource's own endpoint client — the one the SCVMM control plane rides —
-    # so only it carries the management-mode options; the per-node clients
-    # (client_for_node) and the fan-out endpoint clients stay direct-mode, and
-    # the data plane never changes shape.
+    # The options of every fog client. Only the main client (`primary: true`) gets the SCVMM
+    # options; the client of a node always talks to Hyper-V directly.
     def fog_client_options(endpoint, primary: false)
       options = {
         provider: :HyperV,

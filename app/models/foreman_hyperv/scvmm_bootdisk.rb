@@ -1,13 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM arms of the bootdisk seam: the control plane owns the model,
-  # the owning Hyper-V node owns the data plane. Every arm answers `super`
-  # in direct mode — the existing node-addressing and bootdisk suites ARE
-  # the direct-mode gate — and every wire rides fog's frozen verbs: the
-  # plugin composes no PowerShell of its own (it owns no boot-order write
-  # either; the post-node-mutation refresh is a READ that pulls the node's
-  # truth into SCVMM's model).
+  # The boot disk in SCVMM mode: the owning Hyper-V node gets the file and the media, then SCVMM
+  # reads the machine again. Every method calls super in direct mode.
   module ScvmmBootdisk
     # The fabric names no identity for the owning node. The SCVMM server
     # answers no cluster network-interface read to fall back on, so the
@@ -31,11 +26,9 @@ module ForemanHyperv
          'still read the machine as having no media. The build retries ' \
          'rather than ride on a drifted model.')
 
-    # The create is async — fog answers immediately and the machine
-    # materializes when the create job lands — so the pull waits for the job
-    # wait's finish marker instead of polling the machine itself. The
-    # wait's bound is the job wait's own ceiling plus the finish phase's
-    # slack; the loop's deadline rides a MONOTONIC clock.
+    # The machine exists only when the create job is done, so the boot disk waits for the marker
+    # of the job wait: as long as that may take, plus this margin. Measured with a monotonic
+    # clock.
     SCVMM_FINISH_WAIT_SLACK = 300
     SCVMM_RIDE_POLL_INTERVAL = 5
 
@@ -173,13 +166,8 @@ module ForemanHyperv
       end
     end
 
-    # The form's choices with the CSV's own sizings: each derived root pairs
-    # with the CSV row that names it (the first wins a collision), so the
-    # dropdown shows the free space the fabric answers. Dropped CSVs — the
-    # ones naming no root — stay out, the derivation storage_roots rides.
-    # A failed fabric read answers no choices (the log names the class):
-    # the dropdown degrades the way storage_roots degrades, never a 500.
-    # Public like its base: the form calls it.
+    # The roots for the form, each with the free space of its volume. A failed read answers none
+    # and is logged.
     def bootdisk_storage_choices
       return super unless scvmm_management?
 
@@ -211,11 +199,8 @@ module ForemanHyperv
       nil
     end
 
-    # The node-addressing arm: the operator override
-    # map first — the same parsing direct mode rides — then the owning
-    # node's identity the fabric reports. Scheme/port inherit from the CR
-    # url unless the override names a port, and the TLS refusal ladder
-    # rides unchanged through the shared composition.
+    # The endpoint of a node: the operator's override first, then the name SCVMM reports. The
+    # transport checks are the shared ones.
     def node_endpoint(node_name)
       return super unless scvmm_management?
 
@@ -260,11 +245,8 @@ module ForemanHyperv
       scvmm_hosting_root!(server, step, phase)
     end
 
-    # After the attach the control plane re-reads the machine: SCVMM never
-    # drifts silently. MANDATORY — a failed refresh re-raises naming the
-    # step; the media is mounted, the claim releases through the caller's
-    # ensure, and the build retries. The machine the caller already read
-    # rides through to the base gate.
+    # SCVMM must read the machine again after the attach. When that fails the build fails and
+    # can be retried; the media stays mounted.
     def attach_bootdisk_iso(disk_name, vm_id, storage_id:, server: nil)
       attached = super
       return attached unless scvmm_management?
@@ -273,11 +255,8 @@ module ForemanHyperv
       attached
     end
 
-    # After the eject the control plane re-reads the machine — BEST-EFFORT:
-    # a failed refresh warns and never raises. The answer to the caller
-    # stays true whatever the sync says; /unattended/built never blocks on
-    # a refresh. The no-media path never reaches the eject, so it pays no
-    # sync shell.
+    # SCVMM reads the machine again after the eject. A failure only warns, because
+    # /unattended/built must not fail on it.
     def eject_loaded_drive(node_client, node, vm_id, drive)
       super
       return unless scvmm_management?
@@ -316,12 +295,8 @@ module ForemanHyperv
       value == asked || value.split('.').first == asked.split('.').first
     end
 
-    # Every CSV the fabric names, in the shape it answers: the
-    # SharedVolumes arm proves FULL PATHS on the measured fabric
-    # (C:\ClusterStorage\Volume1/2/3) — a drive-rooted name rides as the
-    # root; a bare name keeps the canonical-form construction (the
-    # platform's own convention for a CSV mount). This is the swap the
-    # canonical-form construction anticipated.
+    # The shared volumes as paths. SCVMM normally answers the full path; a bare name becomes a
+    # folder below C:\ClusterStorage.
     def scvmm_storage_roots
       scvmm_csvs.filter_map { |csv| scvmm_csv_root(csv) }
                 .map { |root| normalize_windows_path(root) }
