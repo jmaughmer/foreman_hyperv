@@ -11,4 +11,17 @@ class HypervPermissionsTest < ActiveSupport::TestCase
       assert_equal 1, actions.count("api/v2/compute_resources/#{action}"), action
     end
   end
+
+  # A new page must get a permission, or a check of its own and a place in this list.
+  test 'every page of the plugin has a permission, except the two that check access themselves' do
+    pages = Rails.application.routes.routes.map { |route| route.defaults.values_at(:controller, :action).join('/') }
+    pages = pages.uniq.select { |page| page.start_with?('foreman_hyperv/') }
+    permitted = Foreman::AccessControl.permissions.flat_map(&:actions)
+
+    assert_equal %w[foreman_hyperv/bootdisk_pulls/show foreman_hyperv/checkpoints/destroy], (pages - permitted).sort
+  end
+
+  test 'the settings of a compute resource, with the key passphrase, stay out of the audit log' do
+    assert_includes ForemanHyperv::Hyperv.non_audited_columns, 'attrs'
+  end
 end
