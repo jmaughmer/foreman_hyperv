@@ -169,9 +169,13 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
   end
 
   def editable_fields(form)
-    File.read(File.join(forms_dir, form)).scan(/<%=.*?%>/m)
-        .reject { |tag| tag.include?('!new_host') || tag.include?('if new_host') }
-        .filter_map { |tag| tag[/\bf, :(\w+)/, 1] }.sort
+    src = File.read(File.join(forms_dir, form))
+    own = src.scan(/<%=.*?%>/m)
+             .reject { |tag| tag.include?('!new_host') || tag.include?('if new_host') }
+             .filter_map { |tag| tag[/\bf, :(\w+)/, 1] }
+    nested = src.scan(%r{partial:\s*'compute_resources_vms/form/hyperv/(\w+)'})
+                .flat_map { |(name)| editable_fields("_#{name}.html.erb") }
+    (own + nested).sort
   end
 
   def test_every_editable_field_has_a_case
