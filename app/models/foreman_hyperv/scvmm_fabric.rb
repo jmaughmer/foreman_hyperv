@@ -12,8 +12,7 @@ module ForemanHyperv
     # own TTL override names both. SLOW + FAST == the fog SECTIONS — the test
     # pins it, so a section fog grows without a group here fails the gate.
     SLOW_SECTIONS = %i[host_groups clouds storage_classifications vm_networks vm_subnets
-                       logical_switches port_classifications vm_templates hardware_profiles
-                       guest_os_profiles].freeze
+                       logical_switches port_classifications vm_templates hardware_profiles].freeze
     FAST_SECTIONS = %i[server clusters hosts csvs mac_pools ip_pools].freeze
 
     SCVMM_FABRIC_SLOW_TTL = 1.hour
