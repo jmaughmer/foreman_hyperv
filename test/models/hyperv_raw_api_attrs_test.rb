@@ -714,6 +714,20 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'the disk lands on node-local default storage'
   end
 
+  def test_an_edit_adding_a_disk_without_a_csv_uses_the_machines_cluster_folder
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+    vm.path = [VOL1, vm.name].join('\\')
+    cr = volume_cr(vm)
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: 'disk-b',
+                                                                   size_bytes: 2_147_483_648 } }))
+
+    created = vm.vhds.created
+    assert_equal 1, created.size, 'the walk builds the disk the row names'
+    assert_equal [VOL1, vm.name, 'disk-b.vhdx'].join('\\'), created.first[:attrs][:path],
+                 'without a row CSV the disk stays in the machine\'s own ClusterStorage folder'
+  end
+
   def test_a_create_places_each_disk_on_the_csv_its_own_row_names
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
@@ -1102,6 +1116,34 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'fog keys land from the flat row and from the nested block; the Foreman-only ' \
                  'keys answer no setter and pass by'
     assert_equal 'disk-a', vm.hard_drives.first.basename
+  end
+
+  def test_host_interfaces_attrs_forwards_the_mac_in_each_management_mode
+    physical = stub('physical nic', physical?: true, compute_attributes: { identity: 'nic-1' },
+                                    ip: nil, ip6: nil, mac: '00:16:d3:cc:00:1a')
+    virtual = stub('virtual nic', physical?: false, compute_attributes: {}, ip: nil, ip6: nil,
+                                  mac: '00:16:d3:cc:00:2b')
+    blank = stub('blank mac nic', physical?: true, compute_attributes: { identity: 'nic-2' },
+                                  ip: nil, ip6: nil, mac: '')
+    host = stub('host', interfaces: [physical, virtual, blank])
+
+    { false => :mac, true => :registered_mac }.each do |scvmm, key|
+      cr, = build_cr
+      cr.stubs(:scvmm_management?).returns(scvmm)
+      rows = cr.host_interfaces_attrs(host)
+
+      assert_equal %w[0 1], rows.keys, 'only physical interfaces get rows'
+      assert_equal '00:16:d3:cc:00:1a', rows['0'][key]
+      assert_not rows['0'].key?(scvmm ? :mac : :registered_mac)
+      assert_not rows['1'].key?(key), 'a blank MAC adds no key'
+    end
+  end
+
+  def test_registered_mac_reads_the_rows_mac_with_compute_attributes_present
+    cr, = build_cr
+    iface = { mac: '00-16-D3-CC-00-2B', compute_attributes: { identity: NIC_GUID } }
+
+    assert_equal '0016D3CC002B', cr.send(:registered_mac, iface)
   end
 
   # ---- 8. the memory keys an edit actually names -------------------------------

@@ -145,7 +145,11 @@ module ForemanHyperv
     def add_new_volume(vm, attr, volume)
       vhd_attrs = { basename: volume[:basename], size: volume[:size_bytes].to_i }
       storage = volume_storage(attr, volume)
-      vhd_attrs[:path] = [storage.id, vm.name, "#{volume[:basename]}.vhdx"].join('\\') if storage
+      if storage
+        vhd_attrs[:path] = [storage.id, vm.name, "#{volume[:basename]}.vhdx"].join('\\')
+      elsif vm.path.to_s.include?('\\ClusterStorage\\')
+        vhd_attrs[:path] = [vm.path.to_s.chomp('\\'), "#{volume[:basename]}.vhdx"].join('\\')
+      end
       vhd = vm.vhds.create(vhd_attrs)
       begin
         vm.hard_drives.create path: vhd.path

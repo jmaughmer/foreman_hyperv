@@ -201,8 +201,10 @@ module ForemanHyperv
     # The row's registered MAC in the walk's bare-hex shape, or nil: Foreman's
     # own answer rides as-is; the walk picks the rest.
     def registered_mac(iface)
-      compute = iface[:compute_attributes] || iface
-      FogExtensions::Hyperv::NetworkAdapter.normalize_mac(compute[:mac])&.delete(':')&.upcase
+      compute = iface[:compute_attributes] || {}
+      raw = compute[:mac_address].presence || compute[:mac].presence ||
+            iface[:mac].presence || iface[:registered_mac].presence
+      FogExtensions::Hyperv::NetworkAdapter.normalize_mac(raw)&.delete(':')&.upcase
     end
   end
 end

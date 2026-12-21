@@ -37,6 +37,16 @@ module ForemanHyperv
       )
     end
 
+    # Foreman core's host_interfaces_attrs forwards ip/ip6 but omits nic.mac,
+    # so a user-typed MAC on create would never reach create_vm (direct or SCVMM).
+    def host_interfaces_attrs(host)
+      host.interfaces.select(&:physical?).each.with_index.each_with_object({}) do |(nic, index), hash|
+        attrs = nic.compute_attributes.merge(ip: nic.ip, ip6: nic.ip6)
+        attrs[scvmm_management? ? :registered_mac : :mac] = nic.mac if nic.mac.present?
+        hash[index.to_s] = attrs
+      end
+    end
+
     def vm_compute_attributes(vm)
       # Hydrate collections once so change detection sees current disks and NICs.
       vm.load_display_summary!
