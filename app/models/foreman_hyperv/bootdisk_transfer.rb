@@ -250,7 +250,7 @@ module ForemanHyperv
                 _('The boot disk pull is refused: hyperv_bootdisk_pull_ca_thumbprint requires an https pull URL.')
         end
 
-        if Setting[:hyperv_bootdisk_allow_http_pull] == false
+        unless Foreman::Cast.to_bool(Setting[:hyperv_bootdisk_allow_http_pull]) == true
           raise ForemanHyperv::OperationRefused,
                 _('The boot disk pull is refused: hyperv_bootdisk_allow_http_pull is set to No. ' \
                   'Set hyperv_bootdisk_pull_base_url to an https URL, or set hyperv_bootdisk_allow_http_pull to Yes.')

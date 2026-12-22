@@ -17,7 +17,7 @@ module ForemanHyperv
       return false unless @request.path_info.to_s.match?(BOOTDISK_PULL_PATH)
 
       refresh_bootdisk_settings
-      return false if Setting[:hyperv_bootdisk_allow_http_pull] == false
+      return false unless Foreman::Cast.to_bool(Setting[:hyperv_bootdisk_allow_http_pull]) == true
       return false if Setting[:hyperv_bootdisk_pull_ca_thumbprint].to_s.strip.present?
 
       base = Setting[:hyperv_bootdisk_pull_base_url].to_s.strip
