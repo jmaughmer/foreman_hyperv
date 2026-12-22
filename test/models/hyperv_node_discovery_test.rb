@@ -402,6 +402,26 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     assert_equal 'http://node2.example.com:5985/wsman', cr.send(:node_endpoint, OWNER_NODE)
   end
 
+  def test_kerberos_refuses_an_ip_override_before_any_node_read
+    [{ hyperv_transport: 'kerberos' }, { hyperv_realm: 'EXAMPLE.COM' }].each do |settings|
+      fog = CrFog.new(address_answer: nil)
+      cr, = build_cr(overrides: "node2 = #{DISCOVERED_IP}", fog: fog)
+      cr.assign_attributes(settings)
+
+      error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+      assert_includes error.message, DISCOVERED_IP
+      assert_includes error.message.downcase, 'kerberos'
+      assert_empty fog.run_cmd_calls, 'the invalid identity is refused before a node operation'
+    end
+  end
+
+  def test_kerberos_accepts_a_full_name_override
+    cr, = build_cr(overrides: 'node2 = node2.lab.example.com')
+    cr.hyperv_transport = 'kerberos'
+
+    assert_equal 'http://node2.lab.example.com:5985/wsman', cr.send(:node_endpoint, OWNER_NODE)
+  end
+
   def test_an_override_may_name_a_host_with_an_underscore
     cr, = build_cr(overrides: 'hv_02 = hv_02.example.com:5985')
     cr.valid?

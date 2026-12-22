@@ -55,6 +55,11 @@ module ForemanHyperv
       N_('Kerberos needs the full name of the node, and the URL of the compute ' \
          'resource gives no domain for it. Use the full name of a node in the ' \
          'URL, or add a hyperv_node_overrides entry with the full name.')
+    NODE_KERBEROS_IP_REFUSAL =
+      N_('Refusing to reach %{endpoint} with Kerberos: an IP address has no ' \
+         'Kerberos service principal. Use a full node name in ' \
+         'hyperv_node_overrides or the compute resource URL. No node operation ' \
+         'was attempted.')
 
     ROUTED_CONFIG_ROOT_REFUSAL =
       N_('Refusing to create the virtual machine on the routed node ' \
@@ -153,6 +158,12 @@ module ForemanHyperv
                         scheme: base&.scheme,
                         host: identity_host,
                         port: identity_port || base&.port)
+      if kerberos_transport? && Fog::Hyperv::Utils::HostInput.ip_literal?(identity_host)
+        raise ForemanHyperv::OperationRefused.new(
+          NODE_KERBEROS_IP_REFUSAL, endpoint: sanitize_text(composed)
+        )
+      end
+
       case base&.scheme
       when 'http'
         composed
