@@ -341,4 +341,17 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     stub_pull_security_settings
     refute force_ssl_for('/hosts').allows_http?, 'the exemption never leaves the pull path'
   end
+
+  test 'the SSL extension refreshes Foreman settings only for the pull path' do
+    skip 'Foreman::ForceSsl is not defined in this boot' unless defined?(Foreman::ForceSsl)
+    skip 'the extension is not loaded' unless defined?(ForemanHyperv::ForceSslExtension)
+    skip 'Foreman.settings is not available' unless defined?(Foreman) && Foreman.respond_to?(:settings)
+
+    stub_pull_security_settings
+    Foreman.settings.expects(:load_values).once
+    assert force_ssl_for("/bootdisk-pull/#{NONCE}.iso").allows_http?
+
+    Foreman.settings.expects(:load_values).never
+    refute force_ssl_for('/hosts').allows_http?
+  end
 end
