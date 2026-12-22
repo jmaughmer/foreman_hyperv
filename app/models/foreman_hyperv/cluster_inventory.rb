@@ -236,7 +236,10 @@ module ForemanHyperv
     end
 
     def with_node_shell(node_client, &block)
-      node_client.respond_to?(:with_reusable_shell) ? node_client.with_reusable_shell(&block) : yield
+      return yield unless node_client.respond_to?(:with_reusable_shell, true)
+      return yield unless node_client.respond_to?(:connection)
+
+      node_client.send(:with_reusable_shell, node_client.connection('.'), &block)
     end
 
     # The client of the node is open, so its switches are read and cached as well. A failed read

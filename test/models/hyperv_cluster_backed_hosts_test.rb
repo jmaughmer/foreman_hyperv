@@ -117,6 +117,28 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     end
   end
 
+  class ShellAwareNodeClient < FakeNodeClient
+    attr_reader :guard_calls, :guard_connections
+
+    def initialize(host, slow: 0)
+      super
+      @guard_calls = 0
+      @guard_connections = []
+    end
+
+    def connection(_computer)
+      :test_connection
+    end
+
+    private
+
+    def with_reusable_shell(connection)
+      @guard_calls += 1
+      @guard_connections << connection
+      yield
+    end
+  end
+
   # The resource's own fog client, only as far as this listing touches it:
   # hosts.new is the shape every listed computer arrives in — fog's real
   # Collection#new takes the attributes POSITIONALLY, so the fake does too.
@@ -190,6 +212,22 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     cr.stubs(:persisted?).returns(true)
     cr.stubs(:caching_enabled).returns(true)
     cr
+  end
+
+  def test_node_shell_wrapper_uses_the_private_guard_with_the_connection
+    client = ShellAwareNodeClient.new(FakeHost.new('node1', {}))
+
+    result = cr.send(:with_node_shell, client) { :ok }
+
+    assert_equal :ok, result
+    assert_equal 1, client.guard_calls
+    assert_equal [:test_connection], client.guard_connections
+  end
+
+  def test_node_shell_wrapper_falls_back_for_clients_without_the_guard
+    client = FakeNodeClient.new(FakeHost.new('node1', {}))
+
+    assert_equal :ok, cr.send(:with_node_shell, client) { :ok }
   end
 
   def test_per_node_reads_route_through_the_per_node_client
