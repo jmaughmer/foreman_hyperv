@@ -122,6 +122,20 @@ class HypervGuardsAndSecurityTest < ActiveSupport::TestCase
     assert_includes forbidden.message, 'hyperv_bootdisk_allow_http_pull'
   end
 
+  def test_bootdisk_transfer_refuses_http_for_non_boolean_allow_settings
+    url = 'http://foreman.example.com'
+    Setting.stubs(:[]).returns('')
+    Setting.stubs(:[]).with(:unattended_url).returns(url)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('')
+
+    [nil, 'false'].each do |value|
+      Setting.stubs(:[]).with(:hyperv_bootdisk_allow_http_pull).returns(value)
+      assert_raises(ForemanHyperv::OperationRefused) do
+        ForemanHyperv::BootdiskTransfer.send(:transfer_url!)
+      end
+    end
+  end
+
   def test_a_passphrase_that_cannot_be_decrypted_answers_none
     cr = build_cr(mode: 'direct')
     cr.attrs[:hyperv_key_pass] = 'encrypted-corrupt-value'

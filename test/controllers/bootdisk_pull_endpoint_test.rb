@@ -313,11 +313,13 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
 
   # A catch-all keeps unrelated Setting reads from leaking the booted store's
   # values into the three keys this contract pins.
-  def stub_pull_security_settings(allow_http_pull: true, ca_thumbprint: '', base_url: 'http://foreman.example.com')
+  def stub_pull_security_settings(allow_http_pull: true, ca_thumbprint: '', base_url: HTTP_PULL_BASE_URL,
+                                  unattended_url: 'https://foreman.example.com')
     Setting.stubs(:[]).returns('')
     Setting.stubs(:[]).with(:hyperv_bootdisk_allow_http_pull).returns(allow_http_pull)
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns(ca_thumbprint)
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns(base_url)
+    Setting.stubs(:[]).with(:unattended_url).returns(unattended_url)
   end
 
   test 'the SSL extension allows HTTP only for the configured pull path' do
@@ -340,6 +342,49 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
 
     stub_pull_security_settings
     refute force_ssl_for('/hosts').allows_http?, 'the exemption never leaves the pull path'
+  end
+
+  test 'the SSL extension refuses HTTP when the allow setting is not affirmative' do
+    skip 'Foreman::ForceSsl is not defined in this boot' unless defined?(Foreman::ForceSsl)
+    skip 'the extension is not loaded' unless defined?(ForemanHyperv::ForceSslExtension)
+    pull_path = "/bootdisk-pull/#{NONCE}.iso"
+
+    [nil, 'false'].each do |value|
+      stub_pull_security_settings(allow_http_pull: value)
+      refute force_ssl_for(pull_path).allows_http?, "#{value.inspect} must not exempt the pull from SSL"
+    end
+  end
+
+  test 'the SSL extension uses the unattended URL only as a fallback' do
+    skip 'Foreman::ForceSsl is not defined in this boot' unless defined?(Foreman::ForceSsl)
+    skip 'the extension is not loaded' unless defined?(ForemanHyperv::ForceSslExtension)
+    pull_path = "/bootdisk-pull/#{NONCE}.iso"
+
+    stub_pull_security_settings(base_url: '', unattended_url: 'http://foreman.example.com')
+    assert force_ssl_for(pull_path).allows_http?
+
+    stub_pull_security_settings(base_url: '', unattended_url: 'https://foreman.example.com')
+    refute force_ssl_for(pull_path).allows_http?
+  end
+
+  test 'the SSL middleware redirects only when the extension requires SSL' do
+    skip 'Foreman::ForceSsl is not defined in this boot' unless defined?(Foreman::ForceSsl)
+    skip 'the extension is not loaded' unless defined?(ForemanHyperv::ForceSslExtension)
+    pull_path = "/bootdisk-pull/#{NONCE}.iso"
+    app = ->(_env) { [200, {}, ['ok']] }
+    middleware = ActionDispatch::SSL.new(
+      app,
+      redirect: { exclude: ->(request) { Foreman::ForceSsl.new(request).allows_http? } }
+    )
+
+    stub_pull_security_settings
+    status, = middleware.call(Rack::MockRequest.env_for(pull_path, method: 'GET'))
+    assert_equal 200, status, 'the configured HTTP pull must reach the application'
+
+    stub_pull_security_settings(allow_http_pull: false)
+    status, headers, = middleware.call(Rack::MockRequest.env_for(pull_path, method: 'GET'))
+    assert_equal 301, status
+    assert_includes headers['Location'], 'https://'
   end
 
   test 'the SSL extension refreshes Foreman settings only for the pull path' do
