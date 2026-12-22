@@ -14,10 +14,13 @@ module ForemanHyperv
     private
 
     def bootdisk_pull_allows_http?
-      @request.path_info.to_s.match?(BOOTDISK_PULL_PATH) &&
-        Foreman::Cast.to_bool(Setting[:hyperv_bootdisk_allow_http_pull]) == true &&
-        Setting[:hyperv_bootdisk_pull_ca_thumbprint].to_s.strip.empty? &&
-        Setting[:hyperv_bootdisk_pull_base_url].to_s.strip.downcase.start_with?('http://')
+      return false unless @request.path_info.to_s.match?(BOOTDISK_PULL_PATH)
+      return false if Setting[:hyperv_bootdisk_allow_http_pull] == false
+      return false if Setting[:hyperv_bootdisk_pull_ca_thumbprint].to_s.strip.present?
+
+      base = Setting[:hyperv_bootdisk_pull_base_url].to_s.strip
+      base = Setting[:unattended_url].to_s.strip if base.empty?
+      base.downcase.start_with?('http://')
     end
   end
 end
