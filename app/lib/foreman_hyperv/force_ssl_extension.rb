@@ -5,8 +5,8 @@ module ForemanHyperv
   module ForceSslExtension
     BOOTDISK_PULL_PATH = %r{\A/bootdisk-pull/[0-9a-f]{32}\.iso\z}
 
-    def allows_http?
-      return true if bootdisk_pull_allows_http?
+    def requires_ssl?
+      return false if bootdisk_pull_allows_http?
 
       super
     end
