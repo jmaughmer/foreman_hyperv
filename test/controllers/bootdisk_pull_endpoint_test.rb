@@ -37,6 +37,7 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 class BootdiskPullEndpointTest < ActiveSupport::TestCase
   NONCE = '0123456789abcdef0123456789abcdef'
   OTHER = 'fedcba9876543210fedcba9876543210'
+  HTTP_PULL_BASE_URL = 'http://foreman.example.com'
 
   def setup
     unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
@@ -298,5 +299,46 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
 
     assert_nothing_raised { body.close }
     assert_equal payload.bytesize - 131_070, drained
+  end
+
+  # ---- ForceSslExtension -----------------------------------------------------------
+
+  # The extension prepends onto Foreman::ForceSsl, which the engine only
+  # prepends when core defines it; the skip keeps the bare plugin bundle
+  # runnable. The helper builds the same request-backed object the prepend
+  # receives, so super is core's own allows_http? (normally false here).
+  def force_ssl_for(path)
+    Foreman::ForceSsl.new(ActionDispatch::Request.new(Rack::MockRequest.env_for(path)))
+  end
+
+  # A catch-all keeps unrelated Setting reads from leaking the booted store's
+  # values into the three keys this contract pins.
+  def stub_pull_security_settings(allow_http_pull: true, ca_thumbprint: '', base_url: 'http://foreman.example.com')
+    Setting.stubs(:[]).returns('')
+    Setting.stubs(:[]).with(:hyperv_bootdisk_allow_http_pull).returns(allow_http_pull)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns(ca_thumbprint)
+    Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns(base_url)
+  end
+
+  test 'the SSL extension allows HTTP only for the configured pull path' do
+    skip 'Foreman::ForceSsl is not defined in this boot' unless defined?(Foreman::ForceSsl)
+    skip 'the extension is not loaded' unless defined?(ForemanHyperv::ForceSslExtension)
+    stub_pull_security_settings
+    pull_path = "/bootdisk-pull/#{NONCE}.iso"
+
+    assert force_ssl_for(pull_path).allows_http?,
+           'an explicitly configured HTTP pull is exempt from the SSL redirect'
+
+    stub_pull_security_settings(base_url: 'https://foreman.example.com')
+    refute force_ssl_for(pull_path).allows_http?, 'an HTTPS pull base URL needs no exemption'
+
+    stub_pull_security_settings(ca_thumbprint: 'a' * 64)
+    refute force_ssl_for(pull_path).allows_http?, 'a pinned pull certificate requires HTTPS'
+
+    stub_pull_security_settings(allow_http_pull: false)
+    refute force_ssl_for(pull_path).allows_http?, 'the opt-out setting keeps the redirect'
+
+    stub_pull_security_settings
+    refute force_ssl_for('/hosts').allows_http?, 'the exemption never leaves the pull path'
   end
 end

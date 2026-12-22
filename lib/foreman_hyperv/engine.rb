@@ -155,6 +155,8 @@ module ForemanHyperv
       # The status window's contract — the Hosts-page badge's timeout — lives in StatusWindow.
       PowerManager::PowerStatus.prepend ::ForemanHyperv::PowerStatusExtension if defined?(PowerManager::PowerStatus)
 
+      Foreman::ForceSsl.prepend ::ForemanHyperv::ForceSslExtension if defined?(Foreman::ForceSsl)
+
       # switch_hosts API: prepend for authorization, include for the action body.
       Api::V2::ComputeResourcesController.prepend Api::V2::ComputeResourcesControllerHyperv
       Api::V2::ComputeResourcesController.include ForemanHyperv::SwitchHostsAction
