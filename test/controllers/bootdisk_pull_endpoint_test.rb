@@ -393,8 +393,15 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     skip 'Foreman.settings is not available' unless defined?(Foreman) && Foreman.respond_to?(:settings)
 
     stub_pull_security_settings
-    Foreman.settings.expects(:load_values).once
-    assert force_ssl_for("/bootdisk-pull/#{NONCE}.iso").allows_http?
+    refreshed = false
+    Foreman.settings.expects(:load_values).once.with do
+      refreshed = true
+      Setting.stubs(:[]).with(:hyperv_bootdisk_allow_http_pull).returns(false)
+      true
+    end
+    refute force_ssl_for("/bootdisk-pull/#{NONCE}.iso").allows_http?,
+           'the refreshed value must drive the SSL decision'
+    assert refreshed
 
     Foreman.settings.expects(:load_values).never
     refute force_ssl_for('/hosts').allows_http?
