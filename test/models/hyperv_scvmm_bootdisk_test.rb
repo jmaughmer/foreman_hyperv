@@ -554,6 +554,8 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
     assert_equal 1, node.call_count(:fetch_url_to_path), 'the pull ran once the aliased marker answered ready'
     assert_equal 1, machine.starts
+    assert_equal SCVMM_ID.downcase, Rails.cache.read(ALIAS_KEY),
+                 'the alias is a durable identity fact: the claim release keeps it for the next rebuild'
   end
 
   def test_the_ride_dials_the_owning_node_never_the_endpoint
@@ -682,6 +684,18 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     # answers ready — the gate polls the marker, never the machine.
     cr.stubs(:scvmm_finish_read_ready).returns(nil, nil, READY_MARKER)
     cr.stubs(:sleep)
+
+    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+  end
+
+  # The marker is one hour's fact: a rebuild after it expired (or under an
+  # id it never rode) still proceeds — a machine already materialized and
+  # off is finished by its own answer.
+  def test_the_scvmm_ride_gate_proceeds_when_the_marker_is_gone_but_the_machine_is_off
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    cr.stubs(:scvmm_finish_read_ready).returns(nil)
 
     assert_equal machine, cr.bootdisk_ride_check!(UUID)
   end

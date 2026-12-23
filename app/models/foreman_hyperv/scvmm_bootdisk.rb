@@ -161,6 +161,12 @@ module ForemanHyperv
                                                     error: sanitize_text(marker['error'].to_s))
         end
 
+        # The marker is one hour's fact; a rebuild may ask after it expired,
+        # or under an id it never rode. A machine already materialized and
+        # off is finished by its own answer, marker or no marker.
+        server = scvmm_bootdisk_probe_machine(scvmm_id)
+        return { 'state' => 'ready', 'vm_id' => server.id } if server && server.state == :Off
+
         if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
           raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL, ceiling: ceiling)
         end

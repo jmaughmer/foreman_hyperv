@@ -143,11 +143,12 @@ module ForemanHyperv
     end
 
     # The ticket, the held power-on and the task id go together; the power step runs again on a
-    # retry. An alias may stay until it expires, which is harmless: it leads to no ticket.
+    # retry. The alias is a durable identity fact (VMId → create-time id), not
+    # part of the claim: a later rebuild still resolves through it, so it
+    # stays until its own expiry.
     def release_bootdisk_claim(vm_id)
       canonical = canonical_bootdisk_id(vm_id)
-      [bootdisk_ticket_key(canonical), bootdisk_power_key(canonical), bootdisk_task_key(canonical),
-       bootdisk_alias_key(canonical), bootdisk_alias_key(vm_id)].uniq.each do |key|
+      [bootdisk_ticket_key(canonical), bootdisk_power_key(canonical), bootdisk_task_key(canonical)].uniq.each do |key|
         Rails.cache.delete(key)
       end
     end
