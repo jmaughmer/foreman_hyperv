@@ -90,7 +90,7 @@
            locals: { f: f, compute_resource: compute_resource } %>
 <%= select_f f, :highly_available, [['', _('Automatic (clustered host + CSV)')], ['true', _('Yes')], ['false', _('No')]], :first, :last,
              { selected: f.object.highly_available.nil? ? '' : f.object.highly_available.to_s },
-             { label: _('Highly available'), label_size: 'col-md-2',
+             { label: _('Highly available'),
                help_inline: _('Whether the cluster fails this machine over; Automatic lets SCVMM decide from ' \
                               'the placement. Applies only while the machine is off.') } %>
 

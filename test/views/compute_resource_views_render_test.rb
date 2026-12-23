@@ -588,7 +588,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                     'the row carries the disk numbering script'
     assert_includes hdd_html, 'vm_volumes_attributes_new_volumes_disk_type',
                     'the fresh disk row offers a disk type'
-    assert_match(/<label[^>]*for="vm_volumes_attributes_new_volumes_disk_type"[^>]*>Disk type/, hdd_html,
+    assert_match(/<label[^>]*for="disk_type"[^>]*>Disk type/, hdd_html,
                  'the disk type select carries a label so it lines up with the other fields')
   end
 
