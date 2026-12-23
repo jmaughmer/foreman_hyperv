@@ -559,12 +559,27 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
 
     hdd = scvmm_cr.new_volume
     assert_kind_of Fog::Hyperv::Compute::HardDrive, hdd
+    # A fresh SCVMM disk row pre-fills the first-disk shape: name from the
+    # file it will hold, bus 0, lun 0. Explicit values always win.
+    assert_equal 'Disk', hdd.name
+    assert_equal 0, hdd.bus
+    assert_equal 0, hdd.lun
+    named = scvmm_cr.new_volume(bus: 1, lun: 2, name: 'data1')
+    assert_equal 'data1', named.name
+    assert_equal 1, named.bus
+    assert_equal 2, named.lun
     hdd_f = ActionView::Helpers::FormBuilder.new('vm[volumes_attributes][new_volumes]', hdd, @view, {})
     hdd_html = render_partial('compute_resources_vms/form/hyperv/volume',
                               locals: { f: hdd_f, compute_resource: scvmm_cr, new_host: true, new_vm: true })
     %w[name bus lun path size].each do |key|
       assert_includes hdd_html, "vm_volumes_attributes_new_volumes_#{key}"
     end
+    assert_match(/id="vm_volumes_attributes_new_volumes_name"[^>]*value="Disk"/, hdd_html,
+                 'the fresh disk row renders pre-populated with its name')
+    assert_match(/id="vm_volumes_attributes_new_volumes_bus"[^>]*value="0"/, hdd_html,
+                 'the fresh disk row renders pre-populated with bus 0')
+    assert_match(/id="vm_volumes_attributes_new_volumes_lun"[^>]*value="0"/, hdd_html,
+                 'the fresh disk row renders pre-populated with lun 0')
   end
 
   # The form-to-create leg: the only one that crosses the view-to-create seam

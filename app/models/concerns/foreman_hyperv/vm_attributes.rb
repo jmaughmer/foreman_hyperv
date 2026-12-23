@@ -24,6 +24,15 @@ module ForemanHyperv
       basename = attr.delete(:basename) { 'Disk' }
       size = attr.delete(:size)
 
+      # A fresh SCVMM disk row pre-fills the first-disk shape (bus 0, lun 0,
+      # named for the file it will hold) so the common single-disk create
+      # needs only a size; an explicit value always wins.
+      if scvmm_management?
+        attr[:name] = basename if attr[:name].blank?
+        attr[:bus] = 0 if attr[:bus].blank?
+        attr[:lun] = 0 if attr[:lun].blank?
+      end
+
       vhd = client.vhds.new({ basename: basename, size: size }.compact)
       Fog::Hyperv::Compute::HardDrive.new vhd: vhd, **attr
     end
