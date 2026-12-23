@@ -55,11 +55,12 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
   class FakeNicRecord
     attr_reader :id, :mac, :compute_attributes
 
-    def initialize(id, physical: true, mac: nil, identity: nil, removed: false, primary: false)
+    def initialize(id, physical: true, mac: nil, identity: nil, removed: false, primary: false,
+                   compute_attributes: nil)
       @id = id
       @removed = removed
       @primary = primary
-      @compute_attributes = identity ? { 'identity' => identity } : {}
+      @compute_attributes = compute_attributes || (identity ? { 'identity' => identity } : {})
       @physical = physical
       @mac = mac
       @saved = false
@@ -394,6 +395,75 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     end
 
     assert_equal ['00:16:d3:cc:00:1a', nil], stored, 'a direct row has no use for it'
+  end
+
+  # The stored logical switch is a create-time intent the wire may never
+  # have bound: resubmitting it verbatim reads as a rebind and refuses every
+  # host edit. The wire row drops a stored-equal switch and keeps a changed
+  # one, so only a deliberate change reaches the edit seam's refusal.
+  def test_the_scvmm_wire_row_drops_a_logical_switch_equal_to_the_stored_one
+    host = build_host
+    host.compute_resource.scvmm = true
+    host.interfaces = [FakeNicRecord.new('nic-1', compute_attributes: { 'identity' => 'a-1',
+                                                                        'logical_switch_id' => 'switch-1' })]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1',
+                                                          'compute_attributes' => { 'identity' => 'a-1',
+                                                                                    'vm_network_id' => 'net-1',
+                                                                                    'logical_switch_id' => 'switch-1' } } } }
+
+    host.update(attributes)
+
+    row = attributes['compute_attributes']['interfaces_attributes']['0']
+    assert_equal({ 'identity' => 'a-1', 'vm_network_id' => 'net-1' }, row['compute_attributes'],
+                 'the stored switch is a resubmission, not a rebind ask')
+  end
+
+  def test_the_scvmm_wire_row_keeps_a_logical_switch_different_from_the_stored_one
+    host = build_host
+    host.compute_resource.scvmm = true
+    host.interfaces = [FakeNicRecord.new('nic-1', compute_attributes: { 'identity' => 'a-1',
+                                                                        'logical_switch_id' => 'switch-1' })]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1',
+                                                          'compute_attributes' => { 'identity' => 'a-1',
+                                                                                    'logical_switch_id' => 'switch-2' } } } }
+
+    host.update(attributes)
+
+    row = attributes['compute_attributes']['interfaces_attributes']['0']
+    assert_equal 'switch-2', row['compute_attributes']['logical_switch_id'],
+                 'a changed switch is an ask the edit seam must judge'
+  end
+
+  def test_the_scvmm_wire_row_drops_a_flat_logical_switch_equal_to_the_stored_one
+    host = build_host
+    host.compute_resource.scvmm = true
+    host.interfaces = [FakeNicRecord.new('nic-1', compute_attributes: { 'identity' => 'a-1',
+                                                                        'logical_switch_id' => 'switch-1' })]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1', 'logical_switch_id' => 'switch-1' } } }
+
+    host.update(attributes)
+
+    row = attributes['compute_attributes']['interfaces_attributes']['0']
+    assert_equal({ 'id' => 'nic-1', 'identity' => 'a-1' }, row)
+  end
+
+  def test_the_direct_wire_row_keeps_a_logical_switch_equal_to_the_stored_one
+    host = build_host
+    host.interfaces = [FakeNicRecord.new('nic-1', compute_attributes: { 'identity' => 'a-1',
+                                                                        'logical_switch_id' => 'switch-1' })]
+    attributes = { 'compute_attributes' => {},
+                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1',
+                                                          'compute_attributes' => { 'identity' => 'a-1',
+                                                                                    'logical_switch_id' => 'switch-1' } } } }
+
+    host.update(attributes)
+
+    row = attributes['compute_attributes']['interfaces_attributes']['0']
+    assert_equal 'switch-1', row['compute_attributes']['logical_switch_id'],
+                 'the stored-switch drop is SCVMM-only; direct rows ride verbatim'
   end
 
   def test_the_direct_wire_row_keeps_the_mac_key

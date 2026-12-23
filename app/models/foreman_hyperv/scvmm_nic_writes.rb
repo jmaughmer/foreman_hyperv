@@ -46,6 +46,12 @@ module ForemanHyperv
       N_('A network adapter added to an SCVMM machine needs a MAC address or a MAC address pool: without ' \
          'one the adapter would get a dynamic address that Foreman does not know. Nothing was changed.')
 
+    # The fabric bindings an adapter row can name. A binding sent blank on a
+    # row naming no other binding is a resubmission, not a clear: the host
+    # edit form renders every binding blank for an adapter Foreman stored by
+    # identity alone, and such a row must not veto an unrelated edit.
+    SCVMM_BINDING_KEYS = %i[vm_network_id vm_subnet_id logical_switch_id port_classification_id].freeze
+
     # Per address family: the pool and addresses of the adapter's row, Foreman's
     # own address, and fog's two grant keys.
     IP_FAMILIES = [
@@ -212,16 +218,25 @@ module ForemanHyperv
     end
 
     # The logical switch of an adapter cannot change. The same switch, or none named, is fine;
-    # anything else is refused, also when the current one is unknown.
+    # anything else is refused, also when the current one is unknown. A blank switch on a row
+    # naming no other binding asks nothing — the resubmitted host-edit row, not an unbind.
     def scvmm_refuse_logical_switch_edit!(compute, row)
       ref = compute[:logical_switch_id]
       return if ref.nil?
 
       wanted = ref.to_s.strip.downcase
+      return if wanted.empty? && !scvmm_binding_ask?(compute, except: :logical_switch_id)
+
       current = row.nil? ? nil : row[:logical_switch_id].to_s.strip.downcase
       return if wanted == current
 
       raise ForemanHyperv::OperationRefused, format(_(SCVMM_LOGICAL_SWITCH_EDIT_REFUSAL))
+    end
+
+    # Whether the row names a binding other than the one under judgement: the
+    # signal that a blank there is a deliberate clear, not a resubmission.
+    def scvmm_binding_ask?(compute, except:)
+      (SCVMM_BINDING_KEYS - [except]).any? { |key| compute[key].presence }
     end
 
     # The add seam's LS refusal (the mirror of the edit seam's above): the
@@ -269,9 +284,11 @@ module ForemanHyperv
 
     # A named-blank VLAN on an adapter that carries one is a clear ask —
     # it rides vlans_enabled false instead of being stripped by .compact.
+    # A blank on a row naming no binding is a resubmission, not a clear.
     def scvmm_apply_vlan_clear!(edits, compute, row)
       return unless compute.key?(:vlan_id) && compute[:vlan_id].blank?
       return unless row && row[:vlan_enabled]
+      return unless SCVMM_BINDING_KEYS.any? { |key| compute[key].presence }
 
       edits[:vlans_enabled] = false
     end
@@ -279,6 +296,7 @@ module ForemanHyperv
     def scvmm_refuse_network_clear!(compute, row)
       return unless compute.key?(:vm_network_id) && compute[:vm_network_id].blank?
       return unless row && row[:vm_network_id].present?
+      return unless scvmm_binding_ask?(compute, except: :vm_network_id)
 
       raise ForemanHyperv::OperationRefused, format(_(SCVMM_NETWORK_CLEAR_REFUSAL))
     end
@@ -299,6 +317,9 @@ module ForemanHyperv
     def scvmm_family_pool_changed?(row, compute, pool_key)
       return false unless compute.key?(pool_key)
       return false if row[pool_key].blank?
+      # A blank pool on a row naming no binding is a resubmission, not a
+      # release: the host form renders the pool blank unless its type opens it.
+      return false if compute[pool_key].blank? && !SCVMM_BINDING_KEYS.any? { |key| compute[key].presence }
 
       compute[pool_key].blank? || !row[pool_key].to_s.casecmp(compute[pool_key].to_s).zero?
     end

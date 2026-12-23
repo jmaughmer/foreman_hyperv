@@ -288,8 +288,30 @@ module ForemanHyperv
         # The web form locks the MAC of a saved interface and does not send it.
         stored = hyperv_stored_nic(row['id'])&.mac
         row['stored_mac'] = stored if stored.present?
+        row = drop_stored_logical_switch(row)
       end
       row
+    end
+
+    # A resubmitted logical switch that is the stored one is no ask: the
+    # stored value is a create-time intent the wire may never have bound (a
+    # template's adapter keeps its own binding), so naming it again reads as
+    # a rebind and refuses every host edit, disk included. Only a switch
+    # different from the stored one reaches the edit seam's refusal.
+    def drop_stored_logical_switch(row)
+      stored = hyperv_stored_nic(row['id'])&.compute_attributes
+      wanted = stored && (stored['logical_switch_id'] || stored[:logical_switch_id])
+      return row if wanted.blank?
+
+      nested = row['compute_attributes']
+      if nested.is_a?(Hash)
+        key = nested.key?('logical_switch_id') ? 'logical_switch_id' : :logical_switch_id
+        return row unless nested[key].to_s.casecmp(wanted.to_s).zero?
+
+        row.merge('compute_attributes' => nested.except(key))
+      else
+        row['logical_switch_id'].to_s.casecmp(wanted.to_s).zero? ? row.except('logical_switch_id') : row
+      end
     end
 
     # An API client may name an interface by its Foreman id alone. Foreman stores

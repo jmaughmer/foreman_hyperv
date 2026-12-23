@@ -757,21 +757,58 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID, vlan_enabled: true,
                                                                        vlan_id: '100' }] })
 
-    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vlan_id: '' } })
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: NETWORK_ID,
+                                                           vlan_id: '' } })
 
     kwargs = device_row(cr, 'set')
     assert_equal false, kwargs[:vlans_enabled]
     assert_not kwargs.key?(:vlan_id)
   end
 
+  def test_a_blank_vlan_on_a_row_naming_no_binding_clears_nothing
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID, vlan_enabled: true,
+                                                                       vlan_id: '100' }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vlan_id: '' } })
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices),
+                 'a resubmitted blank VLAN is not a clear ask'
+  end
+
+  def test_a_blank_ip_pool_on_a_row_naming_no_binding_releases_nothing
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       ipv4_address_pool_id: IP_POOL_ID,
+                                                                       ipv4_addresses: ['192.0.2.10'] }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, ipv4_address_pool_id: '' } })
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices),
+                 'a resubmitted blank pool is not a release ask'
+  end
+
+  def test_blank_subnet_and_port_classification_on_a_bound_adapter_change_nothing
+    cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
+                                                                       vm_network_id: NETWORK_ID,
+                                                                       vm_subnet_id: SUBNET_ID,
+                                                                       port_classification_id: PORT_CLASS_ID }] })
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_subnet_id: '',
+                                                           port_classification_id: '' } })
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices),
+                 'blank subnet and port classification are no-asks, not clears'
+  end
+
   # The wire carries no unbind — a blanked VM network refuses instead of
   # being silently ignored.
   def test_a_blanked_vm_network_on_an_bound_adapter_refuses_the_unbind
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID,
-                                                                       vm_network_id: NETWORK_ID }] })
+                                                                       vm_network_id: NETWORK_ID,
+                                                                       logical_switch_id: SWITCH_ID }] })
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: '' } })
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: '',
+                                                             logical_switch_id: SWITCH_ID } })
     end
 
     assert_includes error.message, 'cannot be cleared'
@@ -1157,11 +1194,118 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = saved_ls_cr
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, logical_switch_id: '' } })
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: NETWORK_ID,
+                                                             logical_switch_id: '' } })
     end
 
     assert_includes error.message, 'cannot be changed'
     assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
+  end
+
+  def test_a_blank_logical_switch_on_a_row_naming_no_binding_asks_nothing
+    cr = saved_ls_cr
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, logical_switch_id: '' } })
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices),
+                 'an identity-only resubmission is not an unbind ask'
+  end
+
+  # The host edit resubmits every adapter by identity alone — the binding
+  # fields render blank — so a disk-only edit must reach the disk, not be
+  # vetoed by the adapter the operator never touched.
+  def test_a_disk_only_edit_with_identity_only_adapter_rows_expands_the_disk
+    cr = saved_cr(get_scvmm_vm_display_summary: {
+                    network_adapters: [{ id: ADAPTER_ID, vm_network_id: NETWORK_ID,
+                                         logical_switch_id: SWITCH_ID, mac_address: '00-16-D3-CC-00-1A' }],
+                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] })
+
+    cr.save_vm(VM_GUID,
+               interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: '', vm_subnet_id: '',
+                                                 logical_switch_id: '', port_classification_id: '' } },
+               volumes_attributes: { '0' => { id: DRIVE_ID, size: 64 * GIB } })
+
+    assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices)
+    sent = cr.client.last_kwargs(:edit_scvmm_vm_devices)
+    assert_empty sent[:network_adapters], 'the untouched adapter sends no Set-'
+    assert_equal [{ action: 'expand', hard_disk_drive_id: DRIVE_ID, size: 64 * GIB }], sent[:hard_drives]
+  end
+
+  def test_an_edit_naming_the_same_switch_in_another_case_proceeds
+    cr = saved_ls_cr
+
+    cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
+                                                           logical_switch_id: SWITCH_ID.upcase } })
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices),
+                 'a GUID is a GUID in either case; the resubmission is not a rebind'
+  end
+
+  # The host form's nested shape, string-keyed at the wire: the same
+  # resubmission, carrying the disk edit that must reach it.
+  def test_a_disk_only_edit_in_the_nested_string_shape_expands_the_disk
+    cr = saved_cr(get_scvmm_vm_display_summary: {
+                    network_adapters: [{ id: ADAPTER_ID, vm_network_id: NETWORK_ID,
+                                         logical_switch_id: SWITCH_ID, mac_address: '00-16-D3-CC-00-1A' }],
+                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] })
+
+    cr.save_vm(VM_GUID,
+               'interfaces_attributes' => { '0' => { 'id' => '5',
+                                                     'compute_attributes' => { 'identity' => ADAPTER_ID,
+                                                                               'vm_network_id' => '',
+                                                                               'vm_subnet_id' => '',
+                                                                               'logical_switch_id' => '',
+                                                                               'port_classification_id' => '' } } },
+               'volumes_attributes' => { '0' => { 'id' => DRIVE_ID, 'size' => (64 * GIB).to_s } })
+
+    assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices)
+    sent = cr.client.last_kwargs(:edit_scvmm_vm_devices)
+    assert_empty sent[:network_adapters]
+    assert_equal [{ action: 'expand', hard_disk_drive_id: DRIVE_ID, size: 64 * GIB }], sent[:hard_drives]
+  end
+
+  # The identity-only extreme: no binding keys at all, only the identity.
+  def test_a_disk_only_edit_with_identity_only_rows_expands_the_disk
+    cr = saved_cr(get_scvmm_vm_display_summary: {
+                    network_adapters: [{ id: ADAPTER_ID, vm_network_id: NETWORK_ID,
+                                         logical_switch_id: SWITCH_ID, mac_address: '00-16-D3-CC-00-1A' }],
+                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] })
+
+    cr.save_vm(VM_GUID,
+               interfaces_attributes: { '0' => { identity: ADAPTER_ID } },
+               volumes_attributes: { '0' => { id: DRIVE_ID, size: 64 * GIB } })
+
+    assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices)
+    sent = cr.client.last_kwargs(:edit_scvmm_vm_devices)
+    assert_empty sent[:network_adapters]
+    assert_equal [{ action: 'expand', hard_disk_drive_id: DRIVE_ID, size: 64 * GIB }], sent[:hard_drives]
+  end
+
+  # One untouched LS-bound adapter must not veto a real change on its
+  # neighbour, nor the disk edit riding the same save.
+  def test_an_untouched_adapter_does_not_veto_a_neighbour_change_or_a_disk_edit
+    cr = saved_cr(get_scvmm_vm_display_summary: {
+                    network_adapters: [{ id: ADAPTER_ID, vm_network_id: NETWORK_ID,
+                                         logical_switch_id: SWITCH_ID, mac_address: '00-16-D3-CC-00-1A' },
+                                       { id: SECOND_ADAPTER_ID, vm_network_id: NETWORK_ID,
+                                         mac_address: '00-16-D3-CC-00-1B' }],
+                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] })
+    cr.stubs(:scvmm_vm_networks).returns([{ id: NETWORK_ID, name: 'net-1', isolation_type: 'NoIsolation' },
+                                          { id: OTHER_NETWORK_ID, name: 'net-2', isolation_type: 'NoIsolation' }])
+
+    cr.save_vm(VM_GUID,
+               interfaces_attributes: {
+                 '0' => { identity: ADAPTER_ID, vm_network_id: '', logical_switch_id: '' },
+                 '1' => { identity: SECOND_ADAPTER_ID, vm_network_id: OTHER_NETWORK_ID }
+               },
+               volumes_attributes: { '0' => { id: DRIVE_ID, size: 64 * GIB } })
+
+    assert_equal 1, cr.client.call_count(:get_scvmm_vm_display_summary)
+    assert_equal 1, cr.client.call_count(:edit_scvmm_vm_devices)
+    sent = cr.client.last_kwargs(:edit_scvmm_vm_devices)
+    assert_equal [{ action: 'set', network_adapter_id: SECOND_ADAPTER_ID,
+                    revoke_ip_addresses: [], vm_network: OTHER_NETWORK_ID }], sent[:network_adapters]
+    assert_equal [{ action: 'expand', hard_disk_drive_id: DRIVE_ID, size: 64 * GIB }], sent[:hard_drives]
   end
 
   def test_an_edit_that_names_a_switch_the_adapter_does_not_have_refuses_the_bind
