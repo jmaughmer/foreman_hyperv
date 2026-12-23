@@ -26,10 +26,20 @@ module ForemanHyperv
       Foreman::Cast.to_bool(row[:_delete]) == true || Foreman::Cast.to_bool(row[:_destroy]) == true
     end
 
+    # The disk type a volume names: Dynamic or Fixed (blank is Dynamic).
+    def volume_disk_type(value)
+      name = value.to_s.strip
+      return 'Dynamic' if name.empty? || name.casecmp('dynamic').zero?
+      return 'Fixed' if name.casecmp('fixed').zero?
+
+      raise Foreman::Exception, format(_('Disk type must be Dynamic or Fixed, not %{type}'), type: value)
+    end
+
     def validate_volumes(attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       volumes.reject! { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
       volumes.each do |vol|
+        volume_disk_type(vol[:disk_type])
         raise Foreman::Exception, _('Volume lacks name') if vol[:basename].blank?
 
         basename = vol[:basename].to_s
@@ -143,7 +153,8 @@ module ForemanHyperv
     # An existing machine carries no placement folder: without the row's own
     # CSV the disk would land on node-local default storage.
     def add_new_volume(vm, attr, volume)
-      vhd_attrs = { basename: volume[:basename], size: volume[:size_bytes].to_i }
+      vhd_attrs = { basename: volume[:basename], size: volume[:size_bytes].to_i,
+                    vhd_type: volume_disk_type(volume[:disk_type]) == 'Fixed' ? :Fixed : :Dynamic }
       storage = volume_storage(attr, volume)
       if storage
         vhd_attrs[:path] = [storage.id, vm.name, "#{volume[:basename]}.vhdx"].join('\\')

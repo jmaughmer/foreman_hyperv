@@ -56,7 +56,7 @@ module ForemanHyperv
     # The SCVMM disk shape (bus, lun) and its storage classification join.
     HDD_KEYS = %i[
       _destroy _delete id identity name basename size size_bytes path datastore
-      controller_number controller_type maximum_iops minimum_iops
+      controller_number controller_type maximum_iops minimum_iops disk_type
       bus lun storage_classification_id
     ].freeze
 

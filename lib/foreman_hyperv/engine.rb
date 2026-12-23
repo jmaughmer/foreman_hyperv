@@ -21,6 +21,7 @@ module ForemanHyperv
                            :hyperv_clear_key_pass,
                            :hyperv_operation_timeout, :hyperv_receive_timeout,
                            :hyperv_cache_ttl_seconds,
+                           :hyperv_vm_name_style,
                            :hyperv_management_mode, :hyperv_scvmm_server,
                            :hyperv_scvmm_port, :hyperv_scvmm_job_timeout
 

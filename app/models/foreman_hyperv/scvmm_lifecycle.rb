@@ -51,6 +51,7 @@ module ForemanHyperv
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       attr = vm_instance_defaults.merge(attr)
       attr.delete :id
+      attr[:name] = vm_name_for_create(attr[:name])
       start = Foreman::Cast.to_bool(attr.delete(:start))
       # A bootdisk machine must not boot during its own build (the contract's
       # power sequencing; core's setComputePowerUp boots it after the attach).

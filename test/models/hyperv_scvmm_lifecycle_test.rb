@@ -425,6 +425,50 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
+  def test_the_create_names_the_machine_by_short_name_by_default
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    cr.create_vm(create_attrs(name: 'vm-1.example.com'))
+
+    assert_equal 'vm-1', cr.client.last_kwargs(:new_scvmm_vm)[:name],
+                 'the default style drops the domain from the create name'
+  end
+
+  def test_the_create_names_the_machine_by_fqdn_when_the_style_says_so
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.hyperv_vm_name_style = 'fqdn'
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    cr.create_vm(create_attrs(name: 'vm-1.example.com'))
+
+    assert_equal 'vm-1.example.com', cr.client.last_kwargs(:new_scvmm_vm)[:name]
+  end
+
+  def test_the_creates_disk_children_carry_the_named_disk_type
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    volumes = { '0' => { bus: '0', lun: '1', name: 'data1', size: 32 * GIB, disk_type: 'Fixed' } }
+
+    cr.create_vm(create_attrs(volumes_attributes: volumes))
+
+    drives = cr.client.last_kwargs(:new_scvmm_vm)[:hard_drives]
+    assert_equal 'Fixed', drives.first[:disk_type]
+  end
+
+  def test_a_disk_row_with_an_unknown_disk_type_refuses_before_any_wire
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    error = assert_raises(Foreman::Exception) do
+      cr.create_vm(create_attrs(volumes_attributes: { '0' => { bus: '0', lun: '1', name: 'data1',
+                                                               size: 32 * GIB, disk_type: 'Differencing' } }))
+    end
+
+    assert_includes error.message, 'Differencing'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
   def test_the_storage_classification_rides_the_disks_and_refuses_without_them
     cr = build_scvmm_cr
     cr.stubs(:scvmm_clouds).returns([cloud_row])

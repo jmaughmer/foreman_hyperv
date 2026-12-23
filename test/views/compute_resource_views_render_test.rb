@@ -580,6 +580,12 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                  'the fresh disk row renders pre-populated with bus 0')
     assert_match(/value="0" name="vm\[volumes_attributes\]\[new_volumes\]\[lun\]"/, hdd_html,
                  'the fresh disk row renders pre-populated with lun 0')
+    assert_includes hdd_html, 'Bus 0, LUN 1 is reserved for the boot-disk DVD drive',
+                    'the form warns that bus 0 lun 1 belongs to the DVD drive'
+    assert_includes hdd_html, 'foreman_hyperv/volume_defaults.js',
+                    'the row carries the disk numbering script'
+    assert_includes hdd_html, 'vm_volumes_attributes_new_volumes_disk_type',
+                    'the fresh disk row offers a disk type'
   end
 
   # The form-to-create leg: the only one that crosses the view-to-create seam

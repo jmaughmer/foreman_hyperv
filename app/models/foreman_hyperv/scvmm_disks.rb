@@ -36,6 +36,7 @@ module ForemanHyperv
       end
 
       volumes.each do |volume|
+        volume_disk_type(volume[:disk_type])
         # The disk's path is optional: a blank inherits the machine's own
         # placement (the create's disk child falls back to the machine's path).
         missing = %i[bus lun name].reject { |key| volume[key].present? }
@@ -57,7 +58,7 @@ module ForemanHyperv
       volumes.map do |volume|
         { path: volume[:path].presence, size: volume[:size].presence, bus: volume[:bus], lun: volume[:lun],
           controller_type: volume[:controller_type].presence, file_name: volume[:name].presence,
-          storage_classification: classification }.compact
+          disk_type: volume[:disk_type].presence, storage_classification: classification }.compact
       end
     end
 
@@ -96,11 +97,12 @@ module ForemanHyperv
 
     # The path is optional: without one the disk goes beside the machine's own.
     def scvmm_drive_addition(volume)
+      volume_disk_type(volume[:disk_type])
       missing = %i[bus lun name].reject { |key| volume[key].present? }
       raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
 
       { action: 'add', bus: volume[:bus], lun: volume[:lun], controller_type: volume[:controller_type],
-        path: volume[:path], file_name: volume[:name], size: volume[:size] }
+        path: volume[:path], file_name: volume[:name], size: volume[:size], disk_type: volume[:disk_type].presence }
     end
   end
 end

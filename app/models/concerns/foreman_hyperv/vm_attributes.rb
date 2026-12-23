@@ -23,6 +23,7 @@ module ForemanHyperv
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       basename = attr.delete(:basename) { 'Disk' }
       size = attr.delete(:size)
+      attr[:disk_type] = 'Dynamic' if attr[:disk_type].blank?
 
       # A fresh SCVMM disk row pre-fills the first-disk shape (bus 0, lun 0,
       # named for the file it will hold) so the common single-disk create

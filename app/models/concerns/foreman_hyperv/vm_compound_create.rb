@@ -138,7 +138,8 @@ module ForemanHyperv
         storage = volume_storage(attr, vol)
         folder = storage ? [storage.id, attr[:name]] : [config_root, attr[:name]]
         basename = vol[:basename].presence || 'Disk'
-        { path: "#{folder.join('\\')}\\#{basename}.vhdx", size_bytes: vol[:size_bytes].to_i, dynamic: true }
+        { path: "#{folder.join('\\')}\\#{basename}.vhdx", size_bytes: vol[:size_bytes].to_i,
+          dynamic: volume_disk_type(vol[:disk_type]) == 'Dynamic' }
       end
     end
 

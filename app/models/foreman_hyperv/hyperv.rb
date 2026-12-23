@@ -29,6 +29,7 @@ module ForemanHyperv
     include ForemanHyperv::VMVolumes
     include ForemanHyperv::VMCreation
     include ForemanHyperv::VMCompoundCreate
+    include ForemanHyperv::VmNameSettings
     include ForemanHyperv::ScvmmSettings
     include ForemanHyperv::ScvmmVMSettings
     include ForemanHyperv::ScvmmFabric
@@ -194,6 +195,7 @@ module ForemanHyperv
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
       attr = vm_instance_defaults.merge(attr)
+      attr[:name] = vm_name_for_create(attr[:name])
       attr.delete :computer_name if attr[:computer_name].blank?
       start = Foreman::Cast.to_bool(attr.delete(:start))
       # A bootdisk machine must not boot during its own build.
