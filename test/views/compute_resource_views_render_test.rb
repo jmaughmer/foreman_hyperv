@@ -574,11 +574,11 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     %w[name bus lun path size].each do |key|
       assert_includes hdd_html, "vm_volumes_attributes_new_volumes_#{key}"
     end
-    assert_match(/id="vm_volumes_attributes_new_volumes_name"[^>]*value="Disk"/, hdd_html,
+    assert_match(/value="Disk" name="vm\[volumes_attributes\]\[new_volumes\]\[name\]"/, hdd_html,
                  'the fresh disk row renders pre-populated with its name')
-    assert_match(/id="vm_volumes_attributes_new_volumes_bus"[^>]*value="0"/, hdd_html,
+    assert_match(/value="0" name="vm\[volumes_attributes\]\[new_volumes\]\[bus\]"/, hdd_html,
                  'the fresh disk row renders pre-populated with bus 0')
-    assert_match(/id="vm_volumes_attributes_new_volumes_lun"[^>]*value="0"/, hdd_html,
+    assert_match(/value="0" name="vm\[volumes_attributes\]\[new_volumes\]\[lun\]"/, hdd_html,
                  'the fresh disk row renders pre-populated with lun 0')
   end
 
