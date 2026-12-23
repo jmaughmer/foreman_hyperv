@@ -533,6 +533,29 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_nil Rails.cache.read(STALE_TASK_KEY), 'the task id retires under the frozen id, not the resolved one'
   end
 
+  # A rebuild ticket names the host uuid under both identities, but the
+  # finish marker still rides the create-time identity the job wait wrote
+  # under. The alias written at materialization bridges them; without it
+  # the pull waits out the whole settle ceiling on a marker it never reads.
+  def test_the_rebuild_pull_waits_on_the_marker_under_the_aliased_create_id
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
+    node = build_ride(cr)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    cr.stubs(:scvmm_finish_read_ready).with(SCVMM_ID).returns(READY_MARKER)
+    cr.stubs(:scvmm_finish_read_ready).with(UUID).returns(nil)
+    cr.stubs(:sleep)
+    Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 100_000)
+    Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
+    stage_ticket
+    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+
+    assert cr.bootdisk_finish_pull(TICKET_KEY)
+
+    assert_equal 1, node.call_count(:fetch_url_to_path), 'the pull ran once the aliased marker answered ready'
+    assert_equal 1, machine.starts
+  end
+
   def test_the_ride_dials_the_owning_node_never_the_endpoint
     cr, control = build_cr
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, computer_name: NODE)

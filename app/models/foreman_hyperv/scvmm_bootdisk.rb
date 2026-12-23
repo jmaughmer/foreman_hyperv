@@ -99,7 +99,10 @@ module ForemanHyperv
     # machine is finished: the ride gate, the alias for the reconciled
     # identity, and the placement the staged bytes land on.
     def scvmm_bootdisk_resolve_ticket(ticket)
-      scvmm_id = ticket[:scvmm_id].presence || ticket[:vm_id]
+      # The finish marker rides the create-time identity the job wait wrote
+      # under; a rebuild ticket names the host uuid instead, so the alias
+      # written when the machine materialized bridges the two.
+      scvmm_id = canonical_bootdisk_id(ticket[:scvmm_id].presence || ticket[:vm_id])
       server = bootdisk_ride_check!(scvmm_id)
       write_bootdisk_alias(server.id, scvmm_id)
       roots = storage_roots
