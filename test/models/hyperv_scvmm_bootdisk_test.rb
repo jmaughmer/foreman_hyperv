@@ -543,9 +543,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     node = build_ride(cr)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
     cr.stubs(:scvmm_finish_read_ready).with(SCVMM_ID).returns(READY_MARKER)
-    cr.stubs(:scvmm_finish_read_ready).with(UUID).returns(nil)
-    cr.stubs(:sleep)
-    Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 100_000)
+    # A read under the host uuid would poll the whole settle ceiling on a
+    # marker that never comes: fail at once, naming the wrong identity.
+    cr.stubs(:scvmm_finish_read_ready).with(UUID).raises('the marker rides the create-time identity')
     Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
     stage_ticket
     Rails.cache.write(POWER_KEY, true, expires_in: 60)
