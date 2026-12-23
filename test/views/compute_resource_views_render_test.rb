@@ -582,7 +582,9 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                  'the fresh disk row renders pre-populated with lun 0')
     assert_includes hdd_html, 'Bus 0, LUN 1 is reserved for the boot-disk DVD drive',
                     'the form warns that bus 0 lun 1 belongs to the DVD drive'
-    assert_includes hdd_html, 'foreman_hyperv/volume_defaults.js',
+    partial_source = File.read(File.expand_path('../../app/views/compute_resources_vms/form/hyperv/_volume.html.erb',
+                                                 __dir__))
+    assert_includes partial_source, "javascript_include_tag('foreman_hyperv/volume_defaults.js')",
                     'the row carries the disk numbering script'
     assert_includes hdd_html, 'vm_volumes_attributes_new_volumes_disk_type',
                     'the fresh disk row offers a disk type'
