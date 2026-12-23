@@ -302,5 +302,4 @@ class BootdiskPullEndpointTest < ActiveSupport::TestCase
     assert_nothing_raised { body.close }
     assert_equal payload.bytesize - 131_070, drained
   end
-
 end
