@@ -4,7 +4,7 @@ module ForemanHyperv
   # The name a new machine is created under: the short name (first label) or
   # the fully qualified name as given. Blank stores the short default, so
   # every resource already saved names its machines by short name.
-  module VmNameSettings
+  module VMNameSettings
     extend ActiveSupport::Concern
 
     VM_NAME_STYLES = %w[short fqdn].freeze

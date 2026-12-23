@@ -29,7 +29,7 @@ module ForemanHyperv
     include ForemanHyperv::VMVolumes
     include ForemanHyperv::VMCreation
     include ForemanHyperv::VMCompoundCreate
-    include ForemanHyperv::VmNameSettings
+    include ForemanHyperv::VMNameSettings
     include ForemanHyperv::ScvmmSettings
     include ForemanHyperv::ScvmmVMSettings
     include ForemanHyperv::ScvmmFabric
