@@ -146,6 +146,10 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # SHA-256 thumbprint, and every pull in the suite would refuse. The
     # three pin tests stub the key themselves to drive the gate.
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('')
+    # The allow-HTTP key answers true (the shipped default) for the same
+    # reason: the catch-all would hand the fail-closed boolean gate a URL
+    # string, and every pull in the suite would refuse.
+    Setting.stubs(:[]).with(:hyperv_bootdisk_allow_http_pull).returns(true)
     # PR-3's stage() gate was the Apache drop-in check; PR 4 replaced it with
     # a TCP reachability probe of the pull URL (the controller serves the
     # pull, so the drop-in question is gone). This suite tests the STORE, not

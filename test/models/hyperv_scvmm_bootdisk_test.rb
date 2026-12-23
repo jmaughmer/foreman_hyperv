@@ -96,6 +96,10 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     # would hand the pin gate a string that is not a SHA-256 thumbprint, and
     # every pull in the suite would refuse.
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('')
+    # The allow-HTTP key answers true (the shipped default) for the same
+    # reason: the catch-all would hand the fail-closed boolean gate a URL
+    # string, and every pull in the suite would refuse.
+    Setting.stubs(:[]).with(:hyperv_bootdisk_allow_http_pull).returns(true)
     ForemanHyperv::BootdiskTransfer.stubs(:pull_url_reachable?).returns(true)
   end
 

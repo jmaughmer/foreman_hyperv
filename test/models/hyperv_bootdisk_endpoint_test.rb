@@ -144,6 +144,10 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     Setting.stubs(:[]).returns('')
     Setting.stubs(:[]).with(:unattended_url).returns(unattended)
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns(base)
+    # The allow-HTTP key answers true (the shipped default): the catch-all
+    # would hand the fail-closed boolean gate '', and every http pull would
+    # refuse before the behavior under test is reached.
+    Setting.stubs(:[]).with(:hyperv_bootdisk_allow_http_pull).returns(true)
   end
 
   # ---- the settings -------------------------------------------------------------
