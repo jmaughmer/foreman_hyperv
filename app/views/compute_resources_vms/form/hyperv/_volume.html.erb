@@ -13,7 +13,8 @@
                help_inline: _('Bus 0, LUN 1 is reserved for the boot-disk DVD drive; new disks number around it.') %>
   <%= number_f f, :lun, label: _('LUN'), required: true, disabled: f.object.persisted? %>
   <%= select_f f, :disk_type, [['Dynamic', _('Dynamic')], ['Fixed', _('Fixed')]], :first, :last,
-               include_blank: false, label: _('Disk type'), disabled: f.object.persisted?,
+               { include_blank: false },
+               label: _('Disk type'), disabled: f.object.persisted?,
                help_inline: _('Fixed disks allocate their full size at once; Dynamic disks grow as written.') %>
   <%= text_f f, :path, label: _('Path'), disabled: f.object.persisted?,
              help_block: _('The VHD path the disk lands on. Blank inherits the machine\'s placement — ' \
@@ -27,7 +28,8 @@
 <% end -%>
 <%= text_f f, :basename, label: _('Name'), label_help: _('This is the VHD filename on disk, without extension'), required: true, disabled: f.object.persisted? %>
 <%= select_f f, :disk_type, [['Dynamic', _('Dynamic')], ['Fixed', _('Fixed')]], :first, :last,
-             include_blank: false, label: _('Disk type'), disabled: f.object.persisted?,
+             { include_blank: false },
+             label: _('Disk type'), disabled: f.object.persisted?,
              help_inline: _('Fixed disks allocate their full size at once; Dynamic disks grow as written.') %>
 <%= byte_size_f f, :size_bytes, label: _('Size') %>
 <%
