@@ -511,7 +511,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
     cr.save_vm(VM_GUID, volumes_attributes: { '0' => { bus: '0', lun: '1', name: 'data1',
                                                        path: 'C:\\ClusterStorage\\Volume1\\vm-1\\data1',
-                                                       size: 32 * GIB } })
+                                                       size: 32 * GIB, disk_type: 'Fixed' } })
 
     assert_equal VM_GUID, cr.client.last_kwargs(:edit_scvmm_vm_devices)[:id]
     kwargs = drive_row(cr, 'add')
@@ -520,6 +520,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal '1', kwargs[:lun]
     assert_equal 'C:\\ClusterStorage\\Volume1\\vm-1\\data1', kwargs[:path]
     assert_equal 32 * GIB, kwargs[:size]
+    assert_equal 'Fixed', kwargs[:disk_type]
     assert_not kwargs.key?(:name), 'the add verb carries no name parameter — the file name rides it'
   end
 
