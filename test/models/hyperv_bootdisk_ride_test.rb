@@ -343,13 +343,14 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     lock_key = "#{prefix::BOOTDISK_CLAIM_LOCK_PREFIX}#{UUID.downcase}"
     Rails.cache.write(power_key, true)
     original_delete = Rails.cache.method(:delete)
+    ride = @ride
     replaced = false
     Rails.cache.define_singleton_method(:delete) do |key|
       result = original_delete.call(key)
       if key.to_s == old.key && !replaced
         replaced = true
         original_delete.call(lock_key)
-        @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+        ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
         Rails.cache.write(power_key, true)
       end
       result
