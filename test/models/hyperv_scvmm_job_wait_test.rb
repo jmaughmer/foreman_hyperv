@@ -50,34 +50,28 @@ class ScvmmWaitComputeDouble
     @calls = []
   end
 
-  def scvmm_host_for_wait(scvmm_id)
+  def host_for_wait(scvmm_id)
     @calls << [:host_for_wait, scvmm_id]
     @host
   end
 
-  def scvmm_job_error_details(job)
+  def error_details(job)
     @calls << [:error_details, job]
     @error_details
   end
 
-  def scvmm_finish_write_failed(scvmm_id, error:)
+  def fail(scvmm_id, error:)
     @calls << [:write_failed, scvmm_id, error]
   end
 
-  def scvmm_finish_read_ready(scvmm_id)
-    @calls << [:read_ready, scvmm_id]
-    @read_ready
-  end
+  def finish(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, settings: {})
+    return @read_ready['vm_id'] if @read_ready.is_a?(Hash) && @read_ready['state'] == 'ready'
 
-  def scvmm_finish_job_wait(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, settings: {})
     @calls << [:finish_job_wait, scvmm_id, { start_after: start_after, interfaces: interfaces,
                                              host_expected: host_expected, vm_name: vm_name,
                                              settings: settings }]
+    @calls << [:write_ready, scvmm_id, @finish] if @finish
     @finish
-  end
-
-  def scvmm_finish_write_ready(scvmm_id, vm_id:)
-    @calls << [:write_ready, scvmm_id, vm_id]
   end
 
   def calls_for(name)
@@ -126,6 +120,7 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     scope = mock('scope')
     scope.stubs(:find).returns(compute)
     ::ComputeResource.stubs(:unscoped).returns(scope)
+    ForemanHyperv::ScvmmJobCompletion.stubs(:new).with(compute).returns(compute)
     compute
   end
 
@@ -279,6 +274,7 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     assert_includes error.message, 'The operation was canceled'
     assert_equal 'failed', action.external_task['state']
     assert_equal 'job_failed', action.external_task['reason']
+    assert_empty compute.calls_for(:finish_job_wait), 'a terminal failure never starts the finish/power path'
     write = compute.calls_for(:write_failed).first
     assert_equal SCVMM_ID, write[1]
     assert_includes write[2], '0x80004005'
@@ -371,6 +367,7 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     )
     scope.expects(:find).once.returns(compute)
     ::ComputeResource.stubs(:unscoped).returns(scope)
+    ForemanHyperv::ScvmmJobCompletion.stubs(:new).with(compute).returns(compute)
 
     action.run
 
