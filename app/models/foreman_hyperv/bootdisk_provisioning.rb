@@ -74,10 +74,10 @@ module ForemanHyperv
     end
 
     # Task entrypoint: pull, attach, release ticket, then apply any held power-on.
-    def bootdisk_finish_pull(ticket_key)
+    def bootdisk_finish_pull(ticket_key, claim_token = nil)
       ticket = nil
       server = vm_id = attach_vm_id = nil
-      bootdisk_ride.finish(ticket_key) do |claimed|
+      bootdisk_ride.finish(ticket_key, claim_token) do |claimed|
         ticket = claimed
         # Wait for the SCVMM finish marker and resolve placement before pulling.
         ticket = scvmm_bootdisk_resolve_ticket(ticket) if scvmm_management?

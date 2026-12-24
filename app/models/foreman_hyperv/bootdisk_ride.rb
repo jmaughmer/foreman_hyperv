@@ -4,21 +4,36 @@ module ForemanHyperv
   # Owns the life of one asynchronous boot-disk transfer. The compute resource
   # retains the key and alias adapters so existing cache readers stay compatible.
   class BootdiskRide
+    CLAIM_LOCK_ATTEMPTS = 20
+    CLAIM_LOCK_RETRY_DELAY = 0.01
+
     def initialize(compute_resource)
       @compute_resource = compute_resource
     end
 
     def claim(vm_id, attributes)
       canonical = canonical_id(vm_id)
-      clear_deferred_state(vm_id)
-      clear_deferred_state(canonical) unless canonical == vm_id
+      ticket_attributes = (attributes || {}).with_indifferent_access
+      token = claim_token(ticket_attributes) || SecureRandom.hex(16)
+      ticket_attributes[:claim_token] = token unless claim_token(ticket_attributes)
       key = ticket_key(canonical)
-      Rails.cache.write(key, attributes, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
-      task = dispatch(key)
-      return nil unless task
+      claimed = nil
+      with_claim_lock(canonical) do
+        clear_deferred_state(vm_id)
+        clear_deferred_state(canonical) unless canonical == vm_id
+        Rails.cache.write(key, ticket_attributes, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+        claimed = ride_ticket(key, canonical, ticket_attributes, claim_id: canonical)
+      end
+      return nil unless claimed
 
-      task_id = remember_task(canonical, task)
-      RideTicket.new(key: key, vm_id: vm_id, canonical_id: canonical, attributes: attributes,
+      task = dispatch(key, token)
+      unless task
+        retire_claim(claimed)
+        return nil
+      end
+
+      task_id = remember_task(claimed, task)
+      RideTicket.new(key: key, vm_id: vm_id, canonical_id: canonical, attributes: ticket_attributes,
                      claim_id: canonical, task_id: task_id)
     end
 
@@ -30,26 +45,35 @@ module ForemanHyperv
       claimed = active?(vm_id)
       return false unless claimed
 
-      canonical = canonical_id(vm_id)
-      claim_power_key = power_key(claimed.claim_id || canonical)
-      Rails.cache.write(claim_power_key, true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
-      return true if active?(vm_id)
+      !!with_claim_lock(claimed.canonical_id, attempts: CLAIM_LOCK_ATTEMPTS) do |owner|
+        next false unless current_claim?(claimed)
 
-      Rails.cache.delete(claim_power_key)
-      false
+        Rails.cache.write(power_key(claimed.claim_id), true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+        claim_lock_owned?(claimed.canonical_id, owner)
+      end
     end
 
-    def finish(ticket_key)
+    def finish(ticket_key, claim_token = nil)
       raw = Rails.cache.read(ticket_key)
-      raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL if raw.blank?
+      unless raw.present?
+        BootdiskTransfer.discard(claim_token) if claim_token.present?
+        raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
+      end
 
       attributes = raw.with_indifferent_access
+      if claim_token.present? && claim_token != claim_token(attributes)
+        BootdiskTransfer.discard(claim_token)
+        raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
+      end
+
       canonical = canonical_id(attributes[:vm_id])
       claim_id = claim_id_for_ticket(ticket_key, attributes[:vm_id], canonical)
       task_id = Rails.cache.read(task_key(claim_id))
       claimed = ride_ticket(ticket_key, canonical, attributes, claim_id: claim_id, task_id: task_id)
+      raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL unless current_claim?(claimed)
+
       result = yield(claimed)
-      consume_power(claimed)
+      retire_claim(claimed, consume_power: true)
       result
     ensure
       abandon(claimed) if claimed
@@ -58,8 +82,9 @@ module ForemanHyperv
     def abandon(vm_id_or_ticket)
       claimed = coerce_ticket(vm_id_or_ticket)
       vm_id = claimed ? claimed.vm_id : vm_id_or_ticket
-      BootdiskTransfer.discard(claimed[:nonce]) if claimed && claimed[:nonce].present?
-      release_claim(claimed || vm_id)
+      BootdiskTransfer.discard(claim_token_for(claimed)) if claimed && claim_token_for(claimed).present?
+      claimed ? retire_claim(claimed) : release_unconditionally(vm_id)
+      true
     rescue StandardError => e
       logger.warn "Hyperv #{@compute_resource.name}: retiring the boot disk ride for #{vm_id} failed (#{e.message})"
       false
@@ -100,7 +125,7 @@ module ForemanHyperv
         attributes = value.with_indifferent_access
         vm_id = attributes[:vm_id]
         canonical = canonical_id(vm_id)
-        claim_id = vm_id || canonical
+        claim_id = attributes[:claim_id].presence || vm_id || canonical
         task_id = Rails.cache.read(task_key(claim_id))
         return ride_ticket(ticket_key(claim_id), canonical, attributes, claim_id: claim_id, task_id: task_id)
       end
@@ -128,32 +153,83 @@ module ForemanHyperv
       [vm_id, canonical].compact.find { |identity| ticket_key(identity) == key } || canonical
     end
 
-    def consume_power(ticket)
-      return unless claim_current?(ticket)
+    def current_claim?(claimed)
+      current, = ticket_for(claimed.vm_id, claimed.canonical_id)
+      current && same_claim?(current, claimed)
+    end
 
-      power = Rails.cache.read(power_key(ticket.canonical_id))
-      power = Rails.cache.read(power_key(ticket.vm_id)) if power.blank? && ticket.canonical_id != ticket.vm_id
-      ticket.power_requested = power
-      Rails.cache.delete(ticket.key)
-      [ticket.canonical_id, ticket.vm_id].uniq.each do |claim_id|
-        Rails.cache.delete(task_key(claim_id))
-        Rails.cache.delete(power_key(claim_id))
+    def ticket_matches?(claimed)
+      claim_id = claimed.claim_id || claimed.canonical_id
+      raw = Rails.cache.read(ticket_key(claim_id))
+      raw.present? && claim_token(raw) == claim_token_for(claimed)
+    end
+
+    def same_claim?(left, right)
+      left.key == right.key && claim_token_for(left) == claim_token_for(right)
+    end
+
+    def claim_token(raw)
+      attributes = raw.with_indifferent_access
+      attributes[:claim_token].presence || attributes[:nonce]
+    end
+
+    def claim_token_for(ticket)
+      ticket[:claim_token].presence || ticket[:nonce]
+    end
+
+    def retire_claim(claimed, consume_power: false)
+      with_claim_lock(claimed.canonical_id, attempts: CLAIM_LOCK_ATTEMPTS) do |owner|
+        current, = ticket_for(claimed.vm_id, claimed.canonical_id)
+        current_claim = current && same_claim?(current, claimed)
+        next false unless current_claim || ticket_matches?(claimed)
+
+        identities = current_claim ? claim_identities(claimed) : [claimed.claim_id]
+        power = current_claim && consume_power ? deferred_power(claimed) : nil
+        next false unless delete_claim_keys(claimed, owner, identities)
+
+        claimed.power_requested = power if current_claim && consume_power
+        true
       end
     end
 
-    def claim_current?(claimed)
-      identities = [claimed.vm_id, claimed.canonical_id].compact.uniq
-      tickets = identities.filter_map { |identity| ticket(identity) }.select(&:present?)
-      task_ids = identities.filter_map { |identity| Rails.cache.read(task_key(identity)).presence }
-      return false if claimed.task_id.present? && task_ids.any? { |task_id| task_id.to_s != claimed.task_id.to_s }
-      return false if claimed[:vm_id].present? && ticket_mismatch?(tickets, :vm_id, claimed[:vm_id])
-      return false if claimed[:nonce].present? && ticket_mismatch?(tickets, :nonce, claimed[:nonce])
-
-      true
+    def claim_identities(claimed)
+      [claimed.vm_id, claimed.canonical_id, claimed.claim_id, claimed[:raw_vm_id]].compact.uniq
     end
 
-    def ticket_mismatch?(tickets, attribute, expected)
-      tickets.any? { |raw| raw.with_indifferent_access[attribute] != expected }
+    def deferred_power(ticket)
+      power = Rails.cache.read(power_key(ticket.canonical_id))
+      if power.blank? && ticket.canonical_id != ticket.vm_id
+        power = Rails.cache.read(power_key(ticket.vm_id))
+      end
+      power
+    end
+
+    def delete_claim_keys(claimed, owner, identities)
+      keys = identities.flat_map do |identity|
+        [ticket_key(identity), task_key(identity), power_key(identity)]
+      end
+      delete_keys_if_locked(keys, claimed.canonical_id, owner)
+    end
+
+    def release_unconditionally(vm_id)
+      return true if vm_id.blank?
+
+      canonical = canonical_id(vm_id)
+      with_claim_lock(canonical, attempts: CLAIM_LOCK_ATTEMPTS) do |owner|
+        keys = [vm_id, canonical].uniq.flat_map do |identity|
+          [ticket_key(identity), task_key(identity), power_key(identity)]
+        end
+        delete_keys_if_locked(keys, canonical, owner)
+      end
+    end
+
+    def delete_keys_if_locked(keys, canonical, owner)
+      keys.each do |key|
+        return false unless claim_lock_owned?(canonical, owner)
+
+        Rails.cache.delete(key)
+      end
+      claim_lock_owned?(canonical, owner)
     end
 
     def clear_deferred_state(vm_id)
@@ -161,35 +237,58 @@ module ForemanHyperv
       Rails.cache.delete(task_key(vm_id))
     end
 
-    def dispatch(key)
-      ForemanTasks.async_task(ForemanHyperv::BootdiskPull, @compute_resource.id, key)
+    def dispatch(key, token)
+      ForemanTasks.async_task(ForemanHyperv::BootdiskPull, @compute_resource.id, key, token)
     rescue StandardError => e
-      Rails.cache.delete(key)
       logger.warn "Hyperv #{@compute_resource.name}: the boot disk transfer task could not start " \
                   "(#{e.message}); the pull runs inline"
       nil
     end
 
-    def remember_task(vm_id, task)
+    def remember_task(claimed, task)
       return unless task.respond_to?(:id) && task.id.present?
 
-      Rails.cache.write(task_key(vm_id), task.id, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
-      task.id
+      task_id = task.id
+      written = with_claim_lock(claimed.canonical_id, attempts: CLAIM_LOCK_ATTEMPTS) do
+        next false unless ticket_matches?(claimed)
+
+        Rails.cache.write(task_key(claimed.claim_id), task_id, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+        true
+      end
+      written ? task_id : nil
     rescue StandardError => e
-      logger.warn "Hyperv #{@compute_resource.name}: the boot disk ride for #{vm_id} runs without a recorded task " \
+      logger.warn "Hyperv #{@compute_resource.name}: the boot disk ride for #{claimed.vm_id} runs without a recorded task " \
                   "(#{e.message}); a stalled ride then clears only at its TTL"
+      nil
     end
 
-    def release_claim(claimed_or_vm)
-      if claimed_or_vm.is_a?(RideTicket)
-        return false unless claim_current?(claimed_or_vm)
+    def with_claim_lock(canonical, attempts: 1)
+      owner = SecureRandom.hex(16)
+      attempts.times do |attempt|
+        acquired = Rails.cache.write(claim_lock_key(canonical), owner, unless_exist: true,
+                                     expires_in: BootdiskTickets::BOOTDISK_CLAIM_LOCK_TTL)
+        next unless acquired
 
-        @compute_resource.send(:release_bootdisk_claim, claimed_or_vm.vm_id,
-                               canonical_id: claimed_or_vm.canonical_id)
-      else
-        @compute_resource.send(:release_bootdisk_claim, claimed_or_vm)
+        begin
+          return yield(owner)
+        ensure
+          release_claim_lock(canonical, owner)
+        end
+        sleep CLAIM_LOCK_RETRY_DELAY if attempt < attempts - 1
       end
-      true
+      nil
+    end
+
+    def release_claim_lock(canonical, owner)
+      key = claim_lock_key(canonical)
+      Rails.cache.delete(key) if Rails.cache.read(key) == owner
+    rescue StandardError => e
+      logger.warn "Hyperv #{@compute_resource.name}: the boot disk claim lock could not be released " \
+                  "(#{e.message}); its TTL will recover it"
+    end
+
+    def claim_lock_owned?(canonical, owner)
+      Rails.cache.read(claim_lock_key(canonical)) == owner
     end
 
     def ticket_key(vm_id)
@@ -202,6 +301,10 @@ module ForemanHyperv
 
     def task_key(vm_id)
       @compute_resource.send(:bootdisk_task_key, vm_id)
+    end
+
+    def claim_lock_key(vm_id)
+      @compute_resource.send(:bootdisk_claim_lock_key, vm_id)
     end
 
     def canonical_id(vm_id)

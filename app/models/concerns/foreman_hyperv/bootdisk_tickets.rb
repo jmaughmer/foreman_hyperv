@@ -15,8 +15,10 @@ module ForemanHyperv
     BOOTDISK_ATTACH_PREFIX = 'foreman_hyperv/bootdisk_attach/'
     # Maps a reconciled Hyper-V VMId back to the SCVMM id that keys its bootdisk ticket.
     BOOTDISK_ALIAS_PREFIX = 'foreman_hyperv/bootdisk_alias/'
+    BOOTDISK_CLAIM_LOCK_PREFIX = 'foreman_hyperv/bootdisk_claim/'
     BOOTDISK_TICKET_TTL = 4.hours
     BOOTDISK_ATTACH_TTL = 7.days
+    BOOTDISK_CLAIM_LOCK_TTL = 30.seconds
 
     def bootdisk_ride
       @bootdisk_ride ||= ForemanHyperv::BootdiskRide.new(self)
@@ -78,6 +80,10 @@ module ForemanHyperv
       "#{BOOTDISK_ALIAS_PREFIX}#{id}/#{vm_id.to_s.downcase}"
     end
 
+    def bootdisk_claim_lock_key(vm_id)
+      "#{BOOTDISK_CLAIM_LOCK_PREFIX}#{vm_id.to_s.downcase}"
+    end
+
     # The ticket's key for a machine id: the alias — written when the
     # reconciled VMId replaces the frozen SCVMM id — resolves first.
     def canonical_bootdisk_id(vm_id)
@@ -92,19 +98,6 @@ module ForemanHyperv
                         expires_in: BOOTDISK_TICKET_TTL)
     rescue StandardError => e
       logger.warn "Hyperv #{name}: the boot disk identity alias for #{vm_id} could not be written (#{e.message})"
-    end
-
-    # The ticket, the held power-on and the task id go together; the power step runs again on a
-    # retry. The alias is a durable identity fact (VMId → create-time id), not
-    # part of the claim: a later rebuild still resolves through it, so it
-    # stays until its own expiry.
-    def release_bootdisk_claim(vm_id, canonical_id: nil)
-      canonical = canonical_id || canonical_bootdisk_id(vm_id)
-      [vm_id, canonical].uniq.each do |identity|
-        [bootdisk_ticket_key(identity), bootdisk_power_key(identity), bootdisk_task_key(identity)].each do |key|
-          Rails.cache.delete(key)
-        end
-      end
     end
 
     # Retire a ride whose machine is gone or whose task cannot finish: the

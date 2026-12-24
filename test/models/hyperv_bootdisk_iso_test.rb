@@ -1149,8 +1149,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   test 'the dispatched task rides a real plan: run executes the transfer' do
     finished = []
     compute = Object.new
-    compute.define_singleton_method(:bootdisk_finish_pull) do |key|
-      finished << key
+    compute.define_singleton_method(:bootdisk_finish_pull) do |key, claim_token = nil|
+      finished << [key, claim_token]
       true
     end
     ::ComputeResource.stubs(:unscoped).returns(stub(find: compute))
@@ -1169,7 +1169,13 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # gone (a `state' call on the symbol answer raises NoMethodError).
     assert_equal :stopped, ep.state
     assert_equal :success, ep.result
-    assert_equal ['TK-9'], finished
+    assert_equal [['TK-9', nil]], finished
+
+    task = ForemanTasks.async_task(ForemanHyperv::BootdiskPull, 7, 'TK-10', 'claim-10')
+    ep = ForemanTasks.dynflow.world.persistence.load_execution_plan(task.external_id)
+    assert run_steps(ep).any?, 'the token-bearing task must also schedule its run step'
+    assert_equal :success, ep.result
+    assert_equal [['TK-9', nil], ['TK-10', 'claim-10']], finished
   end
 
   # ---- light media (the small config image) ----------------------------------------
@@ -1874,6 +1880,43 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_nil Rails.cache.read(POWER_KEY), 'a mark surviving a failed attach would boot a LATER build early'
     assert_equal 0, machine.starts.to_i
+  end
+
+  test 'a crashed claim lock expires for the next claim' do
+    cr, = build_cr(FogBootdisk.new)
+    lock_key = "foreman_hyperv/bootdisk_claim/#{UUID}"
+    Rails.cache.write(lock_key, 'crashed-owner')
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-new'))
+
+    assert_nil cr.bootdisk_ride.claim(UUID, { vm_id: UUID, nonce: 'blocked' })
+    Rails.cache.delete(lock_key)
+    ticket = cr.bootdisk_ride.claim(UUID, { vm_id: UUID, nonce: 'recovered' })
+
+    refute_nil ticket
+    assert_equal 'recovered', Rails.cache.read(ticket.key)[:nonce]
+  ensure
+    Rails.cache.delete(lock_key) if lock_key
+    Rails.cache.delete(ticket.key) if ticket
+  end
+
+  test 'an expired identity alias falls back to the raw claim' do
+    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
+    cr, = build_cr(FogBootdisk.new)
+    alias_key = "foreman_hyperv/bootdisk_alias/7/#{UUID}"
+    Rails.cache.write(alias_key, scvmm_id)
+    Rails.cache.delete(alias_key)
+    Rails.cache.write(TICKET_KEY, { vm_id: UUID, nonce: 'raw-after-expiry' })
+    Rails.cache.write(TASK_KEY, 'ep-raw')
+    ForemanTasks::Task.stubs(:find_by).with(id: 'ep-raw').returns(stub(state: 'running'))
+
+    claimed = cr.live_bootdisk_ticket(UUID)
+
+    refute_nil claimed
+    assert_equal UUID, claimed.canonical_id
+    assert cr.start_vm(UUID)
+    assert Rails.cache.read(POWER_KEY)
+  ensure
+    Rails.cache.delete(alias_key) if alias_key
   end
 
   test 'a stopped task does not stand the sweep down; a running one does' do

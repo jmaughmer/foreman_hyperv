@@ -264,4 +264,130 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert_instance_of ForemanHyperv::BootdiskRideMachine, machine
     assert_equal :Off, machine.state
   end
+
+  test 'canonical finish retires dual identity claims and preserves the alias' do
+    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
+    raw, canonical = seed_dual_claims(scvmm_id)
+    ForemanHyperv::BootdiskTransfer.stubs(:discard)
+    finished = nil
+
+    result = @ride.finish(canonical[:ticket], 'canonical-new') do |ticket|
+      finished = ticket
+      :finished
+    end
+
+    assert_equal :finished, result
+    assert finished.power_requested
+    [raw, canonical].each { |keys| keys.each_value { |key| assert_nil Rails.cache.read(key) } }
+    assert_equal scvmm_id, Rails.cache.read(alias_key(UUID))
+  end
+
+  test 'stale raw finish and abandon preserve the canonical replacement' do
+    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
+    raw, canonical = seed_dual_claims(scvmm_id)
+    ForemanHyperv::BootdiskTransfer.stubs(:discard)
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      @ride.finish(raw[:ticket], 'raw-old') { flunk 'a stale raw task must not yield' }
+    end
+    assert_equal 'canonical-new', Rails.cache.read(canonical[:ticket])[:nonce]
+    assert_equal 'ep-canonical', Rails.cache.read(canonical[:task])
+    assert Rails.cache.read(canonical[:power])
+    raw.each_value { |key| assert_nil Rails.cache.read(key) }
+
+    Rails.cache.store.clear
+    raw, canonical = seed_dual_claims(scvmm_id, raw_nonce: 'raw-old-2', canonical_nonce: 'canonical-new-2')
+    @ride.abandon({ vm_id: UUID, nonce: 'raw-old-2' })
+    assert_equal 'canonical-new-2', Rails.cache.read(canonical[:ticket])[:nonce]
+    assert_equal 'ep-canonical', Rails.cache.read(canonical[:task])
+    assert Rails.cache.read(canonical[:power])
+    raw.each_value { |key| assert_nil Rails.cache.read(key) }
+  end
+
+  test 'current canonical stopped and paused tasks retire both identities' do
+    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
+    %w[stopped paused].each do |state|
+      Rails.cache.store.clear
+      raw, canonical = seed_dual_claims(scvmm_id, canonical_nonce: "canonical-#{state}")
+      ForemanTasks::Task.stubs(:find_by).with(id: 'ep-canonical').returns(stub(state: state))
+      ForemanHyperv::BootdiskTransfer.stubs(:discard)
+
+      assert_nil @ride.active?(UUID)
+      [raw, canonical].each { |keys| keys.each_value { |key| assert_nil Rails.cache.read(key) } }
+      assert_equal scvmm_id, Rails.cache.read(alias_key(UUID))
+      ForemanTasks::Task.unstub(:find_by)
+    end
+  end
+
+  test 'an old task token cannot consume a replacement ticket' do
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
+    old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
+    @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+    ForemanHyperv::BootdiskTransfer.expects(:discard).with('old-nonce')
+    yielded = false
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      @ride.finish(old.key, 'old-nonce') { yielded = true }
+    end
+
+    refute yielded
+    assert_equal 'new-nonce', Rails.cache.read(old.key)[:nonce]
+    assert_equal 'ep-new', Rails.cache.read("#{ForemanHyperv::BootdiskTickets::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
+  end
+
+  test 'a replacement between retirement keys survives lock expiry' do
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
+    old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
+    prefix = ForemanHyperv::BootdiskTickets
+    power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}"
+    lock_key = "#{prefix::BOOTDISK_CLAIM_LOCK_PREFIX}#{UUID.downcase}"
+    Rails.cache.write(power_key, true)
+    original_delete = Rails.cache.method(:delete)
+    replaced = false
+    Rails.cache.define_singleton_method(:delete) do |key|
+      result = original_delete.call(key)
+      if key.to_s == old.key && !replaced
+        replaced = true
+        original_delete.call(lock_key)
+        @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+        Rails.cache.write(power_key, true)
+      end
+      result
+    end
+    ForemanHyperv::BootdiskTransfer.stubs(:discard)
+
+    assert_equal :finished, @ride.finish(old.key, 'old-nonce') { :finished }
+    assert replaced
+    assert_equal 'new-nonce', Rails.cache.read(old.key)[:nonce]
+    assert_equal 'ep-new', Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
+    assert Rails.cache.read(power_key)
+  ensure
+    Rails.cache.define_singleton_method(:delete, original_delete) if original_delete
+  end
+
+  def ride_keys(identity)
+    prefix = ForemanHyperv::BootdiskTickets
+    {
+      ticket: "#{prefix::BOOTDISK_TICKET_PREFIX}#{identity.downcase}",
+      task: "#{prefix::BOOTDISK_TASK_PREFIX}#{identity.downcase}",
+      power: "#{prefix::BOOTDISK_POWER_PREFIX}#{identity.downcase}"
+    }
+  end
+
+  def alias_key(identity)
+    "#{ForemanHyperv::BootdiskTickets::BOOTDISK_ALIAS_PREFIX}7/#{identity.downcase}"
+  end
+
+  def seed_dual_claims(scvmm_id, raw_nonce: 'raw-old', canonical_nonce: 'canonical-new')
+    raw = ride_keys(UUID)
+    canonical = ride_keys(scvmm_id)
+    Rails.cache.write(alias_key(UUID), scvmm_id)
+    Rails.cache.write(raw[:ticket], { vm_id: UUID, nonce: raw_nonce })
+    Rails.cache.write(canonical[:ticket], { vm_id: UUID, nonce: canonical_nonce })
+    Rails.cache.write(raw[:task], 'ep-raw')
+    Rails.cache.write(canonical[:task], 'ep-canonical')
+    Rails.cache.write(raw[:power], true)
+    Rails.cache.write(canonical[:power], true)
+    [raw, canonical]
+  end
 end
