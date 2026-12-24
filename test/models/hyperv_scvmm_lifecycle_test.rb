@@ -1221,10 +1221,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       finish_scvmm_vm: { vm: { id: VM_GUID }, network_adapters: [], steps: [], completed: true }
     )
 
-    cr.scvmm_finish_job_wait(SCVMM_ID, start_after: false, interfaces: [], host_expected: false,
-                                       vm_name: 'vm-1',
-                                       settings: { cloud: CLOUD_ID, highly_available: true,
-                                                   preferred_owners: ['node-a'] })
+    finish(cr, start_after: false,
+               settings: { cloud: CLOUD_ID, highly_available: true, preferred_owners: ['node-a'] })
 
     kwargs = cr.client.last_kwargs(:finish_scvmm_vm)
     assert_equal CLOUD_ID, kwargs[:cloud]
@@ -1234,9 +1232,16 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   # The finisher's call form, pinned in one place: the frozen identity plus
   # the finisher's own needs (deferred power, NIC map, host expectation).
-  def finish(cr, start_after:, host_expected: false, interfaces: [])
-    cr.scvmm_finish_job_wait(SCVMM_ID, start_after: start_after, interfaces: interfaces,
-                                       host_expected: host_expected, vm_name: 'vm-1')
+  def finish(cr, start_after:, host_expected: false, interfaces: [], settings: {})
+    Rails.cache.delete(cr.scvmm_finish_ready_key(SCVMM_ID))
+    ForemanHyperv::ScvmmJobCompletion.new(cr).finish(
+      SCVMM_ID,
+      start_after: start_after,
+      interfaces: interfaces,
+      host_expected: host_expected,
+      vm_name: 'vm-1',
+      settings: settings
+    )
   end
 
   # ---- the finisher's ONE call + NIC reconciliation -------------------------------

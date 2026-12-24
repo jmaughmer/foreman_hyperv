@@ -35,6 +35,7 @@ module ForemanHyperv
       # the ensure below, and a carried-over resource would hand back a closed
       # client. Within one tick the memo keeps a single session dial.
       @compute_resource = nil
+      @completion = nil
       super
       finish_scvmm_wait! if done?
     ensure
@@ -109,7 +110,7 @@ module ForemanHyperv
     def success_state
       return { 'state' => 'ready_to_finish' } unless Foreman::Cast.to_bool(input[:host_expected])
 
-      host = compute_resource.scvmm_host_for_wait(input[:scvmm_id])
+      host = completion.host_for_wait(input[:scvmm_id])
       return { 'state' => 'ready_to_finish' } if host
 
       ticks = (external_task || {}).fetch('host_miss_ticks', 0) + 1
@@ -120,8 +121,8 @@ module ForemanHyperv
 
     def failure_state(read)
       details = [format(_('The SCVMM job ended %{status}.'), status: read[:status]),
-                 compute_resource.scvmm_job_error_details(read[:job])].reject(&:blank?).join(' ')
-      compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
+                 completion.error_details(read[:job])].reject(&:blank?).join(' ')
+      completion.fail(input[:scvmm_id], error: details)
       { 'state' => 'failed', 'reason' => 'job_failed', 'error' => details }
     end
 
@@ -129,7 +130,7 @@ module ForemanHyperv
       details = format(_('The SCVMM job %{job} is no longer on the server; the create\'s outcome cannot ' \
                          'be tracked, and the task fails rather than poll a job that is gone.'),
                        job: safe_input(:job_id))
-      compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
+      completion.fail(input[:scvmm_id], error: details)
       { 'state' => 'failed', 'reason' => 'job_missing', 'error' => details }
     end
 
@@ -138,7 +139,7 @@ module ForemanHyperv
                          '(SCVMM id %{scvmm_id}) committed after %{ticks} checks; the machine is not ' \
                          'powered on, and the task fails rather than reconcile an orphan.'),
                        name: safe_input(:vm_name), scvmm_id: safe_input(:scvmm_id), ticks: ticks)
-      compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
+      completion.fail(input[:scvmm_id], error: details)
       { 'state' => 'failed', 'reason' => 'host_missing', 'error' => details }
     end
 
@@ -146,7 +147,7 @@ module ForemanHyperv
       details = format(_('The SCVMM job %{job} did not reach a terminal state within the resource\'s ' \
                          'job wait; the task fails rather than report an indeterminate success.'),
                        job: safe_input(:job_id))
-      compute_resource.scvmm_finish_write_failed(input[:scvmm_id], error: details)
+      completion.fail(input[:scvmm_id], error: details)
       { 'state' => 'timed_out', 'error' => details }
     end
 
@@ -156,17 +157,12 @@ module ForemanHyperv
       task = external_task || {}
       raise Foreman::Exception, task['error'].to_s unless task['state'] == 'ready_to_finish'
 
-      cr = compute_resource
-      marker = cr.scvmm_finish_read_ready(input[:scvmm_id])
-      return if marker.is_a?(Hash) && marker['state'] == 'ready'
-
-      vm_id = cr.scvmm_finish_job_wait(input[:scvmm_id],
-                                       start_after: Foreman::Cast.to_bool(input[:start_after]),
-                                       interfaces: input[:interfaces],
-                                       host_expected: Foreman::Cast.to_bool(input[:host_expected]),
-                                       vm_name: input[:vm_name],
-                                       settings: scvmm_post_create_settings)
-      cr.scvmm_finish_write_ready(input[:scvmm_id], vm_id: vm_id)
+      completion.finish(input[:scvmm_id],
+                        start_after: Foreman::Cast.to_bool(input[:start_after]),
+                        interfaces: input[:interfaces],
+                        host_expected: Foreman::Cast.to_bool(input[:host_expected]),
+                        vm_name: input[:vm_name],
+                        settings: scvmm_post_create_settings)
     end
 
     # The post-create settings ride the payload: the cloud the create rated
@@ -179,6 +175,10 @@ module ForemanHyperv
         highly_available: payload[:highly_available],
         preferred_owners: payload[:preferred_owners]
       }.compact
+    end
+
+    def completion
+      @completion ||= ForemanHyperv::ScvmmJobCompletion.new(compute_resource)
     end
 
     # One dial per tick: the resource is found once and its client memoized

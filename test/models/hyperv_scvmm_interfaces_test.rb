@@ -106,8 +106,10 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   end
 
   def finish_wait(cr, interfaces)
-    cr.scvmm_finish_job_wait(SCVMM_ID, start_after: false, interfaces: interfaces,
-                                       host_expected: false, vm_name: 'vm-1')
+    Rails.cache.delete(cr.scvmm_finish_ready_key(SCVMM_ID))
+    ForemanHyperv::ScvmmJobCompletion.new(cr).finish(
+      SCVMM_ID, start_after: false, interfaces: interfaces, host_expected: false, vm_name: 'vm-1'
+    )
   end
 
   # The finisher's host lookup finds nothing: a bare resource create has no
@@ -758,7 +760,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
                                                                        vlan_id: '100' }] })
 
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: NETWORK_ID,
-                                                           vlan_id: '' } })
+                                                          vlan_id: '' } })
 
     kwargs = device_row(cr, 'set')
     assert_equal false, kwargs[:vlans_enabled]
@@ -793,7 +795,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
                                                                        port_classification_id: PORT_CLASS_ID }] })
 
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_subnet_id: '',
-                                                           port_classification_id: '' } })
+                                                          port_classification_id: '' } })
 
     assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices),
                  'blank subnet and port classification are no-asks, not clears'
@@ -808,7 +810,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
       cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: '',
-                                                             logical_switch_id: SWITCH_ID } })
+                                                            logical_switch_id: SWITCH_ID } })
     end
 
     assert_includes error.message, 'cannot be cleared'
@@ -1120,7 +1122,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     cr.save_vm(VM_GUID,
                'volumes_attributes' => { '0' => { 'id' => DRIVE_ID, 'size' => current_bytes.to_s,
-                                                   'size_mb' => '20000' } })
+                                                  'size_mb' => '20000' } })
 
     sent = cr.client.last_kwargs(:edit_scvmm_vm_devices)
     assert_equal [{ action: 'expand', hard_disk_drive_id: DRIVE_ID, size: 20 * GIB }], sent[:hard_drives]
@@ -1135,7 +1137,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     cr.save_vm(VM_GUID,
                'volumes_attributes' => { '0' => { 'id' => DRIVE_ID, 'size' => current_bytes.to_s,
-                                                   'size_mb' => '16000' } })
+                                                  'size_mb' => '16000' } })
 
     assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
   end
@@ -1224,7 +1226,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
       cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: NETWORK_ID,
-                                                             logical_switch_id: '' } })
+                                                            logical_switch_id: '' } })
     end
 
     assert_includes error.message, 'cannot be changed'
@@ -1247,7 +1249,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = saved_cr(get_scvmm_vm_display_summary: {
                     network_adapters: [{ id: ADAPTER_ID, vm_network_id: NETWORK_ID,
                                          logical_switch_id: SWITCH_ID, mac_address: '00-16-D3-CC-00-1A' }],
-                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] })
+                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }]
+                  })
 
     cr.save_vm(VM_GUID,
                interfaces_attributes: { '0' => { identity: ADAPTER_ID, vm_network_id: '', vm_subnet_id: '',
@@ -1264,7 +1267,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = saved_ls_cr
 
     cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID,
-                                                           logical_switch_id: SWITCH_ID.upcase } })
+                                                          logical_switch_id: SWITCH_ID.upcase } })
 
     assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices),
                  'a GUID is a GUID in either case; the resubmission is not a rebind'
@@ -1276,7 +1279,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = saved_cr(get_scvmm_vm_display_summary: {
                     network_adapters: [{ id: ADAPTER_ID, vm_network_id: NETWORK_ID,
                                          logical_switch_id: SWITCH_ID, mac_address: '00-16-D3-CC-00-1A' }],
-                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] })
+                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }]
+                  })
 
     cr.save_vm(VM_GUID,
                'interfaces_attributes' => { '0' => { 'id' => '5',
@@ -1298,7 +1302,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     cr = saved_cr(get_scvmm_vm_display_summary: {
                     network_adapters: [{ id: ADAPTER_ID, vm_network_id: NETWORK_ID,
                                          logical_switch_id: SWITCH_ID, mac_address: '00-16-D3-CC-00-1A' }],
-                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] })
+                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }]
+                  })
 
     cr.save_vm(VM_GUID,
                interfaces_attributes: { '0' => { identity: ADAPTER_ID } },
@@ -1318,7 +1323,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
                                          logical_switch_id: SWITCH_ID, mac_address: '00-16-D3-CC-00-1A' },
                                        { id: SECOND_ADAPTER_ID, vm_network_id: NETWORK_ID,
                                          mac_address: '00-16-D3-CC-00-1B' }],
-                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }] })
+                    hard_drives: [{ id: DRIVE_ID, size: 32 * GIB }]
+                  })
     cr.stubs(:scvmm_vm_networks).returns([{ id: NETWORK_ID, name: 'net-1', isolation_type: 'NoIsolation' },
                                           { id: OTHER_NETWORK_ID, name: 'net-2', isolation_type: 'NoIsolation' }])
 
