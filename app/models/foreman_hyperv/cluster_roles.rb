@@ -119,7 +119,7 @@ module ForemanHyperv
       return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
 
       ForemanHyperv::LaneTake.take(name, 'cluster role read', 'reading cluster roles synchronously') do
-        @listing_pipeline.take_role_lane
+        @listing_pipeline.roles
       end
     end
 

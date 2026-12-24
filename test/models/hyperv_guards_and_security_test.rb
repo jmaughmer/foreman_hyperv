@@ -94,7 +94,7 @@ class HypervGuardsAndSecurityTest < ActiveSupport::TestCase
     end
     cr.stubs(:client).returns(stub('client', servers: servers))
     collection = ForemanHyperv::ClusterNodeServers.new(cr)
-    collection.stubs(:node_names).returns(nil)
+    ForemanHyperv::ClusterMachineListing.any_instance.stubs(:node_names).returns(nil)
 
     first = collection.all
     second = collection.to_a

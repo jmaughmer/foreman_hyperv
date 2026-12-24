@@ -1,16 +1,12 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The machines of a cluster. Get-VM answers for one node, so every node is read and the rows
-  # are joined by machine id. A node that does not answer costs only its own rows; an error of
-  # the endpoint itself is raised, because the page would look complete without its rows.
+  # Enumerable compatibility adapter for the machine listing returned by core.
   class ClusterNodeServers
     include Enumerable
 
-    # WinRM caps shells per user; the bound is part of the contract.
-    MAX_CONCURRENT_NODE_READS = 8
+    MAX_CONCURRENT_NODE_READS = ClusterMachineListing::MAX_CONCURRENT_NODE_READS
 
-    # +pipeline+ carries the endpoint-side reads the request already started.
     def initialize(compute_resource, pipeline: nil)
       @cr = compute_resource
       @pipeline = pipeline
@@ -18,8 +14,6 @@ module ForemanHyperv
       @dropped_by_filter = {}
     end
 
-    # Every machine once, the endpoint's first. Memoized per filter set so repeated
-    # walks of the collection never repeat the per-node fan-out.
     def all(filters = {})
       key = filters.is_a?(Hash) ? filters.dup.freeze : filters
       if @reads.key?(key)
@@ -27,137 +21,21 @@ module ForemanHyperv
         return @reads[key]
       end
 
-      @dropped_nodes = []
-      names = node_names
-      if names.nil?
-        @dropped_by_filter[key] = :unreadable
-        @cr.unreachable_cluster_computers = :unreadable
-        return @reads[key] = endpoint_vms(filters)
-      end
-
-      seen = {}
-      rows = []
-      yield_sources(names, filters) do |vms|
-        vms.each do |vm|
-          id = vm.id.to_s.downcase
-          row_key = id.presence || :"unnamed-#{rows.size}"
-          next if seen[row_key]
-
-          seen[row_key] = true
-          rows << vm
-        end
-      end
-      dropped = @dropped_nodes.uniq
-      @dropped_by_filter[key] = dropped
-      @cr.unreachable_cluster_computers = dropped
-      @reads[key] = rows
+      listing = if @pipeline
+                  @pipeline.machines(filters)
+                else
+                  ClusterMachineListing.new(@cr).call(filters)
+                end
+      @dropped_by_filter[key] = listing.dropped_nodes
+      @cr.unreachable_cluster_computers = listing.dropped_nodes
+      @reads[key] = listing.rows
     end
 
-    # Associate VMs walks the list with .each. The nodes are read once and the rows are kept.
     def each(&block)
       return enum_for(:each) unless block
 
       all.each(&block)
       self
-    end
-
-    private
-
-    # The plain listing ({}) consumes the speculative endpoint read; a filtered
-    # listing re-reads with its filters. A hop that could not compose (or died)
-    # is named once and answers nil — the live re-read below is the degradation,
-    # and only a failure of THAT read fails the page.
-    def endpoint_vms(filters)
-      raw = filters.empty? ? pipelined_rows : nil
-      raw = @cr.client.servers.all(filters) if raw.nil?
-      Array(raw).flatten.compact
-    end
-
-    def pipelined_rows
-      raw = ForemanHyperv::LaneTake.take(@cr.name, 'rows read', 're-reading the endpoint live') do
-        @pipeline&.take_rows
-      end
-      return nil if raw.nil?
-
-      # The hop's rows cross the future as plain attributes (a lazy collection
-      # would load through the closed hop client and open a shell nothing
-      # closes); rehydrate them onto the request's own client — the
-      # cached_cluster_nodes idiom.
-      @cr.client.servers.load(raw)
-    end
-
-    # Asked once per listing. A hop that raised is named and re-read live; a
-    # live read that cannot answer is the established could-not-read warn and
-    # answers nothing — the page keeps the endpoint's rows.
-    def node_names
-      @node_names ||= begin
-        raw = pipelined_nodes || live_cluster_nodes
-        Array(raw).map { |node| node.to_s.strip }.reject(&:empty?).presence
-      end
-    end
-
-    def pipelined_nodes
-      ForemanHyperv::LaneTake.take(@cr.name, 'node read', 're-reading the cluster nodes live') { @pipeline&.take_nodes }
-    end
-
-    # The live read materialises in the request: plain names cross the
-    # boundary, so no fog collection can load lazily through whichever client
-    # is current when it is walked.
-    def live_cluster_nodes
-      Array(@cr.client.cluster_nodes.all).map { |node| node.name.to_s.strip }
-    rescue StandardError => e
-      Rails.logger.warn "Hyper-V cluster node list for #{@cr.name} could not be read: " \
-                        "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
-      nil
-    end
-
-    # Endpoint's own rows first, then every node the endpoint does not speak for.
-    # Answers are yielded in source order, so the join never depends on timing.
-    def yield_sources(names, filters)
-      sources = sources_for(names, filters)
-      answers = read_concurrently(sources)
-      raise answers.first[:error] if answers.first[:error]
-
-      answers.each { |answer| yield answer[:vms] }
-    end
-
-    # A node whose client cannot be composed costs its rows and warns.
-    def sources_for(names, filters)
-      sources = [{ node: nil, read: -> { endpoint_vms(filters) } }]
-      names.each do |node|
-        next if @cr.endpoint_serves_node?(node)
-
-        begin
-          node_client = @cr.client_for_node(node)
-        rescue StandardError => e
-          @dropped_nodes << node.to_s
-          log_node_failure(node, e)
-          next
-        end
-        sources << { node: node, read: -> { Array(node_client.servers.all(filters)).flatten.compact } }
-      end
-      sources
-    end
-
-    # Each thread touches exactly one fog client, so the one-connection-per-client
-    # rule holds by construction; the endpoint's refusal is re-raised on the
-    # caller's thread, and anything the inner rescue does not cover escapes join.
-    def read_concurrently(sources)
-      answers = BoundedFanOut.map(sources, limit: MAX_CONCURRENT_NODE_READS) do |source, index|
-        { vms: source[:read].call }
-      rescue StandardError => e
-        next { error: e } if index.zero?
-
-        log_node_failure(source[:node], e)
-        { vms: [], missing: source[:node].to_s }
-      end
-      @dropped_nodes.concat(answers.filter_map { |answer| answer[:missing] })
-      answers
-    end
-
-    def log_node_failure(node, error)
-      Rails.logger.warn "Hyper-V node #{node} of cluster #{@cr.name} did not answer the " \
-                        "instance listing: #{error.class}: #{error.message.to_s.lines.first.to_s.strip}"
     end
   end
 end

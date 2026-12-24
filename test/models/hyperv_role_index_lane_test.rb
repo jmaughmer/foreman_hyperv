@@ -445,11 +445,11 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
       %w[first]
     end
 
-    assert_equal %w[first], pipeline.take_role_lane, 'the first take waits the gate, starts the lane and receives it'
-    assert_nil pipeline.take_role_lane, 'the answer is claimed once; a later consumer re-reads live'
+    assert_equal %w[first], pipeline.roles, 'the first take waits the gate, starts the lane and receives it'
+    assert_nil pipeline.roles, 'the answer is claimed once; a later consumer re-reads live'
 
     # A re-evaluated start cannot double-dial the lane that already answered.
-    pipeline.start_role_lane
+    pipeline.roles
     sleep 0.05
     assert_equal 1, reads, 'the re-evaluated start ran nothing'
   end
