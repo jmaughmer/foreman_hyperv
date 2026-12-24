@@ -15,7 +15,7 @@ module ForemanHyperv
     private
 
     # Called before the save writes anything, so a refused row changes nothing.
-    def scvmm_device_edits(vm, attr)
+    def scvmm_device_edit_rows(vm, attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       summary = scvmm_device_summary(vm, interfaces, volumes)
@@ -34,7 +34,7 @@ module ForemanHyperv
       needed ? client.get_scvmm_vm_display_summary(**scvmm_vm_ref(vm)) : {}
     end
 
-    def scvmm_write_device_edits(vm, devices)
+    def scvmm_apply_device_edits(vm, devices)
       return if devices[:network_adapters].empty? && devices[:hard_drives].empty?
 
       result = client.edit_scvmm_vm_devices(**scvmm_vm_ref(vm), **devices)

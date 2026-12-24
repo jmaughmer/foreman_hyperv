@@ -94,14 +94,14 @@ module ForemanHyperv
 
       vm = find_vm_by_uuid(uuid)
       changes = scvmm_vm_changes(vm, attr)
-      devices = scvmm_device_edits(vm, attr)
+      devices = scvmm_device_edit_rows(vm, attr)
       # The edit's own answer merges into the model: the mapped row after the
       # edit rides back, so the trailing reload never pays a second shell.
       # The machine's own SCVMM-id hint rides the verb: the row answers the
       # indexed -ID fast path instead of the full scan.
       reply = nil
       reply = client.set_scvmm_vm(**scvmm_vm_ref(vm), **changes) if changes.any?
-      scvmm_write_device_edits(vm, devices)
+      scvmm_apply_device_edits(vm, devices)
       if reply
         scvmm_remember_ids([reply])
         vm.merge_attributes(reply)
