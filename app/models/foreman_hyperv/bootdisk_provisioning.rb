@@ -52,7 +52,11 @@ module ForemanHyperv
         staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
         nonce = staged.nonce
         target = bootdisk_host_path(root, File.basename(isofile))
-        handed_off = bootdisk_ticket_async?(vm_id, staged, target: target, root: root, node: node)
+        limit = Setting[:hyperv_bootdisk_async_pull_mb].to_i
+        if limit.positive? && staged.bytes > limit.megabytes
+          handed_off = bootdisk_ride.claim(vm_id, bootdisk_ticket_payload(vm_id, staged, target: target, root: root,
+                                                                                         node: node))
+        end
         return staged.bytes if handed_off
 
         received = node_client.fetch_url_to_path(url: staged.url, path: target, sha256: staged.sha256,
@@ -71,35 +75,31 @@ module ForemanHyperv
 
     # Task entrypoint: pull, attach, release ticket, then apply any held power-on.
     def bootdisk_finish_pull(ticket_key)
-      raw = Rails.cache.read(ticket_key)
-      raise ForemanHyperv::OperationRefused, BOOTDISK_CLAIM_GONE_REFUSAL if raw.blank?
+      ticket = nil
+      server = vm_id = attach_vm_id = nil
+      bootdisk_ride.finish(ticket_key) do |claimed|
+        ticket = claimed
+        # Wait for the SCVMM finish marker and resolve placement before pulling.
+        ticket = scvmm_bootdisk_resolve_ticket(ticket) if scvmm_management?
 
-      ticket = raw.with_indifferent_access
-      # Wait for the SCVMM finish marker and resolve placement before pulling.
-      ticket = scvmm_bootdisk_resolve_ticket(ticket) if scvmm_management?
+        server = bootdisk_find_machine(ticket[:vm_id])
+        if server.nil?
+          raise ForemanHyperv::OperationRefused.new(BOOTDISK_NO_MACHINE_REFUSAL,
+                                                    vm_id: sanitize_text(ticket[:vm_id]))
+        end
 
-      server = bootdisk_find_machine(ticket[:vm_id])
-      return bootdisk_refuse_missing_machine!(ticket) if server.nil?
-
-      vm_id = ticket[:vm_id]
-      # Attach uses the Hyper-V VMId; ticket keys remain under the original create id.
-      attach_vm_id = server.id
-      disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
-      begin
+        vm_id = ticket[:vm_id]
+        # Attach uses the Hyper-V VMId; ticket keys remain under the original create id.
+        attach_vm_id = server.id
+        disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
         bootdisk_pull_staged!(server, ticket)
         # The claim stays live through the attach. The SCVMM pull's resolve
         # already ran the ride's gate; the direct pull's gate rides the attach.
         gated = scvmm_management? ? server : nil
         server = attach_bootdisk_iso(disk_name, attach_vm_id, storage_id: ticket[:root], server: gated)
-        # Release the ticket before reading the power mark (ensure clears the mark).
-        Rails.cache.delete(ticket_key)
-        Rails.cache.delete(bootdisk_task_key(vm_id))
-        power_requested = Rails.cache.read(bootdisk_power_key(vm_id))
-        Rails.cache.delete(bootdisk_power_key(vm_id))
-      ensure
-        release_bootdisk_claim(vm_id)
+        true
       end
-      bootdisk_power_after_pull(server, power_requested, vm_id, attach_vm_id)
+      bootdisk_power_after_pull(server, ticket.power_requested, vm_id, attach_vm_id)
       true
     end
 
@@ -122,15 +122,7 @@ module ForemanHyperv
 
     # Defers start_vm while a bootdisk transfer ticket is active so the VM never boots without media.
     def start_vm(uuid)
-      return super if live_bootdisk_ticket(uuid).blank?
-
-      canonical = canonical_bootdisk_id(uuid)
-      Rails.cache.write(bootdisk_power_key(canonical), true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
-      # Re-check in case the ticket expired between the two cache reads.
-      if live_bootdisk_ticket(uuid).blank?
-        Rails.cache.delete(bootdisk_power_key(canonical))
-        return super
-      end
+      return super unless bootdisk_ride.defer_power(uuid)
 
       logger.info "Hyperv #{name}: the boot disk transfer owns #{uuid}; it answers for the power-on"
       true

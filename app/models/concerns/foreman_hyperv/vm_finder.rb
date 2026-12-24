@@ -15,7 +15,8 @@ module ForemanHyperv
       # it); the status window answers the badge's timeout span from the fleet
       # snapshot — one read per fleet, never per machine, in every mode; a warm
       # route answers lazily only inside PowerManager::Virt's 15 s constructor.
-      return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
+      machine = bootdisk_ride_machine(uuid)
+      return machine if machine
       return ForemanHyperv::StatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
 
       node = cluster_route_identity(uuid)
@@ -45,6 +46,10 @@ module ForemanHyperv
     end
 
     private
+
+    def bootdisk_ride_machine(uuid)
+      ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
+    end
 
     def find_vm_by_uuid_core(uuid)
       ::ComputeResource.instance_method(:find_vm_by_uuid).bind_call(self, uuid)

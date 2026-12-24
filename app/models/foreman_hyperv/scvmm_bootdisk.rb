@@ -124,15 +124,9 @@ module ForemanHyperv
       staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
       handed_off = false
       begin
-        Rails.cache.delete(bootdisk_power_key(vm_id))
-        Rails.cache.delete(bootdisk_task_key(vm_id))
-        key = bootdisk_ticket_key(vm_id)
-        Rails.cache.write(key, bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id),
-                          expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
-        task = dispatch_bootdisk_task(key)
-        raise ForemanHyperv::OperationRefused, format(_(BOOTDISK_HANDOFF_REFUSAL)) unless task
+        claimed = bootdisk_ride.claim(vm_id, bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id))
+        raise ForemanHyperv::OperationRefused, format(_(BOOTDISK_HANDOFF_REFUSAL)) unless claimed
 
-        remember_bootdisk_task(vm_id, task)
         handed_off = true
         staged.bytes
       ensure

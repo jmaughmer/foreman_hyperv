@@ -72,7 +72,8 @@ module ForemanHyperv
       return super unless scvmm_management?
 
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      return ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
+      machine = bootdisk_ride_machine(uuid)
+      return machine if machine
       return ForemanHyperv::StatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
 
       scvmm_find_vm_row(uuid)
