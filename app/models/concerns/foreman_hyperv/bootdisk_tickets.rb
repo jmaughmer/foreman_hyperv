@@ -98,8 +98,8 @@ module ForemanHyperv
     # retry. The alias is a durable identity fact (VMId → create-time id), not
     # part of the claim: a later rebuild still resolves through it, so it
     # stays until its own expiry.
-    def release_bootdisk_claim(vm_id)
-      canonical = canonical_bootdisk_id(vm_id)
+    def release_bootdisk_claim(vm_id, canonical_id: nil)
+      canonical = canonical_id || canonical_bootdisk_id(vm_id)
       [vm_id, canonical].uniq.each do |identity|
         [bootdisk_ticket_key(identity), bootdisk_power_key(identity), bootdisk_task_key(identity)].each do |key|
           Rails.cache.delete(key)
