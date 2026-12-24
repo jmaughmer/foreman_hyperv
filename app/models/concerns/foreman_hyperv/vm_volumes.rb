@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'bigdecimal'
 require 'fog/hyperv/utils/ps_quote'
 
 module ForemanHyperv
@@ -18,6 +19,7 @@ module ForemanHyperv
       rows = super
       return rows unless type.to_s == 'volumes'
 
+      normalize_volume_size_units!(rows, size_bytes: true, remove_unit: false)
       rows.each { |row| row[:_delete] = '1' if volume_removal?(row) }
       rows.reject { |row| volume_removal?(row) && row[:id].blank? && row[:identity].blank? }
     end
@@ -173,6 +175,33 @@ module ForemanHyperv
     end
 
     private
+
+    def normalize_volume_size_units!(rows, size_bytes: false, remove_unit: true)
+      rows = rows.values if rows.respond_to?(:values)
+      Array(rows).each do |row|
+        next unless row.respond_to?(:key?)
+
+        normalize_volume_size_unit!(row, size_bytes: size_bytes, remove_unit: remove_unit)
+        nested = row[:compute_attributes] || row['compute_attributes']
+        normalize_volume_size_unit!(nested, size_bytes: size_bytes, remove_unit: remove_unit) if nested.respond_to?(:key?)
+      end
+    end
+
+    def normalize_volume_size_unit!(row, size_bytes:, remove_unit:)
+      key = row.key?(:size_mb) ? :size_mb : 'size_mb'
+      return unless row.key?(key)
+
+      value = row[key]
+      row.delete(key) if remove_unit
+      return if value.blank?
+
+      bytes = (BigDecimal(value.to_s) * 1.megabyte).to_i
+      row[:size] = bytes
+      row[:size_bytes] = bytes if size_bytes
+    rescue ArgumentError
+      row[:size] = 0
+      row[:size_bytes] = 0 if size_bytes
+    end
 
     # The disk sizes in one round trip (lower-case path => bytes). A disk that cannot be read is
     # missing from the hash; nil means the whole read failed.

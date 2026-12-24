@@ -80,6 +80,8 @@ module ForemanHyperv
     def update_required?(old_attrs, new_attrs)
       old_cmp = old_attrs.deep_symbolize_keys
       new_cmp = new_attrs.deep_symbolize_keys
+      normalize_volume_size_units!(old_cmp[:volumes_attributes])
+      normalize_volume_size_units!(new_cmp[:volumes_attributes])
       return true if structural_change?(new_cmp)
 
       # The submission's MAC vocabulary is :registered_mac; the VM-side row

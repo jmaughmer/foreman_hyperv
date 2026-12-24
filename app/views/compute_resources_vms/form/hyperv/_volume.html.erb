@@ -19,8 +19,10 @@
   <%= text_f f, :path, label: _('Path'), disabled: f.object.persisted?,
              help_block: _('The VHD path the disk lands on. Blank inherits the machine\'s placement — ' \
                            'SCVMM puts it on the volume the machine landed on.') %>
-  <%= byte_size_f f, :size, label: _('Size'),
-           help_inline: _('Enter a whole GiB size larger than the current disk to expand.') %>
+  <%= f.hidden_field :size %>
+  <%= counter_f f, :size_mb, label: _('Size'), unit: 'MB', step: 1, min: 1,
+           help_inline: _('Enter a size larger than the current disk to expand. ' \
+                          'SCVMM rounds the request up to a whole GiB.') %>
 <% else -%>
 <% if f.object.persisted? -%>
 <%= f.hidden_field :id %>

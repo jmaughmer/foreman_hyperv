@@ -9,6 +9,11 @@ module FogExtensions
       # not a declared fog attribute, so it stays out of the composed request.
       attr_accessor :datastore
 
+      # The SCVMM form keeps MB input; expansion rounds up at the provider boundary.
+      def size_mb
+        size.to_f / 1.megabyte if size
+      end
+
       def size_bytes=(new_size)
         raise ArgumentError, _("Can't modify a physical disk") if disk
 

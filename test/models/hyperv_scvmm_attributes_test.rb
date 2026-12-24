@@ -213,6 +213,19 @@ class HypervScvmmAttributesTest < ActiveSupport::TestCase
     assert_not cr.update_required?(old, same)
   end
 
+  def test_an_unchanged_mb_form_row_is_not_an_update
+    current_bytes = 16_000 * 1_048_576
+    old = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => current_bytes } } }
+    same = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => current_bytes.to_s,
+                                                 'size_mb' => '16000' } } }
+    larger = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => current_bytes.to_s,
+                                                   'size_mb' => '20000' } } }
+
+    cr = ForemanHyperv::Hyperv.new
+    assert_not cr.update_required?(old, same)
+    assert cr.update_required?(old, larger)
+  end
+
   # Direct mode is byte-unchanged: the VHD-file pair still rides.
   def test_a_direct_disk_still_rides_the_vhd_file_pair
     service = ScvmmWireDouble.new(scvmm: false)

@@ -84,15 +84,25 @@ module ForemanHyperv
     end
 
     def scvmm_drive_expansion(identity, volume, drive)
-      new_bytes = volume[:size].to_i
+      requested_bytes = volume[:size].to_i
       raise ForemanHyperv::OperationRefused, _(DISK_IDENTITY_REFUSAL) unless drive
 
       current_bytes = drive[:size].to_i
+      return if requested_bytes == current_bytes
+      raise ForemanHyperv::OperationRefused, _(DISK_SHRINK_REFUSAL) if requested_bytes < current_bytes
+
+      new_bytes = scvmm_expansion_size_bytes(volume)
       return if new_bytes == current_bytes
-      raise ForemanHyperv::OperationRefused, _(DISK_SHRINK_REFUSAL) if new_bytes < current_bytes
       raise ForemanHyperv::OperationRefused, _(DISK_EXPAND_GIB_REFUSAL) unless (new_bytes % BYTES_PER_GIB).zero?
 
       { action: 'expand', hard_disk_drive_id: identity, size: new_bytes }
+    end
+
+    def scvmm_expansion_size_bytes(volume)
+      bytes = volume[:size].to_i
+      return bytes if volume[:size_mb].blank? || !bytes.positive?
+
+      ((bytes + BYTES_PER_GIB - 1) / BYTES_PER_GIB) * BYTES_PER_GIB
     end
 
     # The path is optional: without one the disk goes beside the machine's own.

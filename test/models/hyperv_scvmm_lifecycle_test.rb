@@ -425,6 +425,18 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
+  def test_an_mb_form_disk_create_keeps_the_requested_size
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    volumes = { '0' => { bus: '0', lun: '1', name: 'data1', size_mb: '16000' } }
+
+    cr.create_vm(create_attrs(volumes_attributes: volumes))
+
+    drives = cr.client.last_kwargs(:new_scvmm_vm)[:hard_drives]
+    assert_equal 1, drives.size
+    assert_equal 16_000 * 1_048_576, drives.first[:size]
+  end
+
   def test_the_create_names_the_machine_by_short_name_by_default
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])

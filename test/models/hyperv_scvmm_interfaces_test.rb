@@ -1111,6 +1111,35 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal %w[expand add], sent[:hard_drives].pluck(:action)
   end
 
+  def test_an_mb_form_expansion_rounds_up_to_a_whole_gib
+    current_bytes = 16_000 * 1_048_576
+    cr = saved_cr(get_scvmm_vm_display_summary: {
+                    network_adapters: [],
+                    hard_drives: [{ id: DRIVE_ID, size: current_bytes }]
+                  })
+
+    cr.save_vm(VM_GUID,
+               'volumes_attributes' => { '0' => { 'id' => DRIVE_ID, 'size' => current_bytes.to_s,
+                                                   'size_mb' => '20000' } })
+
+    sent = cr.client.last_kwargs(:edit_scvmm_vm_devices)
+    assert_equal [{ action: 'expand', hard_disk_drive_id: DRIVE_ID, size: 20 * GIB }], sent[:hard_drives]
+  end
+
+  def test_an_unchanged_mb_form_row_does_not_expand_the_disk
+    current_bytes = 16_000 * 1_048_576
+    cr = saved_cr(get_scvmm_vm_display_summary: {
+                    network_adapters: [],
+                    hard_drives: [{ id: DRIVE_ID, size: current_bytes }]
+                  })
+
+    cr.save_vm(VM_GUID,
+               'volumes_attributes' => { '0' => { 'id' => DRIVE_ID, 'size' => current_bytes.to_s,
+                                                   'size_mb' => '16000' } })
+
+    assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices)
+  end
+
   def test_a_refused_row_stops_the_whole_save_before_any_write
     cr = saved_cr(get_scvmm_vm_display_summary: device_summary)
 

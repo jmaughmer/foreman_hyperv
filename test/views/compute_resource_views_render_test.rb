@@ -505,6 +505,8 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     %w[name bus lun path size].each do |key|
       assert_includes volume, "host_compute_attributes_#{key}", "the SCVMM disk row renders #{key}"
     end
+    assert_includes volume, 'host_compute_attributes_size_mb',
+                    'the SCVMM disk row submits an explicit MB value'
   end
 
   # The OpenStruct leg above answers every method — the shape that hid the
