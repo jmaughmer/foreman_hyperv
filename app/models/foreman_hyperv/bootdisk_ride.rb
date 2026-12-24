@@ -32,7 +32,7 @@ module ForemanHyperv
       task = ForemanTasks::Task.find_by(id: task_id)
       return claimed if task && %w[stopped paused].exclude?(task.state)
 
-      abandon(claimed)
+      abandon(vm_id)
       nil
     end
 

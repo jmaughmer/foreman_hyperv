@@ -64,6 +64,30 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert_nil @ride.active?(UUID)
   end
 
+  test 'a stopped task retires the current replacement claim and its staged bytes' do
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
+    @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
+    discarded_nonces = []
+    ForemanHyperv::BootdiskTransfer.stubs(:discard).with do |nonce|
+      discarded_nonces << nonce
+      true
+    end
+    ForemanTasks::Task.stubs(:find_by).with do |id:|
+      next false unless id == 'ep-old'
+
+      @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+      true
+    end.returns(stub(state: 'stopped'))
+
+    assert_nil @ride.active?(UUID)
+
+    assert_equal ['new-nonce'], discarded_nonces
+    prefix = ForemanHyperv::BootdiskTickets
+    assert_nil Rails.cache.read("#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}")
+    assert_nil Rails.cache.read("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}")
+    assert_nil Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
+  end
+
   test 'the finder uses the ride adapter without dialing the machine' do
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-ride'))
     ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
