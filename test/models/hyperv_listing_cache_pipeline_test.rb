@@ -15,15 +15,19 @@ class HypervListingCachePipelineTest < ActiveSupport::TestCase
 
   class Servers
     attr_reader :calls
+    attr_accessor :error
 
-    def initialize(rows)
+    def initialize(rows, error: nil)
       @rows = rows
+      @error = error
       @calls = 0
     end
 
-    def all(_filters = {})
+    def all(filters = {})
       @calls += 1
-      @rows
+      raise @error if @error
+
+      @rows.respond_to?(:call) ? @rows.call(filters) : @rows
     end
 
     def load(_attributes)
@@ -113,6 +117,45 @@ class HypervListingCachePipelineTest < ActiveSupport::TestCase
 
     assert_equal 1, fog.nodes_collection.calls, 'the adapter shares node names across filters'
     assert_equal 2, fog.servers_collection.calls, 'each filter still reads machine rows live'
+  end
+
+  def test_public_listing_keeps_dropped_nodes_filter_specific_across_failure_recovery_and_cached_revisit
+    cache = VerdictCache.new
+    endpoint_rows = lambda do |filters|
+      [Vm.new(id: "endpoint-#{filters[:host]}", name: filters[:host])]
+    end
+    fog = Fog.new(endpoint_rows, node_names: %w[node1 node2])
+    node2_rows = lambda do |filters|
+      [Vm.new(id: "node2-#{filters[:host]}", name: "node2-#{filters[:host]}")]
+    end
+    node2_servers = Servers.new(node2_rows, error: Timeout::Error)
+    node2_fog = Fog.new([])
+    node2_fog.stubs(:servers).returns(node2_servers)
+    cr = build_cr(fog, cache)
+    cr.stubs(:endpoint_serves_node?).with('node1').returns(true)
+    cr.stubs(:endpoint_serves_node?).with('node2').returns(false)
+    cr.stubs(:client_for_node).with('node2').returns(node2_fog)
+    listing = cr.vms
+
+    first_rows = listing.all(host: 'one.example.com')
+
+    assert_equal ['one.example.com'], first_rows.map(&:name)
+    assert_equal ['node2'], cr.unreachable_cluster_computers
+
+    node2_servers.error = nil
+    second_rows = listing.all(host: 'two.example.com')
+
+    assert_equal ['two.example.com', 'node2-two.example.com'], second_rows.map(&:name)
+    assert_equal [], cr.unreachable_cluster_computers
+
+    cached_rows = listing.all(host: 'one.example.com')
+
+    assert_same first_rows, cached_rows, 'the cached filter revisits its original live rows'
+    assert_equal ['node2'], cr.unreachable_cluster_computers,
+                 'cached metadata belongs to that filter rather than the recovered filter'
+    assert_equal 1, fog.nodes_collection.calls, 'the adapter reads the node list only once'
+    assert_equal 2, fog.servers_collection.calls, 'only the two uncached filters read endpoint rows'
+    assert_equal 2, node2_servers.calls, 'the failed and recovered filters each read node2 once'
   end
 
   def test_public_listing_keeps_unreadable_marker_when_the_endpoint_read_raises
