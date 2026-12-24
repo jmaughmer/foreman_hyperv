@@ -369,7 +369,7 @@ module ForemanHyperv
       return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
 
       ForemanHyperv::LaneTake.take(name, 'cluster probe', 'asking the endpoint directly') do
-        @listing_pipeline.take_probe
+        @listing_pipeline.probe
       end
     end
   end

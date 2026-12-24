@@ -327,18 +327,17 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     assert_equal 0, @client_fog.rows_calls, 'likewise the endpoint rows'
   end
 
-  def test_the_node_list_crosses_the_future_as_plain_names
+  def test_the_machine_seam_returns_rows_and_dropped_node_metadata
     overlap = Overlap.new
     cr = build_cr(overlap: overlap)
-    pipeline = ForemanHyperv::ListingPipeline.start(cr)
+    pipeline = ForemanHyperv::ListingPipeline.start(cr, verdict: true)
 
-    names = pipeline.take_nodes
+    result = pipeline.machines
 
-    assert_equal %w[NODE1 NODE2], names,
-                 'the nodes future carries materialized names: a lazy collection would ' \
-                 'load through the closed hop client and open a shell nothing closes'
-    assert names.all?(String), 'plain data crosses the future'
-    assert_equal 1, @pipeline_fog.nodes_calls, 'the collection was read once, inside the hop'
+    assert_equal([VM_WEB01, PLAIN, NODE2_VM], result.rows.map { |vm| vm.id.to_s.downcase })
+    assert(result.rows.all?(VmDouble), 'the request client rehydrates the rows')
+    assert_equal [], result.dropped_nodes
+    assert_equal 1, @pipeline_fog.nodes_calls, 'the node collection was read once, inside the hop'
   end
 
   # ---- 3: the gate is the probe; stand-alone is honored, not taxed ----
@@ -394,18 +393,17 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
                  'the filtered listing re-read through the resource client, fresh'
   end
 
-  def test_the_row_list_crosses_the_future_as_plain_attributes
+  def test_the_machine_seam_rehydrates_rows_without_a_second_read
     overlap = Overlap.new
     cr = build_cr(overlap: overlap)
     pipeline = ForemanHyperv::ListingPipeline.start(cr, verdict: true)
 
-    rows = pipeline.take_rows
+    result = pipeline.machines
 
-    assert_equal [VM_WEB01, PLAIN], rows.pluck(:id),
-                 'the rows future carries plain attributes: a lazy collection would load through ' \
-                 'the closed hop client and open a shell nothing closes'
-    assert rows.all?(Hash), 'plain data crosses the future'
-    assert_equal 1, @pipeline_fog.rows_calls, 'the collection was read once, inside the hop'
+    assert_equal([VM_WEB01, PLAIN, NODE2_VM], result.rows.map { |vm| vm.id.to_s.downcase })
+    assert(result.rows.all?(VmDouble))
+    assert_equal 1, @pipeline_fog.rows_calls, 'the endpoint collection was read once, inside the hop'
+    assert_equal 0, @client_fog.rows_calls, 'the request client only rehydrates the answered rows'
   end
 
   def test_a_pipeline_that_cannot_compose_degrades_to_todays_sequential_path
@@ -534,21 +532,21 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     composed = []
     mutex = Mutex.new
-    Fog::Compute.expects(:new).times(3).with do |options|
+    Fog::Compute.expects(:new).times(4).with do |options|
       mutex.synchronize { composed << options }
       true
     end.returns(PipelineHopClient.new)
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
     assert_not_nil pipeline, 'the pin needs the pipeline to exist at all'
-    %i[take_probe take_nodes take_rows].each do |slot|
-      pipeline.public_send(slot)
+    [pipeline.method(:probe), pipeline.method(:machines)].each do |read|
+      read.call
     rescue StandardError
       nil
     end
 
-    assert_equal 3, composed.size,
-                 'the pipeline composes one client per launched hop (probe, node list, endpoint rows)'
+    assert_equal 4, composed.size,
+                 'three pipeline hops plus the request client used to rehydrate the rows'
     composed.each_with_index do |options, hop|
       assert_equal ForemanHyperv::Hyperv::WINRM_OPERATION_TIMEOUT, options[:hyperv_operation_timeout],
                    "pipeline hop #{hop + 1} was composed without hyperv_operation_timeout"
@@ -612,7 +610,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
     assert_not_nil pipeline, 'the pin needs the pipeline to exist at all'
-    %i[take_probe take_nodes take_rows].each { |slot| pipeline.public_send(slot) }
+    [pipeline.method(:probe), pipeline.method(:machines)].each(&:call)
 
     on_request_thread = 0
     on_request_thread += 1 while (call = begin
@@ -659,13 +657,13 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     )
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
-    assert_equal true, pipeline.take_probe
+    assert_equal true, pipeline.probe
     # The gate opens the node hop; the failing hop still closes its own client
     # on the way out. The rows hop stays unopened until a consumer asks — a
     # speculative shell nothing walks is the leak this pipeline exists to kill.
     2.times { assert_equal :closed, Timeout.timeout(5) { closed.pop } }
 
-    assert_empty pipeline.take_rows, 'the lazy rows hop answers on demand'
+    assert_empty pipeline.machines.rows, 'the lazy rows hop answers on demand'
     assert_equal :closed, Timeout.timeout(5) { closed.pop },
                  'and the taken hop closes its own client'
   end
@@ -707,7 +705,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     pipeline = ForemanHyperv::ListingPipeline.start(cr) { |_client| [] }
 
     consumer = Thread.new do
-      pipeline.take_probe
+      pipeline.probe
       :answered
     rescue RuntimeError => e
       e.message
