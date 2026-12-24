@@ -70,11 +70,15 @@ module ForemanHyperv
 
     # The complete machine listing: rows plus the nodes that could not answer.
     def machines(filters = {})
-      ClusterMachineListing.new(
-        @compute_resource,
-        nodes: -> { read_nodes },
-        rows: -> { read_rows }
-      ).call(filters)
+      build = lambda do
+        ClusterMachineListing.new(
+          @compute_resource,
+          nodes: -> { read_nodes },
+          rows: -> { read_rows }
+        )
+      end
+      listing = block_given? ? yield(build) : build.call
+      listing.call(filters)
     end
 
     # The membership answer consumed by endpoint identity.

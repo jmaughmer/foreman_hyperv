@@ -11,6 +11,8 @@ class HypervListingCachePipelineTest < ActiveSupport::TestCase
     end
   end
 
+  Node = Struct.new(:name)
+
   class Servers
     attr_reader :calls
 
@@ -30,16 +32,28 @@ class HypervListingCachePipelineTest < ActiveSupport::TestCase
   end
 
   class Nodes
+    attr_reader :calls
+
+    def initialize(names = [], error: nil)
+      @names = names
+      @error = error
+      @calls = 0
+    end
+
     def all
-      []
+      @calls += 1
+      raise @error if @error
+
+      @names.map { |name| Node.new(name) }
     end
   end
 
   class Fog
-    attr_reader :probe_calls, :servers_collection
+    attr_reader :probe_calls, :servers_collection, :nodes_collection
 
-    def initialize(rows)
+    def initialize(rows, node_names: [], nodes_error: nil)
       @servers_collection = Servers.new(rows)
+      @nodes_collection = Nodes.new(node_names, error: nodes_error)
       @probe_calls = 0
     end
 
@@ -53,7 +67,7 @@ class HypervListingCachePipelineTest < ActiveSupport::TestCase
     end
 
     def cluster_nodes
-      Nodes.new
+      @nodes_collection
     end
 
     def close; end
@@ -86,6 +100,29 @@ class HypervListingCachePipelineTest < ActiveSupport::TestCase
     cr.stubs(:flap_pause)
     cr.stubs(:endpoint_serves_node?).returns(true)
     cr
+  end
+
+  def test_public_listing_reuses_node_names_for_distinct_filters_on_one_enumerable
+    cache = VerdictCache.new
+    fog = Fog.new([], node_names: ['node1.example.com'])
+    cr = build_cr(fog, cache)
+    listing = cr.vms
+
+    listing.all(host: 'one.example.com')
+    listing.all(host: 'two.example.com')
+
+    assert_equal 1, fog.nodes_collection.calls, 'the adapter shares node names across filters'
+    assert_equal 2, fog.servers_collection.calls, 'each filter still reads machine rows live'
+  end
+
+  def test_public_listing_keeps_unreadable_marker_when_the_endpoint_read_raises
+    cache = VerdictCache.new
+    fog = Fog.new([], nodes_error: Timeout::Error)
+    cr = build_cr(fog, cache)
+    fog.servers_collection.stubs(:all).raises(SocketError)
+
+    assert_raises(SocketError) { cr.vms.all(host: 'one.example.com') }
+    assert_equal :unreadable, cr.unreachable_cluster_computers
   end
 
   def test_public_listing_uses_a_warm_verdict_without_caching_machine_rows

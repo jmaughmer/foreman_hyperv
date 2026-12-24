@@ -13,8 +13,12 @@ module ForemanHyperv
     end
 
     def call(filters = {})
+      @dropped_nodes = []
       names = node_names
-      return result(endpoint_vms(filters), :unreadable) if names.nil?
+      if names.nil?
+        @cr.unreachable_cluster_computers = :unreadable
+        return result(endpoint_vms(filters), :unreadable)
+      end
 
       seen = {}
       rows = []

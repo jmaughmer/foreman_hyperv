@@ -22,9 +22,9 @@ module ForemanHyperv
       end
 
       listing = if @pipeline
-                  @pipeline.machines(filters)
+                  @pipeline.machines(filters) { |build| @machine_listing ||= build.call }
                 else
-                  ClusterMachineListing.new(@cr).call(filters)
+                  (@machine_listing ||= ClusterMachineListing.new(@cr)).call(filters)
                 end
       @dropped_by_filter[key] = listing.dropped_nodes
       @cr.unreachable_cluster_computers = listing.dropped_nodes
