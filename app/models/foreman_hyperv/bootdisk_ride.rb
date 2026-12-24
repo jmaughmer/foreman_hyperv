@@ -18,10 +18,15 @@ module ForemanHyperv
       ticket_attributes[:claim_token] = token unless claim_token(ticket_attributes)
       key = ticket_key(canonical)
       claimed = nil
-      with_claim_lock(canonical) do
-        clear_deferred_state(vm_id)
-        clear_deferred_state(canonical) unless canonical == vm_id
+      with_claim_lock(canonical) do |owner|
+        keys = [vm_id, canonical].uniq.flat_map do |identity|
+          [power_key(identity), task_key(identity)]
+        end
+        next false unless delete_keys_if_locked(keys, canonical, owner)
+
         Rails.cache.write(key, ticket_attributes, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+        next false unless claim_lock_owned?(canonical, owner)
+
         claimed = ride_ticket(key, canonical, ticket_attributes, claim_id: canonical)
       end
       return nil unless claimed
@@ -232,11 +237,6 @@ module ForemanHyperv
       claim_lock_owned?(canonical, owner)
     end
 
-    def clear_deferred_state(vm_id)
-      Rails.cache.delete(power_key(vm_id))
-      Rails.cache.delete(task_key(vm_id))
-    end
-
     def dispatch(key, token)
       ForemanTasks.async_task(ForemanHyperv::BootdiskPull, @compute_resource.id, key, token)
     rescue StandardError => e
@@ -249,10 +249,15 @@ module ForemanHyperv
       return unless task.respond_to?(:id) && task.id.present?
 
       task_id = task.id
-      written = with_claim_lock(claimed.canonical_id, attempts: CLAIM_LOCK_ATTEMPTS) do
+      written = with_claim_lock(claimed.canonical_id, attempts: CLAIM_LOCK_ATTEMPTS) do |owner|
         next false unless ticket_matches?(claimed)
 
-        Rails.cache.write(task_key(claimed.claim_id), task_id, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+        key = task_key(claimed.claim_id)
+        Rails.cache.write(key, task_id, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+        unless claim_lock_owned?(claimed.canonical_id, owner)
+          Rails.cache.delete(key) if Rails.cache.read(key).to_s == task_id.to_s
+          next false
+        end
         true
       end
       written ? task_id : nil
