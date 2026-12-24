@@ -9,24 +9,26 @@ module ForemanHyperv
     end
 
     def claim(vm_id, attributes)
+      canonical = canonical_id(vm_id)
       clear_deferred_state(vm_id)
-      key = ticket_key(vm_id)
+      clear_deferred_state(canonical) unless canonical == vm_id
+      key = ticket_key(canonical)
       Rails.cache.write(key, attributes, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+      claimed = RideTicket.new(key: key, vm_id: vm_id, canonical_id: canonical, attributes: attributes)
       task = dispatch(key)
       return nil unless task
 
-      remember_task(vm_id, task)
-      RideTicket.new(key: key, vm_id: vm_id, canonical_id: canonical_id(vm_id), attributes: attributes)
+      remember_task(canonical, task)
+      claimed
     end
 
     # rubocop:disable-next Style/ReturnNilInPredicateMethodDefinition
     def active?(vm_id)
       canonical = canonical_id(vm_id)
-      raw = ticket(canonical)
-      return nil if raw.blank?
+      claimed, claim_id = ticket_for(vm_id, canonical)
+      return nil unless claimed
 
-      claimed = ride_ticket(ticket_key(canonical), canonical, raw)
-      task_id = Rails.cache.read(task_key(canonical))
+      task_id = Rails.cache.read(task_key(claim_id))
       return claimed if task_id.blank? || !defined?(ForemanTasks::Task)
 
       task = ForemanTasks::Task.find_by(id: task_id)
@@ -51,7 +53,8 @@ module ForemanHyperv
       raw = Rails.cache.read(ticket_key)
       raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL if raw.blank?
 
-      claimed = ride_ticket(ticket_key, canonical_id(raw[:vm_id]), raw)
+      attributes = raw.with_indifferent_access
+      claimed = ride_ticket(ticket_key, canonical_id(attributes[:vm_id]), attributes)
       result = yield(claimed)
       consume_power(claimed)
       result
@@ -86,16 +89,30 @@ module ForemanHyperv
         return ride_ticket(ticket_key(vm_id), canonical_id(vm_id), attributes)
       end
 
-      canonical = canonical_id(value)
+      ticket_for(value, canonical_id(value)).first
+    end
+
+    def ticket_for(vm_id, canonical)
       raw = ticket(canonical)
-      raw.blank? ? nil : ride_ticket(ticket_key(canonical), canonical, raw)
+      claim_id = canonical
+      if raw.blank? && canonical != vm_id
+        claim_id = vm_id
+        raw = ticket(vm_id)
+      end
+      return [nil, claim_id] if raw.blank?
+
+      [ride_ticket(ticket_key(claim_id), canonical, raw), claim_id]
     end
 
     def consume_power(ticket)
       Rails.cache.delete(ticket.key)
-      Rails.cache.delete(task_key(ticket.vm_id))
-      ticket.power_requested = Rails.cache.read(power_key(ticket.vm_id))
-      Rails.cache.delete(power_key(ticket.vm_id))
+      power = Rails.cache.read(power_key(ticket.canonical_id))
+      power = Rails.cache.read(power_key(ticket.vm_id)) if power.blank? && ticket.canonical_id != ticket.vm_id
+      ticket.power_requested = power
+      [ticket.canonical_id, ticket.vm_id].uniq.each do |claim_id|
+        Rails.cache.delete(task_key(claim_id))
+        Rails.cache.delete(power_key(claim_id))
+      end
     end
 
     def clear_deferred_state(vm_id)
@@ -139,6 +156,10 @@ module ForemanHyperv
 
     def canonical_id(vm_id)
       @compute_resource.send(:canonical_bootdisk_id, vm_id)
+    rescue StandardError => e
+      logger.warn "Hyperv #{@compute_resource.name}: the boot disk identity alias for #{vm_id} could not be read " \
+                  "(#{e.message}); the raw claim key is used"
+      vm_id
     end
 
     def ticket(vm_id)

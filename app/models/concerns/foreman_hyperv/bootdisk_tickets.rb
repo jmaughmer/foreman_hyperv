@@ -100,8 +100,10 @@ module ForemanHyperv
     # stays until its own expiry.
     def release_bootdisk_claim(vm_id)
       canonical = canonical_bootdisk_id(vm_id)
-      [bootdisk_ticket_key(canonical), bootdisk_power_key(canonical), bootdisk_task_key(canonical)].uniq.each do |key|
-        Rails.cache.delete(key)
+      [vm_id, canonical].uniq.each do |identity|
+        [bootdisk_ticket_key(identity), bootdisk_power_key(identity), bootdisk_task_key(identity)].each do |key|
+          Rails.cache.delete(key)
+        end
       end
     end
 

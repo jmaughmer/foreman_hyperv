@@ -88,6 +88,80 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert_nil Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
   end
 
+  test 'an SCVMM rebuild claim rides the durable identity alias' do
+    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
+    @compute.hyperv_management_mode = 'scvmm'
+    prefix = ForemanHyperv::BootdiskTickets
+    alias_key = "#{prefix::BOOTDISK_ALIAS_PREFIX}7/#{UUID.downcase}"
+    Rails.cache.write(alias_key, scvmm_id.downcase)
+    staged = ForemanHyperv::BootdiskTransfer::Staged.new(
+      nonce: 'rebuild-nonce', url: 'https://example.com/rebuild-nonce.iso', sha256: 'a' * 64, bytes: 123
+    )
+    ForemanHyperv::BootdiskTransfer.stubs(:ensure_roots!)
+    ForemanHyperv::BootdiskTransfer.stubs(:stage).returns(staged)
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-rebuild'))
+    ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
+
+    assert_equal 123, @compute.iso_upload(__FILE__, UUID)
+
+    ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}#{scvmm_id.downcase}"
+    power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{scvmm_id.downcase}"
+    assert_equal 'rebuild-nonce', Rails.cache.read(ticket_key)[:nonce]
+    assert_nil Rails.cache.read("#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}")
+    claimed = @compute.live_bootdisk_ticket(UUID)
+    refute_nil claimed
+    assert_equal UUID, claimed[:vm_id]
+    assert_equal scvmm_id, claimed.canonical_id
+    assert @compute.start_vm(UUID)
+    assert Rails.cache.read(power_key)
+  end
+
+  test 'an alias read failure after dispatch leaves a usable claim' do
+    original_read = Rails.cache.method(:read)
+    dispatched = false
+    Rails.cache.define_singleton_method(:read) do |key|
+      raise 'alias cache unavailable' if dispatched && key.to_s.include?('/bootdisk_alias/')
+
+      original_read.call(key)
+    end
+    ForemanTasks.stubs(:async_task).with do |_klass, _cr_id, _key|
+      dispatched = true
+      true
+    end.returns(stub(id: 'ep-alias'))
+    ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
+
+    ticket = @ride.claim(UUID, { vm_id: UUID, nonce: 'alias-nonce' })
+
+    refute_nil ticket
+    assert_equal UUID, ticket.canonical_id
+    assert_equal 'ep-alias', Rails.cache.read("#{ForemanHyperv::BootdiskTickets::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
+    assert_equal ticket.key, @ride.active?(UUID).key
+  ensure
+    Rails.cache.define_singleton_method(:read, original_read) if original_read
+  end
+
+  test 'finish preserves canonical identity for string-key cache tickets' do
+    prefix = ForemanHyperv::BootdiskTickets
+    ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}"
+    power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}"
+    Rails.cache.write(ticket_key, { 'vm_id' => UUID, 'nonce' => 'string-nonce' })
+    Rails.cache.write(power_key, true)
+    ForemanHyperv::BootdiskTransfer.stubs(:discard)
+    claimed = nil
+
+    result = @ride.finish(ticket_key) do |ticket|
+      claimed = ticket
+      :finished
+    end
+
+    assert_equal :finished, result
+    assert_equal UUID, claimed.canonical_id
+    assert_equal UUID, claimed[:vm_id]
+    assert claimed.power_requested
+    assert_nil Rails.cache.read(ticket_key)
+    assert_nil Rails.cache.read(power_key)
+  end
+
   test 'the finder uses the ride adapter without dialing the machine' do
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-ride'))
     ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
