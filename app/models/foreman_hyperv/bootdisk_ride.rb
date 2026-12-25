@@ -60,7 +60,7 @@ module ForemanHyperv
 
     def finish(ticket_key, claim_token = nil)
       raw = Rails.cache.read(ticket_key)
-      unless raw.present?
+      if raw.blank?
         BootdiskTransfer.discard(claim_token) if claim_token.present?
         raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
       end
@@ -75,7 +75,9 @@ module ForemanHyperv
       claim_id = claim_id_for_ticket(ticket_key, attributes[:vm_id], canonical)
       task_id = Rails.cache.read(task_key(claim_id))
       claimed = ride_ticket(ticket_key, canonical, attributes, claim_id: claim_id, task_id: task_id)
-      raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL unless current_claim?(claimed)
+      unless current_claim?(claimed)
+        raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
+      end
 
       result = yield(claimed)
       retire_claim(claimed, consume_power: true)
@@ -203,9 +205,7 @@ module ForemanHyperv
 
     def deferred_power(ticket)
       power = Rails.cache.read(power_key(ticket.canonical_id))
-      if power.blank? && ticket.canonical_id != ticket.vm_id
-        power = Rails.cache.read(power_key(ticket.vm_id))
-      end
+      power = Rails.cache.read(power_key(ticket.vm_id)) if power.blank? && ticket.canonical_id != ticket.vm_id
       power
     end
 
@@ -262,15 +262,17 @@ module ForemanHyperv
       end
       written ? task_id : nil
     rescue StandardError => e
-      logger.warn "Hyperv #{@compute_resource.name}: the boot disk ride for #{claimed.vm_id} runs without a recorded task " \
-                  "(#{e.message}); a stalled ride then clears only at its TTL"
+      logger.warn "Hyperv #{@compute_resource.name}: the boot disk ride for #{claimed.vm_id} " \
+                  "runs without a recorded task (#{e.message}); " \
+                  'a stalled ride then clears only at its TTL'
       nil
     end
 
     def with_claim_lock(canonical, attempts: 1)
       owner = SecureRandom.hex(16)
       attempts.times do |attempt|
-        acquired = Rails.cache.write(claim_lock_key(canonical), owner, unless_exist: true,
+        acquired = Rails.cache.write(claim_lock_key(canonical), owner,
+                                     unless_exist: true,
                                      expires_in: BootdiskTickets::BOOTDISK_CLAIM_LOCK_TTL)
         next unless acquired
 

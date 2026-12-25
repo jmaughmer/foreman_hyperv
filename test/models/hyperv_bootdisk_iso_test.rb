@@ -1175,7 +1175,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ep = ForemanTasks.dynflow.world.persistence.load_execution_plan(task.external_id)
     assert run_steps(ep).any?, 'the token-bearing task must also schedule its run step'
     assert_equal :success, ep.result
-    assert_equal [['TK-9', nil], ['TK-10', 'claim-10']], finished
+    assert_equal [['TK-9', nil], %w[TK-10 claim-10]], finished
   end
 
   # ---- light media (the small config image) ----------------------------------------
