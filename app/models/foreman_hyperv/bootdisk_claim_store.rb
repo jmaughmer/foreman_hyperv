@@ -226,6 +226,8 @@ module ForemanHyperv
         raw = Rails.cache.read(ticket_key(vm_id))
       end
       return nil if raw.blank? || !raw.is_a?(Hash)
+      raise CacheError, 'exact claim has no generation counter' if raw.with_indifferent_access[:claim_generation].present?
+
       key = ticket_key(claim_id)
       build_legacy_state(canonical, claim_id, raw, key,
                          legacy_keys: legacy_identity_keys(vm_id, canonical, claim_id, raw))
