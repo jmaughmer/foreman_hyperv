@@ -335,19 +335,22 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert_equal 'ep-new', Rails.cache.read("#{ForemanHyperv::BootdiskTickets::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
   end
 
-  test 'a replacement between retirement keys survives lock expiry' do
+  test 'a replacement between exact retirement keys survives TTL expiry' do
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
     old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
     prefix = ForemanHyperv::BootdiskTickets
     power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}"
-    lock_key = "#{prefix::BOOTDISK_CLAIM_LOCK_PREFIX}#{UUID.downcase}"
+    digest = Digest::SHA256.hexdigest('old-nonce')
+    ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}/claim/#{digest}"
+    lock_key = Rails.cache.store.keys.find { |key| key.include?('/active/') }
+    assert lock_key
     Rails.cache.write(power_key, true)
     original_delete = Rails.cache.method(:delete)
     ride = @ride
     replaced = false
     Rails.cache.define_singleton_method(:delete) do |key|
       result = original_delete.call(key)
-      if key.to_s == old.key && !replaced
+      if key.to_s == ticket_key && !replaced
         replaced = true
         original_delete.call(lock_key)
         ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
@@ -364,6 +367,71 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert Rails.cache.read(power_key)
   ensure
     Rails.cache.define_singleton_method(:delete, original_delete) if original_delete
+  end
+
+  test 'native claim records use generation and SHA256 token keys' do
+    ticket = @ride.claim(UUID, vm_id: UUID, nonce: 'native-token')
+    assert ticket
+    keys = exact_keys(UUID, 'native-token')
+    digest = Digest::SHA256.hexdigest('native-token')
+
+    assert Rails.cache.read(keys[:ticket]).is_a?(Hash)
+    assert_equal ticket.task_id, Rails.cache.read(keys[:task])
+    assert Rails.cache.store.keys.any? { |key| key.include?('/generation/') && key.end_with?("/active/#{digest}") }
+    assert @ride.defer_power(UUID)
+    assert_equal true, Rails.cache.read(keys[:power])
+
+    @ride.finish(ticket.key, 'native-token')
+    assert_nil Rails.cache.read(keys[:ticket])
+    assert_nil Rails.cache.read(keys[:task])
+    assert_nil Rails.cache.read(keys[:power])
+    assert_nil @ride.active?(UUID)
+  end
+
+  test 'claim fails closed without the native cache increment' do
+    Rails.cache.stubs(:increment).raises(NoMethodError.new('increment unavailable'))
+
+    assert_raises(ForemanHyperv::OperationRefused) { @ride.claim(UUID, vm_id: UUID, nonce: 'no-increment') }
+    assert_empty Rails.cache.store.keys.grep(%r{/claim/})
+  end
+
+  test 'TTL expiry before old finish cannot delete replacement records' do
+    old = @ride.claim(UUID, vm_id: UUID, nonce: 'old-ttl')
+    old_keys = exact_keys(UUID, 'old-ttl')
+    Rails.cache.delete(old_keys[:ticket])
+    replacement = @ride.claim(UUID, vm_id: UUID, nonce: 'new-ttl')
+    assert replacement
+    ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
+
+    assert_raises(ForemanHyperv::OperationRefused) { @ride.finish(old.key, 'old-ttl') }
+    assert_equal 'new-ttl', @ride.active?(UUID)[:nonce]
+    assert Rails.cache.read(exact_keys(UUID, 'new-ttl')[:ticket])
+  end
+
+  test 'stale native abandon retires only the captured generation' do
+    old = @ride.claim(UUID, vm_id: UUID, nonce: 'old-abandon')
+    replacement = @ride.claim(UUID, vm_id: UUID, nonce: 'new-abandon')
+    assert replacement
+    ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
+
+    refute @ride.abandon(old)
+    assert_nil Rails.cache.read(exact_keys(UUID, 'old-abandon')[:ticket])
+    assert_equal 'new-abandon', @ride.active?(UUID)[:nonce]
+    assert Rails.cache.read(exact_keys(UUID, 'new-abandon')[:ticket])
+  end
+
+  test 'dispatch failure retires the exact claim and returns nil' do
+    ForemanTasks.stubs(:async_task).returns(nil)
+
+    assert_nil @ride.claim(UUID, vm_id: UUID, nonce: 'dispatch-failure')
+    assert_empty Rails.cache.store.keys.grep(%r{/claim/})
+    assert_nil @ride.active?(UUID)
+  end
+
+  def exact_keys(vm_id, token)
+    keys = ride_keys(vm_id)
+    digest = Digest::SHA256.hexdigest(token)
+    keys.transform_values { |key| "#{key}/claim/#{digest}" }
   end
 
   def ride_keys(identity)

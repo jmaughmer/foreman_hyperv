@@ -1882,20 +1882,17 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_equal 0, machine.starts.to_i
   end
 
-  test 'a crashed claim lock expires for the next claim' do
+  test 'a failed dispatch releases the exact claim for the next claim' do
     cr, = build_cr(FogBootdisk.new)
-    lock_key = "foreman_hyperv/bootdisk_claim/#{UUID}"
-    Rails.cache.write(lock_key, 'crashed-owner')
-    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-new'))
+    ForemanTasks.stubs(:async_task).returns(nil)
 
-    assert_nil cr.bootdisk_ride.claim(UUID, { vm_id: UUID, nonce: 'blocked' })
-    Rails.cache.delete(lock_key)
+    assert_nil cr.bootdisk_ride.claim(UUID, { vm_id: UUID, nonce: 'failed' })
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-new'))
     ticket = cr.bootdisk_ride.claim(UUID, { vm_id: UUID, nonce: 'recovered' })
 
     refute_nil ticket
     assert_equal 'recovered', Rails.cache.read(ticket.key)[:nonce]
   ensure
-    Rails.cache.delete(lock_key) if lock_key
     Rails.cache.delete(ticket.key) if ticket
   end
 
