@@ -616,7 +616,6 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     end
 
     cr = PipelineCr.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
-    cr.stubs(:cached_cluster_verdict).returns(true)
     cr.stubs(:client).returns(client_class.new(closed))
     cr.stubs(:endpoint_serves_node?).returns(true)
     cr.stubs(:fresh_endpoint_client).returns(
@@ -625,7 +624,10 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       client_class.new(closed)
     )
 
-    assert_empty cr.vms.all.to_a, 'the public listing answers through its live fallback'
+    pipeline = ForemanHyperv::ListingPipeline.start(cr)
+    assert_equal true, pipeline.probe
+    rows = ForemanHyperv::BoundedFanOut.map([nil], limit: 1) { pipeline.machines.rows }.first
+    assert_empty rows, 'the bounded public listing answers through its live fallback'
 
     request_thread = Thread.current.object_id
     row_close_thread = Timeout.timeout(5) { closed.pop }
