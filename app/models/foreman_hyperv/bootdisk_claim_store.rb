@@ -68,7 +68,7 @@ module ForemanHyperv
       raise CacheError, 'invalid generation token' if token_id.empty?
       key = token_ticket_key(canonical, token_id)
       raw = Rails.cache.read(key)
-      return nil if raw.blank?
+      return legacy_current(canonical, vm_id) if raw.blank?
       active = Rails.cache.read(active_key(canonical, generation, token_id)).to_s == token_id
       return nil if active_only && !active
       build_state(canonical, canonical, raw, key, generation: generation, token_id: token_id, active: active)
@@ -117,7 +117,7 @@ module ForemanHyperv
     end
 
     def defer_power(state)
-      return :unsafe unless state&.active?
+      return :unsafe unless state&.active? && current_matches?(state, active: true)
       state = migrate(state) if state.legacy?
       return :unsafe unless state && current_matches?(state, active: true)
       written = write_if_absent(state.power_key, true, BootdiskTickets::BOOTDISK_TICKET_TTL)
@@ -235,7 +235,7 @@ module ForemanHyperv
 
     def legacy_identity_keys(vm_id, canonical, claim_id, raw)
       attributes = raw.with_indifferent_access
-      [vm_id, canonical, claim_id, attributes[:raw_vm_id]].compact.uniq.flat_map do |identity|
+      [vm_id, canonical, claim_id, attributes[:raw_vm_id], attributes[:vm_id]].compact.uniq.flat_map do |identity|
         [ticket_key(identity), task_key(identity), power_key(identity)]
       end
     end

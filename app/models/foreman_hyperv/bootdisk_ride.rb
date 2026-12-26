@@ -102,6 +102,9 @@ module ForemanHyperv
           raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
         end
 
+        unless @claims.current_matches?(original, active: true)
+          raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
+        end
         state = @claims.migrate(state) if state.legacy?
         unless state && @claims.current_matches?(state, active: true)
           raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
@@ -135,6 +138,11 @@ module ForemanHyperv
       return true unless state
 
       original = state
+      unless @claims.current_matches?(original, active: false)
+        retire_safely(original)
+        discard_claim_tokens(claim_token_for(original)) if explicit
+        return false
+      end
       state = @claims.migrate(state) if state.legacy?
       unless state && @claims.current_matches?(state, active: false)
         retire_safely(state) if state

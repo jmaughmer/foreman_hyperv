@@ -17,7 +17,9 @@ module TestSupport
       @store[key]
     end
 
-    def write(key, value, unless_exist: false, **_opts)
+    def write(key, value, options = nil, unless_exist: false, **opts)
+      options = (options || {}).merge(opts)
+      unless_exist = options.fetch(:unless_exist, unless_exist)
       return false if unless_exist && @store.key?(key)
 
       @store[key] = value
