@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'timeout'
 
 class BoundedFanOutTest < ActiveSupport::TestCase
   def test_answers_keep_the_order_of_the_items
@@ -13,9 +14,92 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     assert_empty ForemanHyperv::BoundedFanOut.map([], limit: 2) { flunk }
   end
 
-  def test_an_error_the_block_does_not_rescue_reaches_the_caller
-    assert_raises(ArgumentError) do
-      ForemanHyperv::BoundedFanOut.map([2], limit: 1) { |item, _index| raise ArgumentError, 'boom' if item == 2 }
+  def test_an_error_the_block_does_not_rescue_reaches_the_caller_with_its_identity
+    error = ArgumentError.new('boom')
+
+    raised = assert_raises(ArgumentError) do
+      ForemanHyperv::BoundedFanOut.map([2], limit: 1) { |_item, _index| raise error }
     end
+
+    assert_same error, raised
+  end
+
+  def test_the_worker_limit_is_bounded_and_every_source_runs_once
+    active = 0
+    maximum = 0
+    seen = Queue.new
+    mutex = Mutex.new
+    items = (1..24).to_a
+
+    answers = ForemanHyperv::BoundedFanOut.map(items, limit: 8) do |item, _index|
+      mutex.synchronize do
+        active += 1
+        maximum = [maximum, active].max
+      end
+      sleep 0.01
+      seen << item
+      mutex.synchronize { active -= 1 }
+      item
+    end
+
+    assert_equal items, answers
+    assert_equal items.sort, seen.size.times.map { seen.pop(true) }.sort
+    assert_operator maximum, :<=, 8
+  end
+
+  def test_a_worker_killed_before_an_answer_is_a_bounded_error
+    error = assert_raises(RuntimeError) do
+      Timeout.timeout(2) do
+        ForemanHyperv::BoundedFanOut.map([1], limit: 1) { Thread.current.kill }
+      end
+    end
+
+    assert_match(/died/, error.message)
+  end
+
+  def test_real_native_queue_push_and_close_failures_keep_ordered_unique_results
+    failing_queue = Class.new(Queue) do
+      def <<(entry)
+        super
+        raise IOError, 'push failed'
+      end
+
+      def close
+        super
+        raise IOError, 'close failed'
+      end
+    end.new
+    ForemanHyperv::BoundedFanOut.stubs(:new_queue).returns(failing_queue)
+    seen = Queue.new
+
+    answers = Timeout.timeout(2) do
+      ForemanHyperv::BoundedFanOut.map([1, 2, 3], limit: 2) do |item, _index|
+        seen << item
+        item * 2
+      end
+    end
+
+    assert_equal [2, 4, 6], answers
+    assert_equal [1, 2, 3], seen.size.times.map { seen.pop(true) }.sort
+  end
+
+  def test_a_queue_failure_does_not_replace_the_original_block_exception
+    failing_queue = Class.new(Queue) do
+      def <<(_entry)
+        raise IOError, 'push failed'
+      end
+
+      def close
+        raise IOError, 'close failed'
+      end
+    end.new
+    ForemanHyperv::BoundedFanOut.stubs(:new_queue).returns(failing_queue)
+    error = RuntimeError.new('original')
+
+    raised = assert_raises(RuntimeError) do
+      Timeout.timeout(2) { ForemanHyperv::BoundedFanOut.map([1], limit: 1) { raise error } }
+    end
+
+    assert_same error, raised
   end
 end

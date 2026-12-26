@@ -4,44 +4,22 @@ require 'test_helper'
 require_relative '../support/winrm_budget_helper'
 require_relative '../support/recording_client'
 
-# the listing's endpoint-side reads run CONCURRENTLY, and the page
-# consumes exactly what it started.
+# The listing facade is synchronous; BoundedFanOut is the only overlapping
+# read pool. The operator-selected tradeoff gives up the old cold probe/node/
+# row overlap, while the public listing, cache, fallback, and wire contracts
+# remain pinned here.
 #
-# The reason: the VM tab runs FIVE hops before its fan-out even begins —
-# cluster probe, cluster node list, endpoint Get-VM, then the
-# already-parallel other-node reads. Cold loads pay the SUM of the
-# cold hops; fusing the endpoint-side hops into the fan-out window turns a
-# page into its SLOWEST single hop instead.
-#
-# What this suite pins, in the order the claims get stronger:
-#
-#   1. the gate answers FIRST and the cluster's reads fly together behind it —
-#      fakes count the maximum reads active at any instant and the sequential
-#      ladder measures exactly 1; a cold page pays the probe RTT once, then
-#      waits for its slowest chained hop;
-#   2. the listing CONSUMES what it started: the node list and endpoint rows
-#      come from the speculative reads (the resource's own client answers
-#      ZERO remote reads for them) — no read is done twice;
-#   3. the gate is the PROBE: the tri-state is answered from the probe future
-#      (once), and a stand-alone endpoint pays the gate ALONE — the reads a
-#      no-gate would discard never start (a failed speculative node list must
-#      not warn on a resource that has no cluster);
-#   4. the safety valves: non-default filters never ride a speculative read;
-#      a pipeline that cannot compose degrades to today's sequential path
-#      verbatim; ClusterNodeServers built directly knows nothing of the
-#      pipeline; a failed probe hop is named once and the endpoint is asked
-#      directly, and only a direct ask that itself raises folds to
-#      stand-alone with the established text;
-#   5. the unbounded Future#value pop (the page thread's wait) is only safe
-#      because EVERY pipeline hop client carries the the contract WinRM waits —
-#      pinned so a future wire-option change cannot silently strip them and
-#      leave the hops riding the gem's own timeout guesses (what the contract
-#      refused), a stalled cold hop holding a page thread past any bound
-#      this plugin guarantees;
+#   1. the gate answers FIRST and bounded node fan-out overlaps behind it;
+#   2. the listing consumes the facade reads exactly once, without a second
+#      read through the resource's own client;
+#   3. the gate is the PROBE: its tri-state is consumed once, and a stand-alone
+#      endpoint pays the gate ALONE without starting discarded reads;
+#   4. the safety valves cover filters, composition failure, direct
+#      ClusterNodeServers use, and direct probe/role fallbacks;
+#   5. every composed client carries the contract WinRM waits. There is no
+#      Future pop; the synchronous WAN budget is proved separately;
 #   6. the frozen WinRM shell budget (vms_standalone: 1 shell) holds on the
-#      cold stand-alone page, counted across EVERY client the page composes —
-#      the probe is the WQL ledger's, and the one shell is the listing's own
-#      Get-VM.
+#      cold stand-alone page, counted across EVERY client the page composes.
 class HypervListingPipelineTest < ActiveSupport::TestCase
   include WinRmBudgetHelper
 
@@ -122,7 +100,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     attr_reader :probe_calls, :nodes_calls, :rows_calls, :start_log
 
     def initialize(overlap:, machines:, node_names:, sleep_s: 0.15,
-                   supports: true, nodes_error: nil, probe_error: nil, kill_probe: false)
+                   supports: true, nodes_error: nil, probe_error: nil, kill_rows: false)
       @overlap = overlap
       @machines = machines
       @node_names = node_names
@@ -130,7 +108,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       @supports = supports
       @nodes_error = nodes_error
       @probe_error = probe_error
-      @kill_probe = kill_probe
+      @kill_rows = kill_rows
       @probe_calls = 0
       @nodes_calls = 0
       @rows_calls = 0
@@ -163,10 +141,14 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       read(:probe) do
         raise @probe_error if @probe_error
 
-        if @kill_probe
-          # The hop thread dies between the read and its answer landing:
-          # Thread#kill runs no rescue, so only what the hop does on the way
-          # OUT can answer the consumer waiting on this hop's future.
+        @supports
+      end
+    end
+
+    def all_rows
+      @rows_calls += 1
+      read(:rows) do
+        if @kill_rows
           victim = Thread.current
           killer = Thread.new do
             sleep 0.05
@@ -175,14 +157,8 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
           sleep 1
           killer.join
         end
-
-        @supports
+        @machines
       end
-    end
-
-    def all_rows
-      @rows_calls += 1
-      read(:rows) { @machines }
     end
 
     private
@@ -257,7 +233,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   end
 
   def build_cr(overlap:, supports: true, nodes_error: nil, probe_error: nil,
-               sleep_s: 0.15, fresh_client_error: nil, kill_probe: false)
+               sleep_s: 0.15, fresh_client_error: nil, kill_rows: false)
     nodes = %w[NODE1 NODE2]
     @client_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
                                   node_names: nodes, sleep_s: sleep_s, supports: supports,
@@ -265,7 +241,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     @pipeline_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
                                     node_names: nodes, sleep_s: sleep_s, supports: supports,
                                     nodes_error: nodes_error, probe_error: probe_error,
-                                    kill_probe: kill_probe)
+                                    kill_rows: kill_rows)
     node_fogs = {
       'node2' => EndpointFog.new(overlap: overlap, machines: node2_machines,
                                  node_names: nodes, sleep_s: sleep_s)
@@ -292,7 +268,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
   # ---- 1: the gate answers first, then the cluster reads overlap ----
 
-  def test_the_cold_page_pays_the_gate_first_and_the_cluster_reads_overlap
+  def test_the_cold_page_pays_the_gate_first_and_bounded_node_reads_overlap
     overlap = Overlap.new
     cr = build_cr(overlap: overlap)
 
@@ -300,9 +276,8 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     assert_includes ids, NODE2_VM
     assert_operator overlap.max_active, :>=, 2,
-                    'the node list and the endpoint rows fly together behind the gate; ' \
-                    'the sequential ladder measures exactly 1 — that is the cold-hop SUM ' \
-                    'the workstation user waits through'
+                    'bounded node fan-out overlaps after the synchronous gate; the old cold ' \
+                    'probe/node/row overlap is the explicitly removed tradeoff'
     events = []
     events << cr.pipeline_fog.start_log.pop(true) until cr.pipeline_fog.start_log.empty?
     assert_equal :probe, events.first,
@@ -342,14 +317,14 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
   # ---- 3: the gate is the probe; stand-alone is honored, not taxed ----
 
-  def test_the_gate_is_answered_by_the_probe_future_exactly_once
+  def test_the_gate_is_answered_by_the_probe_exactly_once
     overlap = Overlap.new
     cr = build_cr(overlap: overlap)
 
     listed_ids(cr)
 
     assert_equal 1, @pipeline_fog.probe_calls,
-                 'the tri-state consumes the speculative probe — it is never re-asked'
+                 'the tri-state consumes the probe answer — it is never re-asked'
   end
 
   def test_a_stand_alone_endpoint_still_gets_the_untouched_collection_and_no_warns
@@ -498,13 +473,10 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
   # ---- 5: the unbounded pop has a bounded reason (review observation 3) ----
 
-  # A fog client for the composition pin. It answers the gate (true) so all
-  # three hops launch and compose, then dies on the read seams it does not
-  # carry (the nodes and rows hops run into NoMethodError — exactly right:
-  # this test is about the WIRE each hop client was composed with), and the
-  # role lane never starts without a reader — and the futures answer
-  # (complete or fail_with) either way, so no consumer can block while
-  # mocha verifies the compositions.
+  # A fog client for the composition pin. It answers the gate (true), then
+  # dies on read seams it does not carry. The test pins the WIRE of the shared
+  # request client, the row-worker client, and the rehydration client; every
+  # synchronous read completes or raises without leaving a consumer blocked.
   class PipelineHopClient
     def supports_clusters?
       true
@@ -515,24 +487,15 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     end
   end
 
-  # The pop in ListingPipeline::Future#value carries NO timeout of its own —
-  # accepted on the
-  # invariant that no hop can run unbounded, because every client the pipeline
-  # rides carries the the contract waits. (Queue#pop's own timeout keyword is not on
-  # this runtime either — the suite's ruby is 3.0.7, the keyword is 3.2+ — so
-  # even a defensive pop would be a second guess on top of the waits' one.)
-  # The four clients all come through fresh_endpoint_client ->
-  # fog_client_options; this pins that the wire the pipeline speculates on is
-  # the SAME waited wire the sequential page dials, so the pop-site comment can
-  # keep its promise and a factory that ever drops a wait fails HERE, not as
-  # a page thread held past every bound this plugin guarantees (absent the
-  # plugin's waits it is the gem's own 60/70 s defaults that cap such a
-  # thread — held past every guarantee this file pins, but not hung forever).
-  def test_every_pipeline_hop_client_carries_the_winrm_waits
+  # Every client composed by the facade or its row worker carries the contract
+  # WinRM waits. The request client is shared by the gate and node discovery;
+  # the row worker owns and closes its own client, and rehydration uses the
+  # resource client. This pins the wire without retaining a Future pop.
+  def test_every_pipeline_client_carries_the_winrm_waits
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     composed = []
     mutex = Mutex.new
-    Fog::Compute.expects(:new).times(4).with do |options|
+    Fog::Compute.expects(:new).times(3).with do |options|
       mutex.synchronize { composed << options }
       true
     end.returns(PipelineHopClient.new)
@@ -545,13 +508,13 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       nil
     end
 
-    assert_equal 4, composed.size,
-                 'three pipeline hops plus the request client used to rehydrate the rows'
+    assert_equal 3, composed.size,
+                 'the shared request client, the row worker client, and the rehydration client'
     composed.each_with_index do |options, hop|
       assert_equal ForemanHyperv::Hyperv::WINRM_OPERATION_TIMEOUT, options[:hyperv_operation_timeout],
-                   "pipeline hop #{hop + 1} was composed without hyperv_operation_timeout"
+                   "pipeline client #{hop + 1} was composed without hyperv_operation_timeout"
       assert_equal ForemanHyperv::Hyperv::WINRM_RECEIVE_TIMEOUT, options[:hyperv_receive_timeout],
-                   "pipeline hop #{hop + 1} was composed without hyperv_receive_timeout"
+                   "pipeline client #{hop + 1} was composed without hyperv_receive_timeout"
     end
   end
 
@@ -622,7 +585,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
                  'no hop composition may read the endpoint names on the thread serving the page'
   end
 
-  def test_every_hop_client_closes_on_its_own_thread_including_failing_hops
+  def test_every_pipeline_client_closes_on_its_own_thread_including_failing_hops
     closed = Queue.new
     client_class = Class.new do
       def initialize(closed_q, raise_on_nodes: false)
@@ -645,27 +608,29 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       end
 
       def close
-        @closed_q << :closed
+        @closed_q << Thread.current.object_id
       end
     end
 
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:fresh_endpoint_client).returns(
-      client_class.new(closed),
       client_class.new(closed, raise_on_nodes: true),
+      client_class.new(closed),
       client_class.new(closed)
     )
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
     assert_equal true, pipeline.probe
-    # The gate opens the node hop; the failing hop still closes its own client
-    # on the way out. The rows hop stays unopened until a consumer asks — a
-    # speculative shell nothing walks is the leak this pipeline exists to kill.
-    2.times { assert_equal :closed, Timeout.timeout(5) { closed.pop } }
+    assert_empty pipeline.machines.rows, 'the on-demand row read answers'
 
-    assert_empty pipeline.machines.rows, 'the lazy rows hop answers on demand'
-    assert_equal :closed, Timeout.timeout(5) { closed.pop },
-                 'and the taken hop closes its own client'
+    request_thread = Thread.current.object_id
+    row_close_thread = Timeout.timeout(5) { closed.pop }
+    assert_not_equal request_thread, row_close_thread,
+                     'the row client closes on its fan-out worker'
+
+    ForemanHyperv::ClientRegistry.close_all
+    assert_equal request_thread, Timeout.timeout(5) { closed.pop },
+                 'the request client closes at executor completion'
   end
 
   # ---- 6: the frozen wire budget ----
@@ -692,32 +657,23 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     end
   end
 
-  # ---- killed hop threads and the known verdict ----
+  # ---- killed bounded workers and the known verdict ----
 
-  # Thread#kill runs no rescue on the killed thread, so a hop that dies
-  # mid-read would leave its future unanswered and its consumer waiting on a
-  # thread that can never answer — a wait this plugin's own waits do not
-  # bound (the pin above covers slow hops, not dead ones). The assertion is
-  # therefore a bounded consumer: still alive after five seconds IS the bug.
-  def test_a_hop_thread_killed_mid_flight_answers_its_future_instead_of_hanging_its_consumer
+  # Thread#kill runs no rescue on the killed worker. The public listing must
+  # still finish through its live fallback, with the worker death named in the
+  # established warning rather than leaving a consumer blocked.
+  def test_a_bounded_worker_killed_mid_flight_degrades_the_public_listing_without_hanging
     overlap = Overlap.new
-    cr = build_cr(overlap: overlap, kill_probe: true)
-    pipeline = ForemanHyperv::ListingPipeline.start(cr) { |_client| [] }
+    cr = build_cr(overlap: overlap, kill_rows: true)
 
-    consumer = Thread.new do
-      pipeline.probe
-      :answered
-    rescue RuntimeError => e
-      e.message
+    warns = capture_warns do
+      ids = Timeout.timeout(5) { listed_ids(cr) }
+      assert_includes ids, VM_WEB01.downcase
+      assert_includes ids, NODE2_VM.downcase
     end
-    finished = consumer.join(5)
-    begin
-      assert finished, 'the consumer is still waiting on a hop thread that has already died'
-      assert_match(/died/, consumer.value.to_s,
-                   'a killed hop must arrive named, so its consumer degrades with words')
-    ensure
-      consumer.kill if consumer.alive?
-    end
+
+    assert_operator warns.count { |message| message.include?('died') }, :>=, 1,
+                    'the killed worker is named in the established fallback warning'
   end
 
   # The listing of an endpoint already KNOWN to stand alone asks no cluster

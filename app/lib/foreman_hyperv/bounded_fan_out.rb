@@ -92,7 +92,9 @@ module ForemanHyperv
       end
 
       missing = answers.each_index.select { |index| answers[index].equal?(UNSET) }
-      errors << RuntimeError.new("bounded fan-out left item #{missing.first} without a result") if missing.any?
+      if missing.any?
+        errors << RuntimeError.new("bounded fan-out worker died before item #{missing.first} answered")
+      end
       raise errors.first if errors.any?
 
       answers.map(&:value)
