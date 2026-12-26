@@ -1,17 +1,16 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The one non-blocking queue pop every concurrent read pool rides. Every
-  # source is queued before the first worker starts, so ThreadError means the
-  # queue is drained for good — the caller stops rather than blocks a pooled
-  # thread waiting on a push that will never come.
+  # Non-blocking queue pop used by the bounded read pool. A failed native
+  # queue pop is treated as drained; BoundedFanOut's fallback work list then
+  # supplies every source, so no worker waits on a broken producer.
   module QueueDrain
     module_function
 
     # Pops without blocking, answering nil once the queue is drained.
     def pop(queue)
       queue.pop(true)
-    rescue ThreadError
+    rescue StandardError
       nil
     end
   end

@@ -1,26 +1,106 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Runs the block for each item on a few threads and returns the answers in
-  # the order of the items. An error the block does not rescue reaches the
-  # caller when the threads are joined.
+  # Runs the block for each item on at most limit threads and returns answers
+  # in input order. A worker exception reaches the caller unchanged; a worker
+  # which dies before delivering an answer becomes a bounded error instead of
+  # leaving a nil slot or a blocked consumer.
   module BoundedFanOut
-    def self.map(items, limit:)
-      answers = Array.new(items.size)
-      queue = Queue.new
-      items.each_with_index { |item, index| queue << [index, item] }
-      workers = Array.new([items.size, limit].min) do
-        Thread.new do
-          Rails.application.executor.wrap do
-            until (entry = QueueDrain.pop(queue)).nil?
-              index, item = entry
-              answers[index] = yield(item, index)
-            end
+    Answer = Struct.new(:value)
+    UNSET = Object.new.freeze
+
+    # A native Queue is used when it accepts the work. The fallback always
+    # contains every item, so failed pushes and pops cannot lose an item or
+    # leave a worker waiting for a producer which will never arrive.
+    class WorkQueue
+      def initialize(items, queue:)
+        @queue = queue
+        @fallback = items.each_with_index.map { |item, index| [index, item] }
+        @fallback_mutex = Mutex.new
+        @fallback.each do |entry|
+          begin
+            @queue << entry
+          rescue StandardError
+            break
           end
         end
       end
-      workers.each(&:join)
-      answers
+
+      def pop
+        entry = QueueDrain.pop(@queue)
+        return entry if entry
+
+        @fallback_mutex.synchronize { @fallback.shift }
+      end
+
+      def close
+        @queue.close
+      rescue StandardError
+        # Pops are non-blocking, so a failed close cannot strand a worker.
+        nil
+      end
     end
+
+    def self.map(items, limit:)
+      raise ArgumentError, 'limit must be a positive Integer' unless limit.is_a?(Integer) && limit.positive?
+
+      answers = Array.new(items.size, UNSET)
+      claimed = Array.new(items.size, false)
+      state_mutex = Mutex.new
+      work = WorkQueue.new(items, queue: new_queue)
+      workers = []
+      errors = []
+
+      begin
+        workers = Array.new([items.size, limit].min) do
+          Thread.new do
+            Rails.application.executor.wrap do
+              until (entry = work.pop).nil?
+                index, item = entry
+                should_read = state_mutex.synchronize do
+                  next false if claimed[index]
+
+                  claimed[index] = true
+                  true
+                end
+                next unless should_read
+
+                value = yield(item, index)
+                state_mutex.synchronize { answers[index] = Answer.new(value) }
+              end
+            end
+          end
+        end
+
+        workers.each do |worker|
+          begin
+            worker.join
+          rescue Exception => e # rubocop:disable Lint/RescueException
+            errors << e
+          end
+        end
+      ensure
+        work.close
+        workers.each { |worker| worker.kill if worker.alive? }
+        workers.each do |worker|
+          begin
+            worker.join
+          rescue Exception # rubocop:disable Lint/RescueException
+            nil
+          end
+        end
+      end
+
+      missing = answers.each_index.select { |index| answers[index].equal?(UNSET) }
+      errors << RuntimeError.new("bounded fan-out left item #{missing.first} without a result") if missing.any?
+      raise errors.first if errors.any?
+
+      answers.map(&:value)
+    end
+
+    def self.new_queue
+      Queue.new
+    end
+    private_class_method :new_queue
   end
 end
