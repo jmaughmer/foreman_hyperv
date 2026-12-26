@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+
 # rubocop:disable Layout/EmptyLineAfterGuardClause, Style/ReturnNilInPredicateMethodDefinition
 
 module ForemanHyperv
@@ -99,9 +100,7 @@ module ForemanHyperv
       state = original
       retired = false
       begin
-        unless state
-          raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
-        end
+        raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL unless state
 
         unless @claims.current_matches?(original, active: true)
           raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
@@ -195,7 +194,8 @@ module ForemanHyperv
     end
 
     def ticket_from(state)
-      ride_ticket(compatibility_key(state), state.canonical_id, state.attributes, claim_id: state.claim_id, task_id: state.task_id)
+      ride_ticket(compatibility_key(state), state.canonical_id, state.attributes,
+                  claim_id: state.claim_id, task_id: state.task_id)
     end
 
     def ride_ticket(key, canonical, raw, claim_id:, task_id: nil)
@@ -264,4 +264,4 @@ module ForemanHyperv
       @compute_resource.send(:logger)
     end
   end
-end
+end # rubocop:enable Layout/EmptyLineAfterGuardClause, Style/ReturnNilInPredicateMethodDefinition

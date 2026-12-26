@@ -6,7 +6,6 @@ require 'securerandom'
 module ForemanHyperv
   CacheError = Class.new(StandardError) # rubocop:disable Style/EmptyClassDefinition
 
-  # Generation/token-bound records; unsuffixed keys are compatibility aliases.
   # rubocop:disable Layout/EmptyLineAfterGuardClause, Metrics/ParameterLists
   class BootdiskClaimStore
     Claim = Struct.new(:canonical_id, :claim_id, :vm_id, :generation, :token, :token_id, :key,
@@ -181,13 +180,13 @@ module ForemanHyperv
       token_id = digest(token)
       pointer = pointer_key(canonical, generation)
       key = token_ticket_key(canonical, token_id)
-      pointer_written = Rails.cache.write(pointer, { token: token_id, state: 'pending' }, unless_exist: true,
-                                         expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
+      pointer_written = Rails.cache.write(pointer, { token: token_id, state: 'pending' },
+                                          unless_exist: true, expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
       return nil unless pointer_written
       attrs = attributes.with_indifferent_access.merge(claim_token: token, claim_generation: generation,
                                                        claim_state: 'pending')
-      ticket_written = Rails.cache.write(key, attrs, unless_exist: true,
-                                         expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+      ticket_written = Rails.cache.write(key, attrs,
+                                         unless_exist: true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
       return nil unless ticket_written
       write_compatibility_claim(canonical, vm_id, attrs) if compatibility
       build_state(canonical, canonical, attrs, key, generation: generation, token_id: token_id, active: false)
@@ -215,7 +214,8 @@ module ForemanHyperv
                 token: token, token_id: token.present? ? digest(token) : nil, key: key,
                 task_key: task_key(claim_id), power_key: power_key(claim_id),
                 task_id: Rails.cache.read(task_key(claim_id)), power_requested: Rails.cache.read(power_key(claim_id)),
-                attributes: attributes, active: true, legacy_keys: legacy_keys || [key, task_key(claim_id), power_key(claim_id)])
+                attributes: attributes, active: true,
+                legacy_keys: legacy_keys || [key, task_key(claim_id), power_key(claim_id)])
     end
 
     def legacy_current(canonical, vm_id)
@@ -226,7 +226,7 @@ module ForemanHyperv
         raw = Rails.cache.read(ticket_key(vm_id))
       end
       return nil if raw.blank? || !raw.is_a?(Hash)
-      raise CacheError, 'exact claim has no generation counter' if raw.with_indifferent_access[:claim_generation].present?
+      raise CacheError, 'missing generation counter' if raw.with_indifferent_access[:claim_generation].present?
 
       key = ticket_key(claim_id)
       build_legacy_state(canonical, claim_id, raw, key,
@@ -316,7 +316,7 @@ module ForemanHyperv
     end
 
     def write_alias_if_current(state, key, value)
-      Rails.cache.write(key, value, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL) if current_matches?(state, active: true)
+      Rails.cache.write(key, value, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL) if current_matches?(state)
     end
 
     def retire_compatibility_aliases(state)
@@ -326,7 +326,7 @@ module ForemanHyperv
         raw = Rails.cache.read(ticket)
         next unless raw.is_a?(Hash)
         attributes = raw.with_indifferent_access
-        next unless attributes[:claim_generation].to_i == state.generation.to_i && claim_token(attributes).to_s == state.token.to_s
+        next unless attributes[:claim_generation].to_i == state.generation.to_i && claim_token(attributes) == state.token
         [task_key(identity), power_key(identity), ticket].each do |key|
           break unless current_generation?(state)
           Rails.cache.delete(key)
@@ -397,4 +397,4 @@ module ForemanHyperv
       attributes[:claim_token].presence || attributes[:nonce]
     end
   end
-end
+end # rubocop:enable Layout/EmptyLineAfterGuardClause, Metrics/ParameterLists
