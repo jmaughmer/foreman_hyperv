@@ -7,6 +7,7 @@ module ForemanHyperv
   # leaving a nil slot or a blocked consumer.
   module BoundedFanOut
     Answer = Struct.new(:value)
+    WorkerState = Struct.new(:answers, :claimed, :mutex)
     UNSET = Object.new.freeze
     MAX_WORKERS = 8
     WORKER_KEY = :foreman_hyperv_bounded_fan_out_worker
@@ -41,21 +42,19 @@ module ForemanHyperv
       end
     end
 
-    def self.map(items, limit:)
+    def self.map(items, limit:, &block)
       raise ArgumentError, 'limit must be a positive Integer' unless limit.is_a?(Integer) && limit.positive?
 
       limit = [limit, MAX_WORKERS].min
       answers = Array.new(items.size, UNSET)
       claimed = Array.new(items.size, false)
-      state_mutex = Mutex.new
+      state = WorkerState.new(answers, claimed, Mutex.new)
       work = WorkQueue.new(items, queue: new_queue)
       workers = []
       errors = []
 
       begin
-        workers = spawn_workers(items, limit, work, answers, claimed, state_mutex) do |item, index|
-          yield(item, index)
-        end
+        workers = spawn_workers(items, limit, work, state, &block)
         join_workers(workers, errors)
       ensure
         cleanup(work, workers)
@@ -68,24 +67,27 @@ module ForemanHyperv
       answers.map(&:value)
     end
 
-    def self.spawn_workers(items, limit, work, answers, claimed, state_mutex)
+    def self.spawn_workers(items, limit, work, state, &block)
       Array.new([items.size, limit].min) do
         Thread.new do
+          # join_workers is the terminal error channel; do not duplicate it as
+          # an unobserved thread report for expected fallback doubles.
+          Thread.current.report_on_exception = false
           Thread.current.thread_variable_set(WORKER_KEY, true)
           begin
             Rails.application.executor.wrap do
               until (entry = work.pop).nil?
                 index, item = entry
-                should_read = state_mutex.synchronize do
-                  next false if claimed[index]
+                should_read = state.mutex.synchronize do
+                  next false if state.claimed[index]
 
-                  claimed[index] = true
+                  state.claimed[index] = true
                   true
                 end
                 next unless should_read
 
-                value = yield(item, index)
-                state_mutex.synchronize { answers[index] = Answer.new(value) }
+                value = block.call(item, index)
+                state.mutex.synchronize { state.answers[index] = Answer.new(value) }
               end
             end
           ensure
