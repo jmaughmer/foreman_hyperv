@@ -9,6 +9,7 @@ module ForemanHyperv
     Answer = Struct.new(:value)
     UNSET = Object.new.freeze
     MAX_WORKERS = 8
+    WORKER_KEY = :foreman_hyperv_bounded_fan_out_worker
 
     # A native Queue is used when it accepts the work. The fallback always
     # contains every item, so failed pushes and pops cannot lose an item or
@@ -56,20 +57,25 @@ module ForemanHyperv
       begin
         workers = Array.new([items.size, limit].min) do
           Thread.new do
-            Rails.application.executor.wrap do
-              until (entry = work.pop).nil?
-                index, item = entry
-                should_read = state_mutex.synchronize do
-                  next false if claimed[index]
+            Thread.current.thread_variable_set(WORKER_KEY, true)
+            begin
+              Rails.application.executor.wrap do
+                until (entry = work.pop).nil?
+                  index, item = entry
+                  should_read = state_mutex.synchronize do
+                    next false if claimed[index]
 
-                  claimed[index] = true
-                  true
+                    claimed[index] = true
+                    true
+                  end
+                  next unless should_read
+
+                  value = yield(item, index)
+                  state_mutex.synchronize { answers[index] = Answer.new(value) }
                 end
-                next unless should_read
-
-                value = yield(item, index)
-                state_mutex.synchronize { answers[index] = Answer.new(value) }
               end
+            ensure
+              Thread.current.thread_variable_set(WORKER_KEY, nil)
             end
           end
         end
@@ -100,6 +106,10 @@ module ForemanHyperv
       raise errors.first if errors.any?
 
       answers.map(&:value)
+    end
+
+    def self.worker?
+      Thread.current.thread_variable_get(WORKER_KEY) == true
     end
 
     def self.new_queue

@@ -116,15 +116,22 @@ module ForemanHyperv
       prepare_verdict
       return nil unless @verdict
 
-      # The row read normally runs on a fan-out worker. Its client belongs to
-      # that worker and is closed there; the request client is tracked by the
-      # existing ClientRegistry and closed at executor completion.
-      hop_client = @compute_resource.fresh_endpoint_client
-      begin
-        hop_client.servers.all({}).map(&:attributes)
-      ensure
-        close_hop_client(hop_client)
+      # The unreadable-node fallback can call this reader directly on the
+      # request thread. Dispatch that case through the bounded pool; an
+      # existing fan-out worker stays on its current worker. The row client
+      # closes on that worker, while the request client remains tracked by the
+      # existing ClientRegistry until executor completion.
+      read = lambda do
+        hop_client = @compute_resource.fresh_endpoint_client
+        begin
+          hop_client.servers.all({}).map(&:attributes)
+        ensure
+          close_hop_client(hop_client)
+        end
       end
+      return read.call if ForemanHyperv::BoundedFanOut.worker?
+
+      ForemanHyperv::BoundedFanOut.map([nil], limit: 1) { read.call }.first
     end
 
     def prepare_verdict
