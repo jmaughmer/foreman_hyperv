@@ -611,32 +611,32 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       end
 
       def close
-        @closed_q << Thread.current.object_id
+        @closed_q << [object_id, Thread.current.object_id]
       end
     end
 
+    resource_client = client_class.new(closed)
+    request_client = client_class.new(closed, raise_on_nodes: true)
+    row_client = client_class.new(closed)
     cr = PipelineCr.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
-    cr.stubs(:client).returns(client_class.new(closed))
+    cr.stubs(:cached_cluster_verdict).returns(true)
+    cr.stubs(:client).returns(resource_client)
     cr.stubs(:endpoint_serves_node?).returns(true)
-    cr.stubs(:fresh_endpoint_client).returns(
-      client_class.new(closed, raise_on_nodes: true),
-      client_class.new(closed),
-      client_class.new(closed)
-    )
+    cr.stubs(:fresh_endpoint_client).returns(request_client, row_client, client_class.new(closed))
 
-    pipeline = ForemanHyperv::ListingPipeline.start(cr)
-    assert_equal true, pipeline.probe
-    rows = ForemanHyperv::BoundedFanOut.map([nil], limit: 1) { pipeline.machines.rows }.first
-    assert_empty rows, 'the bounded public listing answers through its live fallback'
-
-    request_thread = Thread.current.object_id
-    row_close_thread = Timeout.timeout(5) { closed.pop }
-    assert_not_equal request_thread, row_close_thread,
-                     'the row client closes on its fan-out worker'
-
+    assert_empty cr.vms.all.to_a, 'the public listing answers through its live fallback'
     ForemanHyperv::ClientRegistry.close_all
-    assert_equal request_thread, Timeout.timeout(5) { closed.pop },
-                 'the request client closes at executor completion'
+
+    events = []
+    events << closed.pop(true) until closed.empty?
+    request_thread = Thread.current.object_id
+    row_close = events.find { |client_id, _thread| client_id == row_client.object_id }
+    assert row_close, 'the row client did not close'
+    assert_not_equal request_thread, row_close[1], 'the row client closes on its fan-out worker'
+
+    request_close = events.find { |client_id, _thread| client_id == request_client.object_id }
+    assert request_close, 'the request client did not close'
+    assert_equal request_thread, request_close[1], 'the request client closes at executor completion'
   end
 
   # ---- 6: the frozen wire budget ----
