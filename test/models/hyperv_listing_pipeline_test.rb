@@ -585,9 +585,8 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
                  'no hop composition may read the endpoint names on the thread serving the page'
   end
 
-  def test_every_pipeline_client_closes_on_its_own_thread_including_failing_hops
-    closed = Queue.new
-    client_class = Class.new do
+  def pipeline_closure_client_class(closed)
+    Class.new do
       def initialize(closed_q, raise_on_nodes: false)
         @closed_q = closed_q
         @raise_on_nodes = raise_on_nodes
@@ -614,6 +613,11 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
         @closed_q << [object_id, Thread.current.object_id]
       end
     end
+  end
+
+  def test_every_pipeline_client_closes_on_its_own_thread_including_failing_hops
+    closed = Queue.new
+    client_class = pipeline_closure_client_class(closed)
 
     resource_client = client_class.new(closed)
     request_client = client_class.new(closed, raise_on_nodes: true)

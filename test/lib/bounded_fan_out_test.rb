@@ -18,7 +18,7 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     error = ArgumentError.new('boom')
 
     raised = assert_raises(ArgumentError) do
-      ForemanHyperv::BoundedFanOut.map([2], limit: 1) { |_item, _index| raise error }
+      ForemanHyperv::BoundedFanOut.map([2], limit: 1) { |item, _index| raise error if item == 2 }
     end
 
     assert_same error, raised
@@ -97,7 +97,9 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     error = RuntimeError.new('original')
 
     raised = assert_raises(RuntimeError) do
-      Timeout.timeout(2) { ForemanHyperv::BoundedFanOut.map([1], limit: 1) { raise error } }
+      Timeout.timeout(2) do
+        ForemanHyperv::BoundedFanOut.map([1], limit: 1) { |item, _index| raise error if item == 1 }
+      end
     end
 
     assert_same error, raised

@@ -20,11 +20,9 @@ module ForemanHyperv
         @fallback = items.each_with_index.map { |item, index| [index, item] }
         @fallback_mutex = Mutex.new
         @fallback.each do |entry|
-          begin
-            @queue << entry
-          rescue StandardError
-            break
-          end
+          @queue << entry
+        rescue StandardError
+          break
         end
       end
 
@@ -55,57 +53,64 @@ module ForemanHyperv
       errors = []
 
       begin
-        workers = Array.new([items.size, limit].min) do
-          Thread.new do
-            Thread.current.thread_variable_set(WORKER_KEY, true)
-            begin
-              Rails.application.executor.wrap do
-                until (entry = work.pop).nil?
-                  index, item = entry
-                  should_read = state_mutex.synchronize do
-                    next false if claimed[index]
-
-                    claimed[index] = true
-                    true
-                  end
-                  next unless should_read
-
-                  value = yield(item, index)
-                  state_mutex.synchronize { answers[index] = Answer.new(value) }
-                end
-              end
-            ensure
-              Thread.current.thread_variable_set(WORKER_KEY, nil)
-            end
-          end
+        workers = spawn_workers(items, limit, work, answers, claimed, state_mutex) do |item, index|
+          yield(item, index)
         end
-
-        workers.each do |worker|
-          begin
-            worker.join
-          rescue Exception => e # rubocop:disable Lint/RescueException
-            errors << e
-          end
-        end
+        join_workers(workers, errors)
       ensure
-        work.close
-        workers.each { |worker| worker.kill if worker.alive? }
-        workers.each do |worker|
-          begin
-            worker.join
-          rescue Exception # rubocop:disable Lint/RescueException
-            nil
-          end
-        end
+        cleanup(work, workers)
       end
 
       missing = answers.each_index.select { |index| answers[index].equal?(UNSET) }
-      if missing.any?
-        errors << RuntimeError.new("bounded fan-out worker died before item #{missing.first} answered")
-      end
+      errors << RuntimeError.new("bounded fan-out worker died before item #{missing.first} answered") if missing.any?
       raise errors.first if errors.any?
 
       answers.map(&:value)
+    end
+
+    def self.spawn_workers(items, limit, work, answers, claimed, state_mutex)
+      Array.new([items.size, limit].min) do
+        Thread.new do
+          Thread.current.thread_variable_set(WORKER_KEY, true)
+          begin
+            Rails.application.executor.wrap do
+              until (entry = work.pop).nil?
+                index, item = entry
+                should_read = state_mutex.synchronize do
+                  next false if claimed[index]
+
+                  claimed[index] = true
+                  true
+                end
+                next unless should_read
+
+                value = yield(item, index)
+                state_mutex.synchronize { answers[index] = Answer.new(value) }
+              end
+            end
+          ensure
+            Thread.current.thread_variable_set(WORKER_KEY, nil)
+          end
+        end
+      end
+    end
+
+    def self.join_workers(workers, errors)
+      workers.each do |worker|
+        worker.join
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        errors << e
+      end
+    end
+
+    def self.cleanup(work, workers)
+      work.close
+      workers.each do |worker|
+        worker.kill if worker.alive?
+        worker.join
+      rescue Exception # rubocop:disable Lint/RescueException
+        nil
+      end
     end
 
     def self.worker?
@@ -115,6 +120,7 @@ module ForemanHyperv
     def self.new_queue
       Queue.new
     end
-    private_class_method :new_queue
+
+    private_class_method :spawn_workers, :join_workers, :cleanup, :new_queue
   end
 end

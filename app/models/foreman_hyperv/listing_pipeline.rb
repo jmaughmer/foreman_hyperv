@@ -53,7 +53,7 @@ module ForemanHyperv
     def self.start(compute_resource, verdict: nil, &role_reader)
       new(compute_resource, verdict: verdict, &role_reader)
     rescue StandardError => e
-      Rails.logger.warn "Hyper-V listing pipeline could not start for " \
+      Rails.logger.warn 'Hyper-V listing pipeline could not start for ' \
                         "#{compute_resource.name}: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
     end
