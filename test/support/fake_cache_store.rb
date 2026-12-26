@@ -24,6 +24,12 @@ module TestSupport
       true
     end
 
+    def increment(key, amount = 1, **_opts)
+      value = @store.fetch(key, 0).to_i + amount
+      @store[key] = value
+      value
+    end
+
     def write_multi(entries, **opts)
       entries.each { |key, value| write(key, value, **opts) }
       true
