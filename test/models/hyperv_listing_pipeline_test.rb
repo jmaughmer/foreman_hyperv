@@ -600,7 +600,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       def cluster_nodes
         raise StandardError, 'boom' if @raise_on_nodes
 
-        []
+        [Struct.new(:name).new('node1')]
       end
 
       def servers
@@ -618,6 +618,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     cr = PipelineCr.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:cached_cluster_verdict).returns(true)
     cr.stubs(:client).returns(client_class.new(closed))
+    cr.stubs(:endpoint_serves_node?).returns(true)
     cr.stubs(:fresh_endpoint_client).returns(
       client_class.new(closed, raise_on_nodes: true),
       client_class.new(closed),
