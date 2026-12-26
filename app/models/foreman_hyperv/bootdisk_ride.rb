@@ -264,4 +264,5 @@ module ForemanHyperv
       @compute_resource.send(:logger)
     end
   end
-end # rubocop:enable Layout/EmptyLineAfterGuardClause, Style/ReturnNilInPredicateMethodDefinition
+end
+# rubocop:enable Layout/EmptyLineAfterGuardClause, Style/ReturnNilInPredicateMethodDefinition

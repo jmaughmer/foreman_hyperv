@@ -5,7 +5,6 @@ require 'securerandom'
 
 module ForemanHyperv
   CacheError = Class.new(StandardError) # rubocop:disable Style/EmptyClassDefinition
-
   # rubocop:disable Layout/EmptyLineAfterGuardClause, Metrics/ParameterLists
   class BootdiskClaimStore
     Claim = Struct.new(:canonical_id, :claim_id, :vm_id, :generation, :token, :token_id, :key,
@@ -326,7 +325,7 @@ module ForemanHyperv
         raw = Rails.cache.read(ticket)
         next unless raw.is_a?(Hash)
         attributes = raw.with_indifferent_access
-        next unless attributes[:claim_generation].to_i == state.generation.to_i && claim_token(attributes) == state.token
+        next unless attributes[:claim_generation].to_i == state.generation && claim_token(attributes) == state.token
         [task_key(identity), power_key(identity), ticket].each do |key|
           break unless current_generation?(state)
           Rails.cache.delete(key)
@@ -397,4 +396,5 @@ module ForemanHyperv
       attributes[:claim_token].presence || attributes[:nonce]
     end
   end
-end # rubocop:enable Layout/EmptyLineAfterGuardClause, Metrics/ParameterLists
+end
+# rubocop:enable Layout/EmptyLineAfterGuardClause, Metrics/ParameterLists
