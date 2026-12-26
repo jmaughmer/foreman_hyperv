@@ -102,6 +102,21 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
     assert_same client, ForemanHyperv::ClientRegistry.track(client)
   end
 
+  def test_untrack_transfers_one_client_to_the_callers_ensure
+    owned = ClosableClient.new
+    tracked = ClosableClient.new
+    ForemanHyperv::ClientRegistry.track(owned)
+    ForemanHyperv::ClientRegistry.track(tracked)
+
+    assert_same owned, ForemanHyperv::ClientRegistry.untrack(owned)
+    ForemanHyperv::ClientRegistry.close_all
+
+    assert_equal 0, owned.close_count
+    assert_equal 1, tracked.close_count
+    owned.close
+    assert_equal 1, owned.close_count
+  end
+
   def test_close_all_closes_every_tracked_client_once_and_empties_the_registry
     first = ClosableClient.new
     second = ClosableClient.new

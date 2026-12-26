@@ -10,7 +10,7 @@ module ForemanHyperv
     # Pops without blocking, answering nil once the queue is drained.
     def pop(queue)
       queue.pop(true)
-    rescue StandardError
+    rescue Exception # rubocop:disable Lint/RescueException
       nil
     end
   end

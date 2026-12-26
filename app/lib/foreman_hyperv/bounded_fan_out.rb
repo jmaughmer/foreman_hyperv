@@ -22,7 +22,7 @@ module ForemanHyperv
         @fallback_mutex = Mutex.new
         @fallback.each do |entry|
           @queue << entry
-        rescue StandardError
+        rescue Exception # rubocop:disable Lint/RescueException
           break
         end
       end
@@ -36,7 +36,7 @@ module ForemanHyperv
 
       def close
         @queue.close
-      rescue StandardError
+      rescue Exception # rubocop:disable Lint/RescueException
         # Pops are non-blocking, so a failed close cannot strand a worker.
         nil
       end
@@ -52,22 +52,30 @@ module ForemanHyperv
       work = WorkQueue.new(items, queue: new_queue)
       workers = []
       errors = []
+      observations = []
 
       begin
-        workers = spawn_workers(items, limit, work, state, &block)
+        workers = spawn_workers(items, limit, work, state, observations, &block)
         join_workers(workers, errors)
       ensure
         cleanup(work, workers)
       end
 
       missing = answers.each_index.select { |index| answers[index].equal?(UNSET) }
-      errors << RuntimeError.new("bounded fan-out worker died before item #{missing.first} answered") if missing.any?
+      if missing.any?
+        # A kill can interrupt exception unwinding before Thread#join reports
+        # the exception. The raise observer retained the original object in
+        # the shared channel before any answer was delivered.
+        observed = observations.reverse.find { |index, _error| index == missing.first }
+        errors.unshift(observed[1]) if observed
+        errors << RuntimeError.new("bounded fan-out worker died before item #{missing.first} answered") if errors.empty?
+      end
       raise errors.first if errors.any?
 
       answers.map(&:value)
     end
 
-    def self.spawn_workers(items, limit, work, state, &block)
+    def self.spawn_workers(items, limit, work, state, observations, &block)
       Array.new([items.size, limit].min) do
         Thread.new do
           # join_workers is the terminal error channel; do not duplicate it as
@@ -86,7 +94,7 @@ module ForemanHyperv
                 end
                 next unless should_read
 
-                value = block.call(item, index)
+                value = observe_worker_call(block, item, index, state, observations)
                 state.mutex.synchronize { state.answers[index] = Answer.new(value) }
               end
             end
@@ -94,6 +102,23 @@ module ForemanHyperv
             Thread.current.thread_variable_set(WORKER_KEY, nil)
           end
         end
+      end
+    end
+
+    # TracePoint observes the raise before a killed ensure can unwind past
+    # Thread#join. Only the tiny observation critical section masks kills;
+    # ordinary network reads remain immediately interruptible.
+    def self.observe_worker_call(block, item, index, state, observations)
+      trace = TracePoint.new(:raise) do |event|
+        Thread.handle_interrupt(Object => :never) do
+          state.mutex.synchronize { observations << [index, event.raised_exception] }
+        end
+      end
+      trace.enable
+      begin
+        block.call(item, index)
+      ensure
+        trace.disable
       end
     end
 
@@ -123,6 +148,6 @@ module ForemanHyperv
       Queue.new
     end
 
-    private_class_method :spawn_workers, :join_workers, :cleanup, :new_queue
+    private_class_method :spawn_workers, :observe_worker_call, :join_workers, :cleanup, :new_queue
   end
 end

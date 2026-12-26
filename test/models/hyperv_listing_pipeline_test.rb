@@ -223,6 +223,40 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     end
   end
 
+  # A node client whose close is visible to the cache's reuse predicate.
+  class CloseAwareNodeFog
+    attr_reader :close_count, :reads_after_close
+
+    def initialize(machines)
+      @machines = machines
+      @closed = false
+      @close_count = 0
+      @reads_after_close = 0
+    end
+
+    def servers
+      EndpointFog::ServersCollection.new(self)
+    end
+
+    def all_rows
+      @reads_after_close += 1 if @closed
+      raise 'closed node client reused' if @closed
+
+      @machines
+    end
+
+    def close
+      @closed = true
+      @close_count += 1
+    end
+
+    def reusable?
+      !@closed
+    end
+
+    def closed? = @closed
+  end
+
   def endpoint_machines
     [VmDouble.new(id: VM_WEB01, name: 'user1.example.com'),
      VmDouble.new(id: PLAIN, name: 'plain.example.com')]
@@ -641,6 +675,63 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     request_close = events.find { |client_id, _thread| client_id == request_client.object_id }
     assert request_close, 'the request client did not close'
     assert_equal request_thread, request_close[1], 'the request client closes at executor completion'
+  end
+
+  def test_a_later_filter_does_not_reuse_a_closed_worker_node_client
+    overlap = Overlap.new
+    request_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
+                                  node_names: %w[NODE2], sleep_s: 0)
+    resource_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
+                                   node_names: [], sleep_s: 0)
+    first_node = CloseAwareNodeFog.new(node2_machines)
+    second_node = CloseAwareNodeFog.new(node2_machines)
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(:fresh_endpoint_client).returns(request_fog)
+    cr.stubs(:client).returns(resource_fog)
+    cr.stubs(:node_endpoint).returns('http://node2:5985/wsman')
+    cr.stubs(:session_pool_key).returns('t10-node-lifecycle')
+    cr.stubs(:endpoint_serves_node?).returns(false)
+    ForemanHyperv::ClientPool.stubs(:pooled?).returns(false)
+    Fog::Compute.expects(:new).twice.returns(first_node, second_node)
+
+    pipeline = ForemanHyperv::ListingPipeline.start(cr, verdict: true)
+    listing = ForemanHyperv::ClusterNodeServers.new(cr, pipeline: pipeline)
+    first_ids = listing.all(host: 'first').map { |vm| vm.id.to_s.downcase }
+    second_ids = listing.all(host: 'second').map { |vm| vm.id.to_s.downcase }
+
+    assert_includes first_ids, NODE2_VM
+    assert_includes second_ids, NODE2_VM
+    assert_equal 1, first_node.close_count
+    assert_equal 0, first_node.reads_after_close
+    assert_equal 0, second_node.reads_after_close
+  end
+
+  def test_kill_at_row_client_factory_return_closes_the_owned_client
+    row_client = CloseAwareNodeFog.new(endpoint_machines)
+    factory_return = Queue.new
+    release_factory = Queue.new
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.define_singleton_method(:fresh_endpoint_client) do
+      factory_return << Thread.current
+      release_factory.pop
+      row_client
+    end
+    killer = Thread.new do
+      worker = factory_return.pop
+      worker.kill
+      release_factory << true
+    end
+    pipeline = ForemanHyperv::ListingPipeline.start(cr, verdict: true)
+
+    error = assert_raises(RuntimeError) do
+      Timeout.timeout(2) { pipeline.send(:read_rows) }
+    end
+
+    assert_match(/died/, error.message)
+    assert_equal 1, row_client.close_count
+  ensure
+    killer&.kill
+    killer&.join
   end
 
   # ---- 6: the frozen wire budget ----

@@ -24,6 +24,35 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     assert_same error, raised
   end
 
+  def test_kill_during_exception_unwinding_preserves_the_original_error
+    error = RuntimeError.new('original')
+    ensure_started = Queue.new
+    release = Queue.new
+    killer = Thread.new do
+      worker = ensure_started.pop
+      worker.kill
+      release << true
+    end
+
+    raised = assert_raises(RuntimeError) do
+      Timeout.timeout(2) do
+        ForemanHyperv::BoundedFanOut.map([1], limit: 1) do
+          begin
+            raise error
+          ensure
+            ensure_started << Thread.current
+            release.pop
+          end
+        end
+      end
+    end
+
+    assert_same error, raised
+  ensure
+    killer&.kill
+    killer&.join
+  end
+
   def test_the_worker_limit_is_bounded_and_every_source_runs_once
     active = 0
     maximum = 0
@@ -81,6 +110,25 @@ class BoundedFanOutTest < ActiveSupport::TestCase
 
     assert_equal [2, 4, 6], answers
     assert_equal [1, 2, 3], seen.size.times.map { seen.pop(true) }.sort
+  end
+
+  def test_native_pop_and_close_failures_use_the_work_queue_fallback
+    failing_queue = Class.new(Queue) do
+      def pop(*)
+        raise ThreadError, 'queue empty'
+      end
+
+      def close
+        raise ThreadError, 'close failed'
+      end
+    end.new
+    ForemanHyperv::BoundedFanOut.stubs(:new_queue).returns(failing_queue)
+
+    answers = Timeout.timeout(2) do
+      ForemanHyperv::BoundedFanOut.map([1, 2, 3], limit: 2) { |item, _index| item * 2 }
+    end
+
+    assert_equal [2, 4, 6], answers
   end
 
   def test_a_queue_failure_does_not_replace_the_original_block_exception

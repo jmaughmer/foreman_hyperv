@@ -122,8 +122,15 @@ module ForemanHyperv
       # closes on that worker, while the request client remains tracked by the
       # existing ClientRegistry until executor completion.
       read = lambda do
-        hop_client = @compute_resource.fresh_endpoint_client
+        hop_client = nil
         begin
+          # Object (not Exception) masks Thread#kill. Keep only client
+          # acquisition/registration in the critical section; the network read
+          # stays immediately interruptible and the outer ensure owns cleanup.
+          Thread.handle_interrupt(Object => :never) do
+            hop_client = @compute_resource.fresh_endpoint_client
+            ForemanHyperv::ClientRegistry.track(hop_client)
+          end
           hop_client.servers.all({}).map(&:attributes)
         ensure
           close_hop_client(hop_client)
@@ -165,7 +172,15 @@ module ForemanHyperv
     end
 
     def close_hop_client(client)
-      client.close
+      return unless client
+
+      Thread.handle_interrupt(Object => :never) do
+        begin
+          ForemanHyperv::ClientRegistry.untrack(client)
+        ensure
+          client.close if client.respond_to?(:close)
+        end
+      end
     rescue StandardError
       nil
     end

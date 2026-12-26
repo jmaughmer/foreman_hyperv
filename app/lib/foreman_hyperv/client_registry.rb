@@ -15,6 +15,13 @@ module ForemanHyperv
         client
       end
 
+      # Transfers an explicitly owned client back to its caller's ensure.
+      # The executor still owns anything left registered after an interrupt.
+      def untrack(client)
+        registry.reject! { |entry| entry[:client].equal?(client) }
+        client
+      end
+
       def close_all
         entries = registry
         ActiveSupport::IsolatedExecutionState[KEY] = []

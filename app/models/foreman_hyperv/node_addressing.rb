@@ -75,12 +75,13 @@ module ForemanHyperv
     def client_for_node(node_name)
       @node_clients ||= {}
       normalized = node_name.to_s.strip.downcase.delete_suffix('.')
-      @node_clients[normalized] ||= begin
-        endpoint = node_endpoint(node_name)
-        key = session_pool_key(endpoint)
-        ForemanHyperv::ClientPool.checkout(key) do
-          ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(endpoint)), pool_key: key)
-        end
+      cached = @node_clients[normalized]
+      return cached if cached && node_client_reusable?(cached)
+
+      endpoint = node_endpoint(node_name)
+      key = session_pool_key(endpoint)
+      @node_clients[normalized] = ForemanHyperv::ClientPool.checkout(key) do
+        ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(endpoint)), pool_key: key)
       end
     end
 
@@ -116,6 +117,17 @@ module ForemanHyperv
     end
 
     private
+
+    # Executor teardown closes a worker-owned client while the resource cache
+    # still names it. Fog's reuse predicate is also its closed-state probe;
+    # older doubles without the predicate retain the established cache behavior.
+    def node_client_reusable?(client)
+      return false if client.respond_to?(:closed?) && client.closed?
+
+      !client.respond_to?(:reusable?) || client.reusable?
+    rescue StandardError
+      false
+    end
 
     # Downcased node names; a node named twice keeps the last line.
     def node_override_map
