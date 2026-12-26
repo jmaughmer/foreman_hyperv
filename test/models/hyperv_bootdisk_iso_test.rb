@@ -3,6 +3,7 @@
 require 'test_helper'
 require 'active_support/test_case'
 require 'digest'
+require_relative '../support/fake_cache_store'
 require 'tmpdir'
 require 'fileutils'
 require 'foreman_tasks/test_helpers'
@@ -131,6 +132,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   setup do
+    @previous_cache = Rails.cache
+    Rails.cache = TestSupport::FakeCacheStore.new
     @served = Dir.mktmpdir('bd-served')
     @staging = Dir.mktmpdir('bd-staging')
     ForemanHyperv::BootdiskTransfer.served_root = @served
@@ -177,6 +180,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     route_cr.drop_cluster_route(UUID)
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
     FileUtils.remove_entry(@staging) if @staging && File.directory?(@staging)
+    Rails.cache = @previous_cache
   end
 
   # ---- the recording fog ------------------------------------------------------

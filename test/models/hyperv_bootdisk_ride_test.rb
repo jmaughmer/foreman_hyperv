@@ -381,7 +381,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert @ride.defer_power(UUID)
     assert_equal true, Rails.cache.read(keys[:power])
 
-    @ride.finish(ticket.key, 'native-token')
+    assert_equal :finished, @ride.finish(ticket.key, 'native-token') { :finished }
     assert_nil Rails.cache.read(keys[:ticket])
     assert_nil Rails.cache.read(keys[:task])
     assert_nil Rails.cache.read(keys[:power])

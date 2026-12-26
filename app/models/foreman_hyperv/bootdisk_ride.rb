@@ -33,13 +33,20 @@ module ForemanHyperv
         return nil
       end
 
-      remembered = remember_task(activated, task)
-      unless @claims.current_matches?(activated, active: true)
+      current = @claims.current(canonical, vm_id, active_only: true)
+      if current && !@claims.current_matches?(activated, active: true)
         @claims.retire(activated)
         raise claim_unavailable
       end
+      if current
+        remembered = remember_task(activated, task)
+        unless @claims.current_matches?(activated, active: true)
+          @claims.retire(activated)
+          raise claim_unavailable
+        end
+        activated.task_id = task.id if remembered && task.respond_to?(:id) && task.id.present?
+      end
 
-      activated.task_id = task.id if remembered && task.respond_to?(:id) && task.id.present?
       ticket_from(activated)
     rescue ForemanHyperv::OperationRefused
       raise
@@ -92,17 +99,14 @@ module ForemanHyperv
       retired = false
       begin
         unless state
-          discard_claim_tokens(claim_token)
           raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
         end
 
         state = @claims.migrate(state) if state.legacy?
         unless state && @claims.current_matches?(state, active: true)
-          discard_claim_tokens(claim_token, claim_token_for(original))
           raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
         end
         if claim_token.present? && claim_token != claim_token_for(state)
-          discard_claim_tokens(claim_token)
           raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
         end
 
@@ -117,7 +121,7 @@ module ForemanHyperv
           retire_safely(state) if state
           retire_safely(original) if original&.legacy? && (!state || state.legacy?)
         end
-        discard_claim_tokens(claim_token, claim_token_for(state))
+        discard_claim_tokens(claim_token, claim_token_for(state) || claim_token_for(original))
       end
     end
 
@@ -229,7 +233,7 @@ module ForemanHyperv
     end
 
     def claim_unavailable
-      ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_CLAIM_UNAVAILABLE_REFUSAL)
+      ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL)
     end
 
     def canonical_id(vm_id)

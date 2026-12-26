@@ -5,6 +5,7 @@ require 'active_support/test_case'
 require 'tmpdir'
 require 'fileutils'
 require_relative '../support/scvmm_bootdisk_double'
+require_relative '../support/fake_cache_store'
 
 # The SCVMM hybrid bootdisk: the control plane owns the model, the owning
 # Hyper-V node owns the data plane. Every SCVMM arm answers super in direct
@@ -78,6 +79,8 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   ALIAS_KEY = "foreman_hyperv/bootdisk_alias/7/#{UUID.downcase}".freeze
 
   def setup
+    @previous_cache = Rails.cache
+    Rails.cache = TestSupport::FakeCacheStore.new
     unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
       skip 'Needs a booted Foreman (rake test:plugins): these cover the SCVMM hybrid bootdisk.'
     end
@@ -112,6 +115,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     end
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
     FileUtils.remove_entry(@staging) if @staging && File.directory?(@staging)
+    Rails.cache = @previous_cache if @previous_cache
   end
 
   # ---- the world ----------------------------------------------------------------
