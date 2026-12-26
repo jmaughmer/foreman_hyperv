@@ -241,8 +241,14 @@ module ForemanHyperv
     end
 
     def legacy_keys_for(key, claim_id, canonical, vm_id)
-      if key != ticket_key(canonical) && Rails.cache.read(generation_key(canonical)).present?
-        return [key, task_key(claim_id), power_key(claim_id)]
+      if key != ticket_key(canonical)
+        generation = Rails.cache.read(generation_key(canonical))
+        canonical_raw = Rails.cache.read(ticket_key(canonical))
+        token = claim_token(Rails.cache.read(key))
+        current = canonical_raw.is_a?(Hash) ? claim_token(canonical_raw) : nil
+        if generation.present? || (canonical_raw.present? && current != token)
+          return [key, task_key(claim_id), power_key(claim_id)]
+        end
       end
       legacy_identity_keys(vm_id, canonical, claim_id, Rails.cache.read(key))
     end
