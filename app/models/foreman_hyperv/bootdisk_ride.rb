@@ -140,14 +140,14 @@ module ForemanHyperv
       original = state
       unless @claims.current_matches?(original, active: false)
         retire_safely(original)
-        discard_claim_tokens(claim_token_for(original)) if explicit
+        discard_claim_tokens(claim_token_for(original))
         return false
       end
       state = @claims.migrate(state) if state.legacy?
       unless state && @claims.current_matches?(state, active: false)
         retire_safely(state) if state
         retire_safely(original) if original.legacy? && !state
-        discard_claim_tokens(claim_token_for(original)) if explicit
+        discard_claim_tokens(claim_token_for(original))
         return false
       end
 
