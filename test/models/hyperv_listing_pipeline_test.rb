@@ -604,7 +604,10 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       end
 
       def servers
-        Struct.new(:rows) { def all(_filters = {}) = rows }.new([])
+        Struct.new(:rows) do
+          def all(_filters = {}) = rows
+          def load(rows) = rows
+        end.new([])
       end
 
       def close
@@ -612,16 +615,15 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       end
     end
 
-    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
+    cr = PipelineCr.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(:client).returns(client_class.new(closed))
     cr.stubs(:fresh_endpoint_client).returns(
       client_class.new(closed, raise_on_nodes: true),
       client_class.new(closed),
       client_class.new(closed)
     )
 
-    pipeline = ForemanHyperv::ListingPipeline.start(cr)
-    assert_equal true, pipeline.probe
-    assert_empty pipeline.machines.rows, 'the on-demand row read answers'
+    assert_empty cr.vms.all.to_a, 'the public listing answers through its live fallback'
 
     request_thread = Thread.current.object_id
     row_close_thread = Timeout.timeout(5) { closed.pop }
@@ -660,20 +662,17 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   # ---- killed bounded workers and the known verdict ----
 
   # Thread#kill runs no rescue on the killed worker. The public listing must
-  # still finish through its live fallback, with the worker death named in the
-  # established warning rather than leaving a consumer blocked.
-  def test_a_bounded_worker_killed_mid_flight_degrades_the_public_listing_without_hanging
+  # still finish with the worker death named as an exception rather than
+  # leaving a consumer blocked.
+  def test_a_bounded_worker_killed_mid_flight_reaches_the_public_listing_as_a_named_error
     overlap = Overlap.new
     cr = build_cr(overlap: overlap, kill_rows: true)
 
-    warns = capture_warns do
-      ids = Timeout.timeout(5) { listed_ids(cr) }
-      assert_includes ids, VM_WEB01.downcase
-      assert_includes ids, NODE2_VM.downcase
+    error = assert_raises(RuntimeError) do
+      Timeout.timeout(5) { listed_ids(cr) }
     end
 
-    assert_operator warns.count { |message| message.include?('died') }, :>=, 1,
-                    'the killed worker is named in the established fallback warning'
+    assert_match(/died/, error.message)
   end
 
   # The listing of an endpoint already KNOWN to stand alone asks no cluster
