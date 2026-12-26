@@ -377,7 +377,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
 
     assert Rails.cache.read(keys[:ticket]).is_a?(Hash)
     assert_equal ticket.task_id, Rails.cache.read(keys[:task])
-    assert Rails.cache.store.keys.any? { |key| key.include?('/generation/') && key.end_with?("/active/#{digest}") }
+    assert(Rails.cache.store.keys.any? { |key| key.include?('/generation/') && key.end_with?("/active/#{digest}") })
     assert @ride.defer_power(UUID)
     assert_equal true, Rails.cache.read(keys[:power])
 

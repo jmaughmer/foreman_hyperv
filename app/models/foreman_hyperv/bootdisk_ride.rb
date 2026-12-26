@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# rubocop:disable Layout/EmptyLineAfterGuardClause, Style/ReturnNilInPredicateMethodDefinition
 
 module ForemanHyperv
   # Coordinates one asynchronous boot-disk transfer through generation-bound

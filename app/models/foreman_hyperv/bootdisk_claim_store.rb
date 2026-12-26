@@ -4,10 +4,10 @@ require 'digest'
 require 'securerandom'
 
 module ForemanHyperv
-  CacheError = Class.new(StandardError)
+  CacheError = Class.new(StandardError) # rubocop:disable Style/EmptyClassDefinition
 
-  # Generation/token-bound records. Unsuffixed keys are compatibility aliases,
-  # never the authority for a replacement claim.
+  # Generation/token-bound records; unsuffixed keys are compatibility aliases.
+  # rubocop:disable Layout/EmptyLineAfterGuardClause, Metrics/ParameterLists
   class BootdiskClaimStore
     Claim = Struct.new(:canonical_id, :claim_id, :vm_id, :generation, :token, :token_id, :key,
                        :pointer_key, :active_key, :task_key, :power_key, :task_id, :power_requested,
