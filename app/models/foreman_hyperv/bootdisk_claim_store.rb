@@ -1,0 +1,389 @@
+# frozen_string_literal: true
+
+require 'digest'
+
+module ForemanHyperv
+  CacheError = Class.new(StandardError)
+
+  # Generation and token bound cache records for one bootdisk claim. The
+  # unversioned ticket/task/power keys are legacy inputs, not lock coordinates.
+  class BootdiskClaimStore
+    Claim = Struct.new(:canonical_id, :claim_id, :vm_id, :generation, :token, :token_id, :key,
+                       :pointer_key, :active_key, :task_key, :power_key, :task_id, :power_requested,
+                       :attributes, :active, :unknown, :legacy_keys, keyword_init: true) do
+      def legacy?
+        generation.nil?
+      end
+
+      def pending?
+        !legacy? && !active && !unknown
+      end
+
+      def active?
+        active && !unknown
+      end
+    end
+
+    Retirement = Struct.new(:retired, :power, keyword_init: true)
+
+    def initialize(compute_resource)
+      @compute_resource = compute_resource
+    end
+
+    def create(canonical, vm_id, attributes, token)
+      generation = next_generation(canonical)
+      build_pending(canonical, vm_id, generation, attributes, token)
+    end
+
+    # A legacy claim gets one exact generation only when no generation counter
+    # exists. A replacement counter therefore makes migration fail closed.
+    def migrate(legacy)
+      return nil unless legacy&.legacy?
+
+      generation = next_generation(legacy.canonical_id, initialize: true)
+      return nil unless generation
+
+      state = build_pending(legacy.canonical_id, legacy.vm_id, generation, legacy.attributes, legacy.token)
+      return nil unless state
+
+      if legacy.task_id.present?
+        copied = write_if_absent(state.task_key, legacy.task_id, BootdiskTickets::BOOTDISK_TICKET_TTL)
+        unless copied || Rails.cache.read(state.task_key).to_s == legacy.task_id.to_s
+          retire(state)
+          return nil
+        end
+        state.task_id = legacy.task_id
+      end
+      if legacy.power_requested
+        copied = write_if_absent(state.power_key, true, BootdiskTickets::BOOTDISK_TICKET_TTL)
+        unless copied || Rails.cache.read(state.power_key) == true
+          retire(state)
+          return nil
+        end
+        state.power_requested = true
+      end
+
+      return nil unless activate(state)
+
+      state.legacy_keys = legacy.legacy_keys
+      state
+    end
+
+    def activate(state)
+      return nil unless state && !state.legacy? && !state.unknown?
+
+      written = write_if_absent(state.active_key, state.token_id, BootdiskTickets::BOOTDISK_TICKET_TTL)
+      return nil unless written || Rails.cache.read(state.active_key).to_s == state.token_id.to_s
+
+      state.active = true
+      state
+    end
+
+    def current(canonical, vm_id, active_only: false)
+      generation = Rails.cache.read(generation_key(canonical))
+      return legacy_current(canonical, vm_id) if generation.blank?
+
+      unless generation.is_a?(Numeric) && generation.to_i.positive? && generation.to_i == generation
+        return unknown_state(canonical, vm_id, generation)
+      end
+
+      generation = generation.to_i
+      pointer = Rails.cache.read(pointer_key(canonical, generation))
+      return unknown_state(canonical, vm_id, generation) unless pointer.is_a?(Hash)
+
+      pointer = pointer.with_indifferent_access
+      token_id = pointer[:token].to_s
+      return unknown_state(canonical, vm_id, generation) if token_id.empty?
+
+      key = token_ticket_key(canonical, token_id)
+      raw = Rails.cache.read(key)
+      return nil if raw.blank?
+
+      active_value = Rails.cache.read(active_key(canonical, generation, token_id))
+      active = active_value.to_s == token_id
+      return nil if active_only && !active
+
+      build_state(canonical, canonical, raw, key, generation: generation, token_id: token_id, active: active)
+    end
+
+    def for_key(key, token = nil, vm_id: nil)
+      key = key.to_s
+      if (marker = key.index('/claim/'))
+        base = key[0...marker]
+        token_id = key[(marker + 7)..]
+        return nil unless base.start_with?(BootdiskTickets::BOOTDISK_TICKET_PREFIX) && token_id.present?
+
+        claim_id = base.delete_prefix(BootdiskTickets::BOOTDISK_TICKET_PREFIX)
+        raw = Rails.cache.read(key)
+        return nil if raw.blank? || !raw.is_a?(Hash)
+
+        attributes = raw.with_indifferent_access
+        return nil if token.present? && digest(token) != token_id
+        return nil if token.blank? && claim_token(attributes).present? && digest(claim_token(attributes)) != token_id
+
+        generation = attributes[:claim_generation]
+        return nil if generation.blank?
+
+        canonical = canonical_id(vm_id || attributes[:vm_id] || claim_id)
+        return build_state(canonical, claim_id, raw, key, generation: generation.to_i,
+                           token_id: token_id, active: active_marker?(canonical, generation, token_id))
+      end
+
+      claim_id = claim_id_for_key(key, vm_id)
+      canonical = canonical_id(vm_id || claim_id)
+      if token.present?
+        token_id = digest(token)
+        [canonical, claim_id, vm_id].compact.uniq.each do |identity|
+          exact_key = token_ticket_key(identity, token_id)
+          raw = Rails.cache.read(exact_key)
+          next if raw.blank? || !raw.is_a?(Hash)
+
+          attributes = raw.with_indifferent_access
+          generation = attributes[:claim_generation]
+          next if generation.blank?
+
+          return build_state(canonical_id(vm_id || attributes[:vm_id] || identity), identity, raw, exact_key,
+                             generation: generation.to_i, token_id: token_id,
+                             active: active_marker?(identity, generation, token_id))
+        end
+        return nil if Rails.cache.read(generation_key(canonical)).present? ||
+                      Rails.cache.read(generation_key(claim_id)).present?
+      end
+
+      raw = Rails.cache.read(key)
+      return nil if raw.blank? || !raw.is_a?(Hash)
+
+      attributes = raw.with_indifferent_access
+      if attributes[:claim_generation].present?
+        legacy_token = claim_token(attributes)
+        return nil if legacy_token.blank?
+
+        return for_key(token_ticket_key(claim_id, digest(legacy_token)), nil, vm_id: vm_id)
+      end
+      return nil if token.present? && claim_token(attributes) != token
+
+      build_legacy_state(canonical, claim_id, raw, key, legacy_keys: legacy_keys_for(key, claim_id, canonical, vm_id))
+    end
+
+    def current_matches?(state, active: true)
+      return false unless state && !state.unknown?
+
+      current_state = current(state.canonical_id, state.vm_id, active_only: active)
+      return false unless current_state && !current_state.unknown?
+      return false if state.legacy? != current_state.legacy?
+      return false if !state.legacy? && state.generation.to_i != current_state.generation.to_i
+
+      state.token_id == current_state.token_id && state.key == current_state.key
+    end
+
+    def remember_task(state, task_id)
+      return true if state.task_id.present?
+
+      written = write_if_absent(state.task_key, task_id, BootdiskTickets::BOOTDISK_TICKET_TTL)
+      return false unless written || Rails.cache.read(state.task_key).to_s == task_id.to_s
+
+      state.task_id = task_id
+      true
+    end
+
+    def defer_power(state)
+      return :unsafe unless state && !state.unknown? && !state.pending?
+
+      state = migrate(state) if state.legacy?
+      return :unsafe unless state && current_matches?(state, active: true)
+
+      written = write_if_absent(state.power_key, true, BootdiskTickets::BOOTDISK_TICKET_TTL)
+      return :unsafe unless written || Rails.cache.read(state.power_key) == true
+      return :unsafe unless current_matches?(state, active: true)
+
+      state.power_requested = true
+      true
+    rescue StandardError
+      :unsafe
+    end
+
+    # Deleting the exact ticket/task/power/active keys is safe even when the
+    # ticket has already expired: a replacement has different token keys.
+    def retire(state, consume_power: false)
+      return nil unless state && !state.unknown?
+      return retire_legacy(state, consume_power: consume_power) if state.legacy?
+
+      Rails.cache.delete(state.key)
+      Rails.cache.delete(state.active_key)
+      Rails.cache.delete(state.task_key)
+      power = Rails.cache.delete(state.power_key)
+      (state.legacy_keys || []).each { |key| Rails.cache.delete(key) }
+      Retirement.new(retired: true, power: consume_power ? power : nil)
+    end
+
+    private
+
+    def build_pending(canonical, vm_id, generation, attributes, token)
+      token = token.presence || SecureRandom.hex(16)
+      token_id = digest(token)
+      pointer = pointer_key(canonical, generation)
+      key = token_ticket_key(canonical, token_id)
+      pointer_written = Rails.cache.write(pointer, { token: token_id, state: 'pending' }, unless_exist: true,
+                                         expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
+      return nil unless pointer_written
+
+      attrs = attributes.with_indifferent_access.merge(claim_token: token, claim_generation: generation,
+                                                       claim_state: 'pending')
+      ticket_written = Rails.cache.write(key, attrs, unless_exist: true,
+                                         expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+      return nil unless ticket_written
+
+      build_state(canonical, canonical, attrs, key, generation: generation, token_id: token_id, active: false)
+    end
+
+    def build_state(canonical, claim_id, raw, key, generation: nil, token_id: nil, active: false)
+      attributes = raw.with_indifferent_access
+      generation ||= attributes[:claim_generation]&.to_i
+      token = claim_token(attributes)
+      token_id ||= digest(token) if token.present?
+      return build_legacy_state(canonical, claim_id, raw, key) unless generation && token_id.present?
+
+      Claim.new(canonical_id: canonical, claim_id: claim_id, vm_id: attributes[:vm_id] || claim_id,
+                generation: generation.to_i, token: token, token_id: token_id, key: key,
+                pointer_key: pointer_key(claim_id, generation), active_key: active_key(claim_id, generation, token_id),
+                task_key: token_task_key(claim_id, token_id), power_key: token_power_key(claim_id, token_id),
+                task_id: Rails.cache.read(token_task_key(claim_id, token_id)),
+                power_requested: Rails.cache.read(token_power_key(claim_id, token_id)),
+                attributes: attributes, active: active, unknown: false, legacy_keys: [])
+    end
+
+    def build_legacy_state(canonical, claim_id, raw, key, legacy_keys: nil)
+      attributes = raw.with_indifferent_access
+      token = claim_token(attributes)
+      Claim.new(canonical_id: canonical, claim_id: claim_id, vm_id: attributes[:vm_id] || claim_id,
+                token: token, token_id: token.present? ? digest(token) : nil, key: key,
+                task_key: task_key(claim_id), power_key: power_key(claim_id),
+                task_id: Rails.cache.read(task_key(claim_id)),
+                power_requested: Rails.cache.read(power_key(claim_id)), attributes: attributes,
+                active: true, unknown: false, legacy_keys: legacy_keys || [key, task_key(claim_id), power_key(claim_id)])
+    end
+
+    def legacy_current(canonical, vm_id)
+      claim_id = canonical
+      raw = Rails.cache.read(ticket_key(canonical))
+      if raw.blank? && canonical != vm_id
+        claim_id = vm_id
+        raw = Rails.cache.read(ticket_key(vm_id))
+      end
+      return nil if raw.blank? || !raw.is_a?(Hash)
+
+      key = ticket_key(claim_id)
+      build_legacy_state(canonical, claim_id, raw, key,
+                         legacy_keys: legacy_identity_keys(vm_id, canonical, claim_id, raw))
+    end
+
+    def legacy_identity_keys(vm_id, canonical, claim_id, raw)
+      attributes = raw.with_indifferent_access
+      [vm_id, canonical, claim_id, attributes[:raw_vm_id]].compact.uniq.flat_map do |identity|
+        [ticket_key(identity), task_key(identity), power_key(identity)]
+      end
+    end
+
+    def legacy_keys_for(key, claim_id, canonical, vm_id)
+      return [key, task_key(claim_id), power_key(claim_id)] if key != ticket_key(canonical) &&
+                                                               Rails.cache.read(generation_key(canonical)).present?
+
+      raw = Rails.cache.read(key)
+      legacy_identity_keys(vm_id, canonical, claim_id, raw)
+    end
+
+    def retire_legacy(state, consume_power: false)
+      power = nil
+      (state.legacy_keys || [state.key, state.task_key, state.power_key]).each do |key|
+        value = Rails.cache.delete(key)
+        power = value if consume_power && key == state.power_key
+      end
+      Retirement.new(retired: true, power: power)
+    end
+
+    def unknown_state(canonical, vm_id, generation, token_id = nil)
+      Claim.new(canonical_id: canonical, claim_id: canonical, vm_id: vm_id, generation: generation,
+                token_id: token_id, key: token_id.present? ? token_ticket_key(canonical, token_id) : nil,
+                pointer_key: pointer_key(canonical, generation), active_key: nil, task_key: nil, power_key: nil,
+                attributes: {}, active: false, unknown: true, legacy_keys: [])
+    end
+
+    def next_generation(canonical, initialize: false)
+      key = generation_key(canonical)
+      created = Rails.cache.write(key, 0, unless_exist: true, expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
+      return nil if initialize && !created
+
+      generation = Rails.cache.increment(key, 1, expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
+      return generation.to_i if generation.is_a?(Numeric) && generation.to_i.positive? && generation.to_i == generation
+
+      raise CacheError, 'generation counter did not answer an integer'
+    rescue CacheError
+      raise
+    rescue StandardError => e
+      raise CacheError, "generation counter unavailable: #{e.message}"
+    end
+
+    def write_if_absent(key, value, ttl)
+      Rails.cache.write(key, value, unless_exist: true, expires_in: ttl)
+    end
+
+    def active_marker?(canonical, generation, token_id)
+      Rails.cache.read(active_key(canonical, generation, token_id)).to_s == token_id.to_s
+    end
+
+    def claim_id_for_key(key, vm_id)
+      key.to_s.delete_prefix(BootdiskTickets::BOOTDISK_TICKET_PREFIX).presence || vm_id
+    end
+
+    def canonical_id(vm_id)
+      @compute_resource.send(:canonical_bootdisk_id, vm_id)
+    rescue StandardError
+      vm_id
+    end
+
+    def generation_key(canonical)
+      "#{BootdiskTickets::BOOTDISK_GENERATION_PREFIX}#{canonical.to_s.downcase}"
+    end
+
+    def pointer_key(canonical, generation)
+      "#{ticket_key(canonical)}/generation/#{generation}"
+    end
+
+    def active_key(canonical, generation, token_id)
+      "#{pointer_key(canonical, generation)}/active/#{token_id}"
+    end
+
+    def token_ticket_key(canonical, token_id)
+      "#{ticket_key(canonical)}/claim/#{token_id}"
+    end
+
+    def token_task_key(canonical, token_id)
+      "#{task_key(canonical)}/claim/#{token_id}"
+    end
+
+    def token_power_key(canonical, token_id)
+      "#{power_key(canonical)}/claim/#{token_id}"
+    end
+
+    def ticket_key(canonical)
+      @compute_resource.send(:bootdisk_ticket_key, canonical)
+    end
+
+    def task_key(canonical)
+      @compute_resource.send(:bootdisk_task_key, canonical)
+    end
+
+    def power_key(canonical)
+      @compute_resource.send(:bootdisk_power_key, canonical)
+    end
+
+    def digest(token)
+      Digest::SHA256.hexdigest(token.to_s)
+    end
+
+    def claim_token(raw)
+      attributes = raw.with_indifferent_access
+      attributes[:claim_token].presence || attributes[:nonce]
+    end
+  end
+end

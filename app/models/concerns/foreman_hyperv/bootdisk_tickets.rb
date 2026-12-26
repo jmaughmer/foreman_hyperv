@@ -15,10 +15,10 @@ module ForemanHyperv
     BOOTDISK_ATTACH_PREFIX = 'foreman_hyperv/bootdisk_attach/'
     # Maps a reconciled Hyper-V VMId back to the SCVMM id that keys its bootdisk ticket.
     BOOTDISK_ALIAS_PREFIX = 'foreman_hyperv/bootdisk_alias/'
-    BOOTDISK_CLAIM_LOCK_PREFIX = 'foreman_hyperv/bootdisk_claim/'
+    BOOTDISK_GENERATION_PREFIX = 'foreman_hyperv/bootdisk_generation/'
     BOOTDISK_TICKET_TTL = 4.hours
     BOOTDISK_ATTACH_TTL = 7.days
-    BOOTDISK_CLAIM_LOCK_TTL = 30.seconds
+    BOOTDISK_GENERATION_TTL = 7.days
 
     def bootdisk_ride
       @bootdisk_ride ||= ForemanHyperv::BootdiskRide.new(self)
@@ -78,10 +78,6 @@ module ForemanHyperv
 
     def bootdisk_alias_key(vm_id)
       "#{BOOTDISK_ALIAS_PREFIX}#{id}/#{vm_id.to_s.downcase}"
-    end
-
-    def bootdisk_claim_lock_key(vm_id)
-      "#{BOOTDISK_CLAIM_LOCK_PREFIX}#{vm_id.to_s.downcase}"
     end
 
     # The ticket's key for a machine id: the alias — written when the
