@@ -8,6 +8,7 @@ module ForemanHyperv
   module BoundedFanOut
     Answer = Struct.new(:value)
     UNSET = Object.new.freeze
+    MAX_WORKERS = 8
 
     # A native Queue is used when it accepts the work. The fallback always
     # contains every item, so failed pushes and pops cannot lose an item or
@@ -44,6 +45,7 @@ module ForemanHyperv
     def self.map(items, limit:)
       raise ArgumentError, 'limit must be a positive Integer' unless limit.is_a?(Integer) && limit.positive?
 
+      limit = [limit, MAX_WORKERS].min
       answers = Array.new(items.size, UNSET)
       claimed = Array.new(items.size, false)
       state_mutex = Mutex.new

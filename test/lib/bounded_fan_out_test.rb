@@ -31,7 +31,7 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     mutex = Mutex.new
     items = (1..24).to_a
 
-    answers = ForemanHyperv::BoundedFanOut.map(items, limit: 8) do |item, _index|
+    answers = ForemanHyperv::BoundedFanOut.map(items, limit: 32) do |item, _index|
       mutex.synchronize do
         active += 1
         maximum = [maximum, active].max
