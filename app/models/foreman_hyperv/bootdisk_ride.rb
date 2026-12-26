@@ -174,8 +174,15 @@ module ForemanHyperv
     end
 
     def abandon_state(state)
+      original = state
       state = @claims.migrate(state) if state.legacy?
-      return false unless state
+      unless state
+        return false unless @claims.current_matches?(original, active: false)
+
+        @claims.retire(original)
+        discard_claim_tokens(claim_token_for(original))
+        return true
+      end
 
       @claims.retire(state)
       discard_claim_tokens(claim_token_for(state))
