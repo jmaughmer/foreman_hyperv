@@ -616,6 +616,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     end
 
     cr = PipelineCr.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(:cached_cluster_verdict).returns(true)
     cr.stubs(:client).returns(client_class.new(closed))
     cr.stubs(:fresh_endpoint_client).returns(
       client_class.new(closed, raise_on_nodes: true),
