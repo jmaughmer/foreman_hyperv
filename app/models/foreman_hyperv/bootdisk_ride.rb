@@ -17,7 +17,7 @@ module ForemanHyperv
       ticket_attributes = (attributes || {}).with_indifferent_access
       token = ticket_attributes[:claim_token].presence || SecureRandom.hex(16)
       ticket_attributes[:claim_token] = token
-      state = @claims.create(canonical, vm_id, ticket_attributes, token)
+      state = @claims.create(canonical, ticket_attributes, token)
       raise claim_unavailable unless state
 
       activated = @claims.activate(state)
@@ -26,7 +26,7 @@ module ForemanHyperv
         raise claim_unavailable
       end
 
-      task = dispatch(compatibility_key(activated.claim_id), token)
+      task = dispatch(ticket_key(activated.claim_id), token)
       unless task
         retirement = @claims.retire(activated)
         current = @claims.current(canonical, vm_id)
@@ -70,7 +70,7 @@ module ForemanHyperv
         return nil if seen.include?(generation)
 
         seen << generation
-        task_id = @claims.task_id_for(state)
+        task_id = state.task_id
         return ticket_from(state) if task_id.blank? || !defined?(ForemanTasks::Task)
 
         task = ForemanTasks::Task.find_by(id: task_id)
@@ -94,18 +94,13 @@ module ForemanHyperv
       :unsafe
     end
 
-    def finish(ticket_key, claim_token = nil)
-      original = @claims.for_key(ticket_key, claim_token)
-      state = original
+    def finish(ticket_key, claim_token)
+      state = @claims.for_key(ticket_key, claim_token)
       owned = false
       retired = false
       begin
-        raise claim_unavailable unless state
-        raise claim_unavailable unless @claims.current_matches?(original, active: true)
-
-        state = @claims.migrate(state) if state.legacy?
         raise claim_unavailable unless state && @claims.current_matches?(state, active: true)
-        raise claim_unavailable unless token_matches?(claim_token, claim_token_for(state))
+        raise claim_unavailable unless token_matches?(claim_token, state.token)
 
         owned = true
         claimed = ticket_from(state)
@@ -115,26 +110,22 @@ module ForemanHyperv
         claimed.power_requested = retirement.power if retired
         result
       ensure
-        cleanup_finish(state, original, owned: owned, retired: retired)
+        cleanup_finish(state, owned: owned, retired: retired)
       end
     end
 
     def abandon(vm_id_or_ticket)
-      explicit = vm_id_or_ticket.is_a?(ForemanHyperv::RideTicket) || vm_id_or_ticket.is_a?(Hash)
-      state = explicit ? state_for(vm_id_or_ticket) : @claims.current(canonical_id(vm_id_or_ticket), vm_id_or_ticket)
+      explicit = vm_id_or_ticket.is_a?(ForemanHyperv::RideTicket)
+      state = if explicit
+                @claims.for_key(vm_id_or_ticket.key, vm_id_or_ticket[:claim_token])
+              else
+                @claims.current(canonical_id(vm_id_or_ticket), vm_id_or_ticket)
+              end
       return true unless state
 
-      original = state
-      unless @claims.current_matches?(original, active: false)
-        retire_safely(original)
-        discard_staged(original)
-        return false
-      end
-      state = @claims.migrate(state) if state.legacy?
-      unless state && @claims.current_matches?(state, active: false)
-        retire_safely(state) if state
-        retire_safely(original) if original.legacy? && !state
-        discard_staged(original)
+      unless @claims.current_matches?(state, active: false)
+        retire_safely(state)
+        discard_staged(state)
         return false
       end
 
@@ -152,58 +143,27 @@ module ForemanHyperv
 
     private
 
-    def cleanup_finish(state, original, owned:, retired:)
-      if owned
-        unless retired
-          retire_safely(state) if state
-          retire_safely(original) if original&.legacy? && (!state || state.legacy?)
-        end
-        discard_staged(state)
-      elsif original && !@claims.current_matches?(original, active: true)
-        # Only a genuinely superseded claim may clean up its own retired records;
-        # a rejected/mismatched caller must never touch the active claim or ISO.
-        retire_safely(original)
-        discard_staged(original)
-      end
-    end
+    def cleanup_finish(state, owned:, retired:)
+      return unless state
 
-    def state_for(value)
-      if value.is_a?(ForemanHyperv::RideTicket)
-        return @claims.for_key(value.key, claim_token_for(value), vm_id: value.vm_id)
-      end
+      # A superseded claim cleans up its own records; a refused caller must
+      # never touch the active claim or its ISO.
+      return if !owned && @claims.current_matches?(state, active: true)
 
-      attributes = value.with_indifferent_access
-      vm_id = attributes[:vm_id]
-      claim_id = attributes[:claim_id].presence || vm_id || canonical_id(vm_id)
-      key = attributes[:key].presence || compatibility_key(claim_id)
-      @claims.for_key(key, claim_token(attributes), vm_id: vm_id)
+      retire_safely(state) unless retired
+      discard_staged(state)
     end
 
     def abandon_state(state)
-      original = state
-      state = @claims.migrate(state) if state.legacy?
-      unless state
-        return false unless @claims.current_matches?(original, active: false)
-
-        @claims.retire(original)
-        discard_staged(original)
-        return true
-      end
-
       @claims.retire(state)
       discard_staged(state)
-      true
-    end
-
-    def compatibility_key(identity)
-      "#{BootdiskTickets::BOOTDISK_TICKET_PREFIX}#{identity.to_s.downcase}"
     end
 
     def ticket_from(state)
       ForemanHyperv::RideTicket.new(
-        key: compatibility_key(state.claim_id), vm_id: state.attributes[:vm_id] || state.canonical_id,
+        key: ticket_key(state.claim_id), vm_id: state.attributes[:vm_id] || state.canonical_id,
         canonical_id: state.canonical_id, attributes: state.attributes.with_indifferent_access,
-        claim_id: state.claim_id, task_id: @claims.task_id_for(state)
+        claim_id: state.claim_id, task_id: state.task_id
       )
     end
 
@@ -230,32 +190,16 @@ module ForemanHyperv
       nil
     end
 
-    def discard_staged(ticket)
-      return unless ticket
-
-      raw = ticket.is_a?(ForemanHyperv::RideTicket) ? ticket.to_h : ticket.attributes
-      nonce = raw.with_indifferent_access[:nonce].presence || claim_token_for(ticket)
+    def discard_staged(state)
+      nonce = state.attributes[:nonce]
       BootdiskTransfer.discard(nonce) if nonce.present?
     end
 
     def token_matches?(given, expected)
-      return true if given.blank?
       return false unless given.is_a?(String) && expected.is_a?(String)
       return false unless given.bytesize == expected.bytesize
 
       ActiveSupport::SecurityUtils.secure_compare(given, expected)
-    end
-
-    def claim_token_for(ticket)
-      return unless ticket
-      return ticket.token if ticket.is_a?(ForemanHyperv::BootdiskClaimStore::Claim)
-
-      claim_token(ticket)
-    end
-
-    def claim_token(raw)
-      attributes = (raw.is_a?(ForemanHyperv::RideTicket) ? raw.to_h : raw).with_indifferent_access
-      attributes[:claim_token].presence || attributes[:nonce]
     end
 
     def claim_unavailable

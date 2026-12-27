@@ -4,6 +4,7 @@ require 'test_helper'
 require 'active_support/test_case'
 require 'digest'
 require_relative '../support/fake_cache_store'
+require_relative '../support/ride_claims'
 require 'tmpdir'
 require 'fileutils'
 require 'foreman_tasks/test_helpers'
@@ -59,6 +60,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 # computer_name is the node that answered) — review's point #2 was that the
 # previous stub answered a power_state no Hyper-V server has.
 class HypervBootdiskIsoTest < ActiveSupport::TestCase
+  include TestSupport::RideClaims
   # Makes ForemanTasks.async_task execute the real plan inline, so the ride
   # task is tested through dynflow rather than by hand-calling phases.
   include ForemanTasks::TestHelpers::WithInThreadExecutor
@@ -165,13 +167,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   teardown do
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
-    # The async handoff tests mint ride claims; one leaking into an unrelated
-    # attach/detach/delete test turns it into a silent no-op. The
-    # attach record leaks into a later eject test as a stale needle.
-    Rails.cache.delete(TICKET_KEY)
-    Rails.cache.delete(POWER_KEY)
-    Rails.cache.delete(TASK_KEY)
-    Rails.cache.delete(ATTACH_KEY)
     # Attaches warm the cluster route (the identity proof); one leaking into
     # an unrelated test turns its eager find_vm_by_uuid into a lazy routed
     # machine its doubles never agreed to answer.
@@ -328,20 +323,21 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     path
   end
 
-  TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{UUID}".freeze
-  POWER_KEY = "foreman_hyperv/bootdisk_power/#{UUID}".freeze
-  TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}".freeze
-  ATTACH_KEY = "foreman_hyperv/bootdisk_attach/#{UUID}".freeze
+  # Scoped by the id every build_cr answers with.
+  TICKET_KEY = "foreman_hyperv/bootdisk_pull/7/#{UUID}".freeze
+  ATTACH_KEY = "foreman_hyperv/bootdisk_attach/7/#{UUID}".freeze
 
   # A staged ride exactly as bootdisk_ticket_async? mints it: the staged
   # bytes on the shelf and a ticket in the cache that names them.
-  def stage_ticket(extra = {})
+  def stage_ticket(**ride)
     staged = ForemanHyperv::BootdiskTransfer.stage(make_iso(Dir.mktmpdir('bd-iso')), machine: UUID)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
-                                    sha256: staged.sha256, bytes: staged.bytes,
-                                    target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs',
-                                    node: 'NODE1' }.merge(extra), expires_in: 60)
+    @claim = seed_ride(UUID, { url: staged.url, nonce: staged.nonce, sha256: staged.sha256, bytes: staged.bytes,
+                               target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs', node: 'NODE1' }, **ride)
     staged
+  end
+
+  def finish_staged(compute)
+    finish_ride(compute, @claim)
   end
 
   # ---- the transfer store -----------------------------------------------------
@@ -865,7 +861,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # to_i is 0: async is dormant suite-wide. These tests raise the threshold.
   def async_threshold(mb)
     Setting.stubs(:[]).with(:hyperv_bootdisk_async_pull_mb).returns(mb)
-    Rails.cache.delete(TICKET_KEY)
   end
 
   def make_big_iso(dir)
@@ -883,7 +878,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
     assert_empty fog.calls, 'the multi-minute pull lives in the task, not in the build queue'
-    ticket = Rails.cache.read(TICKET_KEY)
+    ticket = ride_record(:ticket, UUID)
     assert_equal 2_000_000, ticket[:bytes]
     assert_equal 'C:\VMs\host.example.com.iso', ticket[:target]
     assert_includes Dir.children(@served), "#{ticket[:nonce]}.iso", 'the staged bytes belong to the task now'
@@ -898,7 +893,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
     refute_empty fog.calls.select { |c| c.first == :fetch_url_to_path }, 'the fallback rides the inline pull'
-    assert_nil Rails.cache.read(TICKET_KEY)
+    assert_nil ride_record(:ticket, UUID)
     assert_empty Dir.children(@served)
   end
 
@@ -915,25 +910,23 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   test 'attach, detach and delete under a live claim answer true and touch no endpoint' do
     cr, fog = build_cr(FogBootdisk.new)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+    seed_ride(UUID)
 
     assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
     assert cr.iso_detach(UUID)
     assert cr.iso_delete('host.example.com.iso', UUID)
 
     assert_empty fog.calls, 'the transfer owns the ride; the queue steps stand down'
-  ensure
-    Rails.cache.delete(TICKET_KEY)
   end
 
   test 'a power step under a live claim marks the ride instead of booting a media-less machine' do
     cr, fog = build_cr(FogBootdisk.new)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+    seed_ride(UUID)
 
     assert_equal true, cr.start_vm(UUID)
 
-    assert Rails.cache.read(POWER_KEY), 'the task answers for the power-on'
-    assert_nil Rails.cache.read(TICKET_KEY)[:power],
+    assert ride_record(:power, UUID), 'the task answers for the power-on'
+    assert_nil ride_record(:ticket, UUID)[:power],
                'the mark rides its own key: a read-modify-write of the ticket races the task release'
     assert_empty fog.calls
   end
@@ -950,7 +943,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr, fog = build_cr(FogBootdisk.new, machine: machine)
     cr.unstub(:find_vm_by_uuid) # ride these real; build_cr stubs them away
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+    seed_ride(UUID)
 
     vm = cr.find_vm_by_uuid(UUID)
 
@@ -966,11 +959,11 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr, fog = build_cr(FogBootdisk.new, machine: machine)
     cr.unstub(:find_vm_by_uuid)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+    seed_ride(UUID)
 
     assert_equal true, cr.find_vm_by_uuid(UUID).start
 
-    assert Rails.cache.read(POWER_KEY), 'PowerManager reaches the deferral through the stand-in'
+    assert ride_record(:power, UUID), 'PowerManager reaches the deferral through the stand-in'
     assert_nil machine.starts, 'a media-less boot waits for the ride to attach'
     assert_empty fog.calls
   end
@@ -980,7 +973,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr, = build_cr(FogBootdisk.new, machine: machine)
     cr.unstub(:find_vm_by_uuid)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+    seed_ride(UUID)
 
     assert_equal true, cr.find_vm_by_uuid(UUID).teardown(delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true)
 
@@ -995,7 +988,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr, = build_cr(FogBootdisk.new, machine: machine)
     cr.unstub(:find_vm_by_uuid)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+    seed_ride(UUID)
 
     vm = cr.find_vm_by_uuid(UUID)
 
@@ -1014,29 +1007,22 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_equal :Running, cr.find_vm_by_uuid(UUID).state
   end
 
-  test 'a power step whose claim is released mid-write powers on itself rather than stay off' do
+  test 'a power step whose claim is released mid-write refuses rather than guess who powers the machine' do
     machine = MachineStub.new(UUID)
     cr, fog = build_cr(FogBootdisk.new, machine: machine)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
-    # The race: the claim is live at the gate read and gone at the
-    # re-check after the mark — the task released the ride in between, and
-    # a mark left on a released ticket boots nobody.
-    original_read = Rails.cache.method(:read)
-    reads = 0
-    Rails.cache.define_singleton_method(:read) do |key, options = nil|
-      reads += 1
-      reads == 1 ? original_read.call(key, options) : nil
+    claim = seed_ride(UUID)
+    original_write = Rails.cache.method(:write)
+    Rails.cache.define_singleton_method(:write) do |key, value, options = nil, **opts|
+      delete(claim.key) if key == claim.power_key
+      original_write.call(key, value, options, **opts)
     end
 
-    assert_equal true, cr.start_vm(UUID)
+    assert_raises(ForemanHyperv::OperationRefused) { cr.start_vm(UUID) }
 
-    assert_equal 1, machine.starts, 'a mark no task can ever read must fall through to the real start'
-    assert_nil original_read.call(POWER_KEY), 'the orphaned mark is cleaned before the fall-through'
+    assert_nil machine.starts
     assert_empty fog.calls
   ensure
-    Rails.cache.define_singleton_method(:read, original_read) if original_read
-    Rails.cache.delete(TICKET_KEY)
-    Rails.cache.delete(POWER_KEY)
+    Rails.cache.define_singleton_method(:write, original_write) if original_write
   end
 
   test 'a power step with an unsafe deferral raises OperationRefused' do
@@ -1058,19 +1044,13 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'the task finishes the ride and powers on only what the deferred step asked for' do
-    iso = make_iso(Dir.mktmpdir('bd-iso'))
-    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: UUID)
-    machine = MachineStub.new(UUID)
-    cr, fog = build_cr(FogBootdisk.new, machine: machine)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID, url: staged.url, nonce: staged.nonce,
-                                    sha256: staged.sha256, bytes: staged.bytes,
-                                    target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs',
-                                    node: 'NODE1' }, expires_in: 60)
     # The deferred power step answers through its own mark (start_vm's write)
     # — the ticket has never carried a power intent.
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    staged = stage_ticket(power: true)
+    machine = MachineStub.new(UUID)
+    cr, fog = build_cr(FogBootdisk.new, machine: machine)
 
-    assert cr.bootdisk_finish_pull(TICKET_KEY)
+    assert finish_staged(cr)
 
     pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
     assert_equal [staged.url, 'C:\VMs\host.example.com.iso', staged.sha256, staged.bytes], pull[1..4]
@@ -1078,7 +1058,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     attach = fog.calls.find { |c| c.first == :attach_vm_boot_dvd }
     assert_equal 'C:\VMs\host.example.com.iso', attach[2]
     assert_equal 1, machine.starts, 'the deferred power step lands after the attach'
-    assert_nil Rails.cache.read(TICKET_KEY), 'the claim is released under the finished ride'
+    assert_nil ride_record(:ticket, UUID), 'the claim is released under the finished ride'
     assert_empty Dir.children(@served), 'the pull consumed the staged bytes: a successful ride discards them too'
   end
 
@@ -1088,7 +1068,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     fog = FogBootdisk.new
     cr, = build_cr(fog, machine: machine)
 
-    assert cr.bootdisk_finish_pull(TICKET_KEY)
+    assert finish_staged(cr)
 
     pull = fog.calls.find { |c| c.first == :fetch_url_to_path }
     assert_equal 'NODE2', pull[5][:computer_name],
@@ -1101,12 +1081,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     fog.fetch_answer = 3
     cr, = build_cr(fog)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+    assert_raises(ForemanHyperv::OperationRefused) { finish_staged(cr) }
 
     assert_empty Dir.children(@served), 'the single-use nonce is spent even on the failure'
-    assert_nil Rails.cache.read(TICKET_KEY),
+    assert_nil ride_record(:ticket, UUID),
                'a claim the task will never finish must not stand the later steps down until its TTL expires'
-    assert_nil Rails.cache.read(POWER_KEY)
+    assert_nil ride_record(:power, UUID)
     assert fog.calls.none? { |c| c.first == :attach_vm_boot_dvd }, 'nothing is mounted under a short pull'
   end
 
@@ -1125,11 +1105,11 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       assert_equal 0, machine.starts.to_i, 'the step defers: booting now boots with no media mounted'
     end
 
-    assert cr.bootdisk_finish_pull(TICKET_KEY)
+    assert finish_staged(cr)
 
     assert_equal 1, machine.starts, 'the task answers for the mark its own pull wrote'
-    assert_nil Rails.cache.read(TICKET_KEY), 'the finished ride releases its claim'
-    assert_nil Rails.cache.read(POWER_KEY), 'and the mark is spent, never a future ride pre-answered'
+    assert_nil ride_record(:ticket, UUID), 'the finished ride releases its claim'
+    assert_nil ride_record(:power, UUID), 'and the mark is spent, never a future ride pre-answered'
   end
 
   test 'a pull that raises in transport discards the bytes, releases the claim, and clears the mark' do
@@ -1137,15 +1117,15 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     machine = MachineStub.new(UUID)
     fog = FogBootdisk.new
     fog.raise_fetch = true
-    fog.on_fetch = -> { Rails.cache.write(POWER_KEY, true, expires_in: 60) }
     cr, = build_cr(fog, machine: machine)
+    fog.on_fetch = -> { cr.start_vm(UUID) }
 
-    assert_raises(Fog::Hyperv::Errors::PSError) { cr.bootdisk_finish_pull(TICKET_KEY) }
+    assert_raises(Fog::Hyperv::Errors::PSError) { finish_staged(cr) }
 
     assert_empty Dir.children(@served)
-    assert_nil Rails.cache.read(TICKET_KEY), 'a failed pull must not strand the claim: attach, power, ' \
-                                             'detach and delete would answer no-op until the TTL expires'
-    assert_nil Rails.cache.read(POWER_KEY),
+    assert_nil ride_record(:ticket, UUID), 'a failed pull must not strand the claim: attach, power, ' \
+                                           'detach and delete would answer no-op until the TTL expires'
+    assert_nil ride_record(:power, UUID),
                'the deferred power intent leaves with the claim: a failed ride abandons it, ' \
                'and the build power step re-runs on retry'
     assert_equal 0, machine.starts.to_i, 'the machine stays off for the operator to retry the build'
@@ -1158,7 +1138,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr, = build_cr(fog, machine: machine)
     stage_ticket
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+    assert_raises(ForemanHyperv::OperationRefused) { finish_staged(cr) }
     fog.calls.clear
 
     assert cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
@@ -1173,35 +1153,38 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     fog = FogBootdisk.new
     cr, = build_cr(fog, machine: nil)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { finish_staged(cr) }
 
     assert_includes error.message, UUID
     assert_empty fog.calls, 'no byte moves for a machine that does not answer'
     assert_empty Dir.children(@served), 'the single-use staged bytes are released with the refusal'
-    assert_nil Rails.cache.read(TICKET_KEY)
-    assert_nil Rails.cache.read(POWER_KEY)
+    assert_nil ride_record(:ticket, UUID)
+    assert_nil ride_record(:power, UUID)
   end
 
   test 'a new ride claims a clean power slate' do
     async_threshold(1)
     iso = make_big_iso(Dir.mktmpdir('bd-iso'))
     cr, = build_cr(FogBootdisk.new)
-    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-1'))
     # A mark an earlier ride never spent must not boot THIS build early.
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    seed_ride(UUID, power: true)
+    dispatched = nil
+    ForemanTasks.stubs(:async_task).with do |_klass, _cr_id, *ride|
+      dispatched = ride
+      true
+    end.returns(stub(id: 'ep-1'))
 
     assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
 
-    assert_nil Rails.cache.read(POWER_KEY), 'the dispatch clears any stale power mark with the new claim'
-  ensure
-    Rails.cache.delete(TICKET_KEY)
+    finished = nil
+    cr.bootdisk_ride.finish(*dispatched) { |ticket| finished = ticket }
+    assert_nil finished.power_requested, 'the stale mark belongs to the superseded claim'
   end
 
   test 'a retried task under an already-released claim refuses — it transferred and attached nothing' do
     cr, fog = build_cr(FogBootdisk.new)
-    Rails.cache.delete(TICKET_KEY)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY, 'released-claim') }
 
     assert_includes error.message, 'claim expired or was retired'
     assert_empty fog.calls
@@ -1225,14 +1208,14 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   test 'the dispatched task rides a real plan: run executes the transfer' do
     finished = []
     compute = Object.new
-    compute.define_singleton_method(:bootdisk_finish_pull) do |key, claim_token = nil|
+    compute.define_singleton_method(:bootdisk_finish_pull) do |key, claim_token|
       finished << [key, claim_token]
       true
     end
     ::ComputeResource.stubs(:unscoped).returns(stub(find: compute))
     ForemanHyperv::ClientRegistry.stubs(:close_all)
 
-    task = ForemanTasks.async_task(ForemanHyperv::BootdiskPull, 7, 'TK-9')
+    task = ForemanTasks.async_task(ForemanHyperv::BootdiskPull, 7, 'TK-9', 'claim-9')
     ep = ForemanTasks.dynflow.world.persistence.load_execution_plan(task.external_id)
 
     # Live truth: a plan() that only stores input leaves meta steps alone —
@@ -1245,13 +1228,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # gone (a `state' call on the symbol answer raises NoMethodError).
     assert_equal :stopped, ep.state
     assert_equal :success, ep.result
-    assert_equal [['TK-9', nil]], finished
-
-    task = ForemanTasks.async_task(ForemanHyperv::BootdiskPull, 7, 'TK-10', 'claim-10')
-    ep = ForemanTasks.dynflow.world.persistence.load_execution_plan(task.external_id)
-    assert run_steps(ep).any?, 'the token-bearing task must also schedule its run step'
-    assert_equal :success, ep.result
-    assert_equal [['TK-9', nil], %w[TK-10 claim-10]], finished
+    assert_equal [%w[TK-9 claim-9]], finished
   end
 
   # ---- light media (the small config image) ----------------------------------------
@@ -1728,7 +1705,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     cr, fog = build_cr(FogBootdisk.new)
     log = LogCapture.new
     cr.stubs(:logger).returns(log)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID }, expires_in: 60)
+    seed_ride(UUID)
 
     assert_equal true, cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
 
@@ -1737,8 +1714,6 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert(log.lines.none? { |line| line.include?('Hyperv host.example.com.iso:') },
            'the ISO filename in the Hyperv prefix is the local name shadow at work')
     assert_empty fog.calls
-  ensure
-    Rails.cache.delete(TICKET_KEY)
   end
 
   # ---- ticket liveness: a claim is honored only while its task can act ------
@@ -1748,8 +1723,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # every step answers no-op. The task's own state retires the claim on sight.
 
   test 'a claim whose task runs answers the ride stand-in to every caller, outside the power window too' do
-    stage_ticket
-    Rails.cache.write(TASK_KEY, 'ep-live', expires_in: 60)
+    stage_ticket(task_id: 'ep-live')
     fog = FogBootdisk.new
     cr, = build_cr(fog)
     cr.unstub(:find_vm_by_uuid)
@@ -1761,14 +1735,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_kind_of ForemanHyperv::BootdiskRideMachine, machine
     assert_equal :Off, machine.state, 'the ride owns the machine and keeps it off until the media is mounted'
     assert_equal true, machine.start
-    assert_equal true, Rails.cache.read(POWER_KEY), 'the power step defers to the live task'
+    assert_equal true, ride_record(:power, UUID), 'the power step defers to the live task'
   end
 
   test 'a claim whose task stopped or paused is retired on sight: keys gone, bytes discarded, real read' do
     %w[stopped paused].each do |state|
-      stage_ticket
-      Rails.cache.write(POWER_KEY, true, expires_in: 60)
-      Rails.cache.write(TASK_KEY, 'ep-dead', expires_in: 60)
+      stage_ticket(power: true, task_id: 'ep-dead')
       cr, = build_cr(FogBootdisk.new)
       cr.unstub(:find_vm_by_uuid)
       cr.unstub(:find_real_vm_by_uuid) # the retired claim must reach the stubbed core read
@@ -1780,9 +1752,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
       assert_same real, machine,
                   "a #{state} task will never act on this claim again: the finder reads the real machine"
-      assert_nil Rails.cache.read(TICKET_KEY)
-      assert_nil Rails.cache.read(POWER_KEY)
-      assert_nil Rails.cache.read(TASK_KEY)
+      assert_nil ride_record(:ticket, UUID)
+      assert_nil ride_record(:power, UUID)
+      assert_nil ride_record(:task, UUID)
       assert_empty Dir.children(@served), 'the retired ride discards its staged bytes'
       ForemanTasks::Task.unstub(:find_by)
     end
@@ -1799,8 +1771,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # A deployment without foreman-tasks has no vocabulary for task liveness;
   # the claim is all it has, and reading it must not die on a NameError.
   test 'a deployment without foreman-tasks reads the claim without a NameError' do
-    stage_ticket
-    Rails.cache.write(TASK_KEY, 'ep-x', expires_in: 60)
+    stage_ticket(task_id: 'ep-x')
     cr, = build_cr(FogBootdisk.new)
     cr.unstub(:find_vm_by_uuid)
     Object.hide_const 'ForemanTasks::Task'
@@ -1823,7 +1794,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_same machine, machine.reload, 'while the ride lives, reload answers itself: no dial, no lie'
 
     on = MachineStub.new(UUID, state: :Running)
-    Rails.cache.delete(TICKET_KEY)
+    Rails.cache.delete(@claim.key)
     cr.stubs(:find_real_vm_by_uuid).returns(on)
 
     assert_equal :Running, machine.state,
@@ -1852,8 +1823,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # a stand-in: a claim decides what READERS see, never what WRITERS write.
 
   test 'the writers finder reads the machine for real while a ride lives, never the stand-in' do
-    stage_ticket
-    Rails.cache.write(TASK_KEY, 'ep-live', expires_in: 60)
+    stage_ticket(task_id: 'ep-live')
     cr, = build_cr(FogBootdisk.new)
     real = MachineStub.new(UUID)
     cr.unstub(:find_real_vm_by_uuid) # the writers finder rides the real read down to core
@@ -1872,18 +1842,20 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordNotFound) { cr.save_vm(UUID, { notes: 'x' }) }
   end
 
-  test 'a new ride clears the previous ride power mark and task id even when the dispatch fails' do
+  test 'a previous ride never speaks for a new one, even when the new dispatch fails' do
     async_threshold(1)
     iso = make_big_iso(Dir.mktmpdir('bd-iso'))
-    cr, = build_cr(FogBootdisk.new)
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
-    Rails.cache.write(TASK_KEY, 'ep-old', expires_in: 60)
+    machine = MachineStub.new(UUID)
+    cr, = build_cr(FogBootdisk.new, machine: machine)
+    seed_ride(UUID, power: true, task_id: 'ep-old')
+    ForemanTasks::Task.stubs(:find_by).with(id: 'ep-old').returns(stub(state: 'running'))
     ForemanTasks.stubs(:async_task).raises(RuntimeError, 'the scheduler is unreachable')
 
     assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
 
-    assert_nil Rails.cache.read(TASK_KEY), 'a previous ride task id must never speak for this one'
-    assert_nil Rails.cache.read(POWER_KEY)
+    assert_nil cr.live_bootdisk_ticket(UUID), 'the superseded task must never speak for this ride'
+    cr.start_vm(UUID)
+    assert_equal 1, machine.starts, 'the inline pull left nobody to defer the power step to'
   end
 
   test 'the ride records its task id after the dispatch so a stopped task retires the claim' do
@@ -1894,8 +1866,8 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
 
-    assert_equal 'ep-new', Rails.cache.read(TASK_KEY)
-    assert_not_nil Rails.cache.read(TICKET_KEY), 'recording rides beside the claim, never rewrites it'
+    assert_equal 'ep-new', ride_record(:task, UUID)
+    assert_not_nil ride_record(:ticket, UUID), 'recording rides beside the claim, never rewrites it'
   end
 
   test 'a cache failure while recording the task id keeps the ride: the claim stands and the answer holds' do
@@ -1905,17 +1877,17 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-quiet'))
     original = Rails.cache.method(:write)
     Rails.cache.define_singleton_method(:write) do |key, value, options = nil, &blk|
-      raise 'store down' if key.to_s == TASK_KEY
+      raise 'store down' if key.to_s.start_with?('foreman_hyperv/bootdisk_task/')
 
       original.call(key, value, options, &blk)
     end
 
     assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
 
-    assert_not_nil Rails.cache.read(TICKET_KEY),
+    assert_not_nil ride_record(:ticket, UUID),
                    'a recording error must never delete the claim: an inline pull beside the running ' \
                    'task would write the same target twice'
-    assert_nil Rails.cache.read(TASK_KEY)
+    assert_nil ride_record(:task, UUID)
   ensure
     Rails.cache.define_singleton_method(:write, original)
   end
@@ -1923,38 +1895,35 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   test 'a finish run with no claim left refuses: the ride finished or was retired, and the task must not go green' do
     cr, fog = build_cr(FogBootdisk.new)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY, 'retired-claim') }
 
     assert_includes error.message, 'claim expired or was retired'
     assert_empty fog.calls, 'nothing to attach, nothing pulled, nothing discarded'
   end
 
   test 'a finish whose machine died mid-pull discards the bytes, clears all three keys, and refuses' do
-    stage_ticket
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
-    Rails.cache.write(TASK_KEY, 'ep-run', expires_in: 60)
+    stage_ticket(power: true, task_id: 'ep-run')
     fog = FogBootdisk.new
     cr, = build_cr(fog)
     cr.stubs(:find_real_vm_by_uuid).raises(ActiveRecord::RecordNotFound, 'the machine is gone')
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+    assert_raises(ForemanHyperv::OperationRefused) { finish_staged(cr) }
 
     assert_empty Dir.children(@served)
-    assert_nil Rails.cache.read(TICKET_KEY)
-    assert_nil Rails.cache.read(POWER_KEY)
-    assert_nil Rails.cache.read(TASK_KEY), 'the claim, the mark and the task id leave together'
+    assert_nil ride_record(:ticket, UUID)
+    assert_nil ride_record(:power, UUID)
+    assert_nil ride_record(:task, UUID), 'the claim, the mark and the task id leave together'
   end
 
   test 'an attach that fails after the pull still spends the power mark' do
-    stage_ticket
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    stage_ticket(power: true)
     machine = MachineStub.new(UUID, state: :Running)
     fog = FogBootdisk.new
     cr, = build_cr(fog, machine: machine)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_finish_pull(TICKET_KEY) }
+    assert_raises(ForemanHyperv::OperationRefused) { finish_staged(cr) }
 
-    assert_nil Rails.cache.read(POWER_KEY), 'a mark surviving a failed attach would boot a LATER build early'
+    assert_nil ride_record(:power, UUID), 'a mark surviving a failed attach would boot a LATER build early'
     assert_equal 0, machine.starts.to_i
   end
 
@@ -1967,9 +1936,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     ticket = cr.bootdisk_ride.claim(UUID, { vm_id: UUID, nonce: 'recovered' })
 
     refute_nil ticket
-    assert_equal 'recovered', Rails.cache.read(ticket.key)[:nonce]
-  ensure
-    Rails.cache.delete(ticket.key) if ticket
+    assert_equal 'recovered', ride_record(:ticket, UUID)[:nonce]
   end
 
   test 'an expired identity alias falls back to the raw claim' do
@@ -1978,8 +1945,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     alias_key = "foreman_hyperv/bootdisk_alias/7/#{UUID}"
     Rails.cache.write(alias_key, scvmm_id)
     Rails.cache.delete(alias_key)
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID, nonce: 'raw-after-expiry' })
-    Rails.cache.write(TASK_KEY, 'ep-raw')
+    seed_ride(UUID, { nonce: 'raw-after-expiry' }, task_id: 'ep-raw')
     ForemanTasks::Task.stubs(:find_by).with(id: 'ep-raw').returns(stub(state: 'running'))
 
     claimed = cr.live_bootdisk_ticket(UUID)
@@ -1987,14 +1953,11 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     refute_nil claimed
     assert_equal UUID, claimed.canonical_id
     assert cr.start_vm(UUID)
-    assert Rails.cache.read(POWER_KEY)
-  ensure
-    Rails.cache.delete(alias_key) if alias_key
+    assert ride_record(:power, UUID)
   end
 
   test 'a stopped task does not stand the sweep down; a running one does' do
-    stage_ticket
-    Rails.cache.write(TASK_KEY, 'ep-gone', expires_in: 60)
+    stage_ticket(task_id: 'ep-gone')
     fog = FogBootdisk.new
     cr, = build_cr(fog)
     ForemanTasks::Task.stubs(:find_by).with(id: 'ep-gone').returns(stub(state: 'stopped'))
@@ -2005,8 +1968,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
            'a retired claim must not stand the post-build sweep down until its TTL expires'
 
     fog.calls.clear
-    stage_ticket
-    Rails.cache.write(TASK_KEY, 'ep-live', expires_in: 60)
+    stage_ticket(task_id: 'ep-live')
     ForemanTasks::Task.stubs(:find_by).with(id: 'ep-live').returns(stub(state: 'running'))
 
     assert cr.iso_delete('host.example.com.iso', UUID)

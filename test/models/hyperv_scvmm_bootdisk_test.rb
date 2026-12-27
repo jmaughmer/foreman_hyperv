@@ -6,6 +6,7 @@ require 'tmpdir'
 require 'fileutils'
 require_relative '../support/scvmm_bootdisk_double'
 require_relative '../support/fake_cache_store'
+require_relative '../support/ride_claims'
 
 # The SCVMM hybrid bootdisk: the control plane owns the model, the owning
 # Hyper-V node owns the data plane. Every SCVMM arm answers super in direct
@@ -49,6 +50,8 @@ class CsvDropRecorder
 end
 
 class HypervScvmmBootdiskTest < ActiveSupport::TestCase
+  include TestSupport::RideClaims
+
   alias assert_not refute
 
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
@@ -58,19 +61,15 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   CSV_ROOT = 'C:\\ClusterStorage\\Volume1'
   ISO_NAME = 'host.example.com.iso'
 
-  TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{UUID}".freeze
-  POWER_KEY = "foreman_hyperv/bootdisk_power/#{UUID}".freeze
-  TASK_KEY = "foreman_hyperv/bootdisk_task/#{UUID}".freeze
-  ATTACH_KEY = "foreman_hyperv/bootdisk_attach/#{UUID}".freeze
+  # Scoped by the id every build_cr answers with.
+  TICKET_KEY = "foreman_hyperv/bootdisk_pull/7/#{UUID}".freeze
+  ATTACH_KEY = "foreman_hyperv/bootdisk_attach/7/#{UUID}".freeze
 
   # The identity seam: the BootdiskPull ticket froze
   # the create-recorded SCVMM .Id (SCVMM_ID) while the machine's current
   # identity is the Hyper-V VMId (UUID). The pull attaches under the resolved
   # id; the claim retires under the frozen one.
   SCVMM_ID = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
-  STALE_TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{SCVMM_ID}".freeze
-  STALE_POWER_KEY = "foreman_hyperv/bootdisk_power/#{SCVMM_ID}".freeze
-  STALE_TASK_KEY = "foreman_hyperv/bootdisk_task/#{SCVMM_ID}".freeze
 
   # The finish marker the job wait writes: the pull's gate. String keys —
   # the marker survives every cache store's serializer that way.
@@ -109,10 +108,6 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   teardown do
     ForemanHyperv::BootdiskTransfer.served_root = nil
     ForemanHyperv::BootdiskTransfer.staging_root = nil
-    [TICKET_KEY, POWER_KEY, TASK_KEY, ATTACH_KEY, STALE_TICKET_KEY, STALE_POWER_KEY,
-     STALE_TASK_KEY, ALIAS_KEY, "foreman_hyperv/bootdisk_alias/7/#{SCVMM_ID.downcase}"].each do |key|
-      Rails.cache.delete(key)
-    end
     FileUtils.remove_entry(@served) if @served && File.directory?(@served)
     FileUtils.remove_entry(@staging) if @staging && File.directory?(@staging)
     Rails.cache = @previous_cache if @previous_cache
@@ -496,17 +491,15 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
   # ---- the async ride: pull, attach, refresh, power via the control plane -------
 
-  def stage_ticket
+  # The handoff's frozen shape: the create-time identity, the staged bytes,
+  # and NOTHING resolved — the pull derives the placement (root/target/node)
+  # after the marker says the machine exists.
+  def stage_ticket(vm_id: UUID, **ride)
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
     File.binwrite(iso, 'ISO-PAYLOAD')
-    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: UUID)
-    # The handoff's frozen shape: the create-time identity, the staged bytes,
-    # and NOTHING resolved — the pull derives the placement (root/target/node)
-    # after the marker says the machine exists.
-    Rails.cache.write(TICKET_KEY, { vm_id: UUID, scvmm_id: UUID, iso_filename: ISO_NAME,
-                                    url: staged.url, nonce: staged.nonce,
-                                    sha256: staged.sha256, bytes: staged.bytes },
-                      expires_in: 60)
+    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: vm_id)
+    @claim = seed_ride(vm_id, { scvmm_id: vm_id, iso_filename: ISO_NAME, url: staged.url, nonce: staged.nonce,
+                                sha256: staged.sha256, bytes: staged.bytes }, **ride)
     staged
   end
 
@@ -515,10 +508,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
     node = build_ride(cr)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    staged = stage_ticket
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    staged = stage_ticket(power: true)
 
-    assert cr.bootdisk_finish_pull(TICKET_KEY)
+    assert finish_ride(cr, @claim)
 
     assert_equal 1, node.call_count(:fetch_url_to_path)
     fetch = node.calls.find { |call| call.first == :fetch_url_to_path }
@@ -533,8 +525,8 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal %i[refresh_scvmm_vm start_scvmm_vm], control.verb_names
     assert_equal({ id: UUID }, control.last_kwargs(:start_scvmm_vm))
     assert_equal 1, machine.starts
-    assert_nil Rails.cache.read(TICKET_KEY), 'the claim retires once the media is mounted'
-    assert_nil Rails.cache.read(POWER_KEY), 'the power mark is spent whatever the start does'
+    assert_nil ride_record(:ticket, UUID), 'the claim retires once the media is mounted'
+    assert_nil ride_record(:power, UUID), 'the power mark is spent whatever the start does'
   end
 
   # The identity seam: the ticket froze the
@@ -547,19 +539,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
     node = build_ride(cr)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
-    File.binwrite(iso, 'ISO-PAYLOAD')
-    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: SCVMM_ID)
-    # The handoff's frozen shape: the create-recorded SCVMM .Id under both
-    # identities, the staged bytes, and no resolved placement.
-    Rails.cache.write(STALE_TICKET_KEY, { vm_id: SCVMM_ID, scvmm_id: SCVMM_ID, iso_filename: ISO_NAME,
-                                          url: staged.url, nonce: staged.nonce,
-                                          sha256: staged.sha256, bytes: staged.bytes },
-                      expires_in: 60)
-    Rails.cache.write(STALE_POWER_KEY, true, expires_in: 60)
-    Rails.cache.write(STALE_TASK_KEY, 'ep-stale', expires_in: 60)
+    stage_ticket(vm_id: SCVMM_ID, power: true, task_id: 'ep-stale')
 
-    assert cr.bootdisk_finish_pull(STALE_TICKET_KEY)
+    assert finish_ride(cr, @claim)
 
     assert_equal 1, node.call_count(:attach_vm_boot_dvd)
     attach = node.calls.find { |call| call.first == :attach_vm_boot_dvd }
@@ -571,9 +553,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
                  'the attach path is recorded under the resolved id; the eject reads it under the host uuid'
     assert_equal SCVMM_ID.downcase, Rails.cache.read(ALIAS_KEY),
                  'the reconciled identity aliases the frozen one for every later lookup'
-    assert_nil Rails.cache.read(STALE_TICKET_KEY), 'the claim retires under the frozen id'
-    assert_nil Rails.cache.read(STALE_POWER_KEY), 'the power mark is spent whatever the start does'
-    assert_nil Rails.cache.read(STALE_TASK_KEY), 'the task id retires under the frozen id, not the resolved one'
+    assert_nil ride_record(:ticket, SCVMM_ID), 'the claim retires under the frozen id'
+    assert_nil ride_record(:power, SCVMM_ID), 'the power mark is spent whatever the start does'
+    assert_nil ride_record(:task, SCVMM_ID), 'the task id retires under the frozen id, not the resolved one'
   end
 
   # A rebuild ticket names the host uuid under both identities, but the
@@ -590,10 +572,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     # marker that never comes: fail at once, naming the wrong identity.
     cr.stubs(:scvmm_finish_read_ready).with(UUID).raises('the marker rides the create-time identity')
     Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
-    stage_ticket
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    stage_ticket(power: true)
 
-    assert cr.bootdisk_finish_pull(TICKET_KEY)
+    assert finish_ride(cr, @claim)
 
     assert_equal 1, node.call_count(:fetch_url_to_path), 'the pull ran once the aliased marker answered ready'
     assert_equal 1, machine.starts
@@ -608,7 +589,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
     stage_ticket
 
-    cr.bootdisk_finish_pull(TICKET_KEY)
+    finish_ride(cr, @claim)
 
     assert_equal 1, node.call_count(:fetch_url_to_path)
     assert_equal 1, node.call_count(:attach_vm_boot_dvd)
@@ -626,10 +607,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     Fog::Compute.expects(:new).once.with(
       node_client_options('http://node-override.example.com:5986/wsman')
     ).returns(node)
-    stage_ticket
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    stage_ticket(power: true)
 
-    cr.bootdisk_finish_pull(TICKET_KEY)
+    finish_ride(cr, @claim)
 
     assert_equal 1, node.call_count(:fetch_url_to_path)
     assert_equal 1, node.call_count(:attach_vm_boot_dvd)
@@ -665,7 +645,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
     assert_equal 2_000_000, cr.iso_upload(iso, UUID)
 
-    ticket = Rails.cache.read(TICKET_KEY)
+    ticket = ride_record(:ticket, UUID)
     assert_equal UUID, ticket[:vm_id], 'the claim freezes the create-time identity'
     assert_equal UUID, ticket[:scvmm_id]
     assert_equal ISO_NAME, ticket[:iso_filename], 'the pull re-derives the target from the filename'
@@ -673,7 +653,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_nil ticket[:root], 'the placement resolves in the pull, where the machine exists'
     assert_nil ticket[:target]
     assert_nil ticket[:node]
-    assert_equal 'ep-1', Rails.cache.read(TASK_KEY), 'the task id rides the claim'
+    assert_equal 'ep-1', ride_record(:task, UUID), 'the task id rides the claim'
     assert_empty node.calls, 'no data-plane call rides the handoff'
     assert_empty control.calls, 'no control-plane call rides the handoff either'
   end
@@ -686,7 +666,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
     cr.iso_upload(iso, UUID, storage_id: CSV_ROOT)
 
-    ticket = Rails.cache.read(TICKET_KEY)
+    ticket = ride_record(:ticket, UUID)
     assert_equal CSV_ROOT, ticket[:storage_id], 'the pull lands the bytes where the operator chose'
   end
 
@@ -700,7 +680,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     err = assert_raises(ForemanHyperv::OperationRefused) { cr.iso_upload(iso, UUID) }
 
     assert_match(/transfer task could not start/, err.message)
-    assert_nil Rails.cache.read(TICKET_KEY), 'the claim goes with the discard'
+    assert_nil ride_record(:ticket, UUID), 'the claim goes with the discard'
   end
 
   # ---- the SCVMM ride gate: the finish marker gates the pull -----------------------
@@ -849,7 +829,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
   def test_the_alias_lets_the_reconciled_identity_find_the_frozen_claim
     cr, = build_cr
-    Rails.cache.write(STALE_TICKET_KEY, { vm_id: SCVMM_ID, nonce: 'n-1' }, expires_in: 60)
+    seed_ride(SCVMM_ID, { nonce: 'n-1' })
     Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
 
     ticket = cr.live_bootdisk_ticket(UUID)
@@ -860,12 +840,12 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
   def test_abandoning_the_ride_retires_the_claim_the_alias_resolves
     cr, = build_cr
-    Rails.cache.write(STALE_TICKET_KEY, { vm_id: SCVMM_ID, nonce: 'n-1' }, expires_in: 60)
+    seed_ride(SCVMM_ID, { nonce: 'n-1' })
     Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
 
     cr.abandon_bootdisk_ride!(UUID)
 
-    assert_nil Rails.cache.read(STALE_TICKET_KEY), 'the claim leaves with the abandon'
+    assert_nil ride_record(:ticket, SCVMM_ID), 'the claim leaves with the abandon'
     # The alias itself rides its TTL (it is retireable from the other
     # identity's call form); a stale alias resolves to the dead ticket and
     # answers nil — never a false claim.
@@ -886,18 +866,17 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
     build_ride(cr)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    stage_ticket
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    stage_ticket(power: true)
     host = stub('host')
     host.stubs(:build?).returns(false)
     Host::Managed.stubs(:where).returns(mock('relation', first: host))
     cr.expects(:iso_detach).with(UUID).returns(true)
 
-    assert cr.bootdisk_finish_pull(TICKET_KEY)
+    assert finish_ride(cr, @claim)
 
     assert_equal 0, machine.starts, 'the machine stays as it is'
     assert_equal 0, control.call_count(:start_scvmm_vm)
-    assert_nil Rails.cache.read(POWER_KEY), 'the mark is spent whatever the start does'
+    assert_nil ride_record(:power, UUID), 'the mark is spent whatever the start does'
   end
 
   def test_the_deferred_power_rides_when_the_host_still_builds
@@ -905,13 +884,12 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
     build_ride(cr)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    stage_ticket
-    Rails.cache.write(POWER_KEY, true, expires_in: 60)
+    stage_ticket(power: true)
     host = stub('host')
     host.stubs(:build?).returns(true)
     Host::Managed.stubs(:where).returns(mock('relation', first: host))
 
-    assert cr.bootdisk_finish_pull(TICKET_KEY)
+    assert finish_ride(cr, @claim)
 
     assert_equal 1, machine.starts, 'the build still wants the media — the machine boots'
     assert_equal 1, control.call_count(:start_scvmm_vm)

@@ -74,7 +74,7 @@ module ForemanHyperv
     end
 
     # Task entrypoint: pull, attach, release ticket, then apply any held power-on.
-    def bootdisk_finish_pull(ticket_key, claim_token = nil)
+    def bootdisk_finish_pull(ticket_key, claim_token)
       ticket = nil
       server = vm_id = attach_vm_id = nil
       bootdisk_ride.finish(ticket_key, claim_token) do |claimed|

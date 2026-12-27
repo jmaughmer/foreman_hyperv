@@ -17,6 +17,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
 class HypervBootdiskRideTest < ActiveSupport::TestCase
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
+  SCVMM_ID = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
 
   setup do
     skip 'Needs the Foreman test boot' unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
@@ -45,7 +46,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert @ride.defer_power(UUID)
 
     finished = nil
-    result = @ride.finish(ticket.key) do |claimed|
+    result = @ride.finish(ticket.key, ticket[:claim_token]) do |claimed|
       finished = claimed
       :finished
     end
@@ -59,31 +60,23 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-stopped'))
     ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'stopped'))
     ForemanHyperv::BootdiskTransfer.expects(:discard).with('ride-nonce')
-    @ride.claim(UUID, { vm_id: UUID, nonce: 'ride-nonce' })
-    prefix = ForemanHyperv::BootdiskTickets
-    Rails.cache.write("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}", true)
+    ticket = @ride.claim(UUID, { vm_id: UUID, nonce: 'ride-nonce' })
+    assert_equal true, @ride.defer_power(UUID)
 
     assert_nil @ride.active?(UUID)
 
-    assert_nil Rails.cache.read("#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}")
-    assert_nil Rails.cache.read("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}")
-    assert_nil Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
+    assert_retired(UUID, ticket)
   end
 
   test 'an old stopped task preserves its live replacement claim' do
-    prefix = ForemanHyperv::BootdiskTickets
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
     @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
-    discarded_nonces = []
-    ForemanHyperv::BootdiskTransfer.stubs(:discard).with do |nonce|
-      discarded_nonces << nonce
-      true
-    end
+    discarded_nonces = record_discards
     ForemanTasks::Task.stubs(:find_by).with do |id:|
       next false unless id == 'ep-old'
 
       @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
-      Rails.cache.write("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}", true)
+      @ride.defer_power(UUID)
       true
     end.returns(stub(state: 'stopped'))
     ForemanTasks::Task.stubs(:find_by).with(id: 'ep-new').returns(stub(state: 'running'))
@@ -93,58 +86,43 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     refute_nil replacement
     assert_equal 'new-nonce', replacement[:nonce]
     assert_equal ['old-nonce'], discarded_nonces
-    assert_equal 'new-nonce', Rails.cache.read("#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}")[:nonce]
-    assert_equal 'ep-new', Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
-    assert Rails.cache.read("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}")
+    assert_live(UUID, replacement, nonce: 'new-nonce', task: 'ep-new')
   end
 
   test 'a stale finish preserves the replacement claim and its power' do
-    prefix = ForemanHyperv::BootdiskTickets
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
     old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
-    discarded_nonces = []
-    ForemanHyperv::BootdiskTransfer.stubs(:discard).with do |nonce|
-      discarded_nonces << nonce
-      true
-    end
-    finished = nil
+    discarded_nonces = record_discards
+    finished = replacement = nil
 
-    result = @ride.finish(old.key) do |claimed|
+    result = @ride.finish(old.key, old[:claim_token]) do |claimed|
       finished = claimed
-      @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
-      Rails.cache.write("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}", true)
+      replacement = @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+      @ride.defer_power(UUID)
       :finished
     end
 
     assert_equal :finished, result
     assert_nil finished.power_requested
     assert_equal ['old-nonce'], discarded_nonces
-    assert_equal 'new-nonce', Rails.cache.read("#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}")[:nonce]
-    assert_equal 'ep-new', Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
-    assert Rails.cache.read("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}")
+    assert_live(UUID, replacement, nonce: 'new-nonce', task: 'ep-new')
   end
 
   test 'a stale abandon preserves the replacement claim' do
-    prefix = ForemanHyperv::BootdiskTickets
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
     old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
-    @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
-    Rails.cache.write("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}", true)
+    replacement = @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+    @ride.defer_power(UUID)
     ForemanHyperv::BootdiskTransfer.expects(:discard).with('old-nonce')
 
     @ride.abandon(old)
 
-    assert_equal 'new-nonce', Rails.cache.read("#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}")[:nonce]
-    assert_equal 'ep-new', Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
-    assert Rails.cache.read("#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}")
+    assert_live(UUID, replacement, nonce: 'new-nonce', task: 'ep-new')
   end
 
   test 'an SCVMM rebuild claim rides the durable identity alias' do
-    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
     @compute.hyperv_management_mode = 'scvmm'
-    prefix = ForemanHyperv::BootdiskTickets
-    alias_key = "#{prefix::BOOTDISK_ALIAS_PREFIX}7/#{UUID.downcase}"
-    Rails.cache.write(alias_key, scvmm_id.downcase)
+    Rails.cache.write(alias_key(UUID), SCVMM_ID)
     staged = ForemanHyperv::BootdiskTransfer::Staged.new(
       nonce: 'rebuild-nonce', url: 'https://example.com/rebuild-nonce.iso', sha256: 'a' * 64, bytes: 123
     )
@@ -155,57 +133,53 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
 
     assert_equal 123, @compute.iso_upload(__FILE__, UUID)
 
-    ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}#{scvmm_id.downcase}"
-    power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{scvmm_id.downcase}"
-    assert_equal 'rebuild-nonce', Rails.cache.read(ticket_key)[:nonce]
-    assert_nil Rails.cache.read("#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}")
     claimed = @compute.live_bootdisk_ticket(UUID)
     refute_nil claimed
     assert_equal UUID, claimed[:vm_id]
-    assert_equal scvmm_id, claimed.canonical_id
+    assert_equal SCVMM_ID, claimed.canonical_id
+    assert_equal scoped_ride_keys(SCVMM_ID)[:ticket], claimed.key
+    assert_empty Rails.cache.store.keys.grep(%r{bootdisk_pull/7/#{UUID}})
     assert @compute.start_vm(UUID)
-    assert Rails.cache.read(power_key)
+    assert_live(SCVMM_ID, claimed, nonce: 'rebuild-nonce', task: 'ep-rebuild')
   end
 
-  test 'a raw VMId claim falls back under a durable SCVMM alias' do
-    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
+  test 'a VMId claim stays reachable when the SCVMM alias lands after it' do
     @compute.hyperv_management_mode = 'scvmm'
-    prefix = ForemanHyperv::BootdiskTickets
-    alias_key = "#{prefix::BOOTDISK_ALIAS_PREFIX}7/#{UUID.downcase}"
-    raw_ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}"
-    canonical_ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}#{scvmm_id.downcase}"
-    raw_power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}"
-    canonical_power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{scvmm_id.downcase}"
-    raw_task_key = "#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}"
-    canonical_task_key = "#{prefix::BOOTDISK_TASK_PREFIX}#{scvmm_id.downcase}"
-    Rails.cache.write(alias_key, scvmm_id.downcase)
-    Rails.cache.write(raw_ticket_key, { vm_id: UUID, nonce: 'raw-nonce' })
-    Rails.cache.write(raw_task_key, 'ep-raw')
-    Rails.cache.write(raw_power_key, true)
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-raw'))
     ForemanTasks::Task.stubs(:find_by).with(id: 'ep-raw').returns(stub(state: 'running'))
     ForemanHyperv::BootdiskTransfer.expects(:discard).with('raw-nonce')
+    raw = @ride.claim(UUID, { vm_id: UUID, nonce: 'raw-nonce' })
+    @ride.write_alias(UUID, SCVMM_ID)
 
     claimed = @compute.live_bootdisk_ticket(UUID)
-    refute_nil claimed
-    assert_equal raw_ticket_key, claimed.key
-    assert_equal scvmm_id, claimed.canonical_id
+    refute_nil claimed, 'the alias must not hide the claim the machine already has'
+    assert_equal raw.key, claimed.key
+    assert_equal SCVMM_ID, claimed.canonical_id
     assert @compute.start_vm(UUID)
-    assert Rails.cache.read(raw_power_key)
-    assert_nil Rails.cache.read(canonical_power_key)
+    assert_live(UUID, raw, nonce: 'raw-nonce', task: 'ep-raw')
 
     finished = nil
-    @ride.finish(raw_ticket_key) do |ticket|
+    @ride.finish(raw.key, raw[:claim_token]) do |ticket|
       finished = ticket
       :finished
     end
 
     assert finished.power_requested
-    keys = [raw_ticket_key, canonical_ticket_key, raw_power_key, canonical_power_key,
-            raw_task_key, canonical_task_key]
-    keys.each do |key|
-      assert_nil Rails.cache.read(key), "expected #{key} to be retired"
-    end
-    assert_equal scvmm_id.downcase, Rails.cache.read(alias_key)
+    assert_retired(UUID, raw)
+    assert_equal SCVMM_ID, Rails.cache.read(alias_key(UUID))
+  end
+
+  test 'a create-time SCVMM claim is found under the VMId once the alias lands' do
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-create'))
+    ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
+    ticket = @ride.claim(SCVMM_ID, { vm_id: SCVMM_ID, nonce: 'create-nonce' })
+    assert_nil @ride.active?(UUID)
+
+    @ride.write_alias(UUID, SCVMM_ID)
+
+    assert_equal 'create-nonce', @ride.active?(UUID)[:nonce]
+    assert_equal true, @ride.defer_power(UUID)
+    assert_live(SCVMM_ID, ticket, nonce: 'create-nonce', task: 'ep-create')
   end
 
   test 'an alias read failure after dispatch leaves a usable claim' do
@@ -226,23 +200,22 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
 
     refute_nil ticket
     assert_equal UUID, ticket.canonical_id
-    assert_equal 'ep-alias', Rails.cache.read("#{ForemanHyperv::BootdiskTickets::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
+    assert_equal 'ep-alias', Rails.cache.read(exact_keys(UUID, ticket[:claim_token])[:task])
     assert_equal ticket.key, @ride.active?(UUID).key
   ensure
     Rails.cache.define_singleton_method(:read, original_read) if original_read
   end
 
   test 'finish preserves canonical identity for string-key cache tickets' do
-    prefix = ForemanHyperv::BootdiskTickets
-    ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}"
-    power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}"
-    Rails.cache.write(ticket_key, { 'vm_id' => UUID, 'nonce' => 'string-nonce' })
-    Rails.cache.write(power_key, true)
+    ticket = @ride.claim(UUID, { vm_id: UUID, nonce: 'string-nonce' })
+    @ride.defer_power(UUID)
+    key = exact_keys(UUID, ticket[:claim_token])[:ticket]
+    Rails.cache.write(key, {}.merge(Rails.cache.read(key).to_h))
     ForemanHyperv::BootdiskTransfer.stubs(:discard)
     claimed = nil
 
-    result = @ride.finish(ticket_key) do |ticket|
-      claimed = ticket
+    result = @ride.finish(ticket.key, ticket[:claim_token]) do |yielded|
+      claimed = yielded
       :finished
     end
 
@@ -250,8 +223,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert_equal UUID, claimed.canonical_id
     assert_equal UUID, claimed[:vm_id]
     assert claimed.power_requested
-    assert_nil Rails.cache.read(ticket_key)
-    assert_nil Rails.cache.read(power_key)
+    assert_retired(UUID, ticket)
   end
 
   test 'the finder uses the ride adapter without dialing the machine' do
@@ -266,55 +238,53 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
   end
 
   test 'canonical finish retires dual identity claims and preserves the alias' do
-    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
-    raw, canonical = seed_dual_claims(scvmm_id)
+    raw, canonical = claim_under_both_identities
     ForemanHyperv::BootdiskTransfer.stubs(:discard)
     finished = nil
 
-    result = @ride.finish(canonical[:ticket], 'canonical-new') do |ticket|
+    result = @ride.finish(canonical.key, canonical[:claim_token]) do |ticket|
       finished = ticket
       :finished
     end
 
     assert_equal :finished, result
     assert finished.power_requested
-    [raw, canonical].each { |keys| keys.each_value { |key| assert_nil Rails.cache.read(key) } }
-    assert_equal scvmm_id, Rails.cache.read(alias_key(UUID))
+    assert_retired(UUID, raw)
+    assert_retired(SCVMM_ID, canonical)
+    assert_nil @ride.active?(UUID)
+    assert_equal false, @ride.defer_power(UUID)
+    assert_equal SCVMM_ID, Rails.cache.read(alias_key(UUID))
   end
 
   test 'stale raw finish and abandon preserve the canonical replacement' do
-    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
-    raw, canonical = seed_dual_claims(scvmm_id)
-    ForemanHyperv::BootdiskTransfer.stubs(:discard)
+    raw, canonical = claim_under_both_identities
+    discarded_nonces = record_discards
 
     assert_raises(ForemanHyperv::OperationRefused) do
-      @ride.finish(raw[:ticket], 'raw-old') { flunk 'a stale raw task must not yield' }
+      @ride.finish(raw.key, raw[:claim_token]) { flunk 'a stale raw task must not yield' }
     end
-    assert_equal 'canonical-new', Rails.cache.read(canonical[:ticket])[:nonce]
-    assert_equal 'ep-canonical', Rails.cache.read(canonical[:task])
-    assert Rails.cache.read(canonical[:power])
-    raw.each_value { |key| assert_nil Rails.cache.read(key) }
+    assert_live(SCVMM_ID, canonical, nonce: 'canonical-new', task: 'ep-canonical')
+    assert_retired(UUID, raw)
+    assert_equal ['raw-old'], discarded_nonces
 
     Rails.cache.store.clear
-    raw, canonical = seed_dual_claims(scvmm_id, raw_nonce: 'raw-old-2', canonical_nonce: 'canonical-new-2')
-    @ride.abandon({ vm_id: UUID, nonce: 'raw-old-2' })
-    assert_equal 'canonical-new-2', Rails.cache.read(canonical[:ticket])[:nonce]
-    assert_equal 'ep-canonical', Rails.cache.read(canonical[:task])
-    assert Rails.cache.read(canonical[:power])
-    raw.each_value { |key| assert_nil Rails.cache.read(key) }
+    raw, canonical = claim_under_both_identities
+    @ride.abandon(raw)
+    assert_live(SCVMM_ID, canonical, nonce: 'canonical-new', task: 'ep-canonical')
+    assert_retired(UUID, raw)
   end
 
   test 'current canonical stopped and paused tasks retire both identities' do
-    scvmm_id = '2b7d9e01-4c6a-4f88-9d21-0a5c3e7f6b42'
     %w[stopped paused].each do |state|
       Rails.cache.store.clear
-      raw, canonical = seed_dual_claims(scvmm_id, canonical_nonce: "canonical-#{state}")
+      raw, canonical = claim_under_both_identities
       ForemanTasks::Task.stubs(:find_by).with(id: 'ep-canonical').returns(stub(state: state))
       ForemanHyperv::BootdiskTransfer.stubs(:discard)
 
       assert_nil @ride.active?(UUID)
-      [raw, canonical].each { |keys| keys.each_value { |key| assert_nil Rails.cache.read(key) } }
-      assert_equal scvmm_id, Rails.cache.read(alias_key(UUID))
+      assert_retired(UUID, raw)
+      assert_retired(SCVMM_ID, canonical)
+      assert_equal SCVMM_ID, Rails.cache.read(alias_key(UUID))
       ForemanTasks::Task.unstub(:find_by)
     end
   end
@@ -322,7 +292,8 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
   test 'an old task token cannot consume a replacement ticket' do
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
     old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
-    @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+    replacement = @ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+    @ride.defer_power(UUID)
     ForemanHyperv::BootdiskTransfer.expects(:discard).with('old-nonce')
     yielded = false
 
@@ -331,40 +302,32 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     end
 
     refute yielded
-    assert_equal 'new-nonce', Rails.cache.read(old.key)[:nonce]
-    assert_equal 'ep-new', Rails.cache.read("#{ForemanHyperv::BootdiskTickets::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
+    assert_live(UUID, replacement, nonce: 'new-nonce', task: 'ep-new')
   end
 
   test 'a replacement between exact retirement keys survives TTL expiry' do
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
     old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
-    prefix = ForemanHyperv::BootdiskTickets
-    power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}"
-    digest = Digest::SHA256.hexdigest(old[:claim_token])
-    ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}7/#{UUID.downcase}/claim/#{digest}"
+    ticket_key = exact_keys(UUID, old[:claim_token])[:ticket]
     lock_key = Rails.cache.store.keys.find { |key| key.include?('/active/') }
     assert lock_key
-    Rails.cache.write(power_key, true)
     original_delete = Rails.cache.method(:delete)
     ride = @ride
-    replaced = false
+    replacement = nil
     Rails.cache.define_singleton_method(:delete) do |key, **opts|
       result = original_delete.call(key, **opts)
-      if key.to_s == ticket_key && !replaced
-        replaced = true
+      if key.to_s == ticket_key && replacement.nil?
         original_delete.call(lock_key)
-        ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
-        Rails.cache.write(power_key, true)
+        replacement = ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
+        ride.defer_power(UUID)
       end
       result
     end
     ForemanHyperv::BootdiskTransfer.stubs(:discard)
 
     assert_equal :finished, @ride.finish(old.key, old[:claim_token]) { :finished }
-    assert replaced
-    assert_equal 'new-nonce', Rails.cache.read(old.key)[:nonce]
-    assert_equal 'ep-new', Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
-    assert Rails.cache.read(power_key)
+    assert replacement
+    assert_live(UUID, replacement, nonce: 'new-nonce', task: 'ep-new')
   ensure
     Rails.cache.define_singleton_method(:delete, original_delete) if original_delete
   end
@@ -404,6 +367,51 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert Rails.cache.read(exact_keys(UUID, active[:claim_token])[:ticket])
   end
 
+  test 'a finish without a token is refused and leaves the claim alone' do
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-active'))
+    active = @ride.claim(UUID, vm_id: UUID, nonce: 'live-iso-nonce')
+    @ride.defer_power(UUID)
+    ForemanHyperv::BootdiskTransfer.expects(:discard).never
+
+    [nil, ''].each do |token|
+      assert_raises(ForemanHyperv::OperationRefused) do
+        @ride.finish(active.key, token) { flunk 'a finish without a token must not yield' }
+      end
+    end
+
+    assert_live(UUID, active, nonce: 'live-iso-nonce', task: 'ep-active')
+  end
+
+  test 'the task receives the scoped ticket key, and nothing is written outside that scope' do
+    dispatched_key = nil
+    ForemanTasks.stubs(:async_task).with do |_klass, _cr_id, key, _token|
+      dispatched_key = key
+      true
+    end.returns(stub(id: 'ep-scoped'))
+
+    ticket = @ride.claim(UUID, vm_id: UUID, nonce: 'scoped-nonce')
+    @ride.defer_power(UUID)
+
+    assert_equal scoped_ride_keys(UUID)[:ticket], dispatched_key
+    assert_equal dispatched_key, ticket.key
+    assert_empty(Rails.cache.store.keys.grep_v(%r{\Aforeman_hyperv/bootdisk_[a-z]+/7/}))
+  end
+
+  test 'a claim released while the power mark is written refuses the power step' do
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-released'))
+    ticket = @ride.claim(UUID, vm_id: UUID, nonce: 'released-nonce')
+    keys = exact_keys(UUID, ticket[:claim_token])
+    original_write = Rails.cache.method(:write)
+    Rails.cache.define_singleton_method(:write) do |key, value, options = nil, **opts|
+      delete(keys[:ticket]) if key == keys[:power]
+      original_write.call(key, value, options, **opts)
+    end
+
+    assert_equal :unsafe, @ride.defer_power(UUID)
+  ensure
+    Rails.cache.define_singleton_method(:write, original_write) if original_write
+  end
+
   test 'claim dispatches an independent claim token separate from the staged nonce' do
     dispatched_token = nil
     ForemanTasks.stubs(:async_task).with do |_klass, _cr_id, _key, token|
@@ -433,7 +441,8 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert_equal :finished, @ride.finish(t7.key, t7[:claim_token]) { :finished }
     assert_nil @ride.active?(UUID)
     assert_equal 'nonce-cr8', other.bootdisk_ride.active?(UUID)[:nonce]
-    refute_nil t8
+    assert_raises(ForemanHyperv::OperationRefused) { @ride.finish(t8.key, t8[:claim_token]) }
+    assert_equal 'nonce-cr8', other.bootdisk_ride.active?(UUID)[:nonce]
   end
 
   test 'claim fails closed without the native cache increment' do
@@ -491,29 +500,39 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     }
   end
 
-  def ride_keys(identity)
-    prefix = ForemanHyperv::BootdiskTickets
-    {
-      ticket: "#{prefix::BOOTDISK_TICKET_PREFIX}#{identity.downcase}",
-      task: "#{prefix::BOOTDISK_TASK_PREFIX}#{identity.downcase}",
-      power: "#{prefix::BOOTDISK_POWER_PREFIX}#{identity.downcase}"
-    }
-  end
-
   def alias_key(identity)
     "#{ForemanHyperv::BootdiskTickets::BOOTDISK_ALIAS_PREFIX}7/#{identity.downcase}"
   end
 
-  def seed_dual_claims(scvmm_id, raw_nonce: 'raw-old', canonical_nonce: 'canonical-new')
-    raw = ride_keys(UUID)
-    canonical = ride_keys(scvmm_id)
-    Rails.cache.write(alias_key(UUID), scvmm_id)
-    Rails.cache.write(raw[:ticket], { vm_id: UUID, nonce: raw_nonce })
-    Rails.cache.write(canonical[:ticket], { vm_id: UUID, nonce: canonical_nonce })
-    Rails.cache.write(raw[:task], 'ep-raw')
-    Rails.cache.write(canonical[:task], 'ep-canonical')
-    Rails.cache.write(raw[:power], true)
-    Rails.cache.write(canonical[:power], true)
+  def assert_live(identity, ticket, nonce:, task:)
+    keys = exact_keys(identity, ticket[:claim_token])
+    assert_equal nonce, Rails.cache.read(keys[:ticket])[:nonce]
+    assert_equal task, Rails.cache.read(keys[:task])
+    assert_equal true, Rails.cache.read(keys[:power])
+  end
+
+  def assert_retired(identity, ticket)
+    exact_keys(identity, ticket[:claim_token]).each_value do |key|
+      assert_nil Rails.cache.read(key), "expected #{key} to be retired"
+    end
+  end
+
+  def record_discards
+    [].tap do |nonces|
+      ForemanHyperv::BootdiskTransfer.stubs(:discard).with do |nonce|
+        nonces << nonce
+        true
+      end
+    end
+  end
+
+  # A rebuild claimed under the VMId, then the alias, then its replacement.
+  def claim_under_both_identities
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-raw'), stub(id: 'ep-canonical'))
+    raw = @ride.claim(UUID, { vm_id: UUID, nonce: 'raw-old' })
+    @ride.write_alias(UUID, SCVMM_ID)
+    canonical = @ride.claim(UUID, { vm_id: UUID, nonce: 'canonical-new' })
+    @ride.defer_power(UUID)
     [raw, canonical]
   end
 end

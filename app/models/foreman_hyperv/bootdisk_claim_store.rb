@@ -1,18 +1,16 @@
 # frozen_string_literal: true
 
 require 'digest'
-require 'securerandom'
 
 module ForemanHyperv
   class CacheError < StandardError; end
 
-  # Native generation-bound claims. Legacy records and compatibility aliases
-  # belong to BootdiskLegacyClaimAdapter; task and power details stay lazy.
+  # Generation-bound claims, keyed by compute resource, identity and token
+  # digest. The task id is read only when asked for.
   class BootdiskClaimStore
     Claim = Struct.new(:canonical_id, :claim_id, :vm_id, :generation, :token, :token_id, :key,
                        :pointer_key, :active_key, :task_key, :power_key,
-                       :attributes, :active, :legacy_keys, keyword_init: true) do
-      def legacy? = generation.nil?
+                       :attributes, :active, keyword_init: true) do
       def active? = active == true
 
       def task_id
@@ -22,31 +20,20 @@ module ForemanHyperv
       end
 
       attr_writer :task_id
-
-      def power_requested
-        return @power_requested if defined?(@power_requested)
-
-        @power_requested = power_key && Rails.cache.read(power_key)
-      end
-
-      attr_writer :power_requested
     end
 
     Retirement = Struct.new(:retired, :power, keyword_init: true)
 
     def initialize(compute_resource)
       @compute_resource = compute_resource
-      @legacy = ForemanHyperv::BootdiskLegacyClaimAdapter.new(self)
     end
 
-    delegate :migrate, to: :@legacy
-
-    def create(canonical, vm_id, attributes, token)
-      build_pending(canonical, vm_id, next_generation(canonical), attributes, token: token)
+    def create(canonical, attributes, token)
+      build_pending(canonical, next_generation(canonical), attributes, token)
     end
 
     def activate(state)
-      return unless state && !state.legacy?
+      return unless state
 
       written = write_if_absent(state.active_key, state.token_id, BootdiskTickets::BOOTDISK_TICKET_TTL)
       return unless written || Rails.cache.read(state.active_key).to_s == state.token_id.to_s
@@ -55,49 +42,21 @@ module ForemanHyperv
       state
     end
 
+    # The canonical identity answers first; a claim made under the raw id before
+    # its alias was written answers only while the canonical one holds none.
     def current(canonical, vm_id, active_only: false)
-      generation = read_generation(canonical)
-      return @legacy.current(canonical, vm_id, active_only: active_only) if generation.blank?
-      raise CacheError, 'invalid generation counter' unless valid_generation?(generation)
-
-      generation = generation.to_i
-      pointer = Rails.cache.read(pointer_key(canonical, generation))
-      raise CacheError, 'invalid generation pointer' unless pointer.is_a?(Hash)
-
-      token_id = pointer.with_indifferent_access[:token].to_s
-      raise CacheError, 'invalid generation token' if token_id.empty?
-
-      key = token_ticket_key(canonical, token_id)
-      raw = Rails.cache.read(key)
-      return @legacy.current(canonical, vm_id, active_only: active_only) if raw.blank?
-      raise CacheError, 'invalid claim ticket' unless native_compatibility?(raw)
-
-      active = Rails.cache.read(active_key(canonical, generation, token_id)).to_s == token_id
-      return if active_only && !active
-
-      build_state(canonical, canonical, raw, key,
-                  generation: generation, token_id: token_id, active: active)
+      state = claim_under(canonical, canonical)
+      state ||= claim_under(vm_id, canonical) unless same_identity?(vm_id, canonical)
+      state if state && (!active_only || state.active?)
     end
 
-    def for_key(key, token = nil, vm_id: nil)
-      key = key.to_s
-      return exact_key_state(key, token, vm_id) if key.include?('/claim/')
+    def for_key(key, token)
+      claim_id = extract_claim_id(key.to_s)
+      return if claim_id.blank? || token.blank?
 
-      claim_id = extract_claim_id(key) || vm_id
-      canonical = canonical_id(vm_id || claim_id)
-      if token.present?
-        exact = exact_token_state(canonical, claim_id, vm_id, token)
-        return exact if exact
-        return nil if read_generation(canonical).present? || read_generation(claim_id).present?
-      end
-
-      raw = read_alias_ticket(key, claim_id)
-      if native_compatibility?(raw)
-        alias_token = claim_token(raw)
-        return alias_token.blank? ? nil : exact_token_state(canonical, claim_id, vm_id, alias_token)
-      end
-
-      @legacy.for_key(key, token, vm_id: vm_id)
+      token_id = digest(token)
+      raw = Rails.cache.read(token_ticket_key(claim_id, token_id))
+      build_state(canonical_id(claim_id), claim_id, raw, token_id) if claim_record?(raw)
     end
 
     def current_matches?(state, active: true)
@@ -105,17 +64,10 @@ module ForemanHyperv
 
       current_state = current(state.canonical_id, state.vm_id, active_only: active)
       return false unless current_state
-      return false if state.legacy? != current_state.legacy?
-      return false if !state.legacy? && state.generation.to_i != current_state.generation.to_i
 
-      state.token_id == current_state.token_id && state.key == current_state.key
+      state.generation == current_state.generation && state.key == current_state.key
     rescue StandardError
       false
-    end
-
-    def current_generation?(state)
-      generation = read_generation(state.canonical_id)
-      generation.present? && generation.to_i == state.generation.to_i
     end
 
     def remember_task(state, task_id)
@@ -123,22 +75,16 @@ module ForemanHyperv
       return false unless written || Rails.cache.read(state.task_key).to_s == task_id.to_s
 
       state.task_id = task_id
-      @legacy.write_task_alias(state, task_id) if current_matches?(state)
       true
     end
 
     def defer_power(state)
       return :unsafe unless state&.active? && current_matches?(state, active: true)
 
-      state = migrate(state) if state.legacy?
-      return :unsafe unless state&.active? && current_matches?(state, active: true)
-
       written = write_if_absent(state.power_key, true, BootdiskTickets::BOOTDISK_TICKET_TTL)
       return :unsafe unless written || Rails.cache.read(state.power_key) == true
       return :unsafe unless current_matches?(state, active: true)
 
-      state.power_requested = true
-      @legacy.write_power_alias(state, true)
       true
     rescue StandardError
       :unsafe
@@ -146,43 +92,20 @@ module ForemanHyperv
 
     def retire(state, consume_power: false)
       return unless state
-      return @legacy.retire(state, consume_power: consume_power) if state.legacy?
 
+      superseded = superseded_by(state)
       # Redis/Memcached delete answers a boolean, so read power before deleting.
-      power = consume_power && state.power_key ? Rails.cache.read(state.power_key) : nil
-      [state.key, state.active_key, state.task_key, state.power_key].compact.each do |key|
-        Rails.cache.delete(key)
-      end
-      @legacy.retire_aliases(state)
-      @legacy.retire_legacy_aliases(state)
+      power = consume_power ? Rails.cache.read(state.power_key) : nil
+      delete_records(state)
+      delete_records(superseded) if superseded
       Retirement.new(retired: true, power: power)
-    end
-
-    def task_id_for(state)
-      value = state.task_id
-      return value if value.present?
-
-      identities(state).each do |identity|
-        [task_key(identity), legacy_task_key(identity)].each do |key|
-          value = Rails.cache.read(key)
-          next if value.blank?
-
-          state.task_id = value
-          return value
-        end
-      end
-      nil
     end
 
     def scope = @compute_resource.id.to_s
     def ticket_key(identity) = "#{BootdiskTickets::BOOTDISK_TICKET_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def legacy_ticket_key(identity) = "#{BootdiskTickets::BOOTDISK_TICKET_PREFIX}#{identity.to_s.downcase}"
     def task_key(identity) = "#{BootdiskTickets::BOOTDISK_TASK_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def legacy_task_key(identity) = "#{BootdiskTickets::BOOTDISK_TASK_PREFIX}#{identity.to_s.downcase}"
     def power_key(identity) = "#{BootdiskTickets::BOOTDISK_POWER_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def legacy_power_key(identity) = "#{BootdiskTickets::BOOTDISK_POWER_PREFIX}#{identity.to_s.downcase}"
     def attach_key(identity) = "#{BootdiskTickets::BOOTDISK_ATTACH_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def legacy_attach_key(identity) = "#{BootdiskTickets::BOOTDISK_ATTACH_PREFIX}#{identity.to_s.downcase}"
     def alias_key(identity) = "#{BootdiskTickets::BOOTDISK_ALIAS_PREFIX}#{scope}/#{identity.to_s.downcase}"
     def generation_key(canonical) = "#{BootdiskTickets::BOOTDISK_GENERATION_PREFIX}#{scope}/#{canonical.to_s.downcase}"
     def pointer_key(canonical, generation) = "#{ticket_key(canonical)}/generation/#{generation}"
@@ -210,24 +133,17 @@ module ForemanHyperv
     end
 
     def read_attach_path(vm_id)
-      Rails.cache.read(attach_key(vm_id)) || Rails.cache.read(legacy_attach_key(vm_id))
+      Rails.cache.read(attach_key(vm_id))
     rescue StandardError
       nil
     end
 
     def digest(token) = Digest::SHA256.hexdigest(token.to_s)
 
-    def claim_token(raw)
-      attributes = raw.with_indifferent_access
-      attributes[:claim_token].presence || attributes[:nonce]
-    end
-
-    def next_generation(canonical, initialize: false)
+    def next_generation(canonical)
       key = generation_key(canonical)
-      created = Rails.cache.write(key, 0, unless_exist: true, raw: true,
-                                          expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
-      return if initialize && !created
-
+      Rails.cache.write(key, 0, unless_exist: true, raw: true,
+                                expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
       generation = Rails.cache.increment(key, 1, expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
       return generation.to_i if valid_generation?(generation)
 
@@ -238,11 +154,7 @@ module ForemanHyperv
       raise CacheError, "generation counter unavailable: #{e.message}"
     end
 
-    def build_pending(canonical, vm_id, generation, attributes, options = {})
-      return unless valid_generation?(generation)
-
-      token = options[:token].presence || SecureRandom.hex(16)
-      compatibility = options.fetch(:compatibility, true)
+    def build_pending(canonical, generation, attributes, token)
       token_id = digest(token)
       pointer = pointer_key(canonical, generation)
       key = token_ticket_key(canonical, token_id)
@@ -256,56 +168,27 @@ module ForemanHyperv
                                                      expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
       return unless ticket_written
 
-      @legacy.write_compatibility_claim(canonical, vm_id, attrs) if compatibility
-      build_state(canonical, canonical, attrs, key,
-                  generation: generation, token_id: token_id, active: false)
+      build_state(canonical, canonical, attrs, token_id)
     end
 
-    def build_state(canonical, claim_id, raw, key, options = {})
+    def build_state(canonical, claim_id, raw, token_id)
       attributes = raw.with_indifferent_access
-      generation = options[:generation] || attributes[:claim_generation]
-      token = claim_token(attributes)
-      token_id = options[:token_id] || (digest(token) if token.present?)
-      unless valid_generation?(generation) && token_id.present?
-        return @legacy.build_legacy_state(canonical, claim_id, raw, key, options)
-      end
-
+      generation = attributes[:claim_generation].to_i
+      marker = active_key(claim_id, generation, token_id)
       Claim.new(canonical_id: canonical, claim_id: claim_id, vm_id: attributes[:vm_id] || claim_id,
-                generation: generation.to_i, token: token, token_id: token_id, key: key,
-                pointer_key: pointer_key(claim_id, generation), active_key: active_key(claim_id, generation, token_id),
+                generation: generation, token: attributes[:claim_token], token_id: token_id,
+                key: token_ticket_key(claim_id, token_id),
+                pointer_key: pointer_key(claim_id, generation), active_key: marker,
                 task_key: token_task_key(claim_id, token_id), power_key: token_power_key(claim_id, token_id),
-                attributes: attributes, active: options[:active] == true, legacy_keys: options[:legacy_keys] || [])
+                attributes: attributes, active: Rails.cache.read(marker).to_s == token_id)
     end
 
-    def exact_token_state(canonical, claim_id, vm_id, token)
-      return if token.blank?
-
-      token_id = digest(token)
-      [canonical, claim_id, vm_id].compact.uniq.each do |identity|
-        key = token_ticket_key(identity, token_id)
-        raw = Rails.cache.read(key)
-        next unless native_compatibility?(raw)
-
-        attributes = raw.with_indifferent_access
-        next unless valid_generation?(attributes[:claim_generation])
-        next unless digest(claim_token(attributes)) == token_id
-
-        generation = attributes[:claim_generation].to_i
-        active = Rails.cache.read(active_key(identity, generation, token_id)).to_s == token_id
-        return build_state(canonical, identity, raw, key,
-                           generation: generation, token_id: token_id, active: active)
-      end
-      nil
-    end
-
-    def native_compatibility?(raw)
+    def claim_record?(raw)
       return false unless raw.is_a?(Hash)
 
       attributes = raw.with_indifferent_access
-      return false if attributes[:claim_generation].blank? || attributes[:claim_token].blank?
-      return false if attributes[:claim_resource_id].present? && attributes[:claim_resource_id].to_s != scope
-
-      true
+      valid_generation?(attributes[:claim_generation]) && attributes[:claim_token].present? &&
+        attributes[:claim_resource_id].to_s == scope
     end
 
     def write_if_absent(key, value, ttl)
@@ -321,45 +204,42 @@ module ForemanHyperv
 
     private
 
-    def read_alias_ticket(key, claim_id)
-      raw = Rails.cache.read(ticket_key(claim_id)) if claim_id.present?
-      return raw if raw.is_a?(Hash)
+    # The claim a single identity's generation pointer names, or nil once its ticket is gone.
+    def claim_under(identity, canonical)
+      generation = read_generation(identity)
+      return if generation.blank?
+      raise CacheError, 'invalid generation counter' unless valid_generation?(generation)
 
-      Rails.cache.read(key)
+      pointer = Rails.cache.read(pointer_key(identity, generation.to_i))
+      raise CacheError, 'invalid generation pointer' unless pointer.is_a?(Hash)
+
+      token_id = pointer.with_indifferent_access[:token].to_s
+      raise CacheError, 'invalid generation token' if token_id.empty?
+
+      raw = Rails.cache.read(token_ticket_key(identity, token_id))
+      return if raw.blank?
+      raise CacheError, 'invalid claim ticket' unless claim_record?(raw)
+
+      build_state(canonical, identity, raw, token_id)
     end
 
-    def exact_key_state(key, token, vm_id)
-      base, token_id = key.split('/claim/', 2)
-      claim_id = extract_claim_id(base)
-      raw = Rails.cache.read(key)
-      return unless claim_id && token_id.present? && native_compatibility?(raw)
+    # The raw-id claim a current canonical claim replaced. It leaves with its
+    # replacement, or the raw-id fallback would bring it back.
+    def superseded_by(state)
+      return if same_identity?(state.vm_id, state.claim_id) || !same_identity?(state.claim_id, state.canonical_id)
 
-      attributes = raw.with_indifferent_access
-      stored_token = claim_token(attributes)
-      return if token.present? && digest(token) != token_id
-      return if token.blank? && stored_token.present? && digest(stored_token) != token_id
-      return unless valid_generation?(attributes[:claim_generation])
-
-      canonical = canonical_id(vm_id || attributes[:vm_id] || claim_id)
-      generation = attributes[:claim_generation].to_i
-      active = Rails.cache.read(active_key(claim_id, generation, token_id)).to_s == token_id.to_s
-      build_state(canonical, claim_id, raw, key,
-                  generation: generation, token_id: token_id, active: active)
+      claim_under(state.vm_id, state.canonical_id) if current_matches?(state, active: false)
     end
+
+    def delete_records(state)
+      [state.key, state.active_key, state.task_key, state.power_key].each { |key| Rails.cache.delete(key) }
+    end
+
+    def same_identity?(one, other) = one.to_s.casecmp?(other.to_s)
 
     def extract_claim_id(key)
-      prefix = "#{BootdiskTickets::BOOTDISK_TICKET_PREFIX}#{scope}/"
-      return key.delete_prefix(prefix) if key.start_with?(prefix)
-
-      if key.start_with?(BootdiskTickets::BOOTDISK_TICKET_PREFIX)
-        return key.delete_prefix(BootdiskTickets::BOOTDISK_TICKET_PREFIX)
-      end
-
-      nil
-    end
-
-    def identities(state)
-      [state.canonical_id, state.claim_id, state.vm_id].compact.uniq
+      prefix = ticket_key('')
+      key.delete_prefix(prefix) if key.start_with?(prefix)
     end
 
     def log_warn(message)

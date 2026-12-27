@@ -2,6 +2,7 @@
 
 require 'test_helper'
 require 'active_support/test_case'
+require_relative '../support/ride_claims'
 
 # The destroy gate, era-free. A destroy is refused when, and only when, the
 # classification reads say INDETERMINATE (a membership read that did not answer
@@ -38,6 +39,8 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 require 'winrm' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
 class HypervStandaloneDestroyTest < ActiveSupport::TestCase
+  include TestSupport::RideClaims
+
   alias assert_not refute
 
   VM_NAME = 'destroy-vm'
@@ -745,35 +748,44 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # pre-answers steps of the NEXT build for the whole TTL. Both destroy
   # successes retire it; a refused destroy must leave a live build untouched.
 
-  RIDE_TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{VM_GUID}".freeze
-  RIDE_POWER_KEY = "foreman_hyperv/bootdisk_power/#{VM_GUID}".freeze
-  RIDE_TASK_KEY = "foreman_hyperv/bootdisk_task/#{VM_GUID}".freeze
-
-  def mint_live_ride
-    Rails.cache.write(RIDE_TICKET_KEY, { vm_id: VM_GUID, nonce: 'nonce-destroy', bytes: 10 },
-                      expires_in: 60)
-    Rails.cache.write(RIDE_POWER_KEY, true, expires_in: 60)
-    Rails.cache.write(RIDE_TASK_KEY, 'ep-live', expires_in: 60)
+  def mint_live_ride(compute)
     ForemanTasks::Task.stubs(:find_by).with(id: 'ep-live').returns(stub(state: 'running'))
+    @ride_claim = seed_ride(VM_GUID, { nonce: 'nonce-destroy', bytes: 10 },
+                            power: true, task_id: 'ep-live', cr_id: compute.id)
+    assert_ride_stands
+  end
+
+  def ride_records
+    [@ride_claim.key, @ride_claim.task_key, @ride_claim.power_key].map { |key| Rails.cache.read(key) }
+  end
+
+  def assert_ride_stands(message = nil)
+    ride_records.each { |record| refute_nil record, message }
+  end
+
+  def assert_ride_retired(message = nil)
+    ride_records.each { |record| assert_nil record, message }
   end
 
   def sweep_ride_keys
-    [RIDE_TICKET_KEY, RIDE_POWER_KEY, RIDE_TASK_KEY].each { |key| Rails.cache.delete(key) }
+    return unless @ride_claim
+
+    [@ride_claim.key, @ride_claim.active_key, @ride_claim.task_key, @ride_claim.power_key].each do |key|
+      Rails.cache.delete(key)
+    end
   end
 
   def test_a_destroy_with_a_live_ride_reads_the_real_machine_and_retires_the_ride_afterwards
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
-    mint_live_ride
+    mint_live_ride(cr)
     ForemanHyperv::BootdiskTransfer.expects(:discard).with('nonce-destroy')
 
     assert_equal true, cr.destroy_vm(VM_GUID)
 
     assert_equal false, teardown_kwargs(vm)[:underlying],
                  'the writers finder reads the real machine: the ride stand-in never fronts a destroy'
-    assert_nil Rails.cache.read(RIDE_TICKET_KEY)
-    assert_nil Rails.cache.read(RIDE_POWER_KEY)
-    assert_nil Rails.cache.read(RIDE_TASK_KEY), 'claim, mark and task id leave together'
+    assert_ride_retired 'claim, mark and task id leave together'
   ensure
     sweep_ride_keys
   end
@@ -783,15 +795,12 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     fog.define_singleton_method(:supports_clusters?) { false }
     cr, _fog, _vm = build_cr(fog: fog)
     fog.servers_default = ServersDouble.new(nil)
-    mint_live_ride
+    mint_live_ride(cr)
     ForemanHyperv::BootdiskTransfer.expects(:discard).with('nonce-destroy')
 
     assert_equal true, cr.destroy_vm(VM_GUID)
 
-    assert_nil Rails.cache.read(RIDE_TICKET_KEY)
-    assert_nil Rails.cache.read(RIDE_POWER_KEY)
-    assert_nil Rails.cache.read(RIDE_TASK_KEY),
-               'the NotFound branch retires the ride too: a machine fog cannot find is gone'
+    assert_ride_retired 'the NotFound branch retires the ride too: a machine fog cannot find is gone'
   ensure
     sweep_ride_keys
   end
@@ -800,15 +809,12 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     fog = allow_standalone(GateFog.new)
     fog.checkpoints_answer = 'PRESENT:2'
     cr, _fog, _vm = build_cr(fog: fog)
-    mint_live_ride
+    mint_live_ride(cr)
     ForemanHyperv::BootdiskTransfer.expects(:discard).never
 
     destroy_refused(cr, 'checkpoints')
 
-    refute_nil Rails.cache.read(RIDE_TICKET_KEY),
-               'a destroy that refused has not earned the right to retire a live build'
-    refute_nil Rails.cache.read(RIDE_POWER_KEY)
-    refute_nil Rails.cache.read(RIDE_TASK_KEY)
+    assert_ride_stands 'a destroy that refused has not earned the right to retire a live build'
   ensure
     sweep_ride_keys
   end

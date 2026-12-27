@@ -170,13 +170,13 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
 
   # ---- the boot-disk pull task closes what it dialed, on both paths ----
 
-  def build_task(cr_id: 7, ticket_key: 'TK-9')
+  def build_task(cr_id: 7, ticket_key: 'TK-9', claim_token: 'claim-9')
     # A run-phase double: the hash mirrors what plan_self puts in the real
     # input. These tests measure client-close semantics of run; the plan
     # shape is proven by the scheduler test in hyperv_bootdisk_iso_test —
     # calling plan here would need a live planning context (plan_self).
     task = ForemanHyperv::BootdiskPull.allocate
-    task.instance_variable_set(:@input, { cr_id: cr_id, ticket_key: ticket_key })
+    task.instance_variable_set(:@input, { cr_id: cr_id, ticket_key: ticket_key, claim_token: claim_token })
     task.instance_variable_set(:@output, {})
     task
   end
@@ -185,7 +185,7 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
     task = build_task
     client = ClosableClient.new
     compute = Object.new
-    compute.define_singleton_method(:bootdisk_finish_pull) do |_key|
+    compute.define_singleton_method(:bootdisk_finish_pull) do |_key, _token|
       ForemanHyperv::ClientRegistry.track(client)
       true
     end
@@ -201,7 +201,7 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
     task = build_task
     client = ClosableClient.new
     compute = Object.new
-    compute.define_singleton_method(:bootdisk_finish_pull) do |_key|
+    compute.define_singleton_method(:bootdisk_finish_pull) do |_key, _token|
       ForemanHyperv::ClientRegistry.track(client)
       raise ForemanHyperv::OperationRefused, 'the pull died mid-flight'
     end
