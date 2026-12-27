@@ -10,9 +10,7 @@ module ForemanHyperv
         @compute_resource = compute_resource
       end
 
-      def client
-        compute_resource.client
-      end
+      delegate :client, to: :compute_resource
 
       def read_ready(scvmm_id)
         compute_resource.scvmm_finish_read_ready(scvmm_id)
@@ -87,9 +85,7 @@ module ForemanHyperv
       resource.write_failed(scvmm_id, error: error)
     end
 
-    def host_for_wait(scvmm_id)
-      resource.host_for_wait(scvmm_id)
-    end
+    delegate :host_for_wait, to: :resource
 
     def error_details(job)
       resource.job_error_details(job)

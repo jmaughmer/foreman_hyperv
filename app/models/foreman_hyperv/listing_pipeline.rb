@@ -177,11 +177,9 @@ module ForemanHyperv
       return unless client
 
       Thread.handle_interrupt(Object => :never) do
-        begin
-          ForemanHyperv::ClientRegistry.untrack(client)
-        ensure
-          client.close if client.respond_to?(:close)
-        end
+        ForemanHyperv::ClientRegistry.untrack(client)
+      ensure
+        client.close if client.respond_to?(:close)
       end
     rescue StandardError
       nil

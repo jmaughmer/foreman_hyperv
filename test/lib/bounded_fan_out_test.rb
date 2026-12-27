@@ -37,12 +37,10 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     raised = assert_raises(RuntimeError) do
       Timeout.timeout(2) do
         ForemanHyperv::BoundedFanOut.map([1], limit: 1) do
-          begin
-            raise error
-          ensure
-            ensure_started << Thread.current
-            release.pop
-          end
+          raise error
+        ensure
+          ensure_started << Thread.current
+          release.pop
         end
       end
     end
