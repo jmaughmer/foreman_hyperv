@@ -14,8 +14,19 @@ module Api
         find_resource
       end
 
+      def find_resource_for_console_vm
+        find_resource
+      end
+
       def action_permission
+        return :console if params[:action].to_s == 'console_vm'
         return :view if %w[switch_hosts scvmm_fabric].include?(params[:action].to_s)
+
+        super
+      end
+
+      def controller_permission
+        return 'compute_resources_vms' if params[:action].to_s == 'console_vm'
 
         super
       end

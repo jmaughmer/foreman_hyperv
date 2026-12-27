@@ -12,6 +12,13 @@ class HypervPermissionsTest < ActiveSupport::TestCase
     end
   end
 
+  test 'the console action belongs to the VM permission rather than the resource view permission' do
+    action = 'api/v2/compute_resources/console_vm'
+
+    assert_equal 1, Foreman::AccessControl.allowed_actions(:console_compute_resources_vms).count(action)
+    assert_equal 0, Foreman::AccessControl.allowed_actions(:view_compute_resources).count(action)
+  end
+
   # A new page must get a permission, or a check of its own and a place in this list.
   test 'every page of the plugin has a permission, except the two that check access themselves' do
     pages = Rails.application.routes.routes.map { |route| route.defaults.values_at(:controller, :action).join('/') }

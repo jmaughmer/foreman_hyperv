@@ -136,6 +136,12 @@ module ForemanHyperv
         viewer.actions.concat(reads - viewer.actions)
       end
 
+      console_perm = Foreman::AccessControl.permission(:console_compute_resources_vms)
+      if console_perm
+        console_actions = %w[api/v2/compute_resources/console_vm]
+        console_perm.actions.concat(console_actions - console_perm.actions)
+      end
+
       require 'fog/hyperv'
 
       require 'fog/hyperv/compute/models/server'
@@ -174,6 +180,7 @@ module ForemanHyperv
       # scvmm_fabric API: the same prepend-for-authorization, include-for-body
       # pair; the action module answers a non-SCVMM resource 422, never 500.
       Api::V2::ComputeResourcesController.include ForemanHyperv::ScvmmFabricAction
+      Api::V2::ComputeResourcesController.include ForemanHyperv::ConsoleAction
 
       # Prepended, so its methods win over those of the class body.
       ForemanHyperv::Hyperv.prepend ForemanHyperv::ScvmmEntry

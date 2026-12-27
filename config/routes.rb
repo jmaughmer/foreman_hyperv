@@ -10,6 +10,7 @@ Rails.application.routes.draw do
         member do
           get :switch_hosts
           get :scvmm_fabric
+          get 'available_virtual_machines/:vm_id/console', action: :console_vm, vm_id: %r{[^/]+}
         end
       end
     end
