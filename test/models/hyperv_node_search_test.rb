@@ -39,7 +39,7 @@ class HypervNodeSearchTest < ActiveSupport::TestCase
                                    user: 'u', password: 'p')
     cr.stubs(:id).returns(7)
     cr.stubs(:client).returns(stub('endpoint', supports_clusters?: clustered))
-    cr.stubs(:bootdisk_ride).returns(stub(active?: nil))
+    cr.stubs(:bootdisk_ride).returns(stub(active?: nil, abandon: nil))
     cr.stubs(:abandon_bootdisk_ride)
     cr.stubs(:find_vm_by_uuid_core).raises(Fog::Errors::NotFound, 'No virtual machine is found')
     cr.stubs(:vm_from_cluster_owner).returns(nil)
