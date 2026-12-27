@@ -180,6 +180,31 @@ class HypervPowerStatesTest < ActiveSupport::TestCase
     end
   end
 
+  def cluster_cr(endpoint)
+    cr = build_direct_cr
+    cr.stubs(:client).returns(endpoint)
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:endpoint_cluster).returns(stub('cluster'))
+    cr.stubs(:cached_cluster_nodes).returns([stub('node', name: 'NODE1')])
+    cr.stubs(:endpoint_serves_node?).returns(false)
+    cr
+  end
+
+  def test_a_node_whose_client_cannot_be_opened_costs_its_own_rows
+    cr = cluster_cr(StatesFog.new(states: [{ id: VM_GUID, state: :Running }]))
+    cr.stubs(:client_for_node).raises(ForemanHyperv::OperationRefused, 'no address')
+
+    assert_equal [VM_GUID], cr.send(:power_states_rows).pluck(:id)
+  end
+
+  def test_an_endpoint_that_does_not_answer_raises_instead_of_reporting_the_nodes_alone
+    error = Fog::Hyperv::Errors::ServiceError.new('no answer')
+    cr = cluster_cr(StatesFog.new(states: [], error: error))
+    cr.stubs(:client_for_node).returns(StatesFog.new(states: [{ id: OTHER_GUID, state: :Off }]))
+
+    assert_same error, assert_raises(Fog::Hyperv::Errors::ServiceError) { cr.send(:power_states_rows) }
+  end
+
   def test_a_direct_power_mutation_invalidates_the_window
     cr = build_direct_cr
     fog = StatesFog.new(states: [{ id: VM_GUID, state: :Running }])
