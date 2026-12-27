@@ -584,8 +584,9 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                  'the fresh disk row renders pre-populated with lun 0')
     assert_includes hdd_html, 'Bus 0, LUN 1 is reserved for the boot-disk DVD drive',
                     'the form warns that bus 0 lun 1 belongs to the DVD drive'
-    partial_source = File.read(ForemanHyperv::Engine.root.join(
-                                 'app/views/compute_resources_vms/form/hyperv/_volume.html.erb'))
+    partial_source = File.read(
+      ForemanHyperv::Engine.root.join('app/views/compute_resources_vms/form/hyperv/_volume.html.erb')
+    )
     assert_includes partial_source, "javascript_include_tag('foreman_hyperv/volume_defaults.js')",
                     'the row carries the disk numbering script'
     assert_includes hdd_html, 'vm_volumes_attributes_new_volumes_disk_type',
@@ -864,5 +865,94 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     base = render_partial('compute_resources_vms/form/hyperv/base', locals: locals)
     assert_includes base, 'value="C:\\ClusterStorage\\Volume9"'
     assert_not_includes base, 'free /', 'a host-reported root names no capacity: the bare root stands'
+  end
+
+  # ---- web UI console rendering ---------------------------------------------
+
+  def console_vm_double(ready:)
+    stub(
+      name: 'web1', identity: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
+      processor_count: 2, memory_startup: 2.gigabytes, computer_name: 'NODE1',
+      ready?: ready
+    )
+  end
+
+  test 'the vm index partial renders a Console link only for a running machine' do
+    stub_show_context
+    @cr.stubs(:unreachable_cluster_computers).returns(nil)
+    @cr.stubs(:vm_registration).returns(stub(state: :ok, label: 'NODE1'))
+
+    render_index = lambda do |vm|
+      User.as_anonymous_admin do
+        render_partial('compute_resources_vms/index/hyperv',
+                       locals: { compute_resource: @cr, authorizer: Authorizer.new(User.current) },
+                       assigns: { vms: [vm], compute_resource: @cr })
+      end
+    end
+
+    running = render_index.call(console_vm_double(ready: true))
+    assert_includes running, 'Console', 'a running machine offers its console'
+    assert_match(/href="[^"]*console[^"]*94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b/, running,
+                 'the Console link rides the console route for this machine')
+
+    stopped = render_index.call(console_vm_double(ready: false))
+    assert_not_includes stopped, 'Console', 'an off machine offers no console link'
+  end
+
+  def render_console_template(descriptor)
+    ApplicationController.render(template: 'hosts/console/hyperv',
+                                 assigns: { console: descriptor.to_h, host: nil },
+                                 layout: nil)
+  end
+
+  test 'the hyperv console template renders the RDP download and connection details' do
+    descriptor = ForemanHyperv::ConsoleDescriptor.new(
+      name: 'web1', vm_id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b', host: 'hv.example.com'
+    )
+
+    html = render_console_template(descriptor)
+
+    assert_includes html, 'data:application/x-rdp;base64,', 'the RDP file rides a data URL'
+    assert_includes html, 'download="web1.rdp"', 'the download keeps the descriptor filename'
+    assert_includes html, 'hv.example.com'
+    assert_includes html, '2179'
+    assert_includes html, '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
+    assert_includes html, 'xfreerdp3 /v:hv.example.com /vmconnect:94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b /cert:tofu'
+    assert_no_match(/:2179/, html[%r{<code>.*?</code>}m], 'the default port stays out of the CLI target')
+  end
+
+  test 'the hyperv console template renders a custom port in the FreeRDP command' do
+    descriptor = ForemanHyperv::ConsoleDescriptor.new(
+      name: 'web1', vm_id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b', host: 'hv.example.com', port: 2180
+    )
+
+    html = render_console_template(descriptor)
+
+    assert_includes html, 'xfreerdp3 /v:hv.example.com:2180 /vmconnect:94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b /cert:tofu'
+  end
+
+  test 'the hyperv console template does not double-bracket an IPv6 host' do
+    descriptor = ForemanHyperv::ConsoleDescriptor.new(
+      name: 'web1', vm_id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b', host: '2001:db8::10'
+    )
+
+    html = render_console_template(descriptor)
+
+    assert_includes html, '[2001:db8::10]'
+    assert_no_match(/\[\[/, html, 'the descriptor already brackets the IPv6 literal')
+    assert_includes html, 'xfreerdp3 /v:[2001:db8::10] /vmconnect:94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b /cert:tofu'
+  end
+
+  test 'the compute resource form and show partials render the console host overrides' do
+    @cr.hyperv_console_overrides = "node2 = 192.0.2.2\n"
+
+    cr_form = ActionView::Helpers::FormBuilder.new('compute_resource', @cr, @view, {})
+    form_html = render_partial('compute_resources/form/hyperv', locals: { f: cr_form })
+    assert_includes form_html, 'compute_resource_hyperv_console_overrides'
+    assert_includes form_html, 'node2 = 192.0.2.2'
+
+    show_html = render_partial('compute_resources/show/hyperv', locals: { compute_resource: @cr })
+    assert_includes show_html, 'Console Host Overrides'
+    assert_includes show_html, 'node2 = 192.0.2.2'
   end
 end

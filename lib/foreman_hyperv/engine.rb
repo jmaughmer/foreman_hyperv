@@ -150,6 +150,9 @@ module ForemanHyperv
       Host::Managed.prepend ::ForemanHyperv::HostManagedExtensions
       Host::Managed.include ::ForemanHyperv::BootdiskSeam
 
+      Foreman::Controller::ConsoleCommon.prepend ::ForemanHyperv::ConsoleRendering \
+        if defined?(Foreman::Controller::ConsoleCommon)
+
       # The power window's contract — core's hard 15 s constructor Timeout — lives in PowerWindow.
       PowerManager::Virt.prepend ::ForemanHyperv::PowerManagerVirtExtension if defined?(PowerManager::Virt)
 
