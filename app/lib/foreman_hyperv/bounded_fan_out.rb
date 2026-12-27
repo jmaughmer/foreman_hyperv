@@ -9,6 +9,7 @@ module ForemanHyperv
     Answer = Struct.new(:value)
     WorkerState = Struct.new(:answers, :claimed, :mutex)
     UNSET = Object.new.freeze
+    # The cap on WinRM shells one user may have open on a host sets this.
     MAX_WORKERS = 8
     WORKER_KEY = :foreman_hyperv_bounded_fan_out_worker
 
@@ -53,7 +54,7 @@ module ForemanHyperv
       end
     end
 
-    def self.map(items, limit:, &block)
+    def self.map(items, limit: MAX_WORKERS, &block)
       raise ArgumentError, 'limit must be a positive Integer' unless limit.is_a?(Integer) && limit.positive?
 
       limit = [limit, MAX_WORKERS].min

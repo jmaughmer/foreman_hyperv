@@ -86,28 +86,15 @@ module ForemanHyperv
       host.name.present? ? host : nil
     end
 
-    # Fans out node switch reads on a bounded thread pool. Unanswered hold nil.
-    # Warm cache hits resolve inline: a host the cache already answers pays no
-    # worker slot and no fresh client — the pool dials only the cold nodes.
+    # The switches of each host by host name; nil for a host that did not answer. A cached host
+    # costs no worker and no new client.
     def read_node_switches(hosts)
-      answers = Array.new(hosts.size)
-      work = []
-      hosts.each_with_index do |host, index|
-        cached = cache.cache_enabled? ? cache.read(switches_cache_key(host)) : nil
-        if cached
-          answers[index] = client.switches.load(cached)
-        else
-          work << [index, host]
-        end
+      cached = lambda do |host|
+        rows = cache.read(switches_cache_key(host)) if cache.cache_enabled?
+        client.switches.load(rows) if rows
       end
-      return hosts.each_with_index.to_h { |host, index| [host.name, answers[index]] } if work.empty?
-
-      reads =
-        BoundedFanOut.map(work, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |(_index, host), _position|
-          cold_node_switches(host)
-        end
-      work.zip(reads) { |(index, _host), found| answers[index] = found }
-      hosts.each_with_index.to_h { |host, index| [host.name, answers[index]] }
+      answers = NodeFanOut.cache_first(hosts, cached: cached) { |host| cold_node_switches(host) }
+      hosts.map(&:name).zip(answers).to_h
     end
 
     # The cold read on the worker's own client: the fresh client is composed

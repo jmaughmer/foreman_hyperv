@@ -184,31 +184,18 @@ module ForemanHyperv
       end
     end
 
-    # Clients are opened on this thread, because the request closes them; the reads run in
-    # parallel. A cached host is rebuilt with the client of its node.
+    # Clients are opened on this thread, because the request closes them. A cached host is rebuilt
+    # with the client of its node.
     def read_node_hosts(nodes, cluster)
       fingerprint = connection_fingerprint(hyperv_node_overrides)
-      answers = Array.new(nodes.size)
-      work = []
-      nodes.each_with_index do |node, index|
-        node_client = dial_node_client(node, cluster)
-        next if node_client.nil?
-
-        cached = cache.cache_enabled? ? cache.read(node_hosts_cache_key(node.name, fingerprint)) : nil
-        if cached
-          answers[index] = node_client.hosts.new(cached)
-        else
-          work << [index, node, node_client]
-        end
+      dialed = nodes.map { |node| [node, dial_node_client(node, cluster)] }
+      cached = lambda do |(node, node_client)|
+        row = cache.read(node_hosts_cache_key(node.name, fingerprint)) if node_client && cache.cache_enabled?
+        node_client.hosts.new(row) if row
       end
-      return answers if work.empty?
-
-      reads = BoundedFanOut.map(work, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |item, _position|
-        _index, node, node_client = item
-        cold_node_host(node, node_client, cluster, fingerprint)
+      NodeFanOut.cache_first(dialed, cached: cached) do |node, node_client|
+        cold_node_host(node, node_client, cluster, fingerprint) if node_client
       end
-      work.zip(reads) { |item, host| answers[item.first] = host }
-      answers
     end
 
     def dial_node_client(node, cluster)

@@ -15,16 +15,21 @@ module ForemanHyperv
     def vm_on_another_node(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       @silent_nodes = []
-      rows = BoundedFanOut.map(other_node_rows, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |row, _index|
-        row[:silent] ? row : ask_node_for_vm(row, uuid)
-      end
-      found = rows.find { |row| row[:vm] }
-      if found
-        cache_cluster_route(uuid, found[:node])
-        return found[:vm]
+      names = searchable_node_names
+      if names.nil?
+        @silent_nodes = [_('the cluster')]
+        return nil
       end
 
-      @silent_nodes = rows.select { |row| row[:silent] }.pluck(:node)
+      answers = NodeFanOut.new(self).read(names, prepare: method(:open_node_route)) { |route| vm_at(route, uuid) }
+      silent = answers.select(&:error).each { |answer| log_silent_node(answer) }
+      found = answers.find(&:value)
+      if found
+        cache_cluster_route(uuid, found.node)
+        return found.value
+      end
+
+      @silent_nodes = silent.map(&:node)
       nil
     end
 
@@ -35,33 +40,26 @@ module ForemanHyperv
                                                                         nodes: sanitize_text(@silent_nodes.join(', ')))
     end
 
-    # One row per node to ask. Every client is built here, because only one thread may use a client.
-    def other_node_rows
+    # nil means that the endpoint could not say which nodes there are.
+    def searchable_node_names
       clustered = client.supports_clusters?
       return [] if clustered == false
 
-      names = cluster_node_names if clustered
-      return [{ node: _('the cluster'), silent: true }] if names.nil?
-
-      names.reject { |node| endpoint_serves_node?(node) }.map do |node|
-        route = node_routing.resolve(node, order: %i[override discovery])
-        { node: node, host: route.identity_host, client: route.client }
-      rescue StandardError => e
-        silent_node_row(node, e)
-      end
+      cluster_node_names if clustered
     end
 
-    def ask_node_for_vm(row, uuid)
-      row.merge(vm: row[:client].servers.get(uuid, computer_name: row[:host]))
+    def open_node_route(node)
+      node_routing.resolve(node, order: %i[override discovery]).tap(&:client)
+    end
+
+    def vm_at(route, uuid)
+      route.client.servers.get(uuid, computer_name: route.identity_host)
     rescue Fog::Errors::NotFound
-      row
-    rescue StandardError => e
-      silent_node_row(row[:node], e)
+      nil
     end
 
-    def silent_node_row(node, error)
-      logger.warn "Hyper-V node #{node} of #{name} did not answer the machine search: #{error.class}"
-      { node: node, silent: true }
+    def log_silent_node(answer)
+      logger.warn "Hyper-V node #{answer.node} of #{name} did not answer the machine search: #{answer.error.class}"
     end
   end
 end

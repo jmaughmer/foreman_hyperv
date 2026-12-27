@@ -73,54 +73,29 @@ module ForemanHyperv
       end
     end
 
-    # The endpoint first, then each other node in a small pool of threads. Clients are opened on
-    # this thread, which also closes them. A node that does not answer costs only its own
-    # machines.
+    # A node that does not answer costs only its own machines; the endpoint's failure raises.
     def cluster_power_state_rows
-      BoundedFanOut.map(cluster_state_sources, limit: ClusterNodeServers::MAX_CONCURRENT_NODE_READS) do |source, index|
-        power_state_read(source, index)
-      end.flatten
-    end
+      answers = NodeFanOut.new(self).read(power_state_nodes, endpoint: -> { client.get_vm_states }, &:get_vm_states)
+      answers.flat_map do |answer|
+        next answer.value unless answer.error
 
-    def power_state_read(source, index)
-      source[:read].call
-    rescue StandardError => e
-      message = "Hyper-V node #{source[:node] || 'endpoint'} of cluster #{name} did not answer the " \
-                "power-status read: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
-      Rails.logger.warn(message) if index.positive?
-      raise if index.zero?
-
-      []
-    end
-
-    def cluster_state_sources
-      cluster = endpoint_cluster
-      return [{ node: nil, read: -> { client.get_vm_states } }] if cluster.nil?
-
-      names = begin
-        Array(cached_cluster_nodes(cluster)).map { |node| node.name.to_s.strip }.reject(&:empty?)
-      rescue StandardError => e
-        # An unreadable node list costs the fan-out its reach: the endpoint's
-        # own rows still answer, and the window's :missing lets the real read
-        # decide about machines on the nodes it could not name.
-        Rails.logger.warn "Hyper-V cluster node list for #{name} could not be read for the power-status " \
-                          "fan-out: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
+        Rails.logger.warn "Hyper-V node #{answer.node} of cluster #{name} did not answer the power-status read: " \
+                          "#{answer.error.class}: #{answer.error.message.to_s.lines.first.to_s.strip}"
         []
       end
-      sources = [{ node: nil, read: -> { client.get_vm_states } }]
-      names.each do |node|
-        next if endpoint_serves_node?(node)
+    end
 
-        begin
-          node_client = client_for_node(node)
-        rescue StandardError => e
-          Rails.logger.warn "Hyper-V node #{node} of cluster #{name} could not be composed for the " \
-                            "power-status read: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
-          next
-        end
-        sources << { node: node, read: -> { node_client.get_vm_states } }
-      end
-      sources
+    # Without the node list the endpoint still answers for its own machines, and the real read
+    # decides about the others.
+    def power_state_nodes
+      cluster = endpoint_cluster
+      return [] if cluster.nil?
+
+      Array(cached_cluster_nodes(cluster)).map { |node| node.name.to_s.strip }.reject(&:empty?)
+    rescue StandardError => e
+      Rails.logger.warn "Hyper-V cluster node list for #{name} could not be read for the power-status " \
+                        "fan-out: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
+      []
     end
 
     # Cold or invalidated: one coalesced refresh, polled briefly. A snapshot

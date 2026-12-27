@@ -5,8 +5,6 @@ module ForemanHyperv
   class ClusterNodeServers
     include Enumerable
 
-    MAX_CONCURRENT_NODE_READS = ListingPipeline::MAX_CONCURRENT_NODE_READS
-
     def initialize(compute_resource, pipeline: nil)
       @cr = compute_resource
       @pipeline = pipeline

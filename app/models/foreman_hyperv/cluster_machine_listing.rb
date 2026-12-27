@@ -3,8 +3,6 @@
 module ForemanHyperv
   # Internal fan-out implementation behind ListingPipeline#machines.
   class ClusterMachineListing
-    MAX_CONCURRENT_NODE_READS = 8
-
     def initialize(compute_resource, nodes: nil, rows: nil)
       @cr = compute_resource
       @nodes_reader = nodes
@@ -22,15 +20,13 @@ module ForemanHyperv
 
       seen = {}
       rows = []
-      yield_sources(names, filters) do |vms|
-        vms.each do |vm|
-          id = vm.id.to_s.downcase
-          row_key = id.presence || :"unnamed-#{rows.size}"
-          next if seen[row_key]
+      read_sources(names, filters).each do |vm|
+        id = vm.id.to_s.downcase
+        row_key = id.presence || :"unnamed-#{rows.size}"
+        next if seen[row_key]
 
-          seen[row_key] = true
-          rows << vm
-        end
+        seen[row_key] = true
+        rows << vm
       end
       result(rows, @dropped_nodes.uniq)
     end
@@ -82,41 +78,18 @@ module ForemanHyperv
       nil
     end
 
-    def yield_sources(names, filters)
-      answers = read_concurrently(sources_for(names, filters))
-      raise answers.first[:error] if answers.first[:error]
-
-      answers.each { |answer| yield answer[:vms] }
-    end
-
-    def sources_for(names, filters)
-      sources = [{ node: nil, read: -> { endpoint_vms(filters) } }]
-      names.each do |node|
-        next if @cr.endpoint_serves_node?(node)
-
-        begin
-          node_client = @cr.client_for_node(node)
-        rescue StandardError => e
-          @dropped_nodes << node.to_s
-          log_node_failure(node, e)
-          next
-        end
-        sources << { node: node, read: -> { Array(node_client.servers.all(filters)).flatten.compact } }
+    # The machines of the endpoint first, then of each other node.
+    def read_sources(names, filters)
+      answers = NodeFanOut.new(@cr).read(names, endpoint: -> { endpoint_vms(filters) }) do |node_client|
+        Array(node_client.servers.all(filters)).flatten.compact
       end
-      sources
-    end
+      answers.flat_map do |answer|
+        next answer.value unless answer.error
 
-    def read_concurrently(sources)
-      answers = BoundedFanOut.map(sources, limit: MAX_CONCURRENT_NODE_READS) do |source, index|
-        { vms: source[:read].call }
-      rescue StandardError => e
-        next { error: e } if index.zero?
-
-        log_node_failure(source[:node], e)
-        { vms: [], missing: source[:node].to_s }
+        @dropped_nodes << answer.node.to_s
+        log_node_failure(answer.node, answer.error)
+        []
       end
-      @dropped_nodes.concat(answers.filter_map { |answer| answer[:missing] })
-      answers
     end
 
     def log_node_failure(node, error)

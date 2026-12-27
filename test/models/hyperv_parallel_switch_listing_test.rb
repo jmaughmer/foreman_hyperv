@@ -429,7 +429,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     names = cr.available_networks(CLUSTER).map(&:name)
 
     assert_equal 10, names.size, 'every node still answers'
-    assert_operator overlap.max_active, :<=, ForemanHyperv::ClusterNodeServers::MAX_CONCURRENT_NODE_READS,
+    assert_operator overlap.max_active, :<=, ForemanHyperv::BoundedFanOut::MAX_WORKERS,
                     'the WinRM per-user shell budget the instance listing shares'
   end
 

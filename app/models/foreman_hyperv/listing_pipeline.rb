@@ -6,7 +6,6 @@ module ForemanHyperv
   # Synchronous listing facade with explicit, separate probe and role lanes.
   class ListingPipeline
     Result = Struct.new(:rows, :dropped_nodes, keyword_init: true)
-    MAX_CONCURRENT_NODE_READS = ClusterMachineListing::MAX_CONCURRENT_NODE_READS
 
     # ClusterMachineListing composes node clients before it starts its workers.
     # These references defer that composition to the worker which actually
