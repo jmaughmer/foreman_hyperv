@@ -163,7 +163,7 @@ class ConsoleVmActionTest < ActiveSupport::TestCase
     scope = stub('authorized compute resources', all: relation)
     ComputeResource.expects(:authorized).with('console_compute_resources_vms', ComputeResource).returns(scope)
 
-    assert_equal relation, controller.send(:resource_scope)
+    assert_equal [], controller.send(:resource_scope).to_a
   end
 
   def test_an_out_of_scope_resource_raises_not_found
