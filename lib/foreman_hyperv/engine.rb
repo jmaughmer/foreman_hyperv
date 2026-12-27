@@ -15,7 +15,7 @@ module ForemanHyperv
 
           # Per-resource settings stored in core's attrs hash (zero schema changes).
           parameter_filter ComputeResource, :url, :user, :password, :hyperv_node_overrides,
-                           :hyperv_ca_trust_path, :hyperv_ssl_verify,
+                           :hyperv_console_overrides, :hyperv_ca_trust_path, :hyperv_ssl_verify,
                            :hyperv_transport, :hyperv_realm, :hyperv_service,
                            :hyperv_client_cert, :hyperv_client_key, :hyperv_key_pass,
                            :hyperv_clear_key_pass,
