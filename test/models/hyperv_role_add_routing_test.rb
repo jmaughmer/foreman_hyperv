@@ -199,6 +199,16 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
                  'the self-rung identity stays the model name the endpoint itself answers'
   end
 
+  def test_a_create_on_the_endpoint_ignores_an_override_that_names_it
+    cr, log = build_cr(answer_name: HOST)
+    cr.hyperv_node_overrides = "#{HOST} = 192.0.2.101:5995"
+    cr.expects(:client_for_node).never
+
+    cr.create_vm(create_attrs)
+
+    assert_equal([[:endpoint, HOST]], log.entries.map { |entry| entry.values_at(:service, :computer_name) })
+  end
+
   # ---- the standalone self rung: the URL's own host is the endpoint's identity ----
 
   # placement_target_names accepts URI(url).host beside the endpoint's own
