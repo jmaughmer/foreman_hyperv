@@ -95,6 +95,11 @@ Do bear in mind that this is still very early in development, so plenty of issue
   A bare host, `host:port`, or a bracketed IPv6 target (`[2001:db8::1]:5986`)
   — never a scheme, never a path; anything else is refused on save, not
   repaired. Addresses the cluster DISCOVERS stay IPv4-only.
+* **`hyperv_console_overrides`** — one `NODE = host[:port]` line per Hyper-V
+  host whose workstation-reachable VMConnect console address or port differs
+  from its WinRM address (defaults to TCP 2179 when no port is given). Uses the
+  same bare-host, `host:port`, or bracketed IPv6 syntax as
+  `hyperv_node_overrides` and is refused on save if malformed.
 * **Operation / receive timeout** — the WinRM waits, see *Slow links*.
 * **`hyperv_cache_ttl_seconds`** — per resource, 10–86400 s: overrides the
   fabric and listing caches' short-lived defaults. Every cache key carries the
@@ -259,6 +264,50 @@ decision.
   extra shell — and removes one by its Delete button.
 * Storage dropdowns label their free space, and a running machine's disk grows
   online (a shrink and a fractional gibibyte refuse).
+
+### Console (VMConnect)
+
+Foreman opens Hyper-V VM consoles directly from the operator's workstation to
+the owning Hyper-V host over VMConnect (RDP on **TCP 2179**, or a custom port
+configured in `hyperv_console_overrides`). Foreman does not proxy RDP traffic
+and does not store credentials in the generated `.rdp` file.
+
+* **Network reachability:** Operator workstations must reach TCP 2179 (or the
+  configured override port) on every Hyper-V host that can run the VM. Use
+  `hyperv_console_overrides` when the workstation address differs from the
+  WinRM management address.
+* **Foreman permissions:** `console_compute_resources_vms` authorizes the
+  Compute Resource VM Console view and the REST API endpoint
+  (`GET /api/v2/compute_resources/:id/available_virtual_machines/:vm_id/console`).
+  `console_hosts` authorizes `/hosts/:id/console` in the Web UI.
+* **Windows-side authorization:** The plugin never grants or revokes Windows
+  VMConnect permissions. Operators manage access on the Windows side:
+  * *Direct and Failover Cluster hosts:* `Grant-VMConnectAccess` accepts both
+    individual domain users and Active Directory security groups, scopes access
+    per VM, and follows clustered VMs across Failover Cluster live migration.
+  * *SCVMM-managed clusters:* SCVMM's host refresher (`Read-SCVMHost`)
+    overwrites ad-hoc host-level `Grant-VMConnectAccess` entries with SCVMM's
+    own ACLs. Grant console access through SCVMM User Roles (Self-Service
+    Owner) or `Hyper-V Administrators` instead.
+* **Clients:**
+  * *Windows (`mstsc.exe`):* Click **Download RDP file** and open it. Starting
+    with the April 2026 Windows update, Windows displays *"Caution: Unknown
+    remote connection"* for unsigned `.rdp` files; expect this prompt and
+    verify the target host name before connecting (do not disable the dialog
+    via registry overrides).
+  * *Linux and macOS (FreeRDP 2.x / 3.x):* Run the CLI command shown on the
+    console page (`xfreerdp3 /v:<host>[:<port>] /vmconnect:<vm_id> /cert:tofu`,
+    using `/cert-tofu` on FreeRDP 2.x or trusting the Hyper-V host's CA
+    certificate). FreeRDP 3.x does not enable VMConnect mode when opening a
+    `.rdp` file alone: pass bare `/vmconnect` alongside the file
+    (`xfreerdp3 <file>.rdp /vmconnect`), and use the CLI `/v:[<ipv6>]` form
+    for IPv6 targets rather than opening the `.rdp` file.
+* **Session behavior:** Connections run in Basic Session Mode only (clipboard,
+  printers, smartcards, COM ports, WebAuthn, and drive redirection are
+  disabled). Hyper-V allows one active console session per VM at a time (a
+  second authorized connection disconnects the first). Stopping, destroying, or
+  live-migrating a VM cleanly disconnects active sessions; reopen the console
+  page after a live migration to pick up the new owning host.
 
 ### Slow links and WAN links
 
