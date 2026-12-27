@@ -892,7 +892,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
 
     running = render_index.call(console_vm_double(ready: true))
     assert_includes running, 'Console', 'a running machine offers its console'
-    assert_match(/href="[^"]*console[^"]*94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b/, running,
+    assert_match(%r{href="[^"]*/vms/94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b/console"}, running,
                  'the Console link rides the console route for this machine')
 
     stopped = render_index.call(console_vm_double(ready: false))

@@ -159,10 +159,11 @@ class ConsoleVmActionTest < ActiveSupport::TestCase
 
   def test_resource_scope_uses_the_console_vm_permission
     controller = controller_for(hyperv_resource)
-    scope = stub('authorized compute resources', all: [])
+    relation = ComputeResource.none
+    scope = stub('authorized compute resources', all: relation)
     ComputeResource.expects(:authorized).with('console_compute_resources_vms', ComputeResource).returns(scope)
 
-    assert_equal [], controller.send(:resource_scope)
+    assert_equal relation, controller.send(:resource_scope)
   end
 
   def test_an_out_of_scope_resource_raises_not_found
@@ -195,9 +196,11 @@ class ConsoleVmActionTest < ActiveSupport::TestCase
       Filter.create!(role: role, permissions: [perm])
       auth_source = AuthSourceInternal.first || AuthSourceInternal.create!(name: 'Internal')
       user = User.create!(login: "console-only-#{SecureRandom.hex(4)}",
-                          admin: false, auth_source: auth_source, roles: [role])
+                          admin: false, auth_source: auth_source,
+                          password: 'secret-pass-1234', roles: [role])
       denied = User.create!(login: "console-denied-#{SecureRandom.hex(4)}",
-                            admin: false, auth_source: auth_source)
+                            admin: false, auth_source: auth_source,
+                            password: 'secret-pass-1234')
     end
 
     assert user.allowed_to?(controller: 'api/v2/compute_resources', action: 'console_vm')
