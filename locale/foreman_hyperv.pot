@@ -8,6 +8,34 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "nplurals=INTEGER; plural=EXPRESSION;\n"
 
+#: app/controllers/concerns/foreman_hyperv/console_action.rb:15
+msgid ""
+"Read VMConnect console connection details for a running Hyper-V virtual "
+"machine"
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/console_action.rb:16
+msgid "ID or name of a compute resource"
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/console_action.rb:17
+msgid "ID of a virtual machine"
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/console_action.rb:41
+msgid "%{name} did not answer the console request: %{detail}"
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/console_action.rb:49
+#: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:56
+#: app/controllers/concerns/foreman_hyperv/switch_hosts_action.rb:27
+msgid "%{name} is not a Hyper-V compute resource."
+msgstr ""
+
+#: app/controllers/concerns/foreman_hyperv/console_action.rb:53
+msgid "Virtual machine %{vm_id} was not found on %{name}."
+msgstr ""
+
 #: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:16
 msgid ""
 "Read the SCVMM fabric — clusters, hosts, clouds, networks, pools, templates "
@@ -25,11 +53,6 @@ msgstr ""
 
 #: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:48
 msgid "%{name} did not answer its SCVMM fabric."
-msgstr ""
-
-#: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:56
-#: app/controllers/concerns/foreman_hyperv/switch_hosts_action.rb:27
-msgid "%{name} is not a Hyper-V compute resource."
 msgstr ""
 
 #: app/controllers/concerns/foreman_hyperv/scvmm_fabric_action.rb:59
@@ -625,7 +648,7 @@ msgid ""
 "Nothing %{aftermath}."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:52
+#: app/models/foreman_hyperv/hyperv.rb:53
 msgid ""
 "Automatic failback was asked for a machine that will not carry a cluster "
 "role: failback is a property of the role, so there is nothing to set it on. "
@@ -633,7 +656,7 @@ msgid ""
 "Nothing was asked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:65
+#: app/models/foreman_hyperv/hyperv.rb:66
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the cluster classification reads did not answer on this attempt, and an "
@@ -641,7 +664,7 @@ msgid ""
 "nothing was deleted; the reads are made again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:71
+#: app/models/foreman_hyperv/hyperv.rb:72
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the machine's cluster role did not answer, and a role that cannot be checked "
@@ -649,7 +672,7 @@ msgid ""
 "the reads are made again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:77
+#: app/models/foreman_hyperv/hyperv.rb:78
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the machine has checkpoints, and deleting its disks would orphan the "
@@ -657,7 +680,7 @@ msgid ""
 "Nothing was stopped, detached or deleted."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:82
+#: app/models/foreman_hyperv/hyperv.rb:83
 msgid ""
 "Destroying a virtual machine on this Hyper-V compute resource is refused: "
 "the checkpoint read did not answer, and a chain that cannot be seen cannot "
@@ -665,7 +688,7 @@ msgid ""
 "again on the next attempt."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:88
+#: app/models/foreman_hyperv/hyperv.rb:89
 msgid ""
 "Removing that disk is refused: its file is not attributable to this "
 "machine’s folder or a storage root the hypervisor named, or its sharing "
@@ -674,7 +697,7 @@ msgid ""
 "deleted; the disk stays exactly as it is."
 msgstr ""
 
-#: app/models/foreman_hyperv/hyperv.rb:143
+#: app/models/foreman_hyperv/hyperv.rb:144
 msgid "%{url} did not return a Hyper-V host"
 msgstr ""
 
@@ -760,21 +783,21 @@ msgid ""
 "asked of the host and nothing was created."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:353
+#: app/models/foreman_hyperv/node_addressing.rb:346
 msgid "the cluster address read did not answer (%{error})."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:359
-#: app/models/foreman_hyperv/node_addressing.rb:362
+#: app/models/foreman_hyperv/node_addressing.rb:352
+#: app/models/foreman_hyperv/node_addressing.rb:355
 msgid "the cluster address read answered no decodable JSON."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:367
+#: app/models/foreman_hyperv/node_addressing.rb:360
 msgid ""
 "the answer names no answering cluster, so its interface list proves nothing."
 msgstr ""
 
-#: app/models/foreman_hyperv/node_addressing.rb:378
+#: app/models/foreman_hyperv/node_addressing.rb:371
 msgid ""
 "%{cluster} answered with no cluster network interfaces at all — a cluster "
 "that answers and names no interface is a contradiction, not an empty "
@@ -1220,40 +1243,72 @@ msgid ""
 "same save: clear it in one save, set it in the next"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:268
+#: app/models/foreman_hyperv/transport_settings.rb:272
 msgid "line %{line} is not NODE = host[:port]"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:278
+#: app/models/foreman_hyperv/transport_settings.rb:282
 msgid ""
 "for node %{node}: %{value} is not a bare host, host:port, or bracketed IPv6 "
 "host:port (no scheme, no path, port 1-65535) — refused, not repaired"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:295
+#: app/models/foreman_hyperv/transport_settings.rb:299
 msgid ""
 "%{transport} is not one of: negotiate, kerberos, ssl (blank means the "
 "transport is chosen from what else is configured)"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:304
+#: app/models/foreman_hyperv/transport_settings.rb:308
 msgid ""
 "%{value} carries characters a realm or service class does not carry "
 "(letters, digits, dots and hyphens only)"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:321
+#: app/models/foreman_hyperv/transport_settings.rb:325
 msgid "%{value} is not a wait in seconds between %{min} and %{max}"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:331
+#: app/models/foreman_hyperv/transport_settings.rb:335
 msgid ""
 "%{receive} does not exceed the operation wait %{operation} — a receive that "
 "ties or loses its operation cuts commands off mid-flight"
 msgstr ""
 
-#: app/models/foreman_hyperv/transport_settings.rb:341
+#: app/models/foreman_hyperv/transport_settings.rb:345
 msgid "%{value} is not a lifetime in seconds between %{min} and %{max}"
+msgstr ""
+
+#: app/models/foreman_hyperv/vm_console.rb:11
+msgid "Console is only available for a running virtual machine."
+msgstr ""
+
+#: app/models/foreman_hyperv/vm_console.rb:13
+msgid ""
+"Console is not available because the virtual machine has no Hyper-V VM ID "
+"yet."
+msgstr ""
+
+#: app/models/foreman_hyperv/vm_console.rb:15
+msgid ""
+"Console is not available because the owning Hyper-V host could not be "
+"determined."
+msgstr ""
+
+#: app/models/foreman_hyperv/vm_console.rb:17
+msgid ""
+"Refusing to build a console descriptor: %{host} is not a usable host name or "
+"IP address."
+msgstr ""
+
+#: app/models/foreman_hyperv/vm_console.rb:19
+msgid ""
+"Refusing to build a console descriptor: %{port} is not a valid TCP port "
+"(1-65535)."
+msgstr ""
+
+#: app/models/foreman_hyperv/vm_console.rb:22
+msgid "not supported by this compute resource"
 msgstr ""
 
 #: app/models/foreman_hyperv/vm_name_settings.rb:39
@@ -1383,118 +1438,129 @@ msgid ""
 "WinRM endpoint above."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:38
-msgid "Automatic"
+#: app/views/compute_resources/form/_hyperv.html.erb:35
+msgid "Console host overrides"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:38
-msgid "Negotiate (NTLM)"
-msgstr ""
-
-#: app/views/compute_resources/form/_hyperv.html.erb:39
-msgid "Certificate (https)"
-msgstr ""
-
-#: app/views/compute_resources/form/_hyperv.html.erb:39
-msgid "Kerberos"
+#: app/views/compute_resources/form/_hyperv.html.erb:36
+msgid ""
+"One NODE = host[:port] line per Hyper-V host whose workstation console "
+"address differs from its WinRM address. Defaults to port 2179 when no port "
+"is given."
 msgstr ""
 
 #: app/views/compute_resources/form/_hyperv.html.erb:40
-msgid "Auth transport"
+msgid "Automatic"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:40
+msgid "Negotiate (NTLM)"
 msgstr ""
 
 #: app/views/compute_resources/form/_hyperv.html.erb:41
+msgid "Certificate (https)"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:41
+msgid "Kerberos"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:42
+msgid "Auth transport"
+msgstr ""
+
+#: app/views/compute_resources/form/_hyperv.html.erb:43
 msgid ""
 "Automatic chooses from what else is configured: a realm means Kerberos, a "
 "client certificate means the certificate transport, everything else "
 "Negotiate. NTLM is deprecated by its vendor; prefer a realm."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:42
+#: app/views/compute_resources/form/_hyperv.html.erb:44
 msgid "Kerberos realm"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:43
+#: app/views/compute_resources/form/_hyperv.html.erb:45
 msgid ""
 "The realm to obtain a Kerberos ticket for (letters, digits, dots and "
 "hyphens). Setting a realm makes an automatic transport Kerberos."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:44
+#: app/views/compute_resources/form/_hyperv.html.erb:46
 msgid "Kerberos service class"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:45
+#: app/views/compute_resources/form/_hyperv.html.erb:47
 msgid ""
 "The service class the ticket is requested for. Blank asks for WSMAN, the "
 "Windows WinRM listener default."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:46
+#: app/views/compute_resources/form/_hyperv.html.erb:48
 msgid "Client certificate path"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:47
+#: app/views/compute_resources/form/_hyperv.html.erb:49
 msgid ""
 "Absolute path, on the Foreman server, to the client certificate an https "
 "listener that authenticates by certificate is presented. Setting one makes "
 "an automatic transport the certificate transport."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:48
+#: app/views/compute_resources/form/_hyperv.html.erb:50
 msgid "Client key path"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:49
+#: app/views/compute_resources/form/_hyperv.html.erb:51
 msgid ""
 "Absolute path, on the Foreman server, to the private key for the client "
 "certificate above."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:50
+#: app/views/compute_resources/form/_hyperv.html.erb:52
 msgid "Client key passphrase"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:51
+#: app/views/compute_resources/form/_hyperv.html.erb:53
 msgid "Passphrase of the client key, if it has one."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:52
+#: app/views/compute_resources/form/_hyperv.html.erb:54
 msgid "Clear the stored passphrase"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:53
+#: app/views/compute_resources/form/_hyperv.html.erb:55
 msgid ""
 "Check to remove the stored passphrase on this save; entering a new "
 "passphrase in the same save is refused."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:54
+#: app/views/compute_resources/form/_hyperv.html.erb:56
 msgid "Operation timeout (seconds)"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:55
+#: app/views/compute_resources/form/_hyperv.html.erb:57
 msgid ""
 "How long one WinRM operation may run before it is cut off. Blank uses the "
 "default (90). Must stay below the receive timeout."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:56
+#: app/views/compute_resources/form/_hyperv.html.erb:58
 msgid "Receive timeout (seconds)"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:57
+#: app/views/compute_resources/form/_hyperv.html.erb:59
 msgid ""
 "How long a receive waits on its operation. Blank uses the default (120). "
 "Must strictly exceed the operation timeout, or commands are cut off mid-"
 "flight."
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:58
+#: app/views/compute_resources/form/_hyperv.html.erb:60
 msgid "Listing cache lifetime (seconds)"
 msgstr ""
 
-#: app/views/compute_resources/form/_hyperv.html.erb:59
+#: app/views/compute_resources/form/_hyperv.html.erb:61
 msgid ""
 "How long the cached listings of this resource live (10-86400). Blank uses "
 "the built-in lifetimes."
@@ -1563,14 +1629,18 @@ msgid "Cluster Node Overrides"
 msgstr ""
 
 #: app/views/compute_resources/show/_hyperv.html.erb:58
-msgid "WinRM Operation Timeout"
+msgid "Console Host Overrides"
 msgstr ""
 
 #: app/views/compute_resources/show/_hyperv.html.erb:62
-msgid "WinRM Receive Timeout"
+msgid "WinRM Operation Timeout"
 msgstr ""
 
 #: app/views/compute_resources/show/_hyperv.html.erb:66
+msgid "WinRM Receive Timeout"
+msgstr ""
+
+#: app/views/compute_resources/show/_hyperv.html.erb:70
 msgid "Cache TTL (seconds)"
 msgstr ""
 
@@ -1661,6 +1731,7 @@ msgid ""
 msgstr ""
 
 #: app/views/compute_resources_vms/form/hyperv/_base_scvmm.html.erb:48
+#: app/views/hosts/console/hyperv.html.erb:19
 msgid "Host"
 msgstr ""
 
@@ -2060,6 +2131,10 @@ msgid ""
 "failure, not a set of deleted machines."
 msgstr ""
 
+#: app/views/compute_resources_vms/index/_hyperv.html.erb:41
+msgid "Console"
+msgstr ""
+
 #: app/views/compute_resources_vms/show/_hyperv.html.erb:13
 msgid "Properties"
 msgstr ""
@@ -2129,6 +2204,52 @@ msgstr ""
 
 #: app/views/compute_resources_vms/show/_hyperv.html.erb:147
 msgid "Delete checkpoint %{name}?"
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:4
+msgid "Hyper-V Console"
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:7
+msgid "Download RDP file"
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:12
+#: app/views/hosts/console/hyperv.html.erb:13
+msgid "Back to host"
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:21
+msgid "Port"
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:23
+msgid "VM ID"
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:27
+msgid "FreeRDP command line:"
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:31
+msgid ""
+"FreeRDP 3.x requires passing /vmconnect when opening a downloaded .rdp file "
+"directly. IPv6 targets or self-signed Hyper-V VMMS certificates should use "
+"the displayed CLI command with /cert:tofu or a trusted CA."
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:36
+msgid ""
+"Sign in with a Windows account that has console access on the Hyper-V host, "
+"not a guest OS account."
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:37
+msgid "Your workstation must reach the Hyper-V host on the port shown above."
+msgstr ""
+
+#: app/views/hosts/console/hyperv.html.erb:38
+msgid "Reopen this page if the virtual machine moves to another host."
 msgstr ""
 
 #: lib/foreman_hyperv/engine.rb:29

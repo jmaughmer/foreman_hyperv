@@ -131,18 +131,11 @@ module ForemanHyperv
 
     # Downcased node names; a node named twice keeps the last line.
     def node_override_map
-      @node_override_map ||= hyperv_node_overrides.to_s.each_line.filter_map do |line|
-        next if line.strip.empty?
-
-        node, value = line.split('=', 2)
-        next if node.nil? || value.nil? || node.strip.empty? || value.strip.empty?
-
-        [node.strip.downcase.delete_suffix('.'), value.strip]
-      end.to_h
+      ForemanHyperv::NodeMap.parse(hyperv_node_overrides)
     end
 
     def node_override(node_name)
-      node_override_map[node_name.to_s.strip.downcase.delete_suffix('.')]
+      ForemanHyperv::NodeMap.lookup(node_override_map, node_name, short_label_fallback: false)
     end
 
     # Scheme and port from the compute resource, identity from the override or the

@@ -18,6 +18,7 @@ module ForemanHyperv
     include ForemanHyperv::ClusterInventory
     include ForemanHyperv::VMAssociation
     include ForemanHyperv::VMCheckpoints
+    include ForemanHyperv::VMConsole
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
     include ForemanHyperv::VMFinder

@@ -1,3 +1,20 @@
+## Unreleased
+
+### Console (VMConnect)
+
+- Add Hyper-V VMConnect console support for direct, Failover Cluster, and
+  SCVMM-managed compute resources with default `display_type` of `hyperv`
+  (no database migration or per-resource opt-in required).
+- Add the Web UI console view (`hosts/console/hyperv`) with an inline
+  `Download RDP file` link, target host/port/VM ID details, and FreeRDP CLI
+  command, plus the Console action on the Compute Resource VM list for running
+  VMs.
+- Add `GET /api/v2/compute_resources/:id/available_virtual_machines/:vm_id/console`
+  authorized under core's `console_compute_resources_vms` permission.
+- Add `hyperv_console_overrides` (`NODE = host[:port]`) on Hyper-V compute
+  resources for environments where workstation VMConnect addresses or ports
+  differ from WinRM management endpoints.
+
 ## v0.3.0 2026-12-23
 
 ### SCVMM management mode

@@ -4,6 +4,7 @@
 # leaves out the password.
 attributes :user, :set_console_password, :display_type,
            :hyperv_ssl_verify, :hyperv_ca_trust_path, :hyperv_node_overrides,
+           :hyperv_console_overrides,
            :hyperv_transport, :hyperv_realm, :hyperv_service,
            :hyperv_client_cert, :hyperv_client_key,
            :hyperv_operation_timeout, :hyperv_receive_timeout,

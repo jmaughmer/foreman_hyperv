@@ -55,6 +55,10 @@
   <td><%= compute_resource.hyperv_node_overrides.present? ? simple_format(compute_resource.hyperv_node_overrides) : '-' %></td>
 </tr>
 <tr>
+  <td><%= _('Console Host Overrides') %></td>
+  <td><%= compute_resource.hyperv_console_overrides.present? ? simple_format(compute_resource.hyperv_console_overrides) : '-' %></td>
+</tr>
+<tr>
   <td><%= _('WinRM Operation Timeout') %></td>
   <td><%= compute_resource.hyperv_operation_timeout || ForemanHyperv::TransportSettings::WINRM_OPERATION_TIMEOUT %></td>
 </tr>

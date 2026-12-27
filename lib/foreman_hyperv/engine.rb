@@ -15,7 +15,7 @@ module ForemanHyperv
 
           # Per-resource settings stored in core's attrs hash (zero schema changes).
           parameter_filter ComputeResource, :url, :user, :password, :hyperv_node_overrides,
-                           :hyperv_ca_trust_path, :hyperv_ssl_verify,
+                           :hyperv_console_overrides, :hyperv_ca_trust_path, :hyperv_ssl_verify,
                            :hyperv_transport, :hyperv_realm, :hyperv_service,
                            :hyperv_client_cert, :hyperv_client_key, :hyperv_key_pass,
                            :hyperv_clear_key_pass,
@@ -136,6 +136,12 @@ module ForemanHyperv
         viewer.actions.concat(reads - viewer.actions)
       end
 
+      console_perm = Foreman::AccessControl.permission(:console_compute_resources_vms)
+      if console_perm
+        console_actions = %w[api/v2/compute_resources/console_vm]
+        console_perm.actions.concat(console_actions - console_perm.actions)
+      end
+
       require 'fog/hyperv'
 
       require 'fog/hyperv/compute/models/server'
@@ -149,6 +155,9 @@ module ForemanHyperv
 
       Host::Managed.prepend ::ForemanHyperv::HostManagedExtensions
       Host::Managed.include ::ForemanHyperv::BootdiskSeam
+
+      Foreman::Controller::ConsoleCommon.prepend ::ForemanHyperv::ConsoleRendering \
+        if defined?(Foreman::Controller::ConsoleCommon)
 
       # The power window's contract — core's hard 15 s constructor Timeout — lives in PowerWindow.
       PowerManager::Virt.prepend ::ForemanHyperv::PowerManagerVirtExtension if defined?(PowerManager::Virt)
@@ -171,6 +180,7 @@ module ForemanHyperv
       # scvmm_fabric API: the same prepend-for-authorization, include-for-body
       # pair; the action module answers a non-SCVMM resource 422, never 500.
       Api::V2::ComputeResourcesController.include ForemanHyperv::ScvmmFabricAction
+      Api::V2::ComputeResourcesController.include ForemanHyperv::ConsoleAction
 
       # Prepended, so its methods win over those of the class body.
       ForemanHyperv::Hyperv.prepend ForemanHyperv::ScvmmEntry
