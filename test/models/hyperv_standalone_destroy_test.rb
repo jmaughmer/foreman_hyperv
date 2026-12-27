@@ -770,9 +770,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   def sweep_ride_keys
     return unless @ride_claim
 
-    [@ride_claim.key, @ride_claim.active_key, @ride_claim.task_key, @ride_claim.power_key].each do |key|
-      Rails.cache.delete(key)
-    end
+    [@ride_claim.key, @ride_claim.task_key, @ride_claim.power_key].each { |key| Rails.cache.delete(key) }
   end
 
   def test_a_destroy_with_a_live_ride_reads_the_real_machine_and_retires_the_ride_afterwards

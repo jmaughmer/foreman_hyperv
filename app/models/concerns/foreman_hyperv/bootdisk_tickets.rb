@@ -11,10 +11,8 @@ module ForemanHyperv
     BOOTDISK_TASK_PREFIX = 'foreman_hyperv/bootdisk_task/'
     BOOTDISK_ATTACH_PREFIX = 'foreman_hyperv/bootdisk_attach/'
     BOOTDISK_ALIAS_PREFIX = 'foreman_hyperv/bootdisk_alias/'
-    BOOTDISK_GENERATION_PREFIX = 'foreman_hyperv/bootdisk_generation/'
     BOOTDISK_TICKET_TTL = 4.hours
     BOOTDISK_ATTACH_TTL = 7.days
-    BOOTDISK_GENERATION_TTL = 7.days
 
     def bootdisk_ride
       @bootdisk_ride ||= ForemanHyperv::BootdiskRide.new(self)

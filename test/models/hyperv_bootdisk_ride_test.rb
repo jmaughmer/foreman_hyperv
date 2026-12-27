@@ -309,15 +309,12 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-old'), stub(id: 'ep-new'))
     old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
     ticket_key = exact_keys(UUID, old[:claim_token])[:ticket]
-    lock_key = Rails.cache.store.keys.find { |key| key.include?('/active/') }
-    assert lock_key
     original_delete = Rails.cache.method(:delete)
     ride = @ride
     replacement = nil
     Rails.cache.define_singleton_method(:delete) do |key, **opts|
       result = original_delete.call(key, **opts)
       if key.to_s == ticket_key && replacement.nil?
-        original_delete.call(lock_key)
         replacement = ride.claim(UUID, { vm_id: UUID, nonce: 'new-nonce' })
         ride.defer_power(UUID)
       end
@@ -332,7 +329,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     Rails.cache.define_singleton_method(:delete, original_delete) if original_delete
   end
 
-  test 'native claim records use generation and SHA256 token keys' do
+  test 'claim records use SHA256 token keys and the pointer names the current one' do
     ticket = @ride.claim(UUID, vm_id: UUID, nonce: 'native-nonce')
     assert ticket
     refute_equal 'native-nonce', ticket[:claim_token]
@@ -341,7 +338,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
 
     assert Rails.cache.read(keys[:ticket]).is_a?(Hash)
     assert_equal ticket.task_id, Rails.cache.read(keys[:task])
-    assert(Rails.cache.store.keys.any? { |key| key.include?('/generation/') && key.end_with?("/active/#{digest}") })
+    assert_equal digest, Rails.cache.read("#{scoped_ride_keys(UUID)[:ticket]}/current")
     assert @ride.defer_power(UUID)
     assert_equal true, Rails.cache.read(keys[:power])
 
@@ -412,6 +409,31 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     Rails.cache.define_singleton_method(:write, original_write) if original_write
   end
 
+  test 'a power step that lands while the finish retires is never accepted and then lost' do
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-finishing'))
+    ticket = @ride.claim(UUID, vm_id: UUID, nonce: 'finishing-nonce')
+    power_key = exact_keys(UUID, ticket[:claim_token])[:power]
+    original_read = Rails.cache.method(:read)
+    ride = @ride
+    deferred = :never_asked
+    Rails.cache.define_singleton_method(:read) do |key, **opts|
+      value = original_read.call(key, **opts)
+      if key == power_key && deferred == :never_asked
+        deferred = nil
+        deferred = ride.defer_power(UUID)
+      end
+      value
+    end
+    finished = nil
+
+    @ride.finish(ticket.key, ticket[:claim_token]) { |claimed| finished = claimed }
+
+    assert_nil finished.power_requested
+    assert_equal false, deferred, 'the finish read no mark, so the power step must start the machine itself'
+  ensure
+    Rails.cache.define_singleton_method(:read, original_read) if original_read
+  end
+
   test 'claim dispatches an independent claim token separate from the staged nonce' do
     dispatched_token = nil
     ForemanTasks.stubs(:async_task).with do |_klass, _cr_id, _key, token|
@@ -445,11 +467,41 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert_equal 'nonce-cr8', other.bootdisk_ride.active?(UUID)[:nonce]
   end
 
-  test 'claim fails closed without the native cache increment' do
-    Rails.cache.stubs(:increment).raises(NoMethodError.new('increment unavailable'))
+  test 'claim fails closed when the cache keeps nothing' do
+    Rails.cache = ActiveSupport::Cache::NullStore.new
+    ForemanTasks.expects(:async_task).never
 
-    assert_raises(ForemanHyperv::OperationRefused) { @ride.claim(UUID, vm_id: UUID, nonce: 'no-increment') }
-    assert_empty Rails.cache.store.keys.grep(%r{/claim/})
+    assert_raises(ForemanHyperv::OperationRefused) { @ride.claim(UUID, vm_id: UUID, nonce: 'null-store') }
+  end
+
+  test 'a pointer write that fails after landing leaves no claim for a power step to wait on' do
+    ForemanTasks.expects(:async_task).never
+    original_write = Rails.cache.method(:write)
+    Rails.cache.define_singleton_method(:write) do |key, *args, **opts|
+      written = original_write.call(key, *args, **opts)
+      key.end_with?('/current') ? false : written
+    end
+
+    assert_raises(ForemanHyperv::OperationRefused) { @ride.claim(UUID, vm_id: UUID, nonce: 'late-write') }
+
+    assert_equal false, @ride.defer_power(UUID)
+  ensure
+    Rails.cache.define_singleton_method(:write, original_write) if original_write
+  end
+
+  test 'claim fails closed when a record cannot be written' do
+    ForemanTasks.expects(:async_task).never
+    [%r{/claim/}, %r{/current\z}].each do |refused|
+      original_write = Rails.cache.method(:write)
+      Rails.cache.define_singleton_method(:write) do |key, *args, **opts|
+        key.match?(refused) ? false : original_write.call(key, *args, **opts)
+      end
+
+      assert_raises(ForemanHyperv::OperationRefused) { @ride.claim(UUID, vm_id: UUID, nonce: 'refused-write') }
+      assert_nil @ride.active?(UUID)
+    ensure
+      Rails.cache.define_singleton_method(:write, original_write)
+    end
   end
 
   test 'TTL expiry before old finish cannot delete replacement records' do
@@ -465,7 +517,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert Rails.cache.read(exact_keys(UUID, replacement[:claim_token])[:ticket])
   end
 
-  test 'stale native abandon retires only the captured generation' do
+  test 'a stale abandon retires only the captured claim' do
     old = @ride.claim(UUID, vm_id: UUID, nonce: 'old-abandon')
     replacement = @ride.claim(UUID, vm_id: UUID, nonce: 'new-abandon')
     assert replacement

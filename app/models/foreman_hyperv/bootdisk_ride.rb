@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Coordinates one asynchronous boot-disk transfer through generation-bound
-  # claim state. Exact keys fence every authoritative read, write, and retirement.
+  # Coordinates one asynchronous boot-disk transfer through its claim.
   class BootdiskRide
     delegate :ticket_key, :power_key, :task_key, :attach_key, :alias_key,
              :canonical_id, :write_alias, :record_attach_path, :read_attach_path, to: :@claims
@@ -13,43 +12,24 @@ module ForemanHyperv
     end
 
     def claim(vm_id, attributes)
-      canonical = canonical_id(vm_id)
-      ticket_attributes = (attributes || {}).with_indifferent_access
-      token = ticket_attributes[:claim_token].presence || SecureRandom.hex(16)
-      ticket_attributes[:claim_token] = token
-      state = @claims.create(canonical, ticket_attributes, token)
+      state = @claims.create(canonical_id(vm_id), attributes, SecureRandom.hex(16))
       raise claim_unavailable unless state
 
-      activated = @claims.activate(state)
-      unless activated && @claims.current_matches?(activated, active: true)
+      unless @claims.current_matches?(state)
         retire_safely(state)
         raise claim_unavailable
       end
 
-      task = dispatch(ticket_key(activated.claim_id), token)
-      unless task
-        retirement = @claims.retire(activated)
-        current = @claims.current(canonical, vm_id)
-        raise claim_unavailable if !retirement || current
-
-        return nil
-      end
-
-      current = @claims.current(canonical, vm_id, active_only: true)
-      if current && !@claims.current_matches?(activated, active: true)
-        @claims.retire(activated)
+      task = dispatch(state)
+      task ? remember_task(state, task) : @claims.retire(state)
+      # No current claim means the task already finished, or never started.
+      replacement = @claims.current(state.canonical_id, vm_id)
+      if replacement && replacement.key != state.key
+        retire_safely(state)
         raise claim_unavailable
       end
-      if current
-        remembered = remember_task(activated, task)
-        unless @claims.current_matches?(activated, active: true)
-          @claims.retire(activated)
-          raise claim_unavailable
-        end
-        activated.task_id = task.id if remembered && task.respond_to?(:id) && task.id.present?
-      end
 
-      ticket_from(activated)
+      ticket_from(state) if task
     rescue ForemanHyperv::OperationRefused
       raise
     rescue StandardError => e
@@ -61,24 +41,14 @@ module ForemanHyperv
     # rubocop:disable-next Style/ReturnNilInPredicateMethodDefinition -- returns RideTicket or nil by contract
     def active?(vm_id)
       canonical = canonical_id(vm_id)
-      state = @claims.current(canonical, vm_id, active_only: true)
-      return nil unless state&.active?
-
       seen = []
-      loop do
-        generation = [state.generation, state.token_id, state.key]
-        return nil if seen.include?(generation)
+      while (state = @claims.current(canonical, vm_id))
+        return nil if seen.include?(state.key)
 
-        seen << generation
-        task_id = state.task_id
-        return ticket_from(state) if task_id.blank? || !defined?(ForemanTasks::Task)
+        seen << state.key
+        return ticket_from(state) if task_may_act?(state)
 
-        task = ForemanTasks::Task.find_by(id: task_id)
-        return ticket_from(state) if task && %w[stopped paused].exclude?(task.state)
-
-        abandon_state(state)
-        state = @claims.current(canonical, vm_id, active_only: true)
-        return nil unless state&.active?
+        release(state)
       end
     rescue StandardError => e
       warn_log('the boot disk claim could not be read; it is not treated as live', e, vm_id: vm_id)
@@ -87,51 +57,38 @@ module ForemanHyperv
 
     def defer_power(vm_id)
       state = @claims.current(canonical_id(vm_id), vm_id)
-      return false unless state
-
-      @claims.defer_power(state)
+      state ? @claims.defer_power(state) : false
     rescue StandardError
       :unsafe
     end
 
     def finish(ticket_key, claim_token)
       state = @claims.for_key(ticket_key, claim_token)
-      owned = false
-      retired = false
-      begin
-        raise claim_unavailable unless state && @claims.current_matches?(state, active: true)
-        raise claim_unavailable unless token_matches?(claim_token, state.token)
+      raise claim_unavailable unless state
 
-        owned = true
+      begin
+        raise claim_unavailable unless @claims.current_matches?(state)
+
         claimed = ticket_from(state)
         result = yield(claimed)
-        retirement = @claims.retire(state, consume_power: true)
-        retired = retirement&.retired
-        claimed.power_requested = retirement.power if retired
+        claimed.power_requested = @claims.retire(state)
         result
       ensure
-        cleanup_finish(state, owned: owned, retired: retired)
+        release(state)
       end
     end
 
     def abandon(vm_id_or_ticket)
-      explicit = vm_id_or_ticket.is_a?(ForemanHyperv::RideTicket)
-      state = if explicit
+      state = if vm_id_or_ticket.is_a?(ForemanHyperv::RideTicket)
                 @claims.for_key(vm_id_or_ticket.key, vm_id_or_ticket[:claim_token])
               else
                 @claims.current(canonical_id(vm_id_or_ticket), vm_id_or_ticket)
               end
       return true unless state
 
-      unless @claims.current_matches?(state, active: false)
-        retire_safely(state)
-        discard_staged(state)
-        return false
-      end
-
-      retirement = @claims.retire(state)
-      discard_staged(state) if explicit || retirement&.retired
-      retirement&.retired ? true : false
+      current = @claims.current_matches?(state)
+      release(state)
+      current
     rescue StandardError => e
       warn_log('retiring the boot disk ride failed', e)
       false
@@ -143,20 +100,18 @@ module ForemanHyperv
 
     private
 
-    def cleanup_finish(state, owned:, retired:)
-      return unless state
-
-      # A superseded claim cleans up its own records; a refused caller must
-      # never touch the active claim or its ISO.
-      return if !owned && @claims.current_matches?(state, active: true)
-
-      retire_safely(state) unless retired
-      discard_staged(state)
+    # Touches only this claim's own records and ISO, never a replacement's.
+    def release(state)
+      retire_safely(state)
+      nonce = state.attributes[:nonce]
+      BootdiskTransfer.discard(nonce) if nonce.present?
     end
 
-    def abandon_state(state)
-      @claims.retire(state)
-      discard_staged(state)
+    def task_may_act?(state)
+      return true if state.task_id.blank? || !defined?(ForemanTasks::Task)
+
+      task = ForemanTasks::Task.find_by(id: state.task_id)
+      task.present? && %w[stopped paused].exclude?(task.state)
     end
 
     def ticket_from(state)
@@ -172,12 +127,13 @@ module ForemanHyperv
 
       @claims.remember_task(state, task.id)
     rescue StandardError => e
-      warn_log('the boot disk ride runs without a recorded task; its generation remains fenced', e, vm_id: state.vm_id)
+      warn_log('the boot disk ride runs without a recorded task; its claim still stands', e, vm_id: state.vm_id)
       false
     end
 
-    def dispatch(key, token)
-      ForemanTasks.async_task(ForemanHyperv::BootdiskPull, @compute_resource.id, key, token)
+    def dispatch(state)
+      ForemanTasks.async_task(ForemanHyperv::BootdiskPull, @compute_resource.id,
+                              ticket_key(state.claim_id), state.token)
     rescue StandardError => e
       warn_log('the boot disk transfer task could not start; the claim will be retired', e)
       nil
@@ -188,18 +144,6 @@ module ForemanHyperv
     rescue StandardError => e
       warn_log('the boot disk claim could not be retired; its TTL will recover it', e, vm_id: state&.vm_id)
       nil
-    end
-
-    def discard_staged(state)
-      nonce = state.attributes[:nonce]
-      BootdiskTransfer.discard(nonce) if nonce.present?
-    end
-
-    def token_matches?(given, expected)
-      return false unless given.is_a?(String) && expected.is_a?(String)
-      return false unless given.bytesize == expected.bytesize
-
-      ActiveSupport::SecurityUtils.secure_compare(given, expected)
     end
 
     def claim_unavailable

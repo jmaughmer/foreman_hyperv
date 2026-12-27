@@ -3,102 +3,79 @@
 require 'digest'
 
 module ForemanHyperv
-  class CacheError < StandardError; end
-
-  # Generation-bound claims, keyed by compute resource, identity and token
-  # digest. The task id is read only when asked for.
+  # Boot-disk claims in Rails.cache, which has no compare-and-swap. Every claim
+  # writes only records keyed by its own token, plus one per-machine pointer
+  # that a newer claim overwrites, so no step can undo another claim's write.
   class BootdiskClaimStore
-    Claim = Struct.new(:canonical_id, :claim_id, :vm_id, :generation, :token, :token_id, :key,
-                       :pointer_key, :active_key, :task_key, :power_key,
-                       :attributes, :active, keyword_init: true) do
-      def active? = active == true
-
+    Claim = Struct.new(:canonical_id, :claim_id, :vm_id, :token, :key, :task_key, :power_key,
+                       :attributes, keyword_init: true) do
       def task_id
         return @task_id if defined?(@task_id)
 
-        @task_id = task_key && Rails.cache.read(task_key)
+        @task_id = Rails.cache.read(task_key)
       end
 
       attr_writer :task_id
     end
 
-    Retirement = Struct.new(:retired, :power, keyword_init: true)
-
     def initialize(compute_resource)
       @compute_resource = compute_resource
     end
 
+    # The ticket goes first: the pointer must never name a claim without one.
     def create(canonical, attributes, token)
-      build_pending(canonical, next_generation(canonical), attributes, token)
-    end
+      token_id = digest(token)
+      state = build_state(canonical, canonical, attributes.merge(claim_token: token), token_id)
+      ttl = BootdiskTickets::BOOTDISK_TICKET_TTL
+      return unless Rails.cache.write(state.key, state.attributes, expires_in: ttl)
+      return state if Rails.cache.write(current_key(canonical), token_id, expires_in: ttl)
 
-    def activate(state)
-      return unless state
-
-      written = write_if_absent(state.active_key, state.token_id, BootdiskTickets::BOOTDISK_TICKET_TTL)
-      return unless written || Rails.cache.read(state.active_key).to_s == state.token_id.to_s
-
-      state.active = true
-      state
+      # A write that failed late may still have landed; it must name nothing.
+      Rails.cache.delete(state.key)
+      nil
     end
 
     # The canonical identity answers first; a claim made under the raw id before
     # its alias was written answers only while the canonical one holds none.
-    def current(canonical, vm_id, active_only: false)
-      state = claim_under(canonical, canonical)
-      state ||= claim_under(vm_id, canonical) unless same_identity?(vm_id, canonical)
-      state if state && (!active_only || state.active?)
+    def current(canonical, vm_id)
+      claim_under(canonical, canonical) ||
+        (claim_under(vm_id, canonical) unless same_identity?(vm_id, canonical))
     end
 
     def for_key(key, token)
       claim_id = extract_claim_id(key.to_s)
-      return if claim_id.blank? || token.blank?
-
-      token_id = digest(token)
-      raw = Rails.cache.read(token_ticket_key(claim_id, token_id))
-      build_state(canonical_id(claim_id), claim_id, raw, token_id) if claim_record?(raw)
+      claim_with(claim_id, canonical_id(claim_id), digest(token)) if claim_id.present? && token.present?
     end
 
-    def current_matches?(state, active: true)
-      return false unless state
-
-      current_state = current(state.canonical_id, state.vm_id, active_only: active)
-      return false unless current_state
-
-      state.generation == current_state.generation && state.key == current_state.key
+    def current_matches?(state)
+      current(state.canonical_id, state.vm_id)&.key == state.key
     rescue StandardError
       false
     end
 
     def remember_task(state, task_id)
-      written = write_if_absent(state.task_key, task_id, BootdiskTickets::BOOTDISK_TICKET_TTL)
-      return false unless written || Rails.cache.read(state.task_key).to_s == task_id.to_s
+      return false unless Rails.cache.write(state.task_key, task_id, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
 
       state.task_id = task_id
       true
     end
 
+    # Marks first, then checks: see #retire for the other half.
     def defer_power(state)
-      return :unsafe unless state&.active? && current_matches?(state, active: true)
+      return :unsafe unless Rails.cache.write(state.power_key, true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
 
-      written = write_if_absent(state.power_key, true, BootdiskTickets::BOOTDISK_TICKET_TTL)
-      return :unsafe unless written || Rails.cache.read(state.power_key) == true
-      return :unsafe unless current_matches?(state, active: true)
-
-      true
-    rescue StandardError
-      :unsafe
+      current_matches?(state) || :unsafe
     end
 
-    def retire(state, consume_power: false)
-      return unless state
-
+    # Answers the deferred power mark. The ticket goes before the mark is read, so
+    # a mark is either read here or its writer finds the claim gone.
+    def retire(state)
       superseded = superseded_by(state)
-      # Redis/Memcached delete answers a boolean, so read power before deleting.
-      power = consume_power ? Rails.cache.read(state.power_key) : nil
+      Rails.cache.delete(state.key)
+      power = Rails.cache.read(state.power_key)
       delete_records(state)
       delete_records(superseded) if superseded
-      Retirement.new(retired: true, power: power)
+      power
     end
 
     def scope = @compute_resource.id.to_s
@@ -107,9 +84,7 @@ module ForemanHyperv
     def power_key(identity) = "#{BootdiskTickets::BOOTDISK_POWER_PREFIX}#{scope}/#{identity.to_s.downcase}"
     def attach_key(identity) = "#{BootdiskTickets::BOOTDISK_ATTACH_PREFIX}#{scope}/#{identity.to_s.downcase}"
     def alias_key(identity) = "#{BootdiskTickets::BOOTDISK_ALIAS_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def generation_key(canonical) = "#{BootdiskTickets::BOOTDISK_GENERATION_PREFIX}#{scope}/#{canonical.to_s.downcase}"
-    def pointer_key(canonical, generation) = "#{ticket_key(canonical)}/generation/#{generation}"
-    def active_key(canonical, generation, token_id) = "#{pointer_key(canonical, generation)}/active/#{token_id}"
+    def current_key(canonical) = "#{ticket_key(canonical)}/current"
     def token_ticket_key(canonical, token_id) = "#{ticket_key(canonical)}/claim/#{token_id}"
     def token_task_key(canonical, token_id) = "#{task_key(canonical)}/claim/#{token_id}"
     def token_power_key(canonical, token_id) = "#{power_key(canonical)}/claim/#{token_id}"
@@ -138,89 +113,26 @@ module ForemanHyperv
       nil
     end
 
-    def digest(token) = Digest::SHA256.hexdigest(token.to_s)
-
-    def next_generation(canonical)
-      key = generation_key(canonical)
-      Rails.cache.write(key, 0, unless_exist: true, raw: true,
-                                expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
-      generation = Rails.cache.increment(key, 1, expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
-      return generation.to_i if valid_generation?(generation)
-
-      raise CacheError, 'generation counter did not answer an integer'
-    rescue CacheError
-      raise
-    rescue StandardError => e
-      raise CacheError, "generation counter unavailable: #{e.message}"
-    end
-
-    def build_pending(canonical, generation, attributes, token)
-      token_id = digest(token)
-      pointer = pointer_key(canonical, generation)
-      key = token_ticket_key(canonical, token_id)
-      pointer_written = Rails.cache.write(pointer, { token: token_id, state: 'pending' },
-                                          unless_exist: true, expires_in: BootdiskTickets::BOOTDISK_GENERATION_TTL)
-      return unless pointer_written
-
-      attrs = attributes.with_indifferent_access.merge(claim_token: token, claim_generation: generation,
-                                                       claim_resource_id: scope, claim_state: 'pending')
-      ticket_written = Rails.cache.write(key, attrs, unless_exist: true,
-                                                     expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
-      return unless ticket_written
-
-      build_state(canonical, canonical, attrs, token_id)
-    end
-
-    def build_state(canonical, claim_id, raw, token_id)
-      attributes = raw.with_indifferent_access
-      generation = attributes[:claim_generation].to_i
-      marker = active_key(claim_id, generation, token_id)
-      Claim.new(canonical_id: canonical, claim_id: claim_id, vm_id: attributes[:vm_id] || claim_id,
-                generation: generation, token: attributes[:claim_token], token_id: token_id,
-                key: token_ticket_key(claim_id, token_id),
-                pointer_key: pointer_key(claim_id, generation), active_key: marker,
-                task_key: token_task_key(claim_id, token_id), power_key: token_power_key(claim_id, token_id),
-                attributes: attributes, active: Rails.cache.read(marker).to_s == token_id)
-    end
-
-    def claim_record?(raw)
-      return false unless raw.is_a?(Hash)
-
-      attributes = raw.with_indifferent_access
-      valid_generation?(attributes[:claim_generation]) && attributes[:claim_token].present? &&
-        attributes[:claim_resource_id].to_s == scope
-    end
-
-    def write_if_absent(key, value, ttl)
-      Rails.cache.write(key, value, unless_exist: true, expires_in: ttl)
-    end
-
-    def valid_generation?(generation)
-      value = Integer(generation.to_s, exception: false)
-      value&.positive? || false
-    end
-
-    def read_generation(canonical) = Rails.cache.read(generation_key(canonical), raw: true)
-
     private
 
-    # The claim a single identity's generation pointer names, or nil once its ticket is gone.
+    def digest(token) = Digest::SHA256.hexdigest(token.to_s)
+
     def claim_under(identity, canonical)
-      generation = read_generation(identity)
-      return if generation.blank?
-      raise CacheError, 'invalid generation counter' unless valid_generation?(generation)
+      token_id = Rails.cache.read(current_key(identity))
+      claim_with(identity, canonical, token_id) if token_id.present?
+    end
 
-      pointer = Rails.cache.read(pointer_key(identity, generation.to_i))
-      raise CacheError, 'invalid generation pointer' unless pointer.is_a?(Hash)
+    def claim_with(claim_id, canonical, token_id)
+      ticket = Rails.cache.read(token_ticket_key(claim_id, token_id))
+      build_state(canonical, claim_id, ticket, token_id) if ticket.is_a?(Hash)
+    end
 
-      token_id = pointer.with_indifferent_access[:token].to_s
-      raise CacheError, 'invalid generation token' if token_id.empty?
-
-      raw = Rails.cache.read(token_ticket_key(identity, token_id))
-      return if raw.blank?
-      raise CacheError, 'invalid claim ticket' unless claim_record?(raw)
-
-      build_state(canonical, identity, raw, token_id)
+    def build_state(canonical, claim_id, ticket, token_id)
+      attributes = ticket.with_indifferent_access
+      Claim.new(canonical_id: canonical, claim_id: claim_id, vm_id: attributes[:vm_id] || claim_id,
+                token: attributes[:claim_token], key: token_ticket_key(claim_id, token_id),
+                task_key: token_task_key(claim_id, token_id), power_key: token_power_key(claim_id, token_id),
+                attributes: attributes)
     end
 
     # The raw-id claim a current canonical claim replaced. It leaves with its
@@ -228,11 +140,11 @@ module ForemanHyperv
     def superseded_by(state)
       return if same_identity?(state.vm_id, state.claim_id) || !same_identity?(state.claim_id, state.canonical_id)
 
-      claim_under(state.vm_id, state.canonical_id) if current_matches?(state, active: false)
+      claim_under(state.vm_id, state.canonical_id) if current_matches?(state)
     end
 
     def delete_records(state)
-      [state.key, state.active_key, state.task_key, state.power_key].each { |key| Rails.cache.delete(key) }
+      [state.key, state.task_key, state.power_key].each { |key| Rails.cache.delete(key) }
     end
 
     def same_identity?(one, other) = one.to_s.casecmp?(other.to_s)

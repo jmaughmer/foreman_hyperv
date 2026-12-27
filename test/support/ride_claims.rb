@@ -15,7 +15,6 @@ module TestSupport
     def seed_ride(vm_id, attributes = {}, task_id: nil, power: false, cr_id: 7)
       store = ForemanHyperv::BootdiskClaimStore.new(Resource.new(cr_id, 'seeded-cr'))
       claim = store.create(store.canonical_id(vm_id), { vm_id: vm_id }.merge(attributes), SecureRandom.hex(16))
-      store.activate(claim)
       store.remember_task(claim, task_id) if task_id
       store.defer_power(claim) if power
       claim
