@@ -873,7 +873,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     stub(
       name: 'web1', identity: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
       processor_count: 2, memory_startup: 2.gigabytes, computer_name: 'NODE1',
-      ready?: ready
+      ready?: ready, state: (ready ? 'Running' : 'Off')
     )
   end
 

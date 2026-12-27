@@ -71,7 +71,10 @@ module ForemanHyperv
     end
 
     def normalize_port(port)
-      value = port.is_a?(String) || port.is_a?(Integer) ? Integer(port, 10) : nil
+      value = case port
+              when Integer then port
+              when String then Integer(port, 10)
+              end
       return value if value&.between?(1, 65_535)
 
       raise ArgumentError, "Invalid console port: #{port.inspect}"

@@ -34,7 +34,9 @@ class ConsoleVmActionTest < ActiveSupport::TestCase
   def controller_for(resource, vm_id: VM_UUID, id: '7')
     controller = Api::V2::ComputeResourcesController.new
     controller.instance_variable_set(:@compute_resource, resource)
-    controller.stubs(:params).returns(action: 'console_vm', vm_id: vm_id, id: id)
+    controller.stubs(:params).returns(
+      ActionController::Parameters.new(action: 'console_vm', vm_id: vm_id, id: id)
+    )
     controller
   end
 
@@ -185,24 +187,26 @@ class ConsoleVmActionTest < ActiveSupport::TestCase
   end
 
   def test_a_non_admin_user_with_only_the_console_vm_permission_is_authorized
-    perm = Permission.find_or_create_by!(name: 'console_compute_resources_vms',
-                                         resource_type: 'ComputeResource')
-    role = Role.create!(name: "console-vm-only-#{SecureRandom.hex(4)}")
-    Filter.create!(role: role, permissions: [perm])
-    user = User.create!(login: "console-only-#{SecureRandom.hex(4)}",
-                        admin: false,
-                        auth_source: AuthSourceInternal.first || AuthSourceInternal.create!(name: 'Internal'),
-                        roles: [role])
+    user = denied = role = nil
+    User.as_anonymous_admin do
+      perm = Permission.find_or_create_by!(name: 'console_compute_resources_vms',
+                                           resource_type: 'ComputeResource')
+      role = Role.create!(name: "console-vm-only-#{SecureRandom.hex(4)}")
+      Filter.create!(role: role, permissions: [perm])
+      auth_source = AuthSourceInternal.first || AuthSourceInternal.create!(name: 'Internal')
+      user = User.create!(login: "console-only-#{SecureRandom.hex(4)}",
+                          admin: false, auth_source: auth_source, roles: [role])
+      denied = User.create!(login: "console-denied-#{SecureRandom.hex(4)}",
+                            admin: false, auth_source: auth_source)
+    end
 
     assert user.allowed_to?(controller: 'api/v2/compute_resources', action: 'console_vm')
-
-    denied = User.create!(login: "console-denied-#{SecureRandom.hex(4)}",
-                          admin: false,
-                          auth_source: user.auth_source)
     refute denied.allowed_to?(controller: 'api/v2/compute_resources', action: 'console_vm')
   ensure
-    denied&.destroy
-    user&.destroy
-    role&.destroy
+    User.as_anonymous_admin do
+      denied&.destroy
+      user&.destroy
+      role&.destroy
+    end
   end
 end
