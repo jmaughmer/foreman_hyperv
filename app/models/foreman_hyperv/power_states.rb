@@ -131,11 +131,11 @@ module ForemanHyperv
     end
 
     def power_states_key
-      "foreman_hyperv/power-states/#{id}/#{connection_fingerprint}"
+      connection_cache_key('power-states')
     end
 
     def power_states_invalidation_key
-      "foreman_hyperv/power-states-inv/#{id}/#{connection_fingerprint}"
+      connection_cache_key('power-states-inv')
     end
 
     def power_states_lock_key

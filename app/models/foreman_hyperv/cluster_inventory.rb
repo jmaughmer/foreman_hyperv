@@ -307,6 +307,11 @@ module ForemanHyperv
       OpenSSL::HMAC.hexdigest('SHA256', key, material)[0, 16]
     end
 
+    # A key outside the cache scope of the resource, so Foreman's "refresh cache" does not clear it.
+    def connection_cache_key(kind, *parts, fingerprint: connection_fingerprint)
+      ["foreman_hyperv/#{kind}", id, *parts, fingerprint].join('/')
+    end
+
     def hypervisor_cache_key
       :"hypervisor-#{connection_fingerprint}"
     end

@@ -90,13 +90,8 @@ module ForemanHyperv
     end
 
     def scvmm_console_host_row(owner)
-      hosts = if @scvmm_fabric.is_a?(Hash) && @scvmm_fabric[:hosts].is_a?(Array)
-                @scvmm_fabric[:hosts]
-              else
-                scvmm_fabric_group_read(:fast)&.dig(:data, :hosts)
-              end
       normalized = ForemanHyperv::NodeMap.normalize_key(owner)
-      Array(hosts).find { |row| ForemanHyperv::ScvmmNodeDirectory.names?(row, normalized) }
+      loaded_scvmm_hosts.find { |row| ForemanHyperv::ScvmmNodeDirectory.names?(row, normalized) }
     end
 
     def resolve_direct_console_address(vm, owner)

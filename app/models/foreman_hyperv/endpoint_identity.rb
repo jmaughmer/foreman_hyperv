@@ -363,14 +363,5 @@ module ForemanHyperv
         entry_duration: ttl ? ttl.seconds : ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY
       )
     end
-
-    # Pipelined probe if available and not yet consumed, else nil ("ask live").
-    def consumed_endpoint_probe
-      return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
-
-      ForemanHyperv::LaneTake.take(name, 'cluster probe', 'asking the endpoint directly') do
-        @listing_pipeline.endpoint_probe
-      end
-    end
   end
 end

@@ -72,8 +72,8 @@ module ForemanHyperv
 
     # The key rides the connection fingerprint: a connection edit reads live, and routes never cross credentials.
     def cluster_route_cache_key(uuid)
-      "foreman_hyperv/cluster-machine-route/#{id}/#{uuid.to_s.strip.downcase}/" \
-        "#{connection_fingerprint(hyperv_node_overrides)}"
+      connection_cache_key('cluster-machine-route', uuid.to_s.strip.downcase,
+                           fingerprint: connection_fingerprint(hyperv_node_overrides))
     end
 
     # Cluster roles indexed by lowercase VM id and role name (:not_a_cluster or nil on error).
@@ -102,15 +102,6 @@ module ForemanHyperv
       logger.warn "The instance list could not read cluster roles for #{name}: " \
                   "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
-    end
-
-    # A failed lane answers nil so the sequential path — and its retry — still runs.
-    def take_pipelined_role_read
-      return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
-
-      ForemanHyperv::LaneTake.take(name, 'cluster role read', 'reading cluster roles synchronously') do
-        @listing_pipeline.role_read
-      end
     end
 
     # The VM list needs membership only, so it skips the per-group owner read.

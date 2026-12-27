@@ -301,6 +301,14 @@ module ForemanHyperv
       Array(list).map { |id| id.to_s.downcase }
     end
 
+    # The hosts this request or the cache already has. Never asks the server.
+    def loaded_scvmm_hosts
+      memory = @scvmm_fabric[:hosts] if @scvmm_fabric.is_a?(Hash)
+      return memory if memory.is_a?(Array)
+
+      Array(scvmm_fabric_group_read(:fast)&.dig(:data, :hosts))
+    end
+
     # Finds a row in the cached fabric. A GUID that is missing is read again, once per create,
     # because it may be new; then it is refused.
     def scvmm_find_fabric(rows, section, ref)

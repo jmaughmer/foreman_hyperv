@@ -29,6 +29,22 @@ module ForemanHyperv
       end
     end
 
+    # Each lane answers once. nil means "ask live": there is no pipeline, its answer was taken
+    # already, or the lane failed.
+    def consumed_endpoint_probe
+      take_lane('cluster probe', 'asking the endpoint directly', &:endpoint_probe)
+    end
+
+    def take_pipelined_role_read
+      take_lane('cluster role read', 'reading cluster roles synchronously', &:role_read)
+    end
+
+    def take_lane(lane, fallback)
+      return nil unless @listing_pipeline
+
+      ForemanHyperv::LaneTake.take(name, lane, fallback) { yield @listing_pipeline }
+    end
+
     # The node the read ran through (vm.computer_name); for a stand-alone
     # machine that is the owner itself.
     def reading_node(vm)
