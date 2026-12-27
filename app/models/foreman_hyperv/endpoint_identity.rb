@@ -62,6 +62,12 @@ module ForemanHyperv
     SELF_RUNG_CREATE = { doing: 'Creating', aftermath: 'was asked of the host and nothing was created' }.freeze
     SELF_RUNG_DESTROY = { doing: 'Destroying', aftermath: 'was stopped and nothing was deleted' }.freeze
 
+    def endpoint_host_name
+      URI.parse(url.to_s).host.to_s.strip.downcase.delete_suffix('.').presence
+    rescue URI::Error
+      nil
+    end
+
     private
 
     def cluster_membership_state
@@ -302,12 +308,6 @@ module ForemanHyperv
     rescue StandardError => e
       logger.warn "The endpoint could not name itself for the self-check: #{e.class}"
       false
-    end
-
-    def endpoint_host_name
-      URI.parse(url.to_s).host.to_s.strip.downcase.delete_suffix('.').presence
-    rescue URI::Error
-      nil
     end
 
     # Tri-state: fog's supports_clusters? returns true/false (confident) or nil

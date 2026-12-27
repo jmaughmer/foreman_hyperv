@@ -42,7 +42,7 @@ class HypervConsoleTest < ActiveSupport::TestCase
     cr = build_cr
     cr.stubs(:find_vm_by_uuid).returns(vm_double(owner: owner))
     cr.stubs(:endpoint_host_name).returns(nil)
-    cr.stubs(:discover_node_address).returns(discovered)
+    cr.node_routing.stubs(:discovered_address).returns(discovered)
     cr.hyperv_console_overrides = overrides
     cr.console(VM_ID)
   end
@@ -163,7 +163,7 @@ class HypervConsoleTest < ActiveSupport::TestCase
     client, = client_and_vm(owner: 'HV2', clustered: true)
     cr = build_cr
     cr.stubs(:client).returns(client)
-    cr.stubs(:discover_node_address).returns('198.51.100.12')
+    cr.node_routing.stubs(:discovered_address).returns('198.51.100.12')
 
     descriptor = cr.console(VM_ID)
 
@@ -175,7 +175,7 @@ class HypervConsoleTest < ActiveSupport::TestCase
     cr = build_cr
     cr.stubs(:find_vm_by_uuid).returns(vm_double(owner: 'HV1'))
     cr.stubs(:endpoint_host_name).returns(nil)
-    cr.stubs(:discover_node_address).returns('2001:db8::10')
+    cr.node_routing.stubs(:discovered_address).returns('2001:db8::10')
 
     assert_equal '[2001:db8::10]', cr.console(VM_ID)[:host]
   end
@@ -282,7 +282,7 @@ class HypervConsoleTest < ActiveSupport::TestCase
     cr.stubs(:client).returns(client)
     cr.stubs(:scvmm_fabric_group_read).with(:fast).returns(nil)
     cr.expects(:endpoint_serves_node?).never
-    cr.expects(:discover_node_address).never
+    cr.node_routing.expects(:discovered_address).never
 
     descriptor = assert_max_winrm_calls(client, max_shells: 0, max_wql: 0) { cr.console(VM_ID) }
 
@@ -328,7 +328,7 @@ class HypervConsoleTest < ActiveSupport::TestCase
     cr = build_cr
     cr.stubs(:find_vm_by_uuid).returns(vm_double(owner: "bad host\n"))
     cr.stubs(:endpoint_host_name).returns(nil)
-    cr.stubs(:discover_node_address).returns("bad host\n")
+    cr.node_routing.stubs(:discovered_address).returns("bad host\n")
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.console(VM_ID) }
 

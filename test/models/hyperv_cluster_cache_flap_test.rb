@@ -513,6 +513,10 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
     end
   end
 
+  def discover(cr)
+    cr.node_routing.resolve('node1', order: %i[discovery])
+  end
+
   # The address read follows the same rule: a flapped probe sends the script
   # on every request, while a confirmed verdict caches the answer once. A
   # stale shape here is a placement dial to a retired address.
@@ -530,8 +534,8 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
 
     begin
       writes = []
-      writes += watch_writes { first_cr.send(:cluster_node_addresses) }
-      writes += watch_writes { second_cr.send(:cluster_node_addresses) }
+      writes += watch_writes { assert_raises(ForemanHyperv::OperationRefused) { discover(first_cr) } }
+      writes += watch_writes { assert_raises(ForemanHyperv::OperationRefused) { discover(second_cr) } }
 
       assert_equal 2, flapped_fog.address_calls,
                    'the indeterminate scope caches no answer: each request re-dials the address read'
@@ -546,8 +550,8 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
     cleanup_cache(warm_first)
 
     begin
-      watch_writes { warm_first.send(:cluster_node_addresses) }
-      watch_writes { warm_second.send(:cluster_node_addresses) }
+      watch_writes { discover(warm_first) }
+      watch_writes { discover(warm_second) }
 
       assert_equal 1, settled_fog.address_calls,
                    'the confirmed stand-alone scope owns the key: the second request rides the answer'

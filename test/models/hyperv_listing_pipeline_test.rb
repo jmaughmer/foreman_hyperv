@@ -688,7 +688,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     cr.stubs(:fresh_endpoint_client).returns(request_fog)
     cr.stubs(:client).returns(resource_fog)
-    cr.stubs(:node_endpoint).returns('http://node2:5985/wsman')
+    cr.node_routing.stubs(:discovered_address).returns('node2')
     cr.stubs(:session_pool_key).returns('t10-node-lifecycle')
     cr.stubs(:endpoint_serves_node?).returns(false)
     ForemanHyperv::ClientPool.stubs(:pooled?).returns(false)

@@ -94,6 +94,14 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     @cr.stubs(:clusters).returns([])
   end
 
+  def node_url(cr, node)
+    cr.node_routing.resolve(node, order: %i[override discovery]).endpoint
+  end
+
+  def discovered(cr, node)
+    cr.node_routing.resolve(node, order: %i[discovery]).identity_host
+  end
+
   # --- the URL VM id, a view-permission surface -------------------------------
 
   def test_find_vm_by_uuid_refuses_before_super
@@ -246,12 +254,12 @@ class HypervRefusalsTest < ActiveSupport::TestCase
       'node2' => [['100%a', '100%b'], true],
       'node3' => [['fe80::100%'], true]
     }
-    cr.stubs(:read_cluster_node_addresses).returns(rows)
+    cr.stubs(:cached_node_addresses).returns(rows)
 
-    ambiguous = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    ambiguous = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'node2') }
     assert_includes ambiguous.message, '100a, 100b', 'both candidates ride the refusal in sanitized form'
 
-    not_ipv4 = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node3') }
+    not_ipv4 = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'node3') }
     assert_includes not_ipv4.message, 'fe80::100', 'the undialable address rides the refusal in sanitized form'
   end
 
@@ -260,7 +268,7 @@ class HypervRefusalsTest < ActiveSupport::TestCase
     cr.stubs(:hyperv_node_overrides).returns('node1 = 100%.example.com:6000')
     cr.stubs(:hyperv_ca_trust_path).returns(nil)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, 'node1') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, 'node1') }
     message = error.message
     assert_includes message, '100.example.com:6000', 'the composed endpoint rides the refusal in sanitized form'
     assert_includes message, 'certificate'

@@ -301,7 +301,8 @@ class HypervStaticMacTest < ActiveSupport::TestCase
       node = CreateFog.new(vm)
       report = stub('node-host', name: 'NODE2', mac_address_minimum: range[0], mac_address_maximum: range[1])
       node.define_singleton_method(:hosts) { [report] }
-      cr.stubs(node_override: nil, discover_node_address: 'node2.example', client_for_node: node,
+      cr.node_routing.stubs(:discovered_address).returns('node2.example')
+      cr.stubs(client_for_node: node,
                routed_config_root: 'C:\\VMs')
     end
 

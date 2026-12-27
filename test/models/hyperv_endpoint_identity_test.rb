@@ -168,7 +168,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     node_fog = ReportingFog.new(['node2'])
     stage_compositions(endpoint_fog, node_fog)
     cr.send(:client)
-    cr.stubs(:node_endpoint).returns('http://192.0.2.9:5985/wsman')
+    cr.node_routing.stubs(:discovered_address).returns('192.0.2.9')
 
     cr.send(:client_for_node, 'NODE2')
 

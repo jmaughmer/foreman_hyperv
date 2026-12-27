@@ -22,6 +22,11 @@ module ForemanHyperv
       end.to_h
     end
 
+    # Strict: a CIDR string or an out-of-range octet is not an address.
+    def plain_ipv4?(value)
+      Resolv::IPv4::Regex.match?(value.to_s)
+    end
+
     def ip_literal?(value)
       text = value.to_s
       Resolv::IPv4::Regex.match?(text) ||

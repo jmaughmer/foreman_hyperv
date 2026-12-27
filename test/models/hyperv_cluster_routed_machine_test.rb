@@ -135,7 +135,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     # endpoint's own node nor overridden, and its client-role address is the
     # one the discovery would answer.
     @cr.stubs(:client_for_node).returns(@node_client)
-    @cr.stubs(:discover_node_address).with(NODE2).returns(DISCOVERED_IP)
+    @cr.node_routing.stubs(:discovered_address).with(NODE2).returns(DISCOVERED_IP)
   end
 
   teardown do
@@ -288,7 +288,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   # from discovery; that is a stale route too, not a verdict on the machine.
   def test_a_node_that_no_longer_resolves_is_answered_as_a_stale_route
     warm
-    @cr.stubs(:discover_node_address).with(NODE2)
+    @cr.node_routing.stubs(:discovered_address).with(NODE2)
        .raises(ForemanHyperv::OperationRefused.new('the cluster answered no client-role address'))
     rerouted = VmDouble.new(state: :Off)
     @cr.stubs(:vm_from_cluster_owner).returns(rerouted)
@@ -355,7 +355,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     override_cr.stubs(:client).returns(@endpoint)
     override_cr.stubs(:bootdisk_ride).returns(stub(active?: nil, abandon: nil, machine_proxy: nil))
     override_cr.stubs(:client_for_node).returns(@node_client)
-    override_cr.expects(:discover_node_address).never
+    override_cr.node_routing.expects(:discovered_address).never
 
     assert_kind_of VmDouble, override_cr.send(:vm_from_cluster_owner, VM_GUID)
     assert_equal NODE2, override_cr.cluster_route_identity(VM_GUID)

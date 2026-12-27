@@ -4,13 +4,6 @@ module ForemanHyperv
   # SCVMM boot-disk coordination: transfers and attaches on the owning node,
   # then refreshes SCVMM. Delegates to super in direct mode.
   module ScvmmBootdisk
-    SCVMM_NODE_UNADDRESSED_REFUSAL =
-      N_('Refusing to address cluster node %{node}: the SCVMM fabric names ' \
-         'no host for it (no FQDN, no computer name), and the SCVMM server ' \
-         'answers no cluster network-interface read to fall back on. A ' \
-         'hyperv_node_overrides entry naming the node carries the data ' \
-         'plane there. No node operation was attempted.')
-
     SCVMM_HOSTING_ROOT_REFUSAL =
       N_('%{step}: the machine reports no usable storage root: its path ' \
          '%{path} sits under no drive-rooted directory, so the boot disk ' \
@@ -173,19 +166,6 @@ module ForemanHyperv
       nil
     end
 
-    def node_endpoint(node_name)
-      return super unless scvmm_management?
-
-      override = node_override(node_name)
-      if override
-        override_host, override_port = Fog::Hyperv::Utils::HostInput.split_host_port(override)
-        return compose_node_endpoint(override_host, override_port)
-      end
-
-      identity_host, identity_port = scvmm_node_identity(node_name)
-      compose_node_endpoint(identity_host, identity_port)
-    end
-
     # Direct node data plane; SCVMM options stay on the primary client only.
     def bootdisk_node_client(server)
       return super unless scvmm_management?
@@ -220,31 +200,6 @@ module ForemanHyperv
       return unless scvmm_management?
 
       scvmm_refresh_after_eject(vm_id)
-    end
-
-    def scvmm_node_identity(node_name)
-      asked = node_name.to_s.strip.downcase
-      host = scvmm_hosts.find { |row| scvmm_host_row_names?(row, asked) }
-      return [host[:fqdn].to_s.strip, nil] if host && host[:fqdn].to_s.strip.present?
-      return [host[:computer_name].to_s.strip, nil] if host && host[:computer_name].to_s.strip.present?
-
-      raise ForemanHyperv::OperationRefused.new(SCVMM_NODE_UNADDRESSED_REFUSAL,
-                                                node: sanitize_text(node_name))
-    end
-
-    def scvmm_host_row_names?(row, asked)
-      return false if asked.empty?
-
-      %i[computer_name name fqdn].any? { |key| scvmm_host_label_matches?(row[key], asked) }
-    end
-
-    # Short-name fallback excludes IPv4 literals so "192" never matches.
-    def scvmm_host_label_matches?(value, asked)
-      value = value.to_s.strip.downcase
-      return false if value.empty?
-      return value == asked if plain_ipv4?(value) || plain_ipv4?(asked)
-
-      value == asked || value.split('.').first == asked.split('.').first
     end
 
     def scvmm_storage_roots

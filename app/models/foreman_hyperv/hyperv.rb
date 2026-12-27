@@ -229,10 +229,9 @@ module ForemanHyperv
       computer = attr[:computer_name].presence
       routed_via_node = false
       if computer && !self_rung_name?(computer)
-        override = node_override(computer)
-        computer = Fog::Hyperv::Utils::HostInput.split_host_port(override).first if override
-        computer = discover_node_address(computer) if override.nil?
-        build_client = client_for_node(attr[:computer_name])
+        route = node_routing.resolve(computer, order: %i[override discovery])
+        computer = route.identity_host
+        build_client = route.client
         routed_via_node = true
       end
 

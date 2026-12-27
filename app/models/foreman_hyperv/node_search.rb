@@ -44,9 +44,8 @@ module ForemanHyperv
       return [{ node: _('the cluster'), silent: true }] if names.nil?
 
       names.reject { |node| endpoint_serves_node?(node) }.map do |node|
-        override = node_override(node)
-        host = override ? Fog::Hyperv::Utils::HostInput.split_host_port(override).first : discover_node_address(node)
-        { node: node, host: host, client: client_for_node(node) }
+        route = node_routing.resolve(node, order: %i[override discovery])
+        { node: node, host: route.identity_host, client: route.client }
       rescue StandardError => e
         silent_node_row(node, e)
       end

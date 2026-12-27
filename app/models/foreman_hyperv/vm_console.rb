@@ -80,8 +80,8 @@ module ForemanHyperv
     end
 
     def resolve_scvmm_console_address(owner)
-      override = node_override(owner)
-      return [Fog::Hyperv::Utils::HostInput.split_host_port(override).first, nil] if override
+      override = node_routing.resolve(owner, order: %i[override])
+      return [override.identity_host, nil] if override
 
       row = scvmm_console_host_row(owner)
       return [row[:fqdn].to_s.strip, nil] if row && row[:fqdn].to_s.strip.present?
@@ -96,18 +96,13 @@ module ForemanHyperv
                 scvmm_fabric_group_read(:fast)&.dig(:data, :hosts)
               end
       normalized = ForemanHyperv::NodeMap.normalize_key(owner)
-      Array(hosts).find { |row| scvmm_host_row_names?(row, normalized) }
+      Array(hosts).find { |row| ForemanHyperv::ScvmmNodeDirectory.names?(row, normalized) }
     end
 
     def resolve_direct_console_address(vm, owner)
-      if endpoint_host_name.present? && (standalone_endpoint_vm?(vm) || endpoint_serves_node?(owner))
-        return [endpoint_host_name, nil]
-      end
+      return [endpoint_host_name, nil] if endpoint_host_name.present? && standalone_endpoint_vm?(vm)
 
-      override = node_override(owner)
-      return [Fog::Hyperv::Utils::HostInput.split_host_port(override).first, nil] if override
-
-      [discover_node_address(owner), nil]
+      [node_routing.resolve(owner, order: %i[endpoint override discovery]).identity_host, nil]
     end
 
     def standalone_endpoint_vm?(vm)

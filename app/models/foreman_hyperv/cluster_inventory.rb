@@ -130,6 +130,10 @@ module ForemanHyperv
       nil
     end
 
+    def cached_node_addresses(&block)
+      scoped_cache(node_addresses_cache_key, &block)
+    end
+
     private
 
     # TRI-STATE: [] is a CONFIRMED VERDICT, nil is "the read failed"; a raise

@@ -61,11 +61,11 @@ module ForemanHyperv
       # The ladder speaks the canonical lower node name; every lane keys lower.
       owner = node_name.to_s.strip.downcase
       drop_hypervisor_list_unless_named(owner)
-      override = node_override(owner)
-      return read_vm_via_override(uuid, owner, override) if override
-      return read_vm_via_endpoint(uuid, owner) if endpoint_serves_node?(owner)
-
-      read_vm_via_discovered_address(uuid, owner)
+      route = node_routing.resolve(owner, order: %i[override endpoint discovery])
+      logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading it there (#{route.rung})"
+      vm = route.client.servers.get(uuid, computer_name: route.identity_host)
+      cache_cluster_route(uuid, owner)
+      vm
     end
 
     private
@@ -295,29 +295,6 @@ module ForemanHyperv
 
       logger.warn "Clustered lookup of virtual machine #{uuid} failed: #{e.message.lines.first}"
       nil
-    end
-
-    def read_vm_via_override(uuid, owner, override)
-      identity_host = Fog::Hyperv::Utils::HostInput.split_host_port(override).first
-      logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading via override endpoint"
-      vm = client_for_node(owner).servers.get(uuid, computer_name: identity_host)
-      cache_cluster_route(uuid, owner)
-      vm
-    end
-
-    def read_vm_via_endpoint(uuid, owner)
-      logger.info "Virtual machine #{uuid} is owned by this endpoint's own node, reading it here"
-      vm = client.servers.get(uuid, computer_name: endpoint_host_name)
-      cache_cluster_route(uuid, owner)
-      vm
-    end
-
-    def read_vm_via_discovered_address(uuid, owner)
-      address = discover_node_address(owner)
-      logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading at cluster address"
-      vm = client_for_node(owner).servers.get(uuid, computer_name: address)
-      cache_cluster_route(uuid, owner)
-      vm
     end
   end
 end

@@ -213,7 +213,7 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
 
   # placement_target_names accepts URI(url).host beside the endpoint's own
   # name; a standalone create answering it used to fail self_rung_name?
-  # (shortname only), enter discover_node_address — Get-Cluster on a host
+  # (shortname only), enter the cluster address read — Get-Cluster on a host
   # that is not a cluster — and have the create refused.
   def test_a_standalone_create_on_the_url_host_name_stays_on_the_self_rung
     cr, = build_cr(answer_name: HOST)
@@ -223,7 +223,7 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
     cr.stubs(:clusterize?).returns(false)
     cr.stubs(:cluster_named).returns(nil)
     cr.stubs(:placement_storage).returns(nil)
-    cr.expects(:discover_node_address).never
+    cr.node_routing.expects(:discovered_address).never
     cr.expects(:client_for_node).never
 
     vm = cr.create_vm(create_attrs(cluster_name: nil, computer_name: HOST))

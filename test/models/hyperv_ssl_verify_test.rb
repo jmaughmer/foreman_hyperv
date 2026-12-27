@@ -52,6 +52,10 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
     end
   end
 
+  def node_url(cr, node)
+    cr.node_routing.resolve(node, order: %i[override discovery]).endpoint
+  end
+
   def build_cr(url: CR_URL, overrides: nil, ca_trust_path: nil, ssl_verify: :unset)
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.hyperv_node_overrides = overrides
@@ -126,12 +130,12 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
 
   def test_opting_out_composes_https_for_an_ipv4_identity
     cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_IP}", ssl_verify: false)
-    assert_equal "https://#{NODE_IP}:5986/wsman", cr.send(:node_endpoint, OWNER_NODE)
+    assert_equal "https://#{NODE_IP}:5986/wsman", node_url(cr, OWNER_NODE)
   end
 
   def test_opting_out_composes_https_without_a_trust_path
     cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_FQDN}", ssl_verify: false)
-    assert_equal "https://#{NODE_FQDN}:5986/wsman", cr.send(:node_endpoint, OWNER_NODE)
+    assert_equal "https://#{NODE_FQDN}:5986/wsman", node_url(cr, OWNER_NODE)
   end
 
   # Verification ON is the the contract rule, untouched: naming the CA file does
@@ -139,7 +143,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # a CA file cannot answer for).
   def test_verification_on_still_refuses_the_ipv4_identity_even_with_a_trust_path
     cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_IP}", ca_trust_path: CA_FILE)
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
     assert_includes error.message.downcase, 'hostname'
   end
 
@@ -148,7 +152,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   def test_opting_out_does_not_bend_the_scheme_sanity_refusal
     cr = build_cr(url: 'ftp://node1.example.com/wsman', overrides: "node2 = #{NODE_FQDN}",
                   ssl_verify: false)
-    assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
   end
 
   # ---- the refusal texts (fired while verification is ON): the opt-out is
@@ -156,7 +160,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
 
   def test_the_https_ip_refusal_names_the_opt_out_next_to_the_hostname_reason
     cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_IP}")
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
     assert_includes error.message.downcase, 'hostname', 'the the contract reason stays stated'
     assert_includes error.message, 'hyperv_ssl_verify',
                     'the text that once called the opt-out "not this plugin\'s choice" must now ' \
@@ -165,7 +169,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
 
   def test_the_https_no_trust_refusal_names_the_opt_out_next_to_the_ca_attribute
     cr = build_cr(url: CR_URL_TLS, overrides: "node2 = #{NODE_FQDN}")
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
     assert_includes error.message, 'hyperv_ca_trust_path', 'the the contract reason stays stated'
     assert_includes error.message, 'hyperv_ssl_verify',
                     'naming the CA file is not the only lever left, so the text must say so'
@@ -175,7 +179,7 @@ class HypervSslVerifyTest < ActiveSupport::TestCase
   # that enumeration.
   def test_the_scheme_refusal_enumerates_the_opt_out_as_part_of_what_composes
     cr = build_cr(url: 'ftp://node1.example.com/wsman', overrides: "node2 = #{NODE_FQDN}")
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
     assert_includes error.message, 'hyperv_ssl_verify'
   end
 

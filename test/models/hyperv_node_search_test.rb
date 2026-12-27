@@ -45,7 +45,7 @@ class HypervNodeSearchTest < ActiveSupport::TestCase
     cr.stubs(:cluster_node_names).returns(nodes)
     @clients = ADDRESSES.keys.index_with { |node| NodeClient.new(answers[node]) }
     ADDRESSES.each do |node, address|
-      cr.stubs(:discover_node_address).with(node).returns(address)
+      cr.node_routing.stubs(:discovered_address).with(node).returns(address)
       cr.stubs(:client_for_node).with(node).returns(@clients[node])
     end
     cr
@@ -85,7 +85,7 @@ class HypervNodeSearchTest < ActiveSupport::TestCase
 
   test 'a node without a known address counts as no answer' do
     cr = build_cr
-    cr.stubs(:discover_node_address).with('NODE3').raises(ForemanHyperv::OperationRefused, 'no address')
+    cr.node_routing.stubs(:discovered_address).with('NODE3').raises(ForemanHyperv::OperationRefused, 'no address')
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.destroy_vm(VM_GUID) }
     assert_includes error.message, 'NODE3'
