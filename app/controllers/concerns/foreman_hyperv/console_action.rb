@@ -31,6 +31,11 @@ module ForemanHyperv
                    status: :unprocessable_entity,
                    locals: { message: ForemanHyperv::Text.sanitize(e.message) }
     rescue StandardError => e
+      if vm_missing_ps_error?(e)
+        render_error :custom_error, status: :not_found, locals: { message: console_vm_not_found_message }
+        return
+      end
+
       detail = ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
       Rails.logger.warn "The console for #{@compute_resource.name} could not be read: #{e.class}: #{detail}"
       message = format(_('%{name} did not answer the console request: %{detail}'),
@@ -47,6 +52,12 @@ module ForemanHyperv
     def console_vm_not_found_message
       format(_('Virtual machine %{vm_id} was not found on %{name}.'),
              vm_id: ForemanHyperv::Text.sanitize(params[:vm_id].to_s), name: @compute_resource.name)
+    end
+
+    def vm_missing_ps_error?(error)
+      defined?(Fog::Hyperv::Errors::PSError) &&
+        error.is_a?(Fog::Hyperv::Errors::PSError) &&
+        error.message.to_s.match?(/Hyper-V was unable to find a virtual machine/i)
     end
   end
 end

@@ -107,8 +107,9 @@ class ConsoleVmActionTest < ActiveSupport::TestCase
   end
 
   def test_missing_and_malformed_vm_identifiers_are_answered_not_found
+    ps_missing = Fog::Hyperv::Errors::PSError.new('Hyper-V was unable to find a virtual machine with id "x".')
     errors = [ActiveRecord::RecordNotFound.new, Fog::Errors::NotFound.new,
-              ForemanHyperv::UnsafeIdentifier.new('bad id')]
+              ForemanHyperv::UnsafeIdentifier.new('bad id'), ps_missing]
     errors.each do |error|
       cr = hyperv_resource
       cr.stubs(:console).with(VM_UUID).raises(error)
