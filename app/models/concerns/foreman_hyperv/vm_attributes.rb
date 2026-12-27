@@ -1,9 +1,7 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The VM attribute builders core and the forms call: the new-machine and
-  # new-volume constructors, the instance defaults, the compute-attribute
-  # projection, and the two nested-attribute setters.
+  # VM attribute builders called by core and forms: constructors, defaults, attribute projection, nested setters.
   module VMAttributes
     extend ActiveSupport::Concern
 
@@ -18,16 +16,13 @@ module ForemanHyperv
 
     def new_volume(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :hdd)
-      # Work on our own copy: the caller's hash is never mutated, and string
-      # keys become the symbols the splat below requires.
+      # Work on our own copy; string keys become symbols for the splat below.
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       basename = attr.delete(:basename) { 'Disk' }
       size = attr.delete(:size)
       attr[:disk_type] = 'Dynamic' if attr[:disk_type].blank?
 
-      # A fresh SCVMM disk row pre-fills the first-disk shape (bus 0, lun 0,
-      # named for the file it will hold) so the common single-disk create
-      # needs only a size; an explicit value always wins.
+      # SCVMM disk rows pre-fill first-disk shape (bus 0, lun 0, name from file); explicit values win.
       if scvmm_management?
         attr[:name] = basename if attr[:name].blank?
         attr[:bus] = 0 if attr[:bus].blank?
@@ -47,8 +42,7 @@ module ForemanHyperv
       )
     end
 
-    # Foreman core's host_interfaces_attrs forwards ip/ip6 but omits nic.mac,
-    # so a user-typed MAC on create would never reach create_vm (direct or SCVMM).
+    # Core's host_interfaces_attrs omits nic.mac, so user-typed MACs would never reach create_vm.
     def host_interfaces_attrs(host)
       host.interfaces.select(&:physical?).each.with_index.each_with_object({}) do |(nic, index), hash|
         attrs = nic.compute_attributes.merge(ip: nic.ip, ip6: nic.ip6)
@@ -70,17 +64,12 @@ module ForemanHyperv
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
-      # The failback setting, under the same condition as the form field: a clustered machine.
-      # nil means the role did not say. The SCVMM form has no failback.
+      # nil means the role did not say; the SCVMM form has no failback field.
       registration = scvmm_management? ? nil : vm_registration(vm, with_owners: true)
       attr[:auto_failback] = registration.auto_failback if registration&.state == :clustered
-      # The machine's own placement: a blank-path create rides SCVMM's pick
-      # back (the row's Location), so the disabled edit field shows where the
-      # machine actually landed.
+      # Blank-path creates ride SCVMM's pick back (the row's Location), so the disabled edit field shows the landing.
       attr[:placement_path] = vm.path if scvmm_management? && vm.path.present?
-      # The current preferred-owners list, when it can be honestly offered.
-      # SCVMM reads the owners from the machine's own row — the cluster's
-      # role listing is the direct mechanism this path never dials.
+      # SCVMM reads owners from the machine's own row; the cluster role listing is the direct mechanism.
       owners = scvmm_management? ? vm.preferred_owners : cluster_preferred_owners_for(vm)
       attr[:preferred_owners] = owners if owners
 
@@ -98,13 +87,9 @@ module ForemanHyperv
     def set_vm_interfaces_attributes(vm, vm_attrs)
       interfaces = vm.interfaces || []
       vm_attrs[:interfaces_attributes] = interfaces.each_with_index.to_h do |interface, index|
-        # Nested — the shape the form submits: the provider's keys ride
-        # under compute_attributes, where change-detect compares them
-        # against the submission's own nested block.
+        # Nested shape the form submits: provider keys ride under compute_attributes for change-detection.
         row = { compute_attributes: interface.compute_attributes }
-        # The adapter's current MAC rides normalized at the row level. The
-        # submission's MAC folds onto the same key, so a MAC-only edit diffs
-        # and an unchanged one never does.
+        # The adapter's current MAC rides normalized at the row level; submissions fold onto the same key.
         row[:mac] = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(interface.mac_address)
         [index.to_s, row]
       end

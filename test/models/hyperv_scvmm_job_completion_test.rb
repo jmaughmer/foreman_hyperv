@@ -13,20 +13,61 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
+class ScvmmCompletionCacheFake
+  attr_reader :events
+
+  def initialize(events)
+    @events = events
+    @values = {}
+  end
+
+  def read(key)
+    events << :read_marker
+    @values[key]
+  end
+
+  def write(key, value, expires_in: nil)
+    _ = expires_in
+    events << value['state'].to_sym
+    @values[key] = value
+    true
+  end
+
+  def value
+    @values.values.last
+  end
+end
+
+class ScvmmCompletionLoggerFake
+  def warn(*) end
+
+  def info(*) end
+end
+
 class ScvmmCompletionFogFake
-  attr_accessor :finish_answer
+  attr_accessor :finish_answer, :job_answer, :start_error
   attr_reader :events
 
   def initialize(events, row)
     @events = events
     @row = row
     @finish_answer = { vm: { id: HypervScvmmJobCompletionTest::VM_ID }, network_adapters: [], steps: [], completed: true }
+    @job_answer = { id: 'job-1', status: 'Completed' }
     @calls = Hash.new(0)
   end
 
   def get_scvmm_vm(**_kwargs)
     record(:get_scvmm_vm)
     @row
+  end
+
+  def get_scvmm_job(**_kwargs)
+    record(:get_scvmm_job)
+    answer = job_answer
+    answer = answer.shift if answer.is_a?(Array)
+    raise answer if answer.is_a?(Exception)
+
+    answer
   end
 
   def finish_scvmm_vm(**_kwargs)
@@ -36,6 +77,8 @@ class ScvmmCompletionFogFake
 
   def start_scvmm_vm(id:, scvmm_id:)
     record(:start_scvmm_vm)
+    raise start_error if start_error
+
     { id: id, scvmm_id: scvmm_id }
   end
 
@@ -52,58 +95,39 @@ class ScvmmCompletionFogFake
 end
 
 class ScvmmCompletionResourceFake
-  attr_reader :client, :events, :marker
+  attr_reader :client, :events
 
   def initialize(client, events)
     @client = client
     @events = events
   end
 
-  def scvmm_finish_read_ready(_scvmm_id)
-    events << :read_marker
-    marker
+  def id
+    7
   end
 
-  def scvmm_finish_write_ready(_scvmm_id, vm_id:)
-    events << :ready
-    @marker = { 'state' => 'ready', 'vm_id' => vm_id }
+  def name
+    'compute-1'
   end
 
-  def scvmm_finish_write_failed(_scvmm_id, error:)
-    events << :failed
-    @marker = { 'state' => 'failed', 'error' => error }
+  def logger
+    @logger ||= ScvmmCompletionLoggerFake.new
   end
 
-  def scvmm_host_for_wait(_scvmm_id)
-    events << :host_for_wait
-    :host
-  end
-
-  def scvmm_job_error_details(_job)
-    events << :error_details
-    'job detail'
-  end
-
-  def scvmm_reconcile_host_uuid(_row, **_kwargs)
-    events << :uuid
-    :host
-  end
-
-  def scvmm_finish_payload(row, scvmm_id, interfaces, settings)
-    events << :payload
-    { id: row[:id] || scvmm_id, scvmm_id: scvmm_id, network_adapters: interfaces, settings: settings }
+  def write_bootdisk_alias(_vm_id, _scvmm_id)
+    events << :alias
   end
 
   def scvmm_remember_ids(_rows)
     events << :ids
   end
 
-  def scvmm_refuse_incomplete_finish!(scvmm_id, result)
-    events << :check
-    return if result[:completed]
+  def scvmm_compose_nic_children(rows)
+    rows.map { |row| [row, 0] }
+  end
 
-    scvmm_finish_write_failed(scvmm_id, error: 'incomplete')
-    raise Foreman::Exception, 'finish incomplete'
+  def scvmm_nic_compute(row)
+    row
   end
 
   def scvmm_reconcile_host_nics(_host, _result)
@@ -121,13 +145,22 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     skip 'Needs a booted Foreman (rake test:plugins): these cover SCVMM completion.'
   end
 
-  def build_completion(finish_answer: nil)
+  UNSET = Object.new.freeze
+
+  def build_completion(finish_answer: nil, job_answer: UNSET, host: nil)
     events = []
     row = { id: VM_ID, scvmm_id: SCVMM_ID, name: 'vm-1.example.com' }
     fog = ScvmmCompletionFogFake.new(events, row)
     fog.finish_answer = finish_answer if finish_answer
+    fog.job_answer = job_answer unless job_answer.equal?(UNSET)
+    cache = ScvmmCompletionCacheFake.new(events)
     resource = ScvmmCompletionResourceFake.new(fog, events)
-    [ForemanHyperv::ScvmmJobCompletion.new(resource), fog, resource, events]
+    Rails.stubs(:cache).returns(cache)
+    host_scope = mock('host scope')
+    host_scope.stubs(:first).returns(host)
+    Host::Managed.stubs(:where).returns(host_scope)
+    host.define_singleton_method(:uuid) { VM_ID } if host && !host.is_a?(Symbol)
+    [ForemanHyperv::ScvmmJobCompletion.new(resource), fog, resource, events, cache]
   end
 
   def finish(completion, start_after: true)
@@ -136,17 +169,16 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     )
   end
 
-  def test_finish_orders_uuid_grants_nics_power_and_the_ready_marker
-    completion, _fog, _resource, events = build_completion
+  def test_finish_orders_finish_nics_power_and_the_ready_marker
+    completion, _fog, _resource, events, = build_completion
 
     assert_equal VM_ID, finish(completion)
 
-    assert_equal %i[read_marker get_scvmm_vm uuid payload finish_scvmm_vm ids check nics
-                    start_scvmm_vm ready], events
+    assert_equal %i[read_marker get_scvmm_vm finish_scvmm_vm ids nics finished start_scvmm_vm ready], events
   end
 
   def test_a_ready_marker_makes_retry_idempotent
-    completion, fog, resource, events = build_completion
+    completion, fog, _resource, events, cache = build_completion
 
     assert_equal VM_ID, finish(completion)
     assert_equal VM_ID, finish(completion)
@@ -156,38 +188,84 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 1, fog.call_count(:start_scvmm_vm)
     assert_equal 1, events.count(:ready)
     assert_equal :read_marker, events.last
-    assert_equal 'ready', resource.marker['state']
+    assert_equal 'ready', cache.value['state']
   end
 
   def test_an_incomplete_finish_retries_without_powering_on_early
     incomplete = { vm: { id: VM_ID }, network_adapters: [], steps: [], completed: false }
-    completion, fog, resource, _events = build_completion(finish_answer: incomplete)
+    completion, fog, _resource, _events, cache = build_completion(finish_answer: incomplete)
 
     assert_raises(Foreman::Exception) { finish(completion) }
     assert_equal 0, fog.call_count(:start_scvmm_vm)
-    assert_equal 'failed', resource.marker['state']
+    assert_equal 'failed', cache.value['state']
 
     fog.finish_answer = { vm: { id: VM_ID }, network_adapters: [], steps: [], completed: true }
     assert_equal VM_ID, finish(completion)
     assert_equal 1, fog.call_count(:start_scvmm_vm)
-    assert_equal 'ready', resource.marker['state']
+    assert_equal 'ready', cache.value['state']
   end
 
   def test_terminal_failure_marks_the_completion_without_finishing_or_powering
-    completion, fog, resource, = build_completion
+    completion, fog, _resource, _events, cache = build_completion
 
     completion.fail(SCVMM_ID, error: 'The operation was canceled')
 
-    assert_equal 'failed', resource.marker['state']
+    assert_equal 'failed', cache.value['state']
     assert_equal 0, fog.call_count(:finish_scvmm_vm)
     assert_equal 0, fog.call_count(:start_scvmm_vm)
   end
 
-  def test_host_and_error_adapters_keep_their_public_boundary
-    completion, _fog, _resource, events = build_completion
+  def test_host_and_error_methods_keep_their_public_boundary
+    completion, = build_completion(host: :host)
 
     assert_equal :host, completion.host_for_wait(SCVMM_ID)
-    assert_equal 'job detail', completion.error_details({})
-    assert_equal %i[host_for_wait error_details], events
+    details = completion.error_details(error_code: '0x1', error_message: 'failed', recommended_action: 'retry')
+    assert_includes details, 'code 0x1'
+    assert_includes details, 'failed'
+    assert_includes details, 'recommended: retry'
+  end
+
+  def test_poll_job_returns_the_job_status_and_payload
+    completion, fog, = build_completion(job_answer: { id: 'job-1', status: 'Running' })
+
+    assert_equal({ status: 'Running', job: { id: 'job-1', status: 'Running' } }, completion.poll_job('job-1'))
+    assert_equal 1, fog.call_count(:get_scvmm_job)
+  end
+
+  def test_poll_job_returns_nil_status_for_a_non_hash_answer
+    completion, = build_completion(job_answer: nil)
+
+    assert_equal({ status: nil }, completion.poll_job('job-1'))
+  end
+
+  def test_poll_job_marks_a_missing_job_as_gone
+    completion, = build_completion(job_answer: Fog::Errors::NotFound.new('gone'))
+
+    assert_equal({ gone: true }, completion.poll_job('job-1'))
+  end
+
+  def test_poll_job_yields_a_read_error_and_keeps_polling
+    completion, = build_completion(job_answer: Fog::Hyperv::Errors::ServiceError.new('dropped'))
+    error = nil
+
+    assert_equal({ status: nil }, completion.poll_job('job-1') { |e| error = e })
+    assert_instance_of Fog::Hyperv::Errors::ServiceError, error
+  end
+
+  def test_a_finished_marker_retries_power_without_repeating_the_finish
+    completion, fog, _resource, events, cache = build_completion
+    fog.start_error = Foreman::Exception.new('power failed')
+
+    assert_raises(Foreman::Exception) { finish(completion) }
+    assert_equal 'finished', cache.value['state']
+    assert_equal 1, fog.call_count(:finish_scvmm_vm)
+
+    fog.start_error = nil
+    assert_equal VM_ID, finish(completion)
+    assert_equal 1, fog.call_count(:get_scvmm_vm)
+    assert_equal 1, fog.call_count(:finish_scvmm_vm)
+    assert_equal 2, fog.call_count(:start_scvmm_vm)
+    assert_equal 1, events.count(:nics)
+    assert_equal 'ready', cache.value['state']
   end
 end

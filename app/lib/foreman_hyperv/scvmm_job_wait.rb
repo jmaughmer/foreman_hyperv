@@ -1,39 +1,26 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Finishes an SCVMM create whose job still runs: reads the job at intervals without holding a
-  # worker, then saves the machine's id, runs the deferred steps, and writes the marker the boot
-  # disk waits for.
+  # Finishes an SCVMM create whose job still runs, polling without holding a worker.
   class ScvmmJobWait < ::Actions::EntryAction
     include ::Dynflow::Action::Polling
 
-    # The terminal vocabulary the create poll rides (the wire spells the
-    # successes with ONE l, and a create can end SucceedWithInfo).
+    # The wire spells successes with ONE l, and a create can end SucceedWithInfo.
     SCVMM_JOB_TERMINAL = /Completed|SucceedWithInfo|Failed|Canceled/i
     SCVMM_JOB_SUCCESS = /Completed|SucceedWithInfo/i
 
-    # Spaced ticks: frequent enough for a two-minute create, gentle enough for
-    # a long one — capped at 30 s.
+    # Frequent ticks suit a two-minute create; a long one settles at the cap.
     POLL_INTERVALS = [5, 5, 10, 10, 15, 15, 30].freeze
-    # The host commit gets a few spaced retries before the wait fails a host
-    # create rather than power an orphan.
     HOST_CHECK_TICKS = 3
     DONE_STATES = %w[ready_to_finish failed timed_out].freeze
     RUNNING = { 'state' => 'running' }.freeze
 
-    # +args+ is one positional Hash: the task chain serializes the input and would turn keywords
-    # into positional arguments.
+    # The task chain serializes the input and would turn keywords into positional arguments.
     def plan(args = {})
-      # plan_self is what puts a RUN step in the execution plan (the
-      # BootdiskPull lesson, verbatim): an input-only override leaves the task
-      # "succeeding" in milliseconds having polled nothing.
       plan_self(args)
     end
 
     def run(event = nil)
-      # A fresh world per tick: the tick before this one closed its clients in
-      # the ensure below, and a carried-over resource would hand back a closed
-      # client. Within one tick the memo keeps a single session dial.
       @compute_resource = nil
       @completion = nil
       super
@@ -74,8 +61,6 @@ module ForemanHyperv
 
     private
 
-    # One read of the job. A failed read keeps polling, a job that is gone ends the wait, and
-    # the deadline fails it.
     def poll_job_state
       return timed_out_state if Time.now.to_i >= input[:deadline_at].to_i
 
@@ -93,20 +78,12 @@ module ForemanHyperv
     end
 
     def read_job
-      job = compute_resource.client.get_scvmm_job(id: input[:job_id])
-      return { status: nil } unless job.is_a?(Hash)
-
-      { status: job[:status].to_s, job: job }
-    rescue Fog::Errors::NotFound
-      { gone: true }
-    rescue StandardError => e
-      action_logger.warn("Hyperv: the SCVMM job read failed (#{e.class}); the wait keeps polling")
-      { status: nil }
+      completion.poll_job(input[:job_id]) do |error|
+        action_logger.warn("Hyperv: the SCVMM job read failed (#{error.class}); the wait keeps polling")
+      end
     end
 
-    # Terminal success: a host create reconciles against its committed row —
-    # the row gets a few spaced retries, then the wait fails rather than power
-    # an orphan. A bare resource create has no row to wait for.
+    # A host create waits for its committed row rather than powering an orphan.
     def success_state
       return { 'state' => 'ready_to_finish' } unless Foreman::Cast.to_bool(input[:host_expected])
 
@@ -151,8 +128,6 @@ module ForemanHyperv
       { 'state' => 'timed_out', 'error' => details }
     end
 
-    # A failed or late job raises with the job's own error. The machine is reconciled once; a
-    # resumed action finds the marker.
     def finish_scvmm_wait!
       task = external_task || {}
       raise Foreman::Exception, task['error'].to_s unless task['state'] == 'ready_to_finish'
@@ -165,9 +140,6 @@ module ForemanHyperv
                         settings: scvmm_post_create_settings)
     end
 
-    # The post-create settings ride the payload: the cloud the create rated
-    # with, the HA ask, ordered preferred owners, and TPM ask. Key-indifferent:
-    # serialization may answer either spelling; an absent ask rides no key.
     def scvmm_post_create_settings
       payload = (input[:post_create_payload] || {}).with_indifferent_access
       {
@@ -182,16 +154,10 @@ module ForemanHyperv
       @completion ||= ForemanHyperv::ScvmmJobCompletion.new(compute_resource)
     end
 
-    # One dial per tick: the resource is found once and its client memoized
-    # for the whole execution (run resets the memo between ticks).
     def compute_resource
       @compute_resource ||= ::ComputeResource.unscoped.find(input[:compute_resource_id])
     end
 
-    # The task input's own values ride Text.sanitize into every refusal the
-    # wait composes: the machine name and identities answer from the SCVMM
-    # server, and a refusal reaches Foreman's sprintf (a stray % or control
-    # character in a value must not join it).
     def safe_input(key)
       ForemanHyperv::Text.sanitize(input[key])
     end

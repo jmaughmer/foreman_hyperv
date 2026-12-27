@@ -3,6 +3,7 @@
 <%= javascript_include_tag('foreman_hyperv/compute_resource_common.js') %>
 <%= javascript_include_tag('foreman_hyperv/compute_resource_scvmm.js') %>
 <%
+  f.object.load_display_summary! if !new_host && f.object.respond_to?(:load_display_summary!) && (f.object.persisted? || f.object.try(:scvmm_id).present?)
   fabric_errors = []
   begin
     clouds = compute_resource.scvmm_clouds

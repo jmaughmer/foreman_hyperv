@@ -812,11 +812,15 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     attrs = OpenStruct.new(host_cluster_name: 'cluster-1', preferred_owners: ['node-b'],
                            dynamic_memory_enabled: true, memory_minimum: 1.gigabyte,
                            memory_maximum: 4.gigabytes, highly_available: nil)
+    display_hydrated = false
+    attrs.define_singleton_method(:persisted?) { true }
+    attrs.define_singleton_method(:load_display_summary!) { display_hydrated = true }
     f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
     locals = { f: f, compute_resource: scvmm_cr, new_host: false, new_vm: false }
 
     html = render_partial('compute_resources_vms/form/hyperv/base_scvmm', locals: locals)
 
+    assert display_hydrated, 'the edit form eagerly hydrates the display summary'
     assert_includes html, 'host_compute_attributes_dynamic_memory_enabled', 'the dynamic-memory checkbox'
     assert_includes html, 'host_compute_attributes_memory_minimum', 'the minimum rides the toggle'
     assert_includes html, 'host_compute_attributes_memory_maximum', 'the maximum rides the toggle'

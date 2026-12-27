@@ -3,13 +3,9 @@
 require 'test_helper'
 require 'active_support/test_case'
 
-# The Dynflow shell around the job wait: plan_self is what puts the RUN step
-# in the plan (the BootdiskPull lesson, verbatim), the Polling mixin's spaced
-# ticks suspend the action between reads (no worker thread is held), the
-# post-super completion finishes exactly once (a resumed action finds the
-# marker already written), and the clients the run dials close with it. The
-# compute side is a recording double: every finisher/marker call is counted
-# with its arguments (the lifecycle double's own philosophy).
+# The Dynflow shell around the job wait: plan_self puts the RUN step in the
+# plan, Polling suspends between reads, and the run closes its clients. The
+# compute side is a recording double with the completion object's arguments.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -20,8 +16,7 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
-# The job read's script: an Array answer queues (the failed-read leg), a
-# single answer repeats, an Exception raises — the lifecycle double's shape.
+# A single job answer repeats; an Array queues answers and an Exception raises.
 class ScvmmWaitClientDouble
   def initialize(job_answer)
     @job_answer = job_answer
@@ -36,8 +31,7 @@ class ScvmmWaitClientDouble
   end
 end
 
-# The compute resource's side of the wait: the finisher, the marker, the host
-# check and the error detail, each recorded with its arguments.
+# Records the finisher, marker, host check, and job poll with their arguments.
 class ScvmmWaitComputeDouble
   attr_reader :calls, :client
 
@@ -72,6 +66,19 @@ class ScvmmWaitComputeDouble
                                              settings: settings }]
     @calls << [:write_ready, scvmm_id, @finish] if @finish
     @finish
+  end
+
+  def poll_job(job_id)
+    @calls << [:poll_job, job_id]
+    answer = @client.get_scvmm_job(id: job_id)
+    return { status: nil } unless answer.is_a?(Hash)
+
+    { status: answer[:status].to_s, job: answer }
+  rescue Fog::Errors::NotFound
+    { gone: true }
+  rescue StandardError => e
+    yield e if block_given?
+    { status: nil }
   end
 
   def calls_for(name)

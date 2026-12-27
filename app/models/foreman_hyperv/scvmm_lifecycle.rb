@@ -1,22 +1,17 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Create, change and destroy in SCVMM mode: the placement, its checks, and the answer of the
-  # create. The wait for the job is in ScvmmJobWait and ScvmmJobReconciliation, the disks in
-  # ScvmmDisks.
+  # Create, change and destroy in SCVMM mode; the job wait and disks live in their own concerns.
   module ScvmmLifecycle
     extend ActiveSupport::Concern
 
-    # The Secure Boot template value the contract names. The plugin rides the
-    # template on Gen 2 machines only, and refuses the ask on Gen 1.
     SCVMM_SECURE_BOOT_TEMPLATE = 'MicrosoftUEFICertificateAuthority'
 
     SECURE_BOOT_GENERATION_REFUSAL =
       N_('Secure Boot is a Generation 2 machine setting: the machine is a Generation 1 machine, so the ' \
          'secure boot change was refused, not dropped, and nothing was changed.')
 
-    # Keys the create reads ONLY nested (interfaces_attributes rows): a flat
-    # top-level row key is refused naming the nesting, never dropped.
+    # A flat NIC row is refused rather than silently dropped.
     SCVMM_FLAT_NIC_KEYS = %i[
       vm_network_id vm_subnet_id logical_switch_id port_classification_id
       mac_address_type mac_address_pool_id ipv4_address_type ipv4_address_pool_id
@@ -33,13 +28,7 @@ module ForemanHyperv
 
     protected
 
-    # The create: validate the scope and the fabric membership first, compose
-    # the compound create's intent, then route the answer — handoff, or
-    # indeterminate.
     def scvmm_create_vm(attr)
-      # The create-time fabric grace: a gate reference the cached fabric does
-      # not name re-reads its group live at most once before the refusal
-      # stands (the tracking hash arms the grace for this create).
       @scvmm_fabric_reread = {}
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
@@ -47,20 +36,13 @@ module ForemanHyperv
       attr.delete :id
       attr[:name] = vm_name_for_create(attr[:name])
       start = Foreman::Cast.to_bool(attr.delete(:start))
-      # A bootdisk machine must not boot during its own build (the contract's
-      # power sequencing; core's setComputePowerUp boots it after the attach).
       start = false if attr[:provision_method].to_s == 'bootdisk'
-      # A host create names a provision method; a bare resource create does
-      # not — the job wait reconciles a host create against the host's
-      # committed row, and fails rather than power an orphan.
       host_expected = attr[:provision_method].present? || attr.key?(:provision_method)
 
       apply_firmware_attributes(attr)
       scvmm_refuse_secure_boot_generation!(attr[:generation].to_i) if attr.key?(:secure_boot_enabled)
       scvmm_validate_create_tpm!(attr)
       scvmm_refuse_flat_nic_keys!(attr)
-      # The direct twin's completeness check — an explicit zero refuses here
-      # instead of falling to the SCVMM server's own defaults.
       validate_vm(attr)
       scvmm_validate_placement!(attr)
       scvmm_validate_settings!(attr)
@@ -72,14 +54,11 @@ module ForemanHyperv
       scvmm_route_create_answer(answer, start, interfaces, host_expected, attr)
     end
 
-    # The save: named edits ride the frozen verb's parameters; the NIC and
-    # disk rows ride their own requests. A key the verb cannot carry is
-    # refused naming the key — the direct twin's silent drops are not.
+    # Unnamed verb parameters stay absent; an unsupported key refuses the edit.
     def scvmm_save_vm(uuid, web_attr)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
-      # SCVMM does not report Secure Boot to the form, so only an explicit choice may write it.
       secure_boot_chosen = attr[:foreman_firmware].to_s == 'uefi_secure_boot'
       attr = apply_firmware_attributes(attr, set_generation: false) if secure_boot_chosen
       scvmm_refuse_flat_nic_keys!(attr)
@@ -88,10 +67,6 @@ module ForemanHyperv
       vm = find_vm_by_uuid(uuid)
       changes = scvmm_vm_changes(vm, attr)
       devices = scvmm_device_edit_rows(vm, attr)
-      # The edit's own answer merges into the model: the mapped row after the
-      # edit rides back, so the trailing reload never pays a second shell.
-      # The machine's own SCVMM-id hint rides the verb: the row answers the
-      # indexed -ID fast path instead of the full scan.
       reply = nil
       reply = client.set_scvmm_vm(**scvmm_vm_ref(vm), **changes) if changes.any?
       scvmm_apply_device_edits(vm, devices)
@@ -102,9 +77,6 @@ module ForemanHyperv
       vm
     end
 
-    # Destroys the machine with its role, disks and pool addresses. SCVMM refuses a machine with
-    # checkpoints before any change, so nothing is read first. Then the cached data about it is
-    # removed.
     def scvmm_destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       client.remove_scvmm_vm(id: uuid, scvmm_id: cached_scvmm_id(uuid), force: false, delete_vhd: true)
@@ -113,8 +85,6 @@ module ForemanHyperv
       abandon_bootdisk_ride(uuid)
       true
     rescue Fog::Hyperv::Errors::OperationRefused => e
-      # The removal's own guard refuses (the machine carries checkpoints):
-      # fog's text rides as-is, sanitized — the machine stays untouched.
       raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       forget_scvmm_id(uuid)
@@ -125,10 +95,6 @@ module ForemanHyperv
 
     private
 
-    # A dedicated refusal: SCVMM DOES carry these keys — nested.
-    # The form nests (the core wrapper owns the shape); only a
-    # hand-built flat payload lands here, and its NIC intent must not drop
-    # silently at the nested-reading gate.
     def scvmm_refuse_flat_nic_keys!(attr)
       key = SCVMM_FLAT_NIC_KEYS.find { |k| !attr[k].nil? && attr[k] != '' }
       return unless key
@@ -136,8 +102,6 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, format(_(FLAT_NIC_KEY_REFUSAL), key: key)
     end
 
-    # A clone inherits its generation from the template; a blank VM carries the
-    # request's generation, including an absent one.
     def scvmm_validate_create_tpm!(attr)
       return unless scvmm_tpm_requested?(attr)
 
@@ -149,16 +113,12 @@ module ForemanHyperv
       end
     end
 
-    # ONE shell: the compound create. A sentinel refusal or a miss re-raises
-    # as-is (nothing was created); a transport failure that leaves the outcome
-    # unknown is indeterminate — the wire ran, the answer did not.
+    # Once the wire runs, a transport failure is indeterminate rather than a refusal.
     def scvmm_compound_create(attr, interfaces, volumes)
       client.new_scvmm_vm(**scvmm_create_intent(attr, scvmm_compose_nic_children(interfaces), volumes))
     rescue ArgumentError, Fog::Hyperv::Errors::OperationRefused, Fog::Errors::NotFound
       raise
     rescue StandardError => e
-      # Text.sanitize guards the capture: Foreman::Exception#message runs the
-      # message through `% @params` — a stray % or control char would crash it.
       safe_msg = ForemanHyperv::Text.sanitize(e.message)
       Rails.logger.warn("SCVMM compound create failed: #{e.class}: #{safe_msg}")
       Rails.logger.warn(e.backtrace&.first(20)&.join("\n").to_s)
@@ -174,7 +134,6 @@ module ForemanHyperv
         host_group: attr[:host_group_id].presence,
         vm_template: attr[:vm_template_id].presence,
         hardware_profile: attr[:hardware_profile_id].presence,
-        # A clone's generation comes from its template (the probe's record).
         generation: attr[:vm_template_id].presence ? nil : attr[:generation],
         secure_boot_enabled: scvmm_secure_boot_enabled(attr),
         secure_boot_template: scvmm_secure_boot_template(attr),
@@ -191,8 +150,6 @@ module ForemanHyperv
       }
     end
 
-    # The Secure Boot template rides Gen 2 only; the strict boolean rides every
-    # named ask (a plain false is no longer dropped), and Gen 1 refuses.
     def scvmm_secure_boot_template(attr)
       return unless Foreman::Cast.to_bool(attr[:secure_boot_enabled])
       return unless attr[:generation].to_i == 2
@@ -222,9 +179,6 @@ module ForemanHyperv
       count.positive? ? count : nil
     end
 
-    # The two-way answer map: handoff, or indeterminate. The create answers
-    # immediately — no synchronous wait rides it — so a job means the wait, and no
-    # job and no row is the indeterminate refusal.
     def scvmm_route_create_answer(answer, start, interfaces, host_expected, attr)
       row = answer[:vm]
       job = answer[:job]
@@ -232,22 +186,17 @@ module ForemanHyperv
 
       server = client.servers.new(row)
       server.scvmm_job_id = job[:id] if job
-      # A blank-path create rides SCVMM's own placement pick back onto the
-      # model, the way the direct arm writes its own path.
       server.placement_path = answer[:placement_path] if answer[:placement_path].present?
       planned = scvmm_planned_mac_entries(answer[:chosen_macs], scvmm_compose_nic_children(interfaces))
       server.scvmm_planned_macs = planned if planned.any?
       if job
-        # The grants and NIC map ride the job wait — no adapters until it completes.
         scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
       else
-        # No job captured: nothing to poll and nothing to defer to.
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
       end
       server
     end
 
-    # MACs the SCVMM pool must not hand out again; only a named pool picks one.
     def scvmm_foreman_known_macs(rows)
       refs = rows.filter_map { |row| row[:mac_address_pool] }.uniq
       return [] if refs.empty?
@@ -267,10 +216,6 @@ module ForemanHyperv
       first.hex..last.hex unless first.empty? || last.empty?
     end
 
-    # The create's own MAC answers, each pinned to the position of the wire
-    # row that composed its child: the answer's index counts children, and
-    # the host-side write-back lands the MACs on Foreman's NICs before the
-    # job — and any power-on — runs.
     def scvmm_planned_mac_entries(chosen, pairs)
       Array(chosen).filter_map do |entry|
         position = pairs[entry[:index].to_i]&.last
@@ -281,10 +226,6 @@ module ForemanHyperv
       end
     end
 
-    # The frozen verb carries only the named changes; every unnamed parameter
-    # is an absent one, never a nil write. A named change equal to the
-    # machine's current value is absent too — the write it would compose is a
-    # no-op the wire pays for anyway.
     def scvmm_vm_changes(vm, attr)
       scvmm_refuse_nonpositive_sizes!(attr)
       changes = {}
@@ -297,8 +238,6 @@ module ForemanHyperv
       changes
     end
 
-    # Foreman's notes ARE the wire's Description — one vocabulary in both
-    # directions, and a blank clears (fog accepts the empty string).
     def scvmm_description_change(changes, vm, attr)
       description = attr.key?(:description) ? attr[:description] : attr[:notes]
       return if description.nil? || description.to_s == vm.notes.to_s
@@ -320,9 +259,6 @@ module ForemanHyperv
       changes[:cpu_count] = count if count != vm.processor_count.to_i
     end
 
-    # The secure-boot boolean rides whenever named (the SCVMM row carries
-    # no current state to diff), the template rides only with the true form,
-    # and a Generation 1 machine refuses the ask.
     def scvmm_secure_boot_changes(changes, vm, attr)
       return unless attr.key?(:secure_boot_enabled)
 
@@ -332,8 +268,6 @@ module ForemanHyperv
       changes[:secure_boot_template] = SCVMM_SECURE_BOOT_TEMPLATE if enabled
     end
 
-    # An explicit zero refuses pre-wire — the direct twin's own gate;
-    # the create rides validate_vm's, the edit rides this one.
     def scvmm_refuse_nonpositive_sizes!(attr)
       if attr.key?(:memory_startup) && !attr[:memory_startup].to_i.positive?
         raise Foreman::Exception, _('VM lacks memory')
@@ -343,8 +277,6 @@ module ForemanHyperv
       raise Foreman::Exception, _('VM lacks CPUs')
     end
 
-    # The id fog looks the machine up by: the VM ID when it has one, else the
-    # SCVMM ID (a machine still in the library has no VM ID).
     def scvmm_wire_id(vm)
       vm.id.presence || vm.scvmm_id
     end
