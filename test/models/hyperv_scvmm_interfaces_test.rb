@@ -741,13 +741,17 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal false, device_row(tagged, 'set')[:vlans_enabled], 'a 0 on a tagged adapter removes the VLAN'
   end
 
-  def test_a_create_with_the_vlan_flag_off_still_sends_the_vlan_id
-    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+  def test_a_create_sends_the_vlan_id_unless_the_flag_turns_the_vlan_off
+    expected = { nil => '100', '' => '100', true => '100', '1' => '100', false => nil, '0' => nil, 'false' => nil }
+    expected.each do |flag, sent|
+      cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
 
-    handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID, registered_mac: EXPLICIT_MAC,
-                                        vlan_enabled: false, vlan_id: '100'))
+      handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID, registered_mac: EXPLICIT_MAC,
+                                          vlan_enabled: flag, vlan_id: '100'))
 
-    assert_equal '100', cr.client.last_kwargs(:new_scvmm_vm)[:network_adapters].first[:vlan_id]
+      adapter = cr.client.last_kwargs(:new_scvmm_vm)[:network_adapters].first
+      assert_equal [sent, NETWORK_ID], adapter.values_at(:vlan_id, :vm_network), "vlan_enabled: #{flag.inspect}"
+    end
   end
 
   def test_the_finished_adapters_are_matched_to_the_host_interfaces_in_order

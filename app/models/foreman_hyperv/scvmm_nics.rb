@@ -47,8 +47,7 @@ module ForemanHyperv
           vm_subnet: compute[:vm_subnet_id].presence,
           logical_switch: compute[:logical_switch_id].presence,
           port_classification: compute[:port_classification_id].presence,
-          # An id turns the VLAN on.
-          vlan_id: compute[:vlan_id].presence
+          vlan_id: create_vlan_id(compute)
         }.compact
         next unless child.any?
 
@@ -110,6 +109,12 @@ module ForemanHyperv
     private
 
     attr_reader :resource
+
+    # The id alone turns the VLAN on, so a row that turns it off sends no id.
+    def create_vlan_id(compute)
+      flag = compute[:vlan_enabled].to_s
+      compute[:vlan_id].presence if flag.empty? || Foreman::Cast.to_bool(flag)
+    end
 
     def warn_log(message)
       resource.logger.warn "Hyperv #{resource.name}: #{message}"
