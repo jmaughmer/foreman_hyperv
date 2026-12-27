@@ -256,16 +256,20 @@ module ForemanHyperv
       attrs.delete(:hyperv_key_pass)
     end
 
+    def hyperv_node_overrides_shape
+      validate_node_map_shape(:hyperv_node_overrides)
+    end
+
     # Every non-blank line must read NODE = host[:port]; the error names the node verbatim.
     # The host is the one parser's answer: a bracketed IPv6 literal keeps its
     # brackets and its colons are address, never separator.
-    def hyperv_node_overrides_shape
-      hyperv_node_overrides.to_s.each_line do |line|
+    def validate_node_map_shape(attr_name)
+      public_send(attr_name).to_s.each_line do |line|
         next if line.strip.empty?
 
         node, value = line.split('=', 2)
         if node.nil? || value.nil? || node.strip.empty? || value.strip.empty?
-          errors.add(:hyperv_node_overrides, format(_('line %{line} is not NODE = host[:port]'), line: line.inspect))
+          errors.add(attr_name, format(_('line %{line} is not NODE = host[:port]'), line: line.inspect))
           next
         end
 
@@ -274,7 +278,7 @@ module ForemanHyperv
                 NODE_OVERRIDE_HOST.match?(host) &&
                 (port.nil? || (NODE_OVERRIDE_PORT.match?(port) && port.to_i <= 65_535))
 
-        errors.add(:hyperv_node_overrides,
+        errors.add(attr_name,
                    format(_('for node %{node}: %{value} is not a bare host, host:port, or bracketed ' \
                             'IPv6 host:port (no scheme, no path, port 1-65535) — refused, not repaired'),
                           node: node.strip, value: value.strip.inspect))
