@@ -28,7 +28,7 @@ module ForemanHyperv
       end
 
       def pop
-        entry = QueueDrain.pop(@queue)
+        entry = pop_native
         return entry if entry
 
         @fallback_mutex.synchronize { @fallback.shift }
@@ -38,6 +38,17 @@ module ForemanHyperv
         @queue.close
       rescue Exception # rubocop:disable Lint/RescueException
         # Pops are non-blocking, so a failed close cannot strand a worker.
+        nil
+      end
+
+      private
+
+      def pop_native
+        return nil if @queue.empty?
+
+        @queue.pop(true)
+      rescue Exception # rubocop:disable Lint/RescueException
+        # A failed native pop is treated as drained; the fallback supplies the work.
         nil
       end
     end

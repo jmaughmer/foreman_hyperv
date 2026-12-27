@@ -131,6 +131,28 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     assert_equal [2, 4, 6], answers
   end
 
+  def test_bounded_fan_out_owns_queue_draining
+    queue_drain = ForemanHyperv.send(:remove_const, :QueueDrain) if ForemanHyperv.const_defined?(:QueueDrain, false)
+    failing_queue = Class.new(Queue) do
+      def pop(*)
+        raise ThreadError, 'queue empty'
+      end
+
+      def close
+        raise ThreadError, 'close failed'
+      end
+    end.new
+    ForemanHyperv::BoundedFanOut.stubs(:new_queue).returns(failing_queue)
+
+    answers = Timeout.timeout(2) do
+      ForemanHyperv::BoundedFanOut.map([1, 2, 3], limit: 2) { |item, _index| item * 2 }
+    end
+
+    assert_equal [2, 4, 6], answers
+  ensure
+    ForemanHyperv.const_set(:QueueDrain, queue_drain) if queue_drain
+  end
+
   def test_a_queue_failure_does_not_replace_the_original_block_exception
     failing_queue = Class.new(Queue) do
       def <<(_entry)

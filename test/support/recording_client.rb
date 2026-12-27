@@ -28,7 +28,7 @@ module TestSupport
       @loaded = nil
     end
 
-    def all
+    def all(_filters = {})
       @models
     end
 

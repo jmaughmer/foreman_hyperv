@@ -3,7 +3,7 @@
 require 'delegate'
 
 module ForemanHyperv
-  # Synchronous compatibility facade for the listing, probe, and role reads.
+  # Synchronous listing facade with explicit, separate probe and role lanes.
   # The Future and its hop threads are gone; ClusterMachineListing still owns
   # row shaping, filtering, dropped-node metadata, and bounded node fan-out.
   class ListingPipeline
@@ -81,7 +81,8 @@ module ForemanHyperv
       listing.call(filters)
     end
 
-    def probe
+    # The endpoint lane is a separate one-shot contract, not part of #machines.
+    def endpoint_probe
       return nil if @probe_taken
 
       @probe_taken = true
@@ -89,7 +90,8 @@ module ForemanHyperv
       @verdict
     end
 
-    def roles
+    # The role lane has its own one-shot contract and verdict gate.
+    def role_read
       return nil if @roles_taken
 
       @roles_taken = true

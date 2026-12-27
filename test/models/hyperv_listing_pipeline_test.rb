@@ -536,7 +536,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
     assert_not_nil pipeline, 'the pin needs the pipeline to exist at all'
-    [pipeline.method(:probe), pipeline.method(:machines)].each do |read|
+    [pipeline.method(:endpoint_probe), pipeline.method(:machines)].each do |read|
       read.call
     rescue StandardError
       nil
@@ -607,7 +607,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
 
     pipeline = ForemanHyperv::ListingPipeline.start(cr)
     assert_not_nil pipeline, 'the pin needs the pipeline to exist at all'
-    [pipeline.method(:probe), pipeline.method(:machines)].each(&:call)
+    [pipeline.method(:endpoint_probe), pipeline.method(:machines)].each(&:call)
 
     on_request_thread = 0
     on_request_thread += 1 while (call = begin
