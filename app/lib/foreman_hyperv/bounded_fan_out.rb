@@ -63,7 +63,7 @@ module ForemanHyperv
       work = WorkQueue.new(items, queue: new_queue)
       workers = []
       errors = []
-      observations = []
+      observations = {}
 
       begin
         workers = spawn_workers(items, limit, work, state, observations, &block)
@@ -77,8 +77,8 @@ module ForemanHyperv
         # A kill can interrupt exception unwinding before Thread#join reports
         # the exception. The raise observer retained the original object in
         # the shared channel before any answer was delivered.
-        observed = observations.reverse.find { |index, _error| index == missing.first }
-        errors.unshift(observed[1]) if observed
+        observed = observations[missing.first]
+        errors.unshift(observed) if observed
         errors << RuntimeError.new("bounded fan-out worker died before item #{missing.first} answered") if errors.empty?
       end
       raise errors.first if errors.any?
@@ -116,18 +116,19 @@ module ForemanHyperv
       end
     end
 
-    # TracePoint observes the raise before a killed ensure can unwind past
-    # Thread#join. Only the tiny observation critical section masks kills;
-    # ordinary network reads remain immediately interruptible.
+    # The raise observer runs only on its worker. A normal answer clears the
+    # observation so a rescued exception cannot become a later worker's error.
     def self.observe_worker_call(block, item, index, state, observations)
       trace = TracePoint.new(:raise) do |event|
         Thread.handle_interrupt(Object => :never) do
-          state.mutex.synchronize { observations << [index, event.raised_exception] }
+          state.mutex.synchronize { observations[index] = event.raised_exception }
         end
       end
-      trace.enable
+      trace.enable(target_thread: Thread.current)
       begin
-        block.call(item, index)
+        value = block.call(item, index)
+        state.mutex.synchronize { observations.delete(index) }
+        value
       ensure
         trace.disable
       end

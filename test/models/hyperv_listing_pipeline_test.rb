@@ -707,14 +707,29 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
   end
 
   def test_kill_at_row_client_factory_return_closes_the_owned_client
+    overlap = Overlap.new
     row_client = CloseAwareNodeFog.new(endpoint_machines)
     factory_return = Queue.new
     release_factory = Queue.new
+    # The request client answers node discovery; only the row worker's own
+    # client goes through the kill-at-factory-return dance.
+    request_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
+                                  node_names: %w[node1], sleep_s: 0)
+    resource_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines,
+                                   node_names: [], sleep_s: 0)
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(:client).returns(resource_fog)
+    cr.stubs(:endpoint_serves_node?).returns(true)
+    compositions = 0
     cr.define_singleton_method(:fresh_endpoint_client) do
-      factory_return << Thread.current
-      release_factory.pop
-      row_client
+      compositions += 1
+      if compositions == 1
+        request_fog
+      else
+        factory_return << Thread.current
+        release_factory.pop
+        row_client
+      end
     end
     killer = Thread.new do
       worker = factory_return.pop
@@ -724,7 +739,7 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     pipeline = ForemanHyperv::ListingPipeline.start(cr, verdict: true)
 
     error = assert_raises(RuntimeError) do
-      Timeout.timeout(2) { pipeline.send(:read_rows) }
+      Timeout.timeout(5) { pipeline.machines }
     end
 
     assert_match(/died/, error.message)

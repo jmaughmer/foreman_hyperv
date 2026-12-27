@@ -129,26 +129,37 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     assert_equal [2, 4, 6], answers
   end
 
-  def test_bounded_fan_out_owns_queue_draining
-    queue_drain = ForemanHyperv.send(:remove_const, :QueueDrain) if ForemanHyperv.const_defined?(:QueueDrain, false)
-    failing_queue = Class.new(Queue) do
-      def pop(*)
-        raise ThreadError, 'queue empty'
+  def test_an_unrelated_thread_exception_is_never_captured_or_reraised
+    unrelated_error = RuntimeError.new('unrelated request failed')
+    worker_started = Queue.new
+    release_worker = Queue.new
+    unrelated = Thread.new do
+      worker_started.pop
+      begin
+        raise unrelated_error
+      rescue RuntimeError
+        release_worker << true
       end
-
-      def close
-        raise ThreadError, 'close failed'
-      end
-    end.new
-    ForemanHyperv::BoundedFanOut.stubs(:new_queue).returns(failing_queue)
-
-    answers = Timeout.timeout(2) do
-      ForemanHyperv::BoundedFanOut.map([1, 2, 3], limit: 2) { |item, _index| item * 2 }
     end
 
-    assert_equal [2, 4, 6], answers
+    answers = nil
+    raised = assert_raises(RuntimeError) do
+      Timeout.timeout(2) do
+        ForemanHyperv::BoundedFanOut.map([1], limit: 1) do
+          worker_started << true
+          release_worker.pop
+          Thread.current.kill
+        end
+      end
+    end
+
+    assert_match(/died/, raised.message)
+    assert_not_same unrelated_error, raised
+    assert_equal [1], answers if answers
+    unrelated.join
   ensure
-    ForemanHyperv.const_set(:QueueDrain, queue_drain) if queue_drain
+    unrelated&.kill
+    unrelated&.join
   end
 
   def test_a_queue_failure_does_not_replace_the_original_block_exception

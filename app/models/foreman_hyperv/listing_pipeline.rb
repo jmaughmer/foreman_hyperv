@@ -4,10 +4,9 @@ require 'delegate'
 
 module ForemanHyperv
   # Synchronous listing facade with explicit, separate probe and role lanes.
-  # The Future and its hop threads are gone; ClusterMachineListing still owns
-  # row shaping, filtering, dropped-node metadata, and bounded node fan-out.
   class ListingPipeline
     Result = Struct.new(:rows, :dropped_nodes, keyword_init: true)
+    MAX_CONCURRENT_NODE_READS = ClusterMachineListing::MAX_CONCURRENT_NODE_READS
 
     # ClusterMachineListing composes node clients before it starts its workers.
     # These references defer that composition to the worker which actually
@@ -56,6 +55,12 @@ module ForemanHyperv
       Rails.logger.warn 'Hyper-V listing pipeline could not start for ' \
                         "#{compute_resource.name}: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
+    end
+
+    # The public seam: ClusterNodeServers builds its fan-out through here, so
+    # the adapter never references ClusterMachineListing directly.
+    def self.build_machine_listing(compute_resource)
+      ClusterMachineListing.new(compute_resource)
     end
 
     def initialize(compute_resource, verdict: nil, &role_reader)

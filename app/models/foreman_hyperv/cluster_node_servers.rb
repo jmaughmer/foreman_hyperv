@@ -5,7 +5,7 @@ module ForemanHyperv
   class ClusterNodeServers
     include Enumerable
 
-    MAX_CONCURRENT_NODE_READS = ClusterMachineListing::MAX_CONCURRENT_NODE_READS
+    MAX_CONCURRENT_NODE_READS = ListingPipeline::MAX_CONCURRENT_NODE_READS
 
     def initialize(compute_resource, pipeline: nil)
       @cr = compute_resource
@@ -24,7 +24,7 @@ module ForemanHyperv
       listing = if @pipeline
                   @pipeline.machines(filters) { |build| @machine_listing ||= build.call }
                 else
-                  (@machine_listing ||= ClusterMachineListing.new(@cr)).call(filters)
+                  (@machine_listing ||= ListingPipeline.build_machine_listing(@cr)).call(filters)
                 end
       @dropped_by_filter[key] = listing.dropped_nodes
       @cr.unreachable_cluster_computers = listing.dropped_nodes
