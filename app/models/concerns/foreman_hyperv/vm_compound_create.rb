@@ -172,31 +172,25 @@ module ForemanHyperv
     # Gives every adapter a static MAC before the create: its registered one, or the next free
     # one of the node's range. An adapter that got none is handled after the create.
     def preassign_static_macs(interfaces, build_client, machine_name)
-      macs = Array.new(interfaces.size)
-      return macs if interfaces.empty?
+      return [] if interfaces.empty?
+
+      # Every registered MAC is known before the first one is picked: a later row
+      # may hold the address that an earlier row would get.
+      macs = interfaces.map { |iface| registered_mac(iface) }
 
       bounds = host_mac_range(build_client)
-      taken = (mac_inventory_on(build_client) | assigned_macs_on_this_resource).to_set
+      taken = (mac_inventory_on(build_client) | assigned_macs_on_this_resource | macs.compact).to_set
       min, max = bounds || [0, 0]
       span = bounds ? max - min + 1 : 0
       start = bounds ? Zlib.crc32(machine_name.to_s) % span : 0
       cursor = 0
 
-      interfaces.each_with_index do |iface, index|
-        asked = registered_mac(iface)
-        if asked
-          macs[index] = asked
-          taken << asked
-          next
-        end
+      macs.map do |mac|
+        next mac if mac
 
         candidate, cursor = next_free_mac(min, span, start, cursor, taken)
-        next if candidate.nil?
-
-        taken << candidate
-        macs[index] = candidate
+        candidate
       end
-      macs
     end
 
     # The row's registered MAC in the walk's bare-hex shape, or nil: Foreman's
