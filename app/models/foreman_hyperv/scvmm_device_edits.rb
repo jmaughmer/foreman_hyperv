@@ -43,7 +43,7 @@ module ForemanHyperv
         return
       end
 
-      details = scvmm_finish_failure_details(result)
+      details = scvmm_job_completion.finish_failure_details(result)
       logger.warn "Hyperv #{name}: the SCVMM device edit did not complete: #{details}"
       raise ForemanHyperv::OperationRefused, format(_(SCVMM_DEVICE_EDIT_INCOMPLETE_REFUSAL), details: details)
     end

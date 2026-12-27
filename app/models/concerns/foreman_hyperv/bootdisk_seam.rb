@@ -71,10 +71,10 @@ module ForemanHyperv
     # task started would keep booting a build that Foreman rolled back.
     def delBootdiskPowerUp # rubocop:disable Naming/MethodName
       logger.info "Rolling back the boot disk power-up for #{uuid} on #{name}"
-      if compute_resource.live_bootdisk_ticket(uuid).present?
+      if compute_resource.bootdisk_ride.active?(uuid).present?
         # Its pull task would attach and power a machine whose host record no longer exists.
         logger.info "Abandoning the boot disk ride for #{uuid}: the host record rolled back"
-        compute_resource.abandon_bootdisk_ride!(uuid)
+        compute_resource.bootdisk_ride.abandon(uuid)
         return
       end
 

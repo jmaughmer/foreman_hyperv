@@ -133,7 +133,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
 
     assert_equal 123, @compute.iso_upload(__FILE__, UUID)
 
-    claimed = @compute.live_bootdisk_ticket(UUID)
+    claimed = @compute.bootdisk_ride.active?(UUID)
     refute_nil claimed
     assert_equal UUID, claimed[:vm_id]
     assert_equal SCVMM_ID, claimed.canonical_id
@@ -151,7 +151,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     raw = @ride.claim(UUID, { vm_id: UUID, nonce: 'raw-nonce' })
     @ride.write_alias(UUID, SCVMM_ID)
 
-    claimed = @compute.live_bootdisk_ticket(UUID)
+    claimed = @compute.bootdisk_ride.active?(UUID)
     refute_nil claimed, 'the alias must not hide the claim the machine already has'
     assert_equal raw.key, claimed.key
     assert_equal SCVMM_ID, claimed.canonical_id
@@ -544,7 +544,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
   end
 
   def scoped_ride_keys(identity)
-    prefix = ForemanHyperv::BootdiskTickets
+    prefix = ForemanHyperv::BootdiskClaimStore
     {
       ticket: "#{prefix::BOOTDISK_TICKET_PREFIX}7/#{identity.downcase}",
       task: "#{prefix::BOOTDISK_TASK_PREFIX}7/#{identity.downcase}",
@@ -553,7 +553,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
   end
 
   def alias_key(identity)
-    "#{ForemanHyperv::BootdiskTickets::BOOTDISK_ALIAS_PREFIX}7/#{identity.downcase}"
+    "#{ForemanHyperv::BootdiskClaimStore::BOOTDISK_ALIAS_PREFIX}7/#{identity.downcase}"
   end
 
   def assert_live(identity, ticket, nonce:, task:)

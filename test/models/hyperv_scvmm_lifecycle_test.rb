@@ -69,7 +69,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       cr.stubs(reader).returns([])
     end
     cr.stubs(:drop_cluster_route)
-    cr.stubs(:abandon_bootdisk_ride)
+    cr.bootdisk_ride.stubs(:abandon)
     cr
   end
 
@@ -873,7 +873,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   def test_a_clean_machine_is_removed_with_the_route_and_ride_cleaned
     cr = build_scvmm_cr(remove_scvmm_vm: { removed: true })
     cr.expects(:drop_cluster_route).with(VM_GUID)
-    cr.expects(:abandon_bootdisk_ride).with(VM_GUID)
+    cr.bootdisk_ride.expects(:abandon).with(VM_GUID)
 
     assert cr.destroy_vm(VM_GUID)
 
@@ -887,7 +887,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   def test_a_missing_machine_answers_the_direct_miss_contract
     cr = build_scvmm_cr(remove_scvmm_vm: Fog::Errors::NotFound.new('no virtual machine matches'))
     cr.expects(:drop_cluster_route).with(VM_GUID)
-    cr.expects(:abandon_bootdisk_ride).with(VM_GUID)
+    cr.bootdisk_ride.expects(:abandon).with(VM_GUID)
 
     assert cr.destroy_vm(VM_GUID)
   end
@@ -1342,7 +1342,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   # The finisher's call form, pinned in one place: the frozen identity plus
   # the finisher's own needs (deferred power, NIC map, host expectation).
   def finish(cr, start_after:, host_expected: false, interfaces: [], settings: {})
-    Rails.cache.delete(cr.scvmm_finish_ready_key(SCVMM_ID))
+    Rails.cache.delete(cr.scvmm_job_completion.ready_key(SCVMM_ID))
     ForemanHyperv::ScvmmJobCompletion.new(cr).finish(
       SCVMM_ID,
       start_after: start_after,

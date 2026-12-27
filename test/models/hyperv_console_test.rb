@@ -298,7 +298,7 @@ class HypervConsoleTest < ActiveSupport::TestCase
 
   def test_bootdisk_ride_vm_is_refused_without_wire
     cr = build_cr
-    cr.stubs(:live_bootdisk_ticket).with(VM_ID).returns({ vm_id: VM_ID })
+    cr.bootdisk_ride.stubs(:active?).with(VM_ID).returns({ vm_id: VM_ID })
 
     assert_refusal_without_wire(cr, ForemanHyperv::VMConsole::CONSOLE_NOT_RUNNING_REFUSAL)
   end

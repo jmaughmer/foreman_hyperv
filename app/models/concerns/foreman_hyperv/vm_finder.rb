@@ -8,7 +8,7 @@ module ForemanHyperv
 
     def find_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      machine = bootdisk_ride_machine(uuid)
+      machine = bootdisk_ride.machine_proxy(uuid)
       return machine if machine
       return ForemanHyperv::StatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
 
@@ -37,12 +37,6 @@ module ForemanHyperv
     end
 
     private
-
-    def bootdisk_ride_machine(uuid)
-      return bootdisk_ride.machine_proxy(uuid) if bootdisk_ride.respond_to?(:machine_proxy)
-
-      ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
-    end
 
     def find_vm_by_uuid_core(uuid)
       ::ComputeResource.instance_method(:find_vm_by_uuid).bind_call(self, uuid)

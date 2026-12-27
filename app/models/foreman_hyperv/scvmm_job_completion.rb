@@ -3,34 +3,25 @@
 module ForemanHyperv
   # Owns the SCVMM job finish, its cache markers, and host reconciliation.
   class ScvmmJobCompletion
-    # The compute-resource surface used by the finisher.
-    class ResourceAdapter
-      def initialize(compute_resource)
-        @compute_resource = compute_resource
-      end
+    SCVMM_FINISH_READY_PREFIX = 'foreman_hyperv/scvmm-finish-ready/'
+    SCVMM_FINISH_READY_TTL = 1.hour
 
-      delegate :client, :id, :name, :logger, to: :compute_resource
+    SCVMM_HOST_COMMIT_ATTEMPTS = 5
+    SCVMM_HOST_COMMIT_INTERVAL = 1
 
-      def write_bootdisk_alias(vm_id, scvmm_id)
-        compute_resource.send(:write_bootdisk_alias, vm_id, scvmm_id)
-      end
+    HOST_MISSING_REFUSAL =
+      N_('The SCVMM create job finished, but no Foreman host for the machine %{name} ' \
+         '(SCVMM id %{scvmm_id}) could be found to reconcile its identity and network. ' \
+         'The machine was not powered on; the job\'s outcome and the host record are ' \
+         'the operator\'s to check.')
 
-      def remember_ids(rows)
-        compute_resource.send(:scvmm_remember_ids, rows)
-      end
-
-      def nics
-        compute_resource.send(:scvmm_nics)
-      end
-
-      private
-
-      attr_reader :compute_resource
-    end
-    private_constant :ResourceAdapter
+    SCVMM_FINISH_INCOMPLETE_REFUSAL =
+      N_('The SCVMM post-create finish did not complete: %{details}. Whatever succeeded ' \
+         'before the failed step is already on the machine; the host\'s edit or the VMM ' \
+         'console finishes the rest.')
 
     def initialize(compute_resource)
-      @resource = ResourceAdapter.new(compute_resource)
+      @resource = compute_resource
     end
 
     # Returns the job state, or a terminal/missing/read-error result for the wait.
@@ -55,9 +46,9 @@ module ForemanHyperv
       row = client.get_scvmm_vm(id: scvmm_id)
       host = reconcile_host_uuid(row, host_expected: host_expected, vm_name: vm_name)
       result = client.finish_scvmm_vm(**finish_payload(row, scvmm_id, interfaces, settings))
-      resource.remember_ids([result[:vm]])
+      resource.scvmm_remember_ids([result[:vm]])
       refuse_incomplete_finish!(scvmm_id, result)
-      resource.nics.reconcile(host, result)
+      resource.scvmm_nics.reconcile(host, result)
       vm_id = result.dig(:vm, :id).presence || row[:id].presence || scvmm_id
       write_finished(scvmm_id, vm_id: vm_id) if start_after
       client.start_scvmm_vm(id: vm_id, scvmm_id: scvmm_id) if start_after
@@ -70,8 +61,7 @@ module ForemanHyperv
     end
 
     def ready_key(scvmm_id)
-      prefix = ForemanHyperv::ScvmmJobReconciliation::SCVMM_FINISH_READY_PREFIX
-      "#{prefix}#{resource.id}/#{scvmm_id.to_s.downcase}"
+      "#{SCVMM_FINISH_READY_PREFIX}#{resource.id}/#{scvmm_id.to_s.downcase}"
     end
 
     def read_ready(scvmm_id)
@@ -80,17 +70,17 @@ module ForemanHyperv
 
     def write_ready(scvmm_id, vm_id:)
       Rails.cache.write(ready_key(scvmm_id), { 'vm_id' => vm_id, 'state' => 'ready' },
-                        expires_in: ForemanHyperv::ScvmmJobReconciliation::SCVMM_FINISH_READY_TTL)
+                        expires_in: SCVMM_FINISH_READY_TTL)
     end
 
     def write_finished(scvmm_id, vm_id:)
       Rails.cache.write(ready_key(scvmm_id), { 'vm_id' => vm_id, 'state' => 'finished' },
-                        expires_in: ForemanHyperv::ScvmmJobReconciliation::SCVMM_FINISH_READY_TTL)
+                        expires_in: SCVMM_FINISH_READY_TTL)
     end
 
     def write_failed(scvmm_id, error:)
       Rails.cache.write(ready_key(scvmm_id), { 'state' => 'failed', 'error' => error },
-                        expires_in: ForemanHyperv::ScvmmJobReconciliation::SCVMM_FINISH_READY_TTL)
+                        expires_in: SCVMM_FINISH_READY_TTL)
     end
 
     def host_for_wait(scvmm_id)
@@ -117,7 +107,7 @@ module ForemanHyperv
       if host.nil?
         if host_expected
           raise Foreman::Exception,
-                format(_(ForemanHyperv::ScvmmJobReconciliation::HOST_MISSING_REFUSAL),
+                format(_(HOST_MISSING_REFUSAL),
                        name: ForemanHyperv::Text.sanitize(vm_name),
                        scvmm_id: ForemanHyperv::Text.sanitize(row[:scvmm_id]))
         end
@@ -127,7 +117,7 @@ module ForemanHyperv
                              'UUID/NIC reconciliation skipped'
         return nil
       end
-      resource.write_bootdisk_alias(vmid, row[:scvmm_id]) if row[:scvmm_id].present?
+      resource.bootdisk_ride.write_alias(vmid, row[:scvmm_id]) if row[:scvmm_id].present?
       return host if host.uuid.to_s.casecmp(vmid.to_s).zero?
 
       host.update_column(:uuid, vmid) # rubocop:disable Rails/SkipsModelValidations -- identity correction
@@ -140,8 +130,8 @@ module ForemanHyperv
       candidates = host_uuid_candidates(vmid, scvmm_id)
       return nil if candidates.empty?
 
-      attempts = ForemanHyperv::ScvmmJobReconciliation::SCVMM_HOST_COMMIT_ATTEMPTS
-      interval = ForemanHyperv::ScvmmJobReconciliation::SCVMM_HOST_COMMIT_INTERVAL
+      attempts = SCVMM_HOST_COMMIT_ATTEMPTS
+      interval = SCVMM_HOST_COMMIT_INTERVAL
       attempts.times do |attempt|
         host = find_host_by_uuid(candidates)
         return host if host
@@ -158,7 +148,7 @@ module ForemanHyperv
       details = finish_failure_details(result)
       resource.logger.warn "Hyperv #{resource.name}: the SCVMM post-create finish did not complete: #{details}"
       write_failed(scvmm_id, error: details)
-      refusal = ForemanHyperv::ScvmmJobReconciliation::SCVMM_FINISH_INCOMPLETE_REFUSAL
+      refusal = SCVMM_FINISH_INCOMPLETE_REFUSAL
       raise Foreman::Exception, format(_(refusal), details: details)
     end
 
@@ -211,7 +201,7 @@ module ForemanHyperv
 
     def finish_adapter_rows(interfaces)
       rows = Array(interfaces).map(&:deep_symbolize_keys)
-      resource.nics.create_children(rows).each_with_index.map do |(child, position), index|
+      resource.scvmm_nics.create_children(rows).each_with_index.map do |(child, position), index|
         compute = ScvmmNics.settings(rows[position])
         {
           index: index,

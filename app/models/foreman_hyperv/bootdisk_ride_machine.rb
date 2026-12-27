@@ -38,7 +38,7 @@ module ForemanHyperv
     private
 
     def live_ride?
-      @compute_resource.live_bootdisk_ticket(@uuid).present?
+      @compute_resource.bootdisk_ride.active?(@uuid).present?
     end
 
     def perform_read

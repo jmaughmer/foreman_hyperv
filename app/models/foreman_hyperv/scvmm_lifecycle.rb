@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Create, change and destroy in SCVMM mode; the job wait and disks live in their own concerns.
+  # Create, change and destroy in SCVMM mode; disks and device edits live in their own concerns.
   module ScvmmLifecycle
     extend ActiveSupport::Concern
 
@@ -25,6 +25,21 @@ module ForemanHyperv
       N_('The SCVMM create ended indeterminate: the connection failed mid-create (%{error}) and the ' \
          'SCVMM server\'s state is unknown. Nothing was torn down — the server\'s state is the ' \
          'operator\'s to check.')
+
+    INDETERMINATE_REFUSAL =
+      N_('The SCVMM create ended indeterminate: the job %{job} is tracked but no virtual ' \
+         'machine has materialized. Nothing was torn down — the job\'s outcome is the operator\'s to check.')
+    INDETERMINATE_NO_JOB_REFUSAL =
+      N_('The SCVMM create ended indeterminate: the create answered neither a virtual machine nor ' \
+         'a job to track. Nothing was torn down — the SCVMM server\'s state is the operator\'s to check.')
+
+    def scvmm_job_completion
+      @scvmm_job_completion ||= ForemanHyperv::ScvmmJobCompletion.new(self)
+    end
+
+    def scvmm_nics
+      ForemanHyperv::ScvmmNics.new(self)
+    end
 
     protected
 
@@ -81,22 +96,18 @@ module ForemanHyperv
       client.remove_scvmm_vm(id: uuid, scvmm_id: cached_scvmm_id(uuid), force: false, delete_vhd: true)
       forget_scvmm_id(uuid)
       drop_cluster_route(uuid)
-      abandon_bootdisk_ride(uuid)
+      bootdisk_ride.abandon(uuid)
       true
     rescue Fog::Hyperv::Errors::OperationRefused => e
       raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       forget_scvmm_id(uuid)
       drop_cluster_route(uuid)
-      abandon_bootdisk_ride(uuid)
+      bootdisk_ride.abandon(uuid)
       true
     end
 
     private
-
-    def scvmm_nics
-      ForemanHyperv::ScvmmNics.new(self)
-    end
 
     def scvmm_refuse_flat_nic_keys!(attr)
       key = SCVMM_FLAT_NIC_KEYS.find { |k| !attr[k].nil? && attr[k] != '' }
@@ -198,6 +209,32 @@ module ForemanHyperv
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
       end
       server
+    end
+
+    # The wait input carries the post-create settings because New-SCVirtualMachine cannot set them.
+    # rubocop:disable-next Metrics/ParameterLists -- the wait's frozen input vocabulary names each field
+    def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
+      ForemanTasks.async_task(
+        ForemanHyperv::ScvmmJobWait,
+        compute_resource_id: id, job_id: job[:id], scvmm_id: row[:scvmm_id].presence || row[:id],
+        vm_name: row[:name], deadline_at: Time.now.to_i + effective_scvmm_job_timeout,
+        host_expected: host_expected, start_after: start, interfaces: interfaces,
+        post_create_payload: scvmm_post_create_payload(attr)
+      )
+    end
+
+    def scvmm_post_create_payload(attr)
+      {
+        cloud: attr[:cloud_id].presence,
+        highly_available: scvmm_tri_state(attr[:highly_available]),
+        preferred_owners: scvmm_owner_list(attr[:preferred_owners]).presence,
+        tpm_enabled: scvmm_tpm_create_value(attr)
+      }.compact
+    end
+
+    def scvmm_indeterminate_create(job)
+      message = job ? format(_(INDETERMINATE_REFUSAL), job: job[:id]) : format(_(INDETERMINATE_NO_JOB_REFUSAL))
+      raise StrandIndeterminate, message
     end
 
     def scvmm_vm_changes(vm, attr)

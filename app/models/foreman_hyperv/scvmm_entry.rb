@@ -58,7 +58,7 @@ module ForemanHyperv
       return super unless scvmm_management?
 
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      machine = bootdisk_ride_machine(uuid)
+      machine = bootdisk_ride.machine_proxy(uuid)
       return machine if machine
       return ForemanHyperv::StatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
 
@@ -75,6 +75,21 @@ module ForemanHyperv
       return super unless scvmm_management?
 
       scvmm_find_vm_row(uuid)
+    end
+
+    def scvmm_remember_ids(rows)
+      entries = Array(rows).filter_map do |row|
+        next unless row.is_a?(Hash)
+
+        vmid = row[:id].to_s.strip.downcase
+        scvmm_id = row[:scvmm_id].to_s.strip
+        next if vmid.empty? || scvmm_id.empty?
+
+        [scvmm_id_cache_key(vmid), scvmm_id]
+      end
+      return if entries.empty?
+
+      Rails.cache.write_multi(entries.to_h, expires_in: SCVMM_ID_CACHE_TTL)
     end
 
     private
@@ -142,21 +157,6 @@ module ForemanHyperv
       data[:hosts] || []
     rescue StandardError
       []
-    end
-
-    def scvmm_remember_ids(rows)
-      entries = Array(rows).filter_map do |row|
-        next unless row.is_a?(Hash)
-
-        vmid = row[:id].to_s.strip.downcase
-        scvmm_id = row[:scvmm_id].to_s.strip
-        next if vmid.empty? || scvmm_id.empty?
-
-        [scvmm_id_cache_key(vmid), scvmm_id]
-      end
-      return if entries.empty?
-
-      Rails.cache.write_multi(entries.to_h, expires_in: SCVMM_ID_CACHE_TTL)
     end
 
     def scvmm_vm_ref(vm)

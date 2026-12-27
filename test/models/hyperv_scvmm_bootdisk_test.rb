@@ -136,7 +136,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     # The finish marker gates every SCVMM ride (attach, finish-pull): ready by
     # default — the tests that pin marker variation re-stub it (the latest
     # mocha stub wins).
-    cr.stubs(:scvmm_finish_read_ready).returns(READY_MARKER)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(READY_MARKER)
     [cr, control]
   end
 
@@ -567,10 +567,10 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control)
     node = build_ride(cr)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    cr.stubs(:scvmm_finish_read_ready).with(SCVMM_ID).returns(READY_MARKER)
+    cr.scvmm_job_completion.stubs(:read_ready).with(SCVMM_ID).returns(READY_MARKER)
     # A read under the host uuid would poll the whole settle ceiling on a
     # marker that never comes: fail at once, naming the wrong identity.
-    cr.stubs(:scvmm_finish_read_ready).with(UUID).raises('the marker rides the create-time identity')
+    cr.scvmm_job_completion.stubs(:read_ready).with(UUID).raises('the marker rides the create-time identity')
     Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
     stage_ticket(power: true)
 
@@ -705,7 +705,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
     # Two reads answer nothing (the job wait has not finished), the third
     # answers ready — the gate polls the marker, never the machine.
-    cr.stubs(:scvmm_finish_read_ready).returns(nil, nil, READY_MARKER)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(nil, nil, READY_MARKER)
     cr.stubs(:sleep)
 
     assert_equal machine, cr.bootdisk_ride_check!(UUID)
@@ -718,7 +718,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr, control = build_cr
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    cr.stubs(:scvmm_finish_read_ready).returns(nil)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
 
     assert_equal machine, cr.bootdisk_ride_check!(UUID)
   end
@@ -726,7 +726,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   def test_the_scvmm_ride_gate_aborts_at_once_on_a_failed_marker
     cr, = build_cr
     cr.stubs(:find_real_vm_by_uuid).returns(nil)
-    cr.stubs(:scvmm_finish_read_ready).returns({ 'state' => 'failed', 'error' => 'The operation was canceled' })
+    cr.scvmm_job_completion.stubs(:read_ready).returns({ 'state' => 'failed', 'error' => 'The operation was canceled' })
 
     err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
     assert_match(/ended without a finished machine/, err.message)
@@ -770,7 +770,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   def test_the_scvmm_ride_gate_refuses_honestly_when_the_marker_never_comes
     cr, = build_cr
     cr.stubs(:find_real_vm_by_uuid).returns(nil)
-    cr.stubs(:scvmm_finish_read_ready).returns(nil)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
     cr.stubs(:sleep)
     # The deadline rides the monotonic clock: the first read sets it, the
     # second is already past it — the wait ends itself honestly, never spins.
@@ -786,7 +786,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
     # The first marker read answers nil (expired-marker rebuild), so the gate
     # probes the machine; the second read answers ready — no further probe.
-    cr.stubs(:scvmm_finish_read_ready).returns(nil, READY_MARKER)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(nil, READY_MARKER)
     cr.expects(:scvmm_bootdisk_probe_machine).once.returns(machine)
 
     assert_equal machine, cr.bootdisk_ride_check!(UUID)
@@ -798,7 +798,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     # The marker never comes; the machine is already materialized and off.
     # The gate probes once and returns the server in the marker; the ride
     # check reuses it — no second SCVMM probe.
-    cr.stubs(:scvmm_finish_read_ready).returns(nil)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
     cr.stubs(:sleep)
     Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 1, 100_000)
     cr.expects(:scvmm_bootdisk_probe_machine).once.returns(machine)
@@ -809,7 +809,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   def test_the_scvmm_ride_gate_aborts_honestly_when_the_marker_never_comes_and_no_machine
     cr, = build_cr
     cr.stubs(:find_real_vm_by_uuid).returns(nil)
-    cr.stubs(:scvmm_finish_read_ready).returns(nil)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
     cr.stubs(:sleep)
     Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 100_000)
 
@@ -832,7 +832,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     seed_ride(SCVMM_ID, { nonce: 'n-1' })
     Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
 
-    ticket = cr.live_bootdisk_ticket(UUID)
+    ticket = cr.bootdisk_ride.active?(UUID)
 
     refute_nil ticket, 'the alias resolves the frozen claim under the reconciled id'
     assert_equal SCVMM_ID, ticket[:vm_id]
@@ -843,20 +843,20 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     seed_ride(SCVMM_ID, { nonce: 'n-1' })
     Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
 
-    cr.abandon_bootdisk_ride!(UUID)
+    cr.bootdisk_ride.abandon(UUID)
 
     assert_nil ride_record(:ticket, SCVMM_ID), 'the claim leaves with the abandon'
     # The alias itself rides its TTL (it is retireable from the other
     # identity's call form); a stale alias resolves to the dead ticket and
     # answers nil — never a false claim.
-    assert_nil cr.live_bootdisk_ticket(UUID), 'the alias now resolves to a dead ticket'
+    assert_nil cr.bootdisk_ride.active?(UUID), 'the alias now resolves to a dead ticket'
   end
 
   def test_a_stale_alias_resolves_to_a_dead_ticket_and_answers_nothing
     cr, = build_cr
     Rails.cache.write(ALIAS_KEY, SCVMM_ID.downcase, expires_in: 60)
 
-    assert_nil cr.live_bootdisk_ticket(UUID), 'a stale alias is never a false claim'
+    assert_nil cr.bootdisk_ride.active?(UUID), 'a stale alias is never a false claim'
   end
 
   # ---- the deferred power, gated on the build still being wanted --------------------

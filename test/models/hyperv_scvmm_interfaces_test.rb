@@ -83,7 +83,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     merged = fabric_defaults.merge(fabric)
     merged.each { |reader, values| cr.stubs(reader).returns(values) }
     cr.stubs(:drop_cluster_route)
-    cr.stubs(:abandon_bootdisk_ride)
+    cr.bootdisk_ride.stubs(:abandon)
     cr
   end
 
@@ -106,7 +106,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   end
 
   def finish_wait(cr, interfaces)
-    Rails.cache.delete(cr.scvmm_finish_ready_key(SCVMM_ID))
+    Rails.cache.delete(cr.scvmm_job_completion.ready_key(SCVMM_ID))
     ForemanHyperv::ScvmmJobCompletion.new(cr).finish(
       SCVMM_ID, start_after: false, interfaces: interfaces, host_expected: false, vm_name: 'vm-1'
     )
@@ -641,7 +641,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
     assert_includes error.message, 'grant_pool_records'
     assert_includes error.message, 'the pool refused'
-    marker = cr.scvmm_finish_read_ready(SCVMM_ID)
+    marker = cr.scvmm_job_completion.read_ready(SCVMM_ID)
     assert_equal 'failed', marker['state']
     assert_equal 0, cr.client.call_count(:start_scvmm_vm), 'no power-on for an unfinished machine'
   end

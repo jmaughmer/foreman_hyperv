@@ -114,7 +114,11 @@ class ScvmmCompletionResourceFake
     @logger ||= ScvmmCompletionLoggerFake.new
   end
 
-  def write_bootdisk_alias(_vm_id, _scvmm_id)
+  def bootdisk_ride
+    self
+  end
+
+  def write_alias(_vm_id, _scvmm_id)
     events << :alias
   end
 

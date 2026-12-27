@@ -1853,7 +1853,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     assert_equal 2_000_000, cr.iso_upload(iso, UUID, storage_id: 'C:\VMs')
 
-    assert_nil cr.live_bootdisk_ticket(UUID), 'the superseded task must never speak for this ride'
+    assert_nil cr.bootdisk_ride.active?(UUID), 'the superseded task must never speak for this ride'
     cr.start_vm(UUID)
     assert_equal 1, machine.starts, 'the inline pull left nobody to defer the power step to'
   end
@@ -1948,7 +1948,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     seed_ride(UUID, { nonce: 'raw-after-expiry' }, task_id: 'ep-raw')
     ForemanTasks::Task.stubs(:find_by).with(id: 'ep-raw').returns(stub(state: 'running'))
 
-    claimed = cr.live_bootdisk_ticket(UUID)
+    claimed = cr.bootdisk_ride.active?(UUID)
 
     refute_nil claimed
     assert_equal UUID, claimed.canonical_id

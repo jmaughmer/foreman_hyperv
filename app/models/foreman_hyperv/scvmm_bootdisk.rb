@@ -82,9 +82,9 @@ module ForemanHyperv
 
     # Resolves placement and identity alias inside the pull task once the machine exists.
     def scvmm_bootdisk_resolve_ticket(ticket)
-      scvmm_id = canonical_bootdisk_id(ticket[:scvmm_id].presence || ticket[:vm_id])
+      scvmm_id = bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
       server = bootdisk_ride_check!(scvmm_id)
-      write_bootdisk_alias(server.id, scvmm_id)
+      bootdisk_ride.write_alias(server.id, scvmm_id)
       roots = storage_roots
       root = if ticket[:storage_id].blank?
                bootdisk_placement_root!(server, 'bootdisk_pull', 'transferred', roots)
@@ -123,7 +123,7 @@ module ForemanHyperv
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + ceiling
       last_probe_at = nil
       loop do
-        marker = scvmm_finish_read_ready(scvmm_id)
+        marker = scvmm_job_completion.read_ready(scvmm_id)
         if marker.is_a?(Hash) && marker['state'] == 'ready'
           return marker
         elsif marker.is_a?(Hash) && marker['state'] == 'failed'

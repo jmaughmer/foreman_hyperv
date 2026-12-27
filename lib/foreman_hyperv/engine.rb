@@ -191,7 +191,6 @@ module ForemanHyperv
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmPlacementGating
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmLifecycle
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmDisks
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmJobReconciliation
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmDeviceEdits
       # The power window's fleet snapshot: the status machine's tri-state
       # lookup and the mutation invalidations ride it, in every mode.

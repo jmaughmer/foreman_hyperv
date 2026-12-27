@@ -7,6 +7,14 @@ module ForemanHyperv
   # writes only records keyed by its own token, plus one per-machine pointer
   # that a newer claim overwrites, so no step can undo another claim's write.
   class BootdiskClaimStore
+    BOOTDISK_TICKET_PREFIX = 'foreman_hyperv/bootdisk_pull/'
+    BOOTDISK_POWER_PREFIX = 'foreman_hyperv/bootdisk_power/'
+    BOOTDISK_TASK_PREFIX = 'foreman_hyperv/bootdisk_task/'
+    BOOTDISK_ATTACH_PREFIX = 'foreman_hyperv/bootdisk_attach/'
+    BOOTDISK_ALIAS_PREFIX = 'foreman_hyperv/bootdisk_alias/'
+    BOOTDISK_TICKET_TTL = 4.hours
+    BOOTDISK_ATTACH_TTL = 7.days
+
     Claim = Struct.new(:canonical_id, :claim_id, :vm_id, :token, :key, :task_key, :power_key,
                        :attributes, keyword_init: true) do
       def task_id
@@ -26,7 +34,7 @@ module ForemanHyperv
     def create(canonical, attributes, token)
       token_id = digest(token)
       state = build_state(canonical, canonical, attributes.merge(claim_token: token), token_id)
-      ttl = BootdiskTickets::BOOTDISK_TICKET_TTL
+      ttl = BOOTDISK_TICKET_TTL
       return unless Rails.cache.write(state.key, state.attributes, expires_in: ttl)
       return state if Rails.cache.write(current_key(canonical), token_id, expires_in: ttl)
 
@@ -54,7 +62,7 @@ module ForemanHyperv
     end
 
     def remember_task(state, task_id)
-      return false unless Rails.cache.write(state.task_key, task_id, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+      return false unless Rails.cache.write(state.task_key, task_id, expires_in: BOOTDISK_TICKET_TTL)
 
       state.task_id = task_id
       true
@@ -62,7 +70,7 @@ module ForemanHyperv
 
     # Marks first, then checks: see #retire for the other half.
     def defer_power(state)
-      return :unsafe unless Rails.cache.write(state.power_key, true, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+      return :unsafe unless Rails.cache.write(state.power_key, true, expires_in: BOOTDISK_TICKET_TTL)
 
       current_matches?(state) || :unsafe
     end
@@ -79,11 +87,11 @@ module ForemanHyperv
     end
 
     def scope = @compute_resource.id.to_s
-    def ticket_key(identity) = "#{BootdiskTickets::BOOTDISK_TICKET_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def task_key(identity) = "#{BootdiskTickets::BOOTDISK_TASK_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def power_key(identity) = "#{BootdiskTickets::BOOTDISK_POWER_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def attach_key(identity) = "#{BootdiskTickets::BOOTDISK_ATTACH_PREFIX}#{scope}/#{identity.to_s.downcase}"
-    def alias_key(identity) = "#{BootdiskTickets::BOOTDISK_ALIAS_PREFIX}#{scope}/#{identity.to_s.downcase}"
+    def ticket_key(identity) = "#{BOOTDISK_TICKET_PREFIX}#{scope}/#{identity.to_s.downcase}"
+    def task_key(identity) = "#{BOOTDISK_TASK_PREFIX}#{scope}/#{identity.to_s.downcase}"
+    def power_key(identity) = "#{BOOTDISK_POWER_PREFIX}#{scope}/#{identity.to_s.downcase}"
+    def attach_key(identity) = "#{BOOTDISK_ATTACH_PREFIX}#{scope}/#{identity.to_s.downcase}"
+    def alias_key(identity) = "#{BOOTDISK_ALIAS_PREFIX}#{scope}/#{identity.to_s.downcase}"
     def current_key(canonical) = "#{ticket_key(canonical)}/current"
     def token_ticket_key(canonical, token_id) = "#{ticket_key(canonical)}/claim/#{token_id}"
     def token_task_key(canonical, token_id) = "#{task_key(canonical)}/claim/#{token_id}"
@@ -96,13 +104,13 @@ module ForemanHyperv
     end
 
     def write_alias(vm_id, scvmm_id)
-      Rails.cache.write(alias_key(vm_id), scvmm_id.to_s.downcase, expires_in: BootdiskTickets::BOOTDISK_TICKET_TTL)
+      Rails.cache.write(alias_key(vm_id), scvmm_id.to_s.downcase, expires_in: BOOTDISK_TICKET_TTL)
     rescue StandardError => e
       log_warn("the boot disk identity alias for #{vm_id} could not be written (#{e.message})")
     end
 
     def record_attach_path(vm_id, path)
-      Rails.cache.write(attach_key(vm_id), path, expires_in: BootdiskTickets::BOOTDISK_ATTACH_TTL)
+      Rails.cache.write(attach_key(vm_id), path, expires_in: BOOTDISK_ATTACH_TTL)
     rescue StandardError => e
       log_warn("the boot disk attach path could not be recorded for #{vm_id} (#{e.message})")
     end

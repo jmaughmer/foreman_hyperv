@@ -26,6 +26,27 @@ module ForemanHyperv
     BOOTDISK_CLAIM_GONE_REFUSAL =
       N_('The boot disk transfer\'s claim expired or was retired before the task ran; rebuild the host')
 
+    def bootdisk_ride
+      @bootdisk_ride ||= ForemanHyperv::BootdiskRide.new(self)
+    end
+
+    # The machine of a ride, refused unless it exists and is off. SCVMM mode overrides this.
+    def bootdisk_ride_check!(vm_id)
+      server = bootdisk_find_machine(vm_id)
+      unless server
+        raise ForemanHyperv::OperationRefused.new(BOOTDISK_NO_MACHINE_REFUSAL,
+                                                  vm_id: sanitize_text(vm_id))
+      end
+
+      state = server.state
+      if state != :Off
+        raise ForemanHyperv::OperationRefused.new(BOOTDISK_POWER_REFUSAL,
+                                                  state: sanitize_text(state.inspect))
+      end
+
+      server
+    end
+
     # Stages the ISO under a one-shot nonce so the host pulls and verifies it.
     def iso_upload(isofile, vm_id, options = {})
       storage_id = options[:storage_id]
@@ -150,7 +171,7 @@ module ForemanHyperv
       disk_name = bootdisk_filename!(filename, 'iso_attach')
       raise ArgumentError, _('iso_attach requires a virtual machine id') if vm_id.blank?
 
-      if live_bootdisk_ticket(vm_id).present?
+      if bootdisk_ride.active?(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; it attaches under itself"
         return true
       end
@@ -165,7 +186,7 @@ module ForemanHyperv
       raise ArgumentError, _('iso_detach requires a virtual machine id') if vm_id.blank?
 
       begin
-        if live_bootdisk_ticket(vm_id).present?
+        if bootdisk_ride.active?(vm_id).present?
           logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the eject waits for it"
           return true
         end
@@ -190,7 +211,7 @@ module ForemanHyperv
       disk_name = bootdisk_filename!(File.basename(isofile.to_s), 'iso_delete')
       raise ArgumentError, _('iso_delete requires a virtual machine id') if vm_id.blank?
 
-      if live_bootdisk_ticket(vm_id).present?
+      if bootdisk_ride.active?(vm_id).present?
         logger.info "Hyperv #{name}: an async boot disk transfer owns #{vm_id}; the sweep waits for it"
         return true
       end
@@ -234,6 +255,11 @@ module ForemanHyperv
     end
 
     private
+
+    def bootdisk_ticket_payload(vm_id, staged, target:, root:, node:)
+      { vm_id: vm_id, url: staged.url, nonce: staged.nonce, sha256: staged.sha256,
+        bytes: staged.bytes, target: target, root: root, node: node }
+    end
 
     # The claim's machine, read for real: a vanished machine answers nil so the
     # caller's refusal is reachable instead of the raise traveling untyped.

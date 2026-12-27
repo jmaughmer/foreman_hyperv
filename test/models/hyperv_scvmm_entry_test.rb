@@ -307,7 +307,7 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     guid = 'c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e7f'
     fog = ScvmmFogDouble.new(rows: {}, servers: ScvmmServersDouble.new)
     cr.stubs(:client).returns(fog)
-    cr.stubs(:live_bootdisk_ticket).with(guid).returns({ 'storage_id' => nil })
+    cr.bootdisk_ride.stubs(:active?).with(guid).returns({ 'storage_id' => nil })
 
     machine = cr.find_vm_by_uuid(guid)
 

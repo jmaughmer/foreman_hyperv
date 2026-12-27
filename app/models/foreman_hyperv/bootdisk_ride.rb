@@ -95,7 +95,7 @@ module ForemanHyperv
     end
 
     def machine_proxy(uuid)
-      ForemanHyperv::BootdiskRideMachine.new(@compute_resource, uuid) if @compute_resource.live_bootdisk_ticket(uuid)
+      ForemanHyperv::BootdiskRideMachine.new(@compute_resource, uuid) if active?(uuid)
     end
 
     private
