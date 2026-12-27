@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'zlib'
-
 module ForemanHyperv
   # The NIC family: the create/update validation gates, the switch
   # resolution, the write application (create, update, legacy shape), and
@@ -188,89 +186,41 @@ module ForemanHyperv
         return populate_macs_by_restart(vm)
       end
 
-      min, max = bounds
-      span = max - min + 1
-      taken = static_mac_taken_set(adapters, vm)
-      # A name-derived start spreads machines across the whole range and keeps
-      # a retried create re-walking the same ladder.
-      start = Zlib.crc32(vm.name.to_s) % span
-      failed = walk_unpinned_adapters(adapters, min, span, start, taken)
-
-      return if failed.empty?
-
-      populate_macs_by_restart(vm)
+      taken = adapters.map(&:mac_address) + mac_inventory_on(vm.service) + assigned_macs_on_this_resource
+      allocator = MacAllocator.new(bounds, taken: taken, seed: vm.name)
+      unplaced = adapters.select(&:dynamic_mac_address_enabled).reject { |nic| pin_static_mac(nic, allocator) }
+      populate_macs_by_restart(vm) if unplaced.any?
     end
 
-    # This machine's adapters, the host's own inventory, and Foreman's
-    # inventory for this resource — the three places a MAC can already be
-    # spoken for.
-    def static_mac_taken_set(adapters, vm)
-      taken = adapters.filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
-      taken |= in_use_macs_on_this_host(vm)
-      taken |= assigned_macs_on_this_resource
-      taken.to_set
+    # Used addresses are skipped without a write, so only refused writes count
+    # against the limit.
+    def pin_static_mac(nic, allocator)
+      Hyperv::MAC_ASSIGN_ATTEMPTS.times do
+        candidate = allocator.next_free
+        return false unless candidate
+
+        begin
+          nic.dynamic_mac_address_enabled = false
+          nic.mac_address = candidate
+          nic.save
+          return true
+        rescue StandardError => e
+          logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
+        end
+      end
+      false
     end
 
-    # The MACs in use on the host, read once; they include machines that Foreman does not know.
-    # When the read fails, only the other two lists are used.
-    def in_use_macs_on_this_host(vm)
-      mac_inventory_on(vm.service)
-    end
-
-    # The same read over an arbitrary client — the compound create asks it
-    # ahead of the machine, on the client that builds it.
+    # The MACs in use on a host, read once; they include machines that Foreman does not know.
+    # When the read fails, only the other lists are used.
     def mac_inventory_on(service)
       raw = service.get_vm_network_adapter(all: true, _return_fields: %i[mac_address])
       rows = raw.is_a?(Array) ? raw : [raw].compact
-      rows.filter_map do |row|
-        row.is_a?(Hash) ? row[:mac_address].to_s.delete(':').upcase.presence : nil
-      end
+      rows.filter_map { |row| row[:mac_address] if row.is_a?(Hash) }
     rescue StandardError => e
       logger.warn 'The host MAC inventory read failed; the walk dedupes against this machine and ' \
                   "Foreman's inventory: #{e.class}"
       []
-    end
-
-    # The next address of the walk that nobody holds, and the moved cursor.
-    # The address is nil once the range is used up.
-    def next_free_mac(min, span, start, cursor, taken)
-      while cursor < span
-        candidate = format('%012X', min + ((start + cursor) % span))
-        cursor += 1
-        return [candidate, cursor] unless taken.include?(candidate)
-      end
-      [nil, cursor]
-    end
-
-    # One walk over the range for all adapters. Used addresses are skipped without a write, so
-    # only real writes count against the limit.
-    def walk_unpinned_adapters(adapters, min, span, start, taken)
-      cursor = 0
-      failed = []
-      adapters.each do |nic|
-        next unless nic.dynamic_mac_address_enabled
-
-        attempts = 0
-        pinned = false
-        while !pinned && attempts < Hyperv::MAC_ASSIGN_ATTEMPTS
-          candidate, cursor = next_free_mac(min, span, start, cursor, taken)
-          break if candidate.nil?
-
-          attempts += 1
-          begin
-            nic.dynamic_mac_address_enabled = false
-            nic.mac_address = candidate
-            nic.save
-            taken << candidate
-            pinned = true
-          rescue StandardError => e
-            # The host refused this candidate; the walk moves on.
-            logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
-          end
-        end
-        failed << nic unless pinned
-      end
-      failed
     end
 
     # Fallback: run the machine once so the hypervisor populates dynamic MACs, then pin them.
@@ -284,12 +234,11 @@ module ForemanHyperv
       end
     end
 
-    # The MACs Foreman holds for machines of this resource, without colons.
+    # The MACs Foreman holds for machines of this resource.
     def assigned_macs_on_this_resource
       Nic::Managed.joins(:host)
                   .where(hosts: { compute_resource_id: id })
                   .pluck(:mac)
-                  .filter_map { |mac| mac.to_s.delete(':').upcase.presence }
     rescue ActiveRecord::StatementInvalid => e
       logger.warn "The MAC inventory read failed; the walk dedupes against this machine alone: #{e.class}"
       []

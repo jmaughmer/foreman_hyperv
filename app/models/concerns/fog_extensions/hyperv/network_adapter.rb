@@ -33,6 +33,9 @@ module FogExtensions
         hex.scan(/../).join(':')
       end
 
+      # The same address as Hyper-V writes it: twelve upper-case digits.
+      def self.bare_mac(value) = normalize_mac(value)&.delete(':')&.upcase
+
       def mac
         FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac_address)
       end
@@ -42,8 +45,7 @@ module FogExtensions
       # and an all-zero MAC means "unset": it never flips the flag. The value
       # normalizes first, so every separator spelling rides the same path.
       def mac=(m)
-        normalized = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(m)
-        text = normalized&.delete(':')&.upcase
+        text = FogExtensions::Hyperv::NetworkAdapter.bare_mac(m)
         self.mac_address = text || Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC
         self.dynamic_mac_address_enabled = false if text
         text

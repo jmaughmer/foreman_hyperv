@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'zlib'
-
 module ForemanHyperv
   # Creates a machine with one script. An error names the step and the machine id, so the
   # rollback does not guess. The cluster role is a separate call after it, because its proof
@@ -176,30 +174,18 @@ module ForemanHyperv
 
       # Every registered MAC is known before the first one is picked: a later row
       # may hold the address that an earlier row would get.
-      macs = interfaces.map { |iface| registered_mac(iface) }
-
-      bounds = host_mac_range(build_client)
-      taken = (mac_inventory_on(build_client) | assigned_macs_on_this_resource | macs.compact).to_set
-      min, max = bounds || [0, 0]
-      span = bounds ? max - min + 1 : 0
-      start = bounds ? Zlib.crc32(machine_name.to_s) % span : 0
-      cursor = 0
-
-      macs.map do |mac|
-        next mac if mac
-
-        candidate, cursor = next_free_mac(min, span, start, cursor, taken)
-        candidate
-      end
+      registered = interfaces.map { |iface| registered_mac(iface) }
+      taken = mac_inventory_on(build_client) + assigned_macs_on_this_resource + registered
+      allocator = MacAllocator.new(host_mac_range(build_client), taken: taken, seed: machine_name)
+      registered.map { |mac| mac || allocator.next_free }
     end
 
-    # The row's registered MAC in the walk's bare-hex shape, or nil: Foreman's
-    # own answer rides as-is; the walk picks the rest.
+    # The row's registered MAC as bare hex, or nil.
     def registered_mac(iface)
       compute = iface[:compute_attributes] || {}
       raw = compute[:mac_address].presence || compute[:mac].presence ||
             iface[:mac].presence || iface[:registered_mac].presence
-      FogExtensions::Hyperv::NetworkAdapter.normalize_mac(raw)&.delete(':')&.upcase
+      FogExtensions::Hyperv::NetworkAdapter.bare_mac(raw)
     end
   end
 end
