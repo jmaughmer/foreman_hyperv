@@ -8,7 +8,8 @@ Uses the [`fog-hyperv`](https://github.com/ananace/fog-hyperv) gem.
 
 ## Nota Bene
 
-Currently the plugin only supports Hyper-V hosts where the names are well defined in DNS and in connection strings, avoid using IP addresses for now.
+Currently the plugin only supports Hyper-V hosts where the names are well defined in DNS and in connection
+strings, avoid using IP addresses for now.
 
 If you're using SELinux, Foreman needs to open the WinRM port. 5985 falls
 inside the `vnc_port_t` range (5900-5999), so `foreman_rails_t` is not allowed
@@ -51,7 +52,9 @@ managed:
 
 ## Testing/Installing
 
-Follow the Foreman manual for [advanced installation from gems](https://theforeman.org/plugins/#2.3AdvancedInstallationfromGems) for `fog-hyperv` and `foreman_hyperv`.
+Follow the Foreman manual for
+[advanced installation from gems](https://theforeman.org/plugins/#2.3AdvancedInstallationfromGems) for `fog-hyperv`
+and `foreman_hyperv`.
 
 Do bear in mind that this is still very early in development, so plenty of issues may exist.
 
@@ -247,9 +250,9 @@ decision.
 ### Machine settings and show-page surfaces
 
 * The Edit Host form carries dynamic memory (with its minimum and maximum),
-  the high-availability ask, and the cluster's preferred owners in SCVMM mode.
-  TPM is refused everywhere — the wire carries no parameter for it — rather
-  than silently dropped.
+  the high-availability ask, the cluster's preferred owners, and virtual TPM in
+  SCVMM mode. SCVMM TPM requires Generation 2, the machine must be off to change
+  the setting, and SCVMM must support the `TPMEnabled` cmdlet parameter.
 * Direct cluster machines carry automatic failback: it is set once at create
   (after the cluster role add is proven) and editable afterwards — the control
   renders only where the cluster reports a role for the machine, so a
@@ -283,4 +286,5 @@ Bug reports and pull requests are welcome on GitHub at https://github.com/ananac
 
 ## License
 
-The gem is available as open source under the terms of the [GPL-3.0 License](https://www.gnu.org/licenses/gpl-3.0.html), the license this plugin's gemspec declares.
+The gem is available as open source under the terms of the
+[GPL-3.0 License](https://www.gnu.org/licenses/gpl-3.0.html), the license this plugin's gemspec declares.

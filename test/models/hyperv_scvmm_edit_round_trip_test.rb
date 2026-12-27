@@ -44,14 +44,15 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
   MACHINE = {
     id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off, generation: :UEFI, notes: 'old', processor_count: 2,
     memory_startup: 4 * GIB, dynamic_memory_enabled: true, memory_minimum: 2 * GIB, memory_maximum: 8 * GIB,
-    highly_available: true, host_cluster_name: 'cluster-1', preferred_owners: %w[node-a node-b]
+    highly_available: true, host_cluster_name: 'cluster-1', preferred_owners: %w[node-a node-b], tpm_enabled: false
   }.freeze
 
   # What the browser sends when nobody touched the form.
   MACHINE_FORM = {
     'foreman_firmware' => 'uefi', 'processor_count' => '2', 'memory_startup' => (4 * GIB).to_s,
     'dynamic_memory_enabled' => 'true', 'memory_minimum' => (2 * GIB).to_s, 'memory_maximum' => (8 * GIB).to_s,
-    'highly_available' => 'true', 'preferred_owners' => ['', 'node-a', 'node-b'], 'notes' => 'old'
+    'highly_available' => 'true', 'preferred_owners' => ['', 'node-a', 'node-b'], 'notes' => 'old',
+    'tpm_enabled' => 'false'
   }.freeze
 
   # field => [the new form value, what SCVMM must receive]
@@ -65,7 +66,8 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
     'memory_maximum' => [(16 * GIB).to_s, { memory_maximum: 16_384 }],
     'highly_available' => ['false', { highly_available: false }],
     'preferred_owners' => [['', 'node-b', 'node-a'], { preferred_owners: %w[node-b node-a] }],
-    'notes' => ['new', { description: 'new' }]
+    'notes' => ['new', { description: 'new' }],
+    'tpm_enabled' => ['true', { tpm_enabled: true }]
   }.freeze
   # These two matter to a boot disk build only. An edit never sends them.
   BOOT_DISK_FIELDS = %w[iso_upload_storage bootdisk_mode].freeze
@@ -147,7 +149,7 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
   def current_attributes
     nic = Fog::Hyperv::Compute::NetworkAdapter.new(service: ScvmmService.new, **ADAPTER)
     vm = stub('vm', attributes: MACHINE, hard_drives: [], interfaces: [nic], foreman_firmware_type: 'uefi',
-                    tpm_enabled: nil, path: nil, preferred_owners: MACHINE[:preferred_owners],
+                    tpm_enabled: MACHINE[:tpm_enabled], path: nil, preferred_owners: MACHINE[:preferred_owners],
                     load_display_summary!: true)
     @cr.vm_compute_attributes(vm)
   end
@@ -189,6 +191,14 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
     assert_not @cr.update_required?(current_attributes, form), 'Foreman must not see a change'
     @cr.save_vm(VM_GUID, MACHINE_FORM)
     assert_equal 0, @fog.call_count(:set_scvmm_vm)
+  end
+
+  def test_an_untouched_form_does_not_diff_a_nil_tpm_value_against_false
+    old_attributes = current_attributes.merge(tpm_enabled: nil)
+    form = MACHINE_FORM.merge(adapter_form)
+
+    assert_not @cr.update_required?(old_attributes, form),
+               'a pre-UR1 nil row and the untouched false form are the same setting'
   end
 
   MACHINE_EDITS.each do |field, (value, expected)|

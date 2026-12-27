@@ -349,15 +349,61 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   # ---- the refused keys ----------------------------------------------------------
 
-  def test_a_key_the_frozen_verb_cannot_carry_is_refused_not_dropped
+  def test_tpm_true_rides_the_create_intent
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    cr.create_vm(create_attrs(tpm_enabled: true, generation: 2))
+
+    assert cr.client.last_kwargs(:new_scvmm_vm)[:tpm_enabled]
+  end
+
+  def test_a_gen1_template_clone_with_tpm_refuses_before_the_wire
     cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'template-1', generation: 1 }])
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr.create_vm(create_attrs(tpm_enabled: true))
+      cr.create_vm(create_attrs(vm_template_id: TEMPLATE_ID, tpm_enabled: true))
     end
 
-    assert_includes error.message, 'tpm_enabled'
+    assert_includes error.message, 'Generation 2'
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_gen2_template_bootdisk_clone_with_tpm_rides_the_create
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'template-1', generation: 2 }])
+
+    cr.create_vm(create_attrs(vm_template_id: TEMPLATE_ID, provision_method: 'bootdisk', tpm_enabled: true))
+
+    assert cr.client.last_kwargs(:new_scvmm_vm)[:tpm_enabled]
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_a_blank_vm_create_without_a_gen2_generation_refuses_tpm
+    [1, nil].each do |generation|
+      cr = build_scvmm_cr
+      cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+      error = assert_raises(ForemanHyperv::OperationRefused, "generation #{generation.inspect}") do
+        cr.create_vm(create_attrs(generation: generation, tpm_enabled: true))
+      end
+
+      assert_includes error.message, 'Generation 2'
+      assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+    end
+  end
+
+  def test_a_disabled_tpm_on_a_template_clone_rides_false
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'template-1', generation: 2 }])
+
+    cr.create_vm(create_attrs(vm_template_id: TEMPLATE_ID, tpm_enabled: false))
+
+    assert_equal false, cr.client.last_kwargs(:new_scvmm_vm)[:tpm_enabled]
   end
 
   # The create gate reads NIC intent nested; a hand-built FLAT row key would
@@ -524,6 +570,18 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_not kwargs.key?(:name), 'the add verb carries no name parameter — the file name rides it'
   end
 
+  def test_the_save_time_disk_add_carries_the_named_disk_type
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+    )
+
+    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { bus: '0', lun: '1', name: 'data1',
+                                                       path: 'C:\\ClusterStorage\\Volume1\\vm-1\\data1',
+                                                       size: 32 * GIB, disk_type: 'Fixed' } })
+
+    assert_equal 'Fixed', drive_row(cr, 'add')[:disk_type]
+  end
+
   def test_an_expanded_disk_rides_the_expand_verb
     cr = saved_drive_cr(32 * GIB)
 
@@ -614,15 +672,17 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:set_scvmm_vm)
   end
 
-  def test_the_save_refuses_a_key_the_verb_cannot_carry
+  def test_the_save_rides_tpm_true
     cr = build_scvmm_cr(
-      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', generation: :UEFI,
+                                   state: :Off, tpm_enabled: false } },
+      set_scvmm_vm: { id: VM_GUID, name: 'vm-1', tpm_enabled: true }
     )
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, tpm_enabled: true) }
+    cr.save_vm(VM_GUID, tpm_enabled: true)
 
-    assert_includes error.message, 'tpm_enabled'
-    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+    assert cr.client.last_kwargs(:set_scvmm_vm)[:tpm_enabled]
+    assert_equal 1, cr.client.call_count(:set_scvmm_vm)
   end
 
   def test_the_save_merges_the_rows_reply_without_a_reload
@@ -684,9 +744,11 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal '', cr.client.last_kwargs(:set_scvmm_vm)[:description], 'a blank clears the description'
   end
 
-  def test_the_rollback_replays_false_and_the_true_form_still_refuses
+  def test_the_rollback_replays_false_and_the_true_form_rides
     cr = build_scvmm_cr(
-      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } }
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', generation: :UEFI,
+                                   state: :Off, tpm_enabled: false } },
+      set_scvmm_vm: { id: VM_GUID, name: 'vm-1', tpm_enabled: true }
     )
 
     # Core's rollback replay carries the setting's false form: it rides through
@@ -695,8 +757,19 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr.save_vm(VM_GUID, dynamic_memory_enabled: false)
     assert_equal 0, cr.client.call_count(:set_scvmm_vm)
 
-    # The true form still refuses: the wire has no TPM parameter on any set.
-    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, tpm_enabled: true) }
+    cr.save_vm(VM_GUID, tpm_enabled: true)
+    assert cr.client.last_kwargs(:set_scvmm_vm)[:tpm_enabled]
+  end
+
+  def test_the_edit_refuses_tpm_on_gen1
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', generation: :BIOS } }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, tpm_enabled: true) }
+
+    assert_includes error.message, 'Generation 2'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
   end
 
   def test_the_edit_gates_secure_boot_on_the_machines_generation
@@ -839,6 +912,42 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     ensure
       Rails.cache = previous_cache
     end
+  end
+
+  def test_the_save_refuses_tpm_changes_on_a_running_machine
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running,
+                                   generation: :UEFI, tpm_enabled: false } },
+      set_scvmm_vm: { id: VM_GUID }
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, tpm_enabled: true) }
+
+    assert_includes error.message, 'tpm_enabled'
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+
+    cr2 = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running,
+                                   generation: :UEFI, tpm_enabled: true } },
+      set_scvmm_vm: { id: VM_GUID }
+    )
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr2.save_vm(VM_GUID, tpm_enabled: false) }
+
+    assert_includes error.message, 'tpm_enabled'
+    assert_equal 0, cr2.client.call_count(:set_scvmm_vm)
+  end
+
+  def test_the_save_disables_tpm_on_an_off_machine
+    cr = build_scvmm_cr(
+      get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off,
+                                   generation: :UEFI, tpm_enabled: true } },
+      set_scvmm_vm: { id: VM_GUID }
+    )
+
+    cr.save_vm(VM_GUID, tpm_enabled: false)
+
+    assert_equal false, cr.client.last_kwargs(:set_scvmm_vm)[:tpm_enabled]
+    assert_equal 1, cr.client.call_count(:set_scvmm_vm)
   end
 
   # ---- the finisher: reconcile, grants, deferred power ------------------------------

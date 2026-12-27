@@ -11,7 +11,7 @@ module ForemanHyperv
     # riding a running machine refuses, naming the setting — never an
     # auto-stop.
     SCVMM_VM_OFF_KEYS = %i[
-      dynamic_memory_enabled memory_minimum memory_maximum highly_available preferred_owners
+      dynamic_memory_enabled memory_minimum memory_maximum highly_available preferred_owners tpm_enabled
     ].freeze
 
     HA_CLUSTER_REFUSAL =
@@ -36,6 +36,8 @@ module ForemanHyperv
     VM_OFF_RUNNING_REFUSAL =
       N_('The settings %{keys} apply only while the machine is off; it is running, and the edit is ' \
          'refused rather than auto-stopping it. Stop the machine, then edit it.')
+    TPM_GENERATION_REFUSAL =
+      N_('TPM requires Generation 2 (UEFI); the requested change was refused and nothing was changed.')
 
     # The form's three-state ask (blank is Automatic): nil for the absent
     # form, the boolean for a named one.
@@ -78,6 +80,7 @@ module ForemanHyperv
     # the bounds gate re-checks the effective values, and the VM-off rule
     # refuses a change riding a running machine.
     def scvmm_settings_changes(changes, vm, attr)
+      scvmm_tpm_change(changes, vm, attr)
       scvmm_dynamic_memory_changes(changes, vm, attr)
       scvmm_highly_available_changes(changes, vm, attr)
       scvmm_preferred_owner_changes(changes, vm, attr)
@@ -85,6 +88,36 @@ module ForemanHyperv
     end
 
     private
+
+    def scvmm_tpm_requested?(attr)
+      scvmm_tri_state(attr[:tpm_enabled]) == true
+    end
+
+    # A disabled TPM rides only on a template clone, whose inherited state fog
+    # cannot read back; a blank machine inherits the setting from SCVMM.
+    def scvmm_tpm_create_value(attr)
+      requested = scvmm_tri_state(attr[:tpm_enabled])
+      return true if requested == true
+      return false if requested == false && attr[:vm_template_id].present?
+
+      nil
+    end
+
+    def scvmm_tpm_change(changes, vm, attr)
+      requested = scvmm_tri_state(attr[:tpm_enabled])
+      return if requested.nil?
+
+      scvmm_refuse_tpm_generation!(vm.generation) if requested
+      return if requested == Foreman::Cast.to_bool(vm.tpm_enabled)
+
+      changes[:tpm_enabled] = requested
+    end
+
+    def scvmm_refuse_tpm_generation!(generation)
+      return if generation.to_s == '2' || generation.to_s.casecmp('uefi').zero?
+
+      raise ForemanHyperv::OperationRefused, _(TPM_GENERATION_REFUSAL)
+    end
 
     # The whole-MB conversion the wire's own parameter names carry (the rows
     # answer bytes).

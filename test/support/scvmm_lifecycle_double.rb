@@ -27,7 +27,7 @@ module TestSupport
     # settings fields included, so the settings gates diff a real row.
     %i[name notes memory_startup processor_count generation state
        dynamic_memory_enabled memory_minimum memory_maximum
-       highly_available preferred_owners host_cluster_name path].each do |field|
+       highly_available preferred_owners host_cluster_name path tpm_enabled].each do |field|
       define_method(field) { row[field] }
     end
 

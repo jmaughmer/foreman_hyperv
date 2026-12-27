@@ -92,25 +92,11 @@ module ForemanHyperv
       deep_update_required = proc do |path, old, new|
         old.merge(new) do |k, old_v, new_v|
           k_path = path + [k]
-          if %i[allowed_vlan_ids secondary_vlan_ids].include?(k)
-            old_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(old_v.to_s))
-            new_v = Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(new_v.to_s))
-          end
-
-          if k == :preferred_owners
-            # A multiple select always submits one blank entry as well.
-            old_v = Array(old_v).reject(&:blank?)
-            new_v = Array(new_v).reject(&:blank?)
-          end
-
+          old_v, new_v = normalize_diff_pair(k, old_v, new_v)
           if old_v.is_a?(Hash) && new_v.is_a?(Hash)
             deep_update_required.call(k_path, old_v, new_v)
           elsif old_v.to_s != new_v.to_s
-            Rails.logger.debug do
-              "Scheduling compute instance update because #{k_path.join('.')} " \
-                "changed it's value from '#{old_v}' (#{old_v.class}) " \
-                "to '#{new_v}' (#{new_v.class})"
-            end
+            log_compute_update_diff(k_path, old_v, new_v)
             return true
           end
           new_v
@@ -119,6 +105,34 @@ module ForemanHyperv
       deep_update_required.call([], old_cmp, new_cmp)
 
       false
+    end
+
+    def normalize_diff_pair(key, old_v, new_v)
+      case key
+      when :allowed_vlan_ids, :secondary_vlan_ids
+        [normalize_vlan_diff_list(old_v), normalize_vlan_diff_list(new_v)]
+      when :tpm_enabled
+        [Foreman::Cast.to_bool(old_v), Foreman::Cast.to_bool(new_v)]
+      when :preferred_owners
+        # A multiple select always submits one blank entry as well.
+        [Array(old_v).reject(&:blank?), Array(new_v).reject(&:blank?)]
+      else
+        [old_v, new_v]
+      end
+    end
+
+    def normalize_vlan_diff_list(value)
+      Fog::Hyperv::Compute::NetworkAdapterVlan.render_vlan_list(
+        FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(value.to_s)
+      )
+    end
+
+    def log_compute_update_diff(path, old_v, new_v)
+      Rails.logger.debug do
+        "Scheduling compute instance update because #{path.join('.')} " \
+          "changed it's value from '#{old_v}' (#{old_v.class}) " \
+          "to '#{new_v}' (#{new_v.class})"
+      end
     end
 
     # The structural edits: a removed or a new volume/interface schedules the

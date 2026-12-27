@@ -138,8 +138,8 @@ module ForemanHyperv
 
     private
 
-    # Schedules the wait for the create job. The cloud, high availability and the preferred
-    # owners go with it, because New-SCVirtualMachine cannot set them.
+    # Schedules the wait for the create job. The cloud, high availability,
+    # preferred owners and TPM ask go with it, because New-SCVirtualMachine cannot set them.
     # rubocop:disable-next Metrics/ParameterLists -- the wait's frozen input vocabulary names each field
     def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
       ForemanTasks.async_task(
@@ -157,7 +157,8 @@ module ForemanHyperv
       {
         cloud: attr[:cloud_id].presence,
         highly_available: scvmm_tri_state(attr[:highly_available]),
-        preferred_owners: scvmm_owner_list(attr[:preferred_owners]).presence
+        preferred_owners: scvmm_owner_list(attr[:preferred_owners]).presence,
+        tpm_enabled: scvmm_tpm_create_value(attr)
       }.compact
     end
 

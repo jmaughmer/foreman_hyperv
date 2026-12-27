@@ -67,14 +67,6 @@ module FogExtensions
         firmware.secure_boot == :On
       end
 
-      # SCVMM never carries a vTPM (the frozen verb surface refuses the key), so
-      # nil is the honest answer; direct mode rides fog's security read.
-      def tpm_enabled
-        return nil if service&.scvmm?
-
-        super
-      end
-
       # Core reads this through pretty_vm_attrs (compute_attribute.rb names it a
       # FogExtensions expectation for every resource) to label the compute
       # attribute; without it the label silently blanks.

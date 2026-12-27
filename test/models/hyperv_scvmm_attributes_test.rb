@@ -217,9 +217,9 @@ class HypervScvmmAttributesTest < ActiveSupport::TestCase
     current_bytes = 16_000 * 1_048_576
     old = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => current_bytes } } }
     same = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => current_bytes.to_s,
-                                                 'size_mb' => '16000' } } }
+                                                'size_mb' => '16000' } } }
     larger = { 'volumes_attributes' => { '0' => { 'id' => DISK_ID, 'size' => current_bytes.to_s,
-                                                   'size_mb' => '20000' } } }
+                                                  'size_mb' => '20000' } } }
 
     cr = ForemanHyperv::Hyperv.new
     assert_not cr.update_required?(old, same)
@@ -262,15 +262,14 @@ class HypervScvmmAttributesTest < ActiveSupport::TestCase
     assert_equal [:scvmm?], service.calls, 'the SCVMM adapter branch read no VLAN setting'
   end
 
-  # The SCVMM fabric carries no secure-boot or vTPM column: nil is the honest
-  # "not read on this channel", and neither firmware nor security is dialed.
-  def test_an_scvmm_server_answers_no_firmware_or_security_fact
+  # SCVMM reads TPM from its row, while secure boot remains unread; neither association is dialed.
+  def test_an_scvmm_server_reads_tpm_without_dialing_security
     service = ScvmmWireDouble.new(scvmm: true)
-    server = Fog::Hyperv::Compute::Server.new(service: service, name: 'vm-1',
-                                              generation: :UEFI, id: VM_GUID)
+    server = Fog::Hyperv::Compute::Server.new(service: service, name: 'vm-1', generation: :UEFI,
+                                              id: VM_GUID, tpm_enabled: true)
 
     assert_nil server.secure_boot_enabled
-    assert_nil server.tpm_enabled
+    assert server.tpm_enabled
     assert_equal %i[scvmm? scvmm?], service.calls, 'the SCVMM server dialed no firmware/security read'
   end
 

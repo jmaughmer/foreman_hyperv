@@ -507,6 +507,12 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     end
     assert_includes volume, 'host_compute_attributes_size_mb',
                     'the SCVMM disk row submits an explicit MB value'
+    assert_includes base, 'host_compute_attributes_tpm_enabled',
+                    'the SCVMM form renders the TPM checkbox'
+    assert_includes base, 'Virtual TPM', 'the TPM checkbox carries the direct mode label'
+    tpm_tags = base.scan(/<input[^>]*>/).select { |tag| tag.include?('[tpm_enabled]') }
+    assert tpm_tags.any? { |tag| tag.include?('type="checkbox"') && tag.include?('value="true"') },
+           'the TPM checkbox submits the true vocabulary'
   end
 
   # The OpenStruct leg above answers every method — the shape that hid the
@@ -584,8 +590,9 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                  'the fresh disk row renders pre-populated with lun 0')
     assert_includes hdd_html, 'Bus 0, LUN 1 is reserved for the boot-disk DVD drive',
                     'the form warns that bus 0 lun 1 belongs to the DVD drive'
-    partial_source = File.read(ForemanHyperv::Engine.root.join(
-                                 'app/views/compute_resources_vms/form/hyperv/_volume.html.erb'))
+    partial_source = File.read(
+      ForemanHyperv::Engine.root.join('app/views/compute_resources_vms/form/hyperv/_volume.html.erb')
+    )
     assert_includes partial_source, "javascript_include_tag('foreman_hyperv/volume_defaults.js')",
                     'the row carries the disk numbering script'
     assert_includes hdd_html, 'vm_volumes_attributes_new_volumes_disk_type',

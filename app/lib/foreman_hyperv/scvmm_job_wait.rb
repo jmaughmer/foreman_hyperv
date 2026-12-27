@@ -166,14 +166,15 @@ module ForemanHyperv
     end
 
     # The post-create settings ride the payload: the cloud the create rated
-    # with, the HA ask, and the ordered preferred owners. Key-indifferent:
+    # with, the HA ask, ordered preferred owners, and TPM ask. Key-indifferent:
     # serialization may answer either spelling; an absent ask rides no key.
     def scvmm_post_create_settings
       payload = (input[:post_create_payload] || {}).with_indifferent_access
       {
         cloud: payload[:cloud],
         highly_available: payload[:highly_available],
-        preferred_owners: payload[:preferred_owners]
+        preferred_owners: payload[:preferred_owners],
+        tpm_enabled: payload[:tpm_enabled]
       }.compact
     end
 

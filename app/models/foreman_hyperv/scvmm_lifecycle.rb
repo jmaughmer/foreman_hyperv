@@ -15,9 +15,6 @@ module ForemanHyperv
       N_('Secure Boot is a Generation 2 machine setting: the machine is a Generation 1 machine, so the ' \
          'secure boot change was refused, not dropped, and nothing was changed.')
 
-    # Settings SCVMM cannot change, refused instead of dropped. Only true is refused, because
-    # core's rollback sends false.
-    SCVMM_UNSUPPORTED_VM_KEYS = %i[tpm_enabled].freeze
     # Keys the create reads ONLY nested (interfaces_attributes rows): a flat
     # top-level row key is refused naming the nesting, never dropped.
     SCVMM_FLAT_NIC_KEYS = %i[
@@ -26,9 +23,6 @@ module ForemanHyperv
       ipv6_address_type ipv6_address_pool_id vlan_enabled vlan_id
     ].freeze
 
-    UNSUPPORTED_KEY_REFUSAL =
-      N_('The SCVMM control plane cannot carry %{key} for a virtual machine on this compute resource; ' \
-         'the setting was refused, not dropped, and nothing was changed.')
     FLAT_NIC_KEY_REFUSAL =
       N_('SCVMM network adapter setting %{key} must be nested under interfaces_attributes, not at the ' \
          'top level of the VM payload; the request was refused so nothing is silently dropped.')
@@ -63,7 +57,7 @@ module ForemanHyperv
 
       apply_firmware_attributes(attr)
       scvmm_refuse_secure_boot_generation!(attr[:generation].to_i) if attr.key?(:secure_boot_enabled)
-      scvmm_refuse_unsupported_vm_keys!(attr)
+      scvmm_validate_create_tpm!(attr)
       scvmm_refuse_flat_nic_keys!(attr)
       # The direct twin's completeness check — an explicit zero refuses here
       # instead of falling to the SCVMM server's own defaults.
@@ -88,7 +82,6 @@ module ForemanHyperv
       # SCVMM does not report Secure Boot to the form, so only an explicit choice may write it.
       secure_boot_chosen = attr[:foreman_firmware].to_s == 'uefi_secure_boot'
       attr = apply_firmware_attributes(attr, set_generation: false) if secure_boot_chosen
-      scvmm_refuse_unsupported_vm_keys!(attr)
       scvmm_refuse_flat_nic_keys!(attr)
       attr.delete :start
 
@@ -132,16 +125,8 @@ module ForemanHyperv
 
     private
 
-    # Only a true ask refuses: Foreman's rollback sends the false form again.
-    def scvmm_refuse_unsupported_vm_keys!(attr)
-      key = SCVMM_UNSUPPORTED_VM_KEYS.find { |k| Foreman::Cast.to_bool(attr[k]) }
-      return unless key
-
-      raise ForemanHyperv::OperationRefused, format(_(UNSUPPORTED_KEY_REFUSAL), key: key)
-    end
-
-    # A dedicated refusal, not UNSUPPORTED_KEY_REFUSAL: SCVMM DOES carry these
-    # keys — nested. The form nests (the core wrapper owns the shape); only a
+    # A dedicated refusal: SCVMM DOES carry these keys — nested.
+    # The form nests (the core wrapper owns the shape); only a
     # hand-built flat payload lands here, and its NIC intent must not drop
     # silently at the nested-reading gate.
     def scvmm_refuse_flat_nic_keys!(attr)
@@ -149,6 +134,19 @@ module ForemanHyperv
       return unless key
 
       raise ForemanHyperv::OperationRefused, format(_(FLAT_NIC_KEY_REFUSAL), key: key)
+    end
+
+    # A clone inherits its generation from the template; a blank VM carries the
+    # request's generation, including an absent one.
+    def scvmm_validate_create_tpm!(attr)
+      return unless scvmm_tpm_requested?(attr)
+
+      if attr[:vm_template_id].present?
+        template = scvmm_find(scvmm_vm_templates, attr[:vm_template_id])
+        scvmm_refuse_tpm_generation!(template[:generation]) if template && template[:generation].present?
+      else
+        scvmm_refuse_tpm_generation!(attr[:generation])
+      end
     end
 
     # ONE shell: the compound create. A sentinel refusal or a miss re-raises
@@ -180,6 +178,7 @@ module ForemanHyperv
         generation: attr[:vm_template_id].presence ? nil : attr[:generation],
         secure_boot_enabled: scvmm_secure_boot_enabled(attr),
         secure_boot_template: scvmm_secure_boot_template(attr),
+        tpm_enabled: scvmm_tpm_create_value(attr),
         description: attr[:notes].presence,
         memory: scvmm_memory_mb(attr),
         dynamic_memory_enabled: scvmm_tri_state(attr[:dynamic_memory_enabled]),

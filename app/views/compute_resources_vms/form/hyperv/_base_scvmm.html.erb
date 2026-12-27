@@ -46,7 +46,8 @@
              help_inline: _('A host group xor a cloud scopes the create; naming one clears the other.') %>
 <%= select_f f, :vm_host, host_choices, :first, :last, { include_blank: true },
              label: _('Host'), disabled: !new_host,
-             help_inline: _('Leave blank to let SCVMM rate the scope\'s hosts and place the machine on the best-rated one.') %>
+             help_inline: _('Leave blank to let SCVMM rate the scope\'s hosts and place the machine on the ' \
+                            'best-rated one.') %>
 <%= text_f f, :placement_path, label: _('Placement path'), disabled: !new_host,
            help_block: _('The placement path a host-deployed create lands on — the machine\'s configuration home. ' \
                          'Blank lets SCVMM pick: the roomiest free volume on the target\'s cluster, or the first ' \
@@ -62,8 +63,9 @@
 <%= select_f f, :preferred_owners, owner_choices, :to_s, :to_s,
              { selected: Array(f.object.preferred_owners) },
              { multiple: true, label: _('Preferred owners'), label_size: 'col-md-2',
-               help_inline: _('Nodes the cluster may run this machine on, in failover priority order. To allow any ' \
-                              'node again, clear the list in the VMM console. Applies only while the machine is off.') } -%>
+               help_inline: _('Nodes the cluster may run this machine on, in failover priority order. To allow ' \
+                              'any node again, clear the list in the VMM console. Applies only while the ' \
+                              'machine is off.') } -%>
 <% end -%>
 
 <%# What the machine is made from: a template clone, or a blank machine on a
@@ -71,30 +73,38 @@
 <%= select_f f, :vm_template_id, template_choices, :first, :last, { include_blank: true },
              label: _('VM template'), disabled: !new_host,
              data: { 'scvmm-locked': !new_host },
-             help_inline: _('Clone the machine from a library template; a clone\'s generation comes from its template.') %>
+             help_inline: _('Clone the machine from a library template; a clone\'s generation comes from its ' \
+                            'template.') %>
 <%= select_f f, :hardware_profile_id, profile_choices, :first, :last, { include_blank: true },
              label: _('Hardware profile'), disabled: !new_host,
              data: { 'scvmm-locked': !new_host },
              help_inline: _('The hardware profile a blank machine is created with.') %>
 <%= select_f f, :storage_classification_id, classification_choices, :first, :last, { include_blank: true },
              label: _('Storage classification'), disabled: !new_host,
-             help_inline: _('The storage classification the machine\'s disks are governed by; the fabric must name it.') %>
+             help_inline: _('The storage classification the machine\'s disks are governed by; the fabric must ' \
+                            'name it.') %>
 
 <%= render partial: 'compute_resources_vms/form/hyperv/firmware',
            locals: { f: f, compute_resource: compute_resource, new_vm: new_vm } %>
-<%# TPM is the one ask the frozen verbs cannot carry — no parameter exists on
-    any New/Set set on the wire — so the form never renders what every save
-    would refuse naming the key. Dynamic memory, the HA ask, and the preferred
-    owners ride the create/finish/set verbs, gated by the fabric. -%>
+<%= checkbox_f f, :tpm_enabled, {
+  help_inline: _('Add a virtual TPM module to this Generation 2 VM.'),
+  label: _('Virtual TPM'),
+  label_help: _('Only compatible with UEFI firmware.'),
+  label_size: 'col-md-2'
+}, 'true', 'false' %>
 <%= render partial: 'compute_resources_vms/form/hyperv/boot_disk_and_memory',
            locals: { f: f, compute_resource: compute_resource } %>
-<%= select_f f, :highly_available, [['', _('Automatic (clustered host + CSV)')], ['true', _('Yes')], ['false', _('No')]], :first, :last,
+<%= select_f f, :highly_available,
+             [['', _('Automatic (clustered host + CSV)')], ['true', _('Yes')], ['false', _('No')]], :first, :last,
              { selected: f.object.highly_available.nil? ? '' : f.object.highly_available.to_s },
              { label: _('Highly available'),
                help_inline: _('Whether the cluster fails this machine over; Automatic lets SCVMM decide from ' \
                               'the placement. Applies only while the machine is off.') } %>
 
-<% checked = params[:host] && params[:host][:compute_attributes] && params[:host][:compute_attributes][:start] || '1' -%>
-<%= checkbox_f f, :start, { checked: (checked == '1'), help_inline: _("Power ON this machine"), label: _('Start'), label_size: "col-md-2"} if new_host && controller_name != "compute_attributes" %>
+<% checked = params[:host] && params[:host][:compute_attributes] &&
+             params[:host][:compute_attributes][:start] || '1' -%>
+<%= checkbox_f f, :start, { checked: (checked == '1'), help_inline: _("Power ON this machine"),
+                            label: _('Start'), label_size: "col-md-2" } if new_host &&
+                              controller_name != "compute_attributes" %>
 
 <%= textarea_f f, :notes, rows: '3', label: _('Notes') %>

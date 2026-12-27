@@ -58,10 +58,10 @@
 - Refuse to remove the primary or provisioning interface of a managed host before
   the machine is changed. Foreman refused it only after the adapter was gone.
 - Carry the machine settings the control plane can: dynamic memory (with its
-  minimum and maximum), the high-availability ask, and the cluster's preferred
-  owners (in the cluster's priority order, never sorted). TPM is refused
-  everywhere — the wire carries no parameter for it — rather than silently
-  dropped.
+  minimum and maximum), the high-availability ask, the cluster's preferred
+  owners (in the cluster's priority order, never sorted), and virtual TPM in
+  SCVMM mode. SCVMM TPM requires Generation 2, a machine that is off for
+  changes, and SCVMM support for the `TPMEnabled` cmdlet parameter.
 - Keep Secure Boot as it is when an SCVMM machine is saved from the web form.
   The form cannot show the current setting, and it used to turn Secure Boot off
   on every save. Choosing UEFI Secure Boot still turns it on.
@@ -171,8 +171,8 @@
 ### Safety valves and known boundaries
 
 - The warm-session pool ships switched off (hyperv_keep_session).
-- TPM ships refused on every surface: the SCVMM wire carries no parameter for
-  it, and the plugin refuses the ask naming the key rather than dropping it.
+- SCVMM virtual TPM requires Generation 2, a machine that is off for changes,
+  and SCVMM support for the `TPMEnabled` cmdlet parameter.
 - Template (image) provisioning is not part of this release: the capability
   stays off until its guest-OS-profile surface is verified against a live
   SCVMM server.

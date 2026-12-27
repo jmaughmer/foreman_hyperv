@@ -236,6 +236,18 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
                  'the failover priority order rides verbatim — never sorted'
   end
 
+  def test_the_tpm_ask_rides_the_finishers_call
+    action = build_action(post_create_payload: { tpm_enabled: true })
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' }, finish: VM_ID
+                           ))
+
+    action.run
+
+    settings = compute.calls_for(:finish_job_wait).first[2][:settings]
+    assert_equal true, settings[:tpm_enabled]
+  end
+
   def test_a_succeed_with_info_job_is_a_terminal_success
     action = build_action
     with_compute(ScvmmWaitComputeDouble.new(
