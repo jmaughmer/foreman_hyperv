@@ -2,11 +2,13 @@
 
 module ForemanHyperv
   # How to reach a node: which name or address to use, and with which client. The caller gives the
-  # order of the rungs, because the callers differ on purpose:
+  # rungs, or takes ORDER, where the operator's line wins:
   #   :endpoint   the node is the one the compute resource itself connects to
   #   :override   the operator's NODE = host[:port] line
   #   :discovery  the address the cluster or the SCVMM fabric gives; refuses when there is none
   class NodeRouting
+    ORDER = %i[override endpoint discovery].freeze
+
     NODE_ENDPOINT_REFUSAL =
       N_('Refusing to reach a cluster node through %{endpoint}: the composed ' \
          'per-node endpoint uses a transport this plugin has not validated. Only ' \
@@ -65,7 +67,7 @@ module ForemanHyperv
     end
 
     # The first rung that has an answer, or nil when none has.
-    def resolve(node, order:)
+    def resolve(node, order: ORDER)
       order.each do |rung|
         route = send(:"#{rung}_route", node)
         return route if route

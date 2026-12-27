@@ -61,7 +61,7 @@ module ForemanHyperv
       # The ladder speaks the canonical lower node name; every lane keys lower.
       owner = node_name.to_s.strip.downcase
       drop_hypervisor_list_unless_named(owner)
-      route = node_routing.resolve(owner, order: %i[override endpoint discovery])
+      route = node_routing.resolve(owner)
       logger.info "Virtual machine #{uuid} is owned by cluster node #{owner}, reading it there (#{route.rung})"
       vm = route.client.servers.get(uuid, computer_name: route.identity_host)
       cache_cluster_route(uuid, owner)

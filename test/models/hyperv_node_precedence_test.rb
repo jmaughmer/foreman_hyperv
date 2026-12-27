@@ -2,8 +2,8 @@
 
 require 'test_helper'
 
-# Which address each caller uses for a node. The order differs by caller on purpose, and it shows
-# when an override names the node that the compute resource itself connects to.
+# Which address each caller uses for a node. It matters when an override names the node that the
+# compute resource itself connects to: the operator wrote the override, so it wins.
 class HypervNodePrecedenceTest < ActiveSupport::TestCase
   VM_ID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
   ENDPOINT = 'node1.example.com'
@@ -81,7 +81,7 @@ class HypervNodePrecedenceTest < ActiveSupport::TestCase
     assert_equal [['endpoint', ENDPOINT]], @reads
   end
 
-  test 'the console uses the endpoint first, then the override, then the cluster address' do
+  test 'the console uses the override first, then the endpoint, then the cluster address' do
     hosts = %w[NODE1 NODE2 NODE3].map do |owner|
       cr = build_cr
       cr.expects(:client_for_node).never
@@ -90,7 +90,16 @@ class HypervNodePrecedenceTest < ActiveSupport::TestCase
       cr.console(VM_ID)[:host]
     end
 
-    assert_equal [ENDPOINT, '192.0.2.102', '192.0.2.3'], hosts
+    assert_equal ['192.0.2.101', '192.0.2.102', '192.0.2.3'], hosts
+  end
+
+  test 'the console of the endpoint node without an override uses the endpoint' do
+    cr = build_cr
+    cr.hyperv_node_overrides = nil
+    cr.stubs(:find_vm_by_uuid)
+      .returns(stub(ready?: true, id: VM_ID, name: 'web1', computer_name: 'NODE1', clustered?: true))
+
+    assert_equal ENDPOINT, cr.console(VM_ID)[:host]
   end
 
   test 'the machine search leaves the endpoint node out, override or not' do

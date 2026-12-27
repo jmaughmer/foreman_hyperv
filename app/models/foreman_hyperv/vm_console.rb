@@ -97,7 +97,7 @@ module ForemanHyperv
     def resolve_direct_console_address(vm, owner)
       return [endpoint_host_name, nil] if endpoint_host_name.present? && standalone_endpoint_vm?(vm)
 
-      [node_routing.resolve(owner, order: %i[endpoint override discovery]).identity_host, nil]
+      [node_routing.resolve(owner).identity_host, nil]
     end
 
     def standalone_endpoint_vm?(vm)
