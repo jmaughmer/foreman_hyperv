@@ -34,6 +34,12 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     rescue LoadError
       skip 'mocha is not available outside the Foreman bundle.'
     end
+    @previous_cache = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+  end
+
+  def teardown
+    Rails.cache = @previous_cache if @previous_cache
   end
 
   # One network adapter as the plugin sees it: the two attributes it writes,
@@ -216,10 +222,64 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     assert_equal [0, []], [vm.network_adapters.all_calls, vm.calls], 'a placed machine is not read or run again'
   end
 
+  # Both read the inventories before either machine exists, and both walks start
+  # at the same address.
+  def test_two_overlapping_creates_pick_different_macs
+    first, = create([{}, {}])
+    second, = create([{}, {}])
+
+    assert_equal walk(4), first.macs + second.macs
+  end
+
+  def test_an_overlapping_create_skips_a_mac_another_one_registered
+    create([{ mac: walk(1).first }])
+    other, = create([{}])
+
+    assert_equal [walk(2).last], other.macs
+  end
+
+  def test_a_registered_mac_is_used_even_when_another_create_claimed_it
+    claimed, = create([{}])
+    again, = create([{ mac: claimed.macs.first }])
+
+    assert_equal claimed.macs, again.macs
+  end
+
+  def test_the_walk_after_the_create_claims_too
+    ranges = [UNREADABLE, [RANGE_MIN, RANGE_MAX]]
+    nics = Array.new(2) { NicDouble.new(dynamic: true) }
+    nics.each { |nic| create([{}], nics: [nic], ranges: ranges) }
+
+    assert_equal walk(2), nics.map(&:mac_address)
+  end
+
+  def test_a_dead_cache_still_creates_a_machine
+    dead = ActiveSupport::Cache::MemoryStore.new
+    dead.define_singleton_method(:write) { |*, **| false }
+    broken = ActiveSupport::Cache::MemoryStore.new
+    broken.define_singleton_method(:write) { |*, **| raise 'the cache is down' }
+
+    [dead, broken, ActiveSupport::Cache::NullStore.new].each do |cache|
+      Rails.cache = cache
+      fog, = create([{}, {}])
+
+      assert_equal walk(2), fog.macs
+    end
+  end
+
+  def test_a_range_with_only_claimed_addresses_is_still_used
+    2.times do
+      fog, vm = create([{}], ranges: [[RANGE_MIN, RANGE_MIN]])
+
+      assert_equal [[RANGE_MIN], []], [fog.macs, vm.calls], 'a claim never sends a machine into the restart'
+    end
+  end
+
   def test_no_two_adapters_share_a_mac_whichever_row_carries_the_registered_one
     registered, following = walk(2)
 
     [[{}, { mac: registered }], [{ mac: registered }, {}]].each do |rows|
+      Rails.cache.clear
       fog, = create(rows)
 
       assert_equal [registered, following].sort, fog.macs.sort
@@ -279,6 +339,8 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     taken, tried = walk(20 + limit).each_slice(20).to_a.then { |head, *rest| [head, rest.flatten] }
     ranges = [UNREADABLE, [RANGE_MIN, RANGE_MAX]]
 
+    # Both creates have to walk the same addresses, so nothing keeps a claim.
+    Rails.cache = ActiveSupport::Cache::NullStore.new
     last_one = NicDouble.new(dynamic: true, refuse: tried[0..-2])
     _fog, vm = create([{}], nics: [last_one], ranges: ranges, host_macs: taken)
     assert_equal [tried, []], [last_one.save_attempts, vm.calls]

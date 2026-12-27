@@ -23,8 +23,21 @@ class HypervMacAllocatorTest < ActiveSupport::TestCase
     skip 'Needs a booted Foreman (rake test:plugins).' unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
   end
 
-  def allocator(size: 256, taken: [], seed: 'web01')
-    ForemanHyperv::MacAllocator.new([FIRST, FIRST + size - 1], taken: taken, seed: seed)
+  # Claims that refuse the addresses in +held+ and remember what was shared.
+  class Claims
+    attr_reader :shared
+
+    def initialize(held = [])
+      @held = held
+      @shared = []
+    end
+
+    def take(mac) = @held.exclude?(mac)
+    def share(mac) = @shared << mac
+  end
+
+  def allocator(size: 256, taken: [], seed: 'web01', claims: Claims.new)
+    ForemanHyperv::MacAllocator.new([FIRST, FIRST + size - 1], taken: taken, seed: seed, claims: claims)
   end
 
   # Everything the allocator still has, in its order.
@@ -55,6 +68,15 @@ class HypervMacAllocatorTest < ActiveSupport::TestCase
 
   def test_a_full_or_unknown_range_answers_nil
     assert_nil allocator(size: 2, taken: [mac(0), mac(1)]).next_free
-    assert_nil ForemanHyperv::MacAllocator.new(nil, taken: [], seed: 'web01').next_free
+    assert_nil ForemanHyperv::MacAllocator.new(nil, taken: [], seed: 'web01', claims: Claims.new).next_free
+  end
+
+  def test_an_address_another_create_claimed_is_the_last_resort
+    claims = Claims.new([mac(1), mac(2)])
+
+    offered = drain(allocator(size: 4, taken: [mac(0)], claims: claims))
+
+    assert_equal [mac(3), mac(1), mac(2)], offered.first(1) + offered.drop(1).sort
+    assert_equal [mac(1), mac(2)], claims.shared.sort
   end
 end

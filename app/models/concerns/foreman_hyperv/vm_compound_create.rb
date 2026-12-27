@@ -176,7 +176,9 @@ module ForemanHyperv
       # may hold the address that an earlier row would get.
       registered = interfaces.map { |iface| registered_mac(iface) }
       taken = mac_inventory_on(build_client) + assigned_macs_on_this_resource + registered
-      allocator = MacAllocator.new(host_mac_range(build_client), taken: taken, seed: machine_name)
+      claims = MacClaims.new(logger)
+      registered.compact.each { |mac| claims.take(mac) }
+      allocator = MacAllocator.new(host_mac_range(build_client), taken: taken, seed: machine_name, claims: claims)
       registered.map { |mac| mac || allocator.next_free }
     end
 

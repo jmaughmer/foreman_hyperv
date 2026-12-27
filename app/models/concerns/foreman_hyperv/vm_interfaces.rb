@@ -187,7 +187,7 @@ module ForemanHyperv
       end
 
       taken = adapters.map(&:mac_address) + mac_inventory_on(vm.service) + assigned_macs_on_this_resource
-      allocator = MacAllocator.new(bounds, taken: taken, seed: vm.name)
+      allocator = MacAllocator.new(bounds, taken: taken, seed: vm.name, claims: MacClaims.new(logger))
       unplaced = adapters.select(&:dynamic_mac_address_enabled).reject { |nic| pin_static_mac(nic, allocator) }
       populate_macs_by_restart(vm) if unplaced.any?
     end

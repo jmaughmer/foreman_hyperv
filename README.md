@@ -117,6 +117,22 @@ Do bear in mind that this is still very early in development, so plenty of issue
   wait polls (60–7200 s, default 1800); it must sit strictly below the
   effective operation wait.
 
+### Static MAC addresses
+
+Every adapter is static. It gets the MAC registered in Foreman, or a free one from
+the host's own range. Creates that run at the same time keep apart by claiming an
+address in `Rails.cache` for one hour, so the range should hold more addresses than
+the machines you create in an hour. How well that works depends on the cache store:
+
+* **Redis** — no two creates get the same address.
+* **File store** — the check and the write are two steps, so two creates that claim
+  within the same moment can still collide. All Foreman processes must share the
+  directory.
+* A store private to one process protects only that process.
+
+SCVMM creates take their address from an SCVMM pool and are not covered, and neither
+is anything else that creates machines on the same host.
+
 ### Cluster versus stand-alone endpoints
 
 Cluster membership is detected, not configured, from the endpoint's own reads;
