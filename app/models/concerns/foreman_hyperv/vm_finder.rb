@@ -3,18 +3,11 @@
 module ForemanHyperv
   # Finder routing, bootdisk ride stand-in, power-window lazy route proxy,
   # and Foreman core's ActiveRecord::RecordNotFound miss contract.
-  #
-  # The core read rides ComputeResource's own method — an include-time alias
-  # would depend on which module installed over find_vm_by_uuid first.
   module VMFinder
     extend ActiveSupport::Concern
 
     def find_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
-      # A live ride answers every caller (its start defers, and task liveness bounds
-      # it); the status window answers the badge's timeout span from the fleet
-      # snapshot — one read per fleet, never per machine, in every mode; a warm
-      # route answers lazily only inside PowerManager::Virt's 15 s constructor.
       machine = bootdisk_ride_machine(uuid)
       return machine if machine
       return ForemanHyperv::StatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
@@ -25,8 +18,7 @@ module ForemanHyperv
       core_miss_contract { node ? read_routed_vm(uuid, node) : find_real_vm_by_uuid(uuid) }
     end
 
-    # The node read itself: the ride's own steps and the ride's stand-in
-    # decide on this real read, never on the claim.
+    # Direct host read used by bootdisk steps and proxies, bypassing stand-ins.
     def find_real_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       find_vm_by_uuid_core(uuid)
@@ -34,8 +26,7 @@ module ForemanHyperv
       vm_from_cluster_owner(uuid) || vm_on_another_node(uuid) || raise(e)
     end
 
-    # The machine a change acts on: always the real read, never a stand-in.
-    # A miss counts only when every node answered.
+    # Always reads the real machine before mutations; misses fail if a node went unanswered.
     def find_vm_for_change(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       node = cluster_route_identity(uuid)
@@ -48,6 +39,8 @@ module ForemanHyperv
     private
 
     def bootdisk_ride_machine(uuid)
+      return bootdisk_ride.machine_proxy(uuid) if bootdisk_ride.respond_to?(:machine_proxy)
+
       ForemanHyperv::BootdiskRideMachine.new(self, uuid) if live_bootdisk_ticket(uuid)
     end
 

@@ -398,6 +398,45 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal "D:\\VMs\\#{ISO_NAME}", attach[2]
   end
 
+  def test_a_machine_with_a_traversal_in_its_location_refuses_before_the_wire
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(
+      UUID, control: control, path: 'C:\\ClusterStorage\\Volume1\\..\\..\\Windows\\System32\\web1'
+    )
+    node = build_ride(cr)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+
+    error = assert_raises(ArgumentError) { cr.iso_attach(ISO_NAME, UUID) }
+    assert_includes error.message, 'no usable storage root'
+    assert_empty node.calls, 'the refusal lands before any node call'
+  end
+
+  def test_a_machine_with_a_forward_slash_in_its_location_refuses_before_the_wire
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(
+      UUID, control: control, path: 'C:/ClusterStorage/Volume1/web1'
+    )
+    node = build_ride(cr)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+
+    error = assert_raises(ArgumentError) { cr.iso_attach(ISO_NAME, UUID) }
+    assert_includes error.message, 'no usable storage root'
+    assert_empty node.calls
+  end
+
+  def test_a_machine_with_control_characters_in_its_location_refuses_before_the_wire
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(
+      UUID, control: control, path: "C:\\ClusterStorage\\Volume1\n\\web1"
+    )
+    node = build_ride(cr)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+
+    error = assert_raises(ArgumentError) { cr.iso_attach(ISO_NAME, UUID) }
+    assert_includes error.message, 'no usable storage root'
+    assert_empty node.calls
+  end
+
   # ---- the refresh sync: attach mandatory, eject best-effort --------------------
 
   def test_a_failed_attach_refresh_raises_and_names_the_step
@@ -528,7 +567,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal({ id: UUID }, control.last_kwargs(:refresh_scvmm_vm))
     assert_equal({ id: UUID }, control.last_kwargs(:start_scvmm_vm))
     assert_equal 1, machine.starts, 'the deferred power-on rode once the media was mounted'
-    assert_equal "#{CSV_ROOT}\\#{ISO_NAME}", Rails.cache.read(ATTACH_KEY),
+    assert_equal "#{CSV_ROOT}\\#{ISO_NAME}", cr.bootdisk_ride.read_attach_path(UUID),
                  'the attach path is recorded under the resolved id; the eject reads it under the host uuid'
     assert_equal SCVMM_ID.downcase, Rails.cache.read(ALIAS_KEY),
                  'the reconciled identity aliases the frozen one for every later lookup'
@@ -755,6 +794,43 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr.stubs(:sleep)
     # The deadline rides the monotonic clock: the first read sets it, the
     # second is already past it — the wait ends itself honestly, never spins.
+    Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 100_000)
+
+    err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
+    assert_match(/did not reach a usable state/, err.message)
+  end
+
+  def test_the_scvmm_ride_gate_probes_the_machine_at_most_once_per_interval
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    # The first marker read answers nil (expired-marker rebuild), so the gate
+    # probes the machine; the second read answers ready — no further probe.
+    cr.stubs(:scvmm_finish_read_ready).returns(nil, READY_MARKER)
+    cr.expects(:scvmm_bootdisk_probe_machine).once.returns(machine)
+
+    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+  end
+
+  def test_the_scvmm_ride_gate_reuses_the_probed_server_without_a_second_lookup
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
+    # The marker never comes; the machine is already materialized and off.
+    # The gate probes once and returns the server in the marker; the ride
+    # check reuses it — no second SCVMM probe.
+    cr.stubs(:scvmm_finish_read_ready).returns(nil)
+    cr.stubs(:sleep)
+    Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 1, 100_000)
+    cr.expects(:scvmm_bootdisk_probe_machine).once.returns(machine)
+
+    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+  end
+
+  def test_the_scvmm_ride_gate_aborts_honestly_when_the_marker_never_comes_and_no_machine
+    cr, = build_cr
+    cr.stubs(:find_real_vm_by_uuid).returns(nil)
+    cr.stubs(:scvmm_finish_read_ready).returns(nil)
+    cr.stubs(:sleep)
     Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 100_000)
 
     err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }

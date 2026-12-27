@@ -1,13 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The boot disk in SCVMM mode: the owning Hyper-V node gets the file and the media, then SCVMM
-  # reads the machine again. Every method calls super in direct mode.
+  # SCVMM boot-disk coordination: transfers and attaches on the owning node,
+  # then refreshes SCVMM. Delegates to super in direct mode.
   module ScvmmBootdisk
-    # The fabric names no identity for the owning node. The SCVMM server
-    # answers no cluster network-interface read to fall back on, so the
-    # dial refuses rather than guesses; the override map is the operator's
-    # escape hatch.
     SCVMM_NODE_UNADDRESSED_REFUSAL =
       N_('Refusing to address cluster node %{node}: the SCVMM fabric names ' \
          'no host for it (no FQDN, no computer name), and the SCVMM server ' \
@@ -26,11 +22,9 @@ module ForemanHyperv
          'still read the machine as having no media. The build retries ' \
          'rather than ride on a drifted model.')
 
-    # The machine exists only when the create job is done, so the boot disk waits for the marker
-    # of the job wait: as long as that may take, plus this margin. Measured with a monotonic
-    # clock.
     SCVMM_FINISH_WAIT_SLACK = 300
     SCVMM_RIDE_POLL_INTERVAL = 5
+    SCVMM_FALLBACK_PROBE_INTERVAL = 30
 
     SCVMM_FINISH_FAILED_REFUSAL =
       N_('The boot disk ride aborted: the SCVMM create it waits on ended ' \
@@ -43,9 +37,6 @@ module ForemanHyperv
          'still be running or may have failed; its outcome is for the operator ' \
          'to check. Nothing was attached or changed.')
 
-    # The machine's raw status decides — the states the control plane
-    # reports for a machine that never materialized or is gone fail the ride at
-    # once, naming the status, instead of riding the settle ceiling.
     SCVMM_UNUSABLE_MACHINE_STATUSES = %w[creationfailed missing unsupported].freeze
 
     SCVMM_MACHINE_STATUS_REFUSAL =
@@ -53,22 +44,17 @@ module ForemanHyperv
          'status as %{status} — a machine in that state cannot carry a build. Nothing was ' \
          'attached or changed.')
 
-    # The dispatch refusal: the SCVMM handoff has no inline fallback —
-    # the machine may not have materialized — so a task that cannot start
-    # refuses naming the retry.
     BOOTDISK_HANDOFF_REFUSAL =
       N_('The boot disk transfer task could not start; the staged image was ' \
          'discarded and nothing was asked of the Hyper-V host. Retry the build ' \
          '— the transfer runs as its own task.')
 
-    # The SCVMM ride gate: the finish marker gates the pull — it never
-    # races the job wait — and the machine's own state read decides power. A
-    # marker that says failed aborts at once with the job's own detail.
     def bootdisk_ride_check!(vm_id)
       return super unless scvmm_management?
 
-      scvmm_wait_finish_ready(vm_id)
-      server = scvmm_bootdisk_probe_machine(vm_id)
+      marker = scvmm_wait_finish_ready(vm_id)
+      server = marker.is_a?(Hash) ? marker['server'] : nil
+      server ||= scvmm_bootdisk_probe_machine(vm_id)
       unless server
         raise ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_NO_MACHINE_REFUSAL,
                                                   vm_id: sanitize_text(vm_id))
@@ -94,14 +80,8 @@ module ForemanHyperv
                                                 status: sanitize_text(server.scvmm_status))
     end
 
-    # The pull's resolution arm: the request that staged the bytes never
-    # resolved the machine's world — the pull does, after the marker says the
-    # machine is finished: the ride gate, the alias for the reconciled
-    # identity, and the placement the staged bytes land on.
+    # Resolves placement and identity alias inside the pull task once the machine exists.
     def scvmm_bootdisk_resolve_ticket(ticket)
-      # The finish marker rides the create-time identity the job wait wrote
-      # under; a rebuild ticket names the host uuid instead, so the alias
-      # written when the machine materialized bridges the two.
       scvmm_id = canonical_bootdisk_id(ticket[:scvmm_id].presence || ticket[:vm_id])
       server = bootdisk_ride_check!(scvmm_id)
       write_bootdisk_alias(server.id, scvmm_id)
@@ -112,13 +92,10 @@ module ForemanHyperv
                bootdisk_storage_root!(ticket[:storage_id], 'bootdisk_pull', 'transferred', roots)
              end
       ticket.merge!(target: bootdisk_host_path(root, ticket[:iso_filename].to_s),
-                    root: root, node: reading_node(server))
+                    root: root, node: reading_node(server), __probed_server: server)
     end
 
-    # The SCVMM handoff: stage the image, freeze the claim under the
-    # machine's create-time identity, and dispatch the pull — the HTTP request
-    # never waits for the machine to materialize. The placement resolves in
-    # the pull, where the machine exists.
+    # Stages the ISO and hands off immediately so HTTP requests never wait on SCVMM placement.
     def scvmm_iso_handoff(isofile, vm_id, storage_id)
       ForemanHyperv::BootdiskTransfer.ensure_roots!
       staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
@@ -140,12 +117,11 @@ module ForemanHyperv
         sha256: staged.sha256, bytes: staged.bytes }
     end
 
-    # The marker wait: poll the job wait's finish marker until it reads
-    # ready; 'failed' aborts at once with the job's own detail. The bound is
-    # the job wait's ceiling plus the finish phase's slack.
+    # Polls the finish marker on a 5s tick; falls back to a remote SCVMM probe at most every 30s.
     def scvmm_wait_finish_ready(scvmm_id)
       ceiling = effective_scvmm_job_timeout + SCVMM_FINISH_WAIT_SLACK
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + ceiling
+      last_probe_at = nil
       loop do
         marker = scvmm_finish_read_ready(scvmm_id)
         if marker.is_a?(Hash) && marker['state'] == 'ready'
@@ -155,22 +131,19 @@ module ForemanHyperv
                                                     error: sanitize_text(marker['error'].to_s))
         end
 
-        # The marker is one hour's fact; a rebuild may ask after it expired,
-        # or under an id it never rode. A machine already materialized and
-        # off is finished by its own answer, marker or no marker.
-        server = scvmm_bootdisk_probe_machine(scvmm_id)
-        return { 'state' => 'ready', 'vm_id' => server.id } if server && server.state == :Off
-
-        if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-          raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL, ceiling: ceiling)
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        if last_probe_at.nil? || now - last_probe_at >= SCVMM_FALLBACK_PROBE_INTERVAL
+          server = scvmm_bootdisk_probe_machine(scvmm_id)
+          last_probe_at = now
+          return { 'state' => 'ready', 'vm_id' => server.id, 'server' => server } if server && server.state == :Off
         end
+
+        raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL, ceiling: ceiling) if now >= deadline
 
         sleep SCVMM_RIDE_POLL_INTERVAL
       end
     end
 
-    # The roots for the form, each with the free space of its volume. A failed read answers none
-    # and is logged.
     def bootdisk_storage_choices
       return super unless scvmm_management?
 
@@ -193,8 +166,6 @@ module ForemanHyperv
 
     private
 
-    # One probe of the wait: a read that cannot answer — the machine not there
-    # yet, or a transient fabric error — is "not settled yet", never a failed ride.
     def scvmm_bootdisk_probe_machine(vm_id)
       bootdisk_find_machine(vm_id)
     rescue StandardError => e
@@ -202,15 +173,11 @@ module ForemanHyperv
       nil
     end
 
-    # The endpoint of a node: the operator's override first, then the name SCVMM reports. The
-    # transport checks are the shared ones.
     def node_endpoint(node_name)
       return super unless scvmm_management?
 
       override = node_override(node_name)
       if override
-        # The same destructuring direct mode rides: a bare host names no
-        # port, and the CR's port stands in.
         override_host, override_port = Fog::Hyperv::Utils::HostInput.split_host_port(override)
         return compose_node_endpoint(override_host, override_port)
       end
@@ -219,37 +186,26 @@ module ForemanHyperv
       compose_node_endpoint(identity_host, identity_port)
     end
 
-    # The data plane rides the OWNING NODE's direct client: client_for_node
-    # composes it at the fabric-reported identity, and the SCVMM options
-    # stay on the primary client only.
+    # Direct node data plane; SCVMM options stay on the primary client only.
     def bootdisk_node_client(server)
       return super unless scvmm_management?
 
       client_for_node(reading_node(server))
     end
 
-    # The storage-roots arm: the canonical CSV mount roots derived
-    # from the cached fabric — 0 extra shells, the cache is the source. A
-    # failed fabric read warns and answers []: a root that cannot be read
-    # is not a root, and attribution fails closed downstream.
     def storage_roots
       return super unless scvmm_management?
 
       scvmm_storage_roots
     end
 
-    # The blank-storage-id placement arm: the machine's own
-    # SCVMM-reported Location parent — SCVMM vouches for where the machine
-    # lives, and the ISO lands beside its config, the direct-mode placement
-    # semantics.
     def bootdisk_placement_root!(server, step, phase, _roots)
       return super unless scvmm_management?
 
       scvmm_hosting_root!(server, step, phase)
     end
 
-    # SCVMM must read the machine again after the attach. When that fails the build fails and
-    # can be retried; the media stays mounted.
+    # SCVMM must refresh after attach so its model sees the mounted media.
     def attach_bootdisk_iso(disk_name, vm_id, storage_id:, server: nil)
       attached = super
       return attached unless scvmm_management?
@@ -258,8 +214,7 @@ module ForemanHyperv
       attached
     end
 
-    # SCVMM reads the machine again after the eject. A failure only warns, because
-    # /unattended/built must not fail on it.
+    # Refresh after eject warns only so /unattended/built never fails on it.
     def eject_loaded_drive(node_client, node, vm_id, drive)
       super
       return unless scvmm_management?
@@ -267,10 +222,6 @@ module ForemanHyperv
       scvmm_refresh_after_eject(vm_id)
     end
 
-    # The fabric's hosts section answers the owning node's identity: its
-    # FQDN, or — when the row names no FQDN — the computer name SCVMM
-    # reports for it. Both are Get-SCVMHost facts; a row that names neither
-    # is not an identity, and the refusal names the override hatch.
     def scvmm_node_identity(node_name)
       asked = node_name.to_s.strip.downcase
       host = scvmm_hosts.find { |row| scvmm_host_row_names?(row, asked) }
@@ -281,15 +232,13 @@ module ForemanHyperv
                                                 node: sanitize_text(node_name))
     end
 
-    # Case-insensitive, with the direct-mode short-name step: an IPv4
-    # answer has no first label to skip to, and "192" must never answer
-    # for it.
     def scvmm_host_row_names?(row, asked)
       return false if asked.empty?
 
       %i[computer_name name fqdn].any? { |key| scvmm_host_label_matches?(row[key], asked) }
     end
 
+    # Short-name fallback excludes IPv4 literals so "192" never matches.
     def scvmm_host_label_matches?(value, asked)
       value = value.to_s.strip.downcase
       return false if value.empty?
@@ -298,8 +247,6 @@ module ForemanHyperv
       value == asked || value.split('.').first == asked.split('.').first
     end
 
-    # The shared volumes as paths. SCVMM normally answers the full path; a bare name becomes a
-    # folder below C:\ClusterStorage.
     def scvmm_storage_roots
       scvmm_csvs.filter_map { |csv| scvmm_csv_root(csv) }
                 .map { |root| normalize_windows_path(root) }
@@ -311,11 +258,15 @@ module ForemanHyperv
       []
     end
 
-    # The drive-rooted shape gate: a Location without one is not a storage
-    # root, and the refusal lands before any staging.
     def scvmm_hosting_root!(server, step, phase)
-      path = normalize_windows_path(server.path.to_s)
+      raw_path = server.path.to_s
+      path = normalize_windows_path(raw_path)
       parent = path.split('\\')[0..-2].to_a.join('\\')
+      if raw_path.include?('/') || raw_path.match?(/[\x00-\x1f]/) || parent.split(%r{[\\/]}).include?('..')
+        raise ArgumentError, format(_(SCVMM_HOSTING_ROOT_REFUSAL),
+                                    step: step, path: server.path.inspect, phase: phase)
+      end
+
       return parent if parent.match?(/\A[A-Za-z]:\\/)
 
       raise ArgumentError, format(_(SCVMM_HOSTING_ROOT_REFUSAL),

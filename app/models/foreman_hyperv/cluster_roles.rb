@@ -1,16 +1,14 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What the cluster's roles say about a machine, and the changes to them. A write can raise
-  # although it worked, so only a read by machine id proves it.
+  # Cluster roles: reads and proven writes; a write can raise although it worked, so only a read proves it.
   module ClusterRoles
     include ForemanHyperv::FlapRetry
 
     # TTL for the cached node route shortcut (stale routes fall back to the role).
     CLUSTER_ROUTE_TTL = 4.hours
 
-    # How long to wait for a new role to show up. Only a read proves the write; without proof
-    # nothing is removed. The limit keeps the create inside the proxy timeout.
+    # Readback budget: only a read proves the write, and the limit keeps the create inside the proxy timeout.
     ROLE_READBACK_BUDGET_SECONDS = 10
     ROLE_READBACK_POLL_SECONDS = 1
 
@@ -31,8 +29,7 @@ module ForemanHyperv
          'cluster may already own destroys the wrong thing. The strand is in the log ' \
          'for an operator to resolve by hand.')
 
-    # Hyper-V names a role after the machine; the prefix is the readback
-    # fallback when the role's VM-id property is not populated.
+    # Hyper-V names a role after the machine; fallback when the VM-id property is not populated.
     ROLE_NAME_PREFIX = 'Virtual Machine '
 
     # Cached owner node shortcut; re-reads through the cluster role on miss.
@@ -51,8 +48,7 @@ module ForemanHyperv
       Rails.cache.delete(cluster_route_cache_key(uuid))
     end
 
-    # Reads the node in the cache; when the machine has moved, the cluster role names its new
-    # node. When no node is found, the error of the cached node is raised.
+    # Reads the cached node; the cluster role names a moved machine's new node.
     def read_routed_vm(uuid, node_name)
       read_vm_on_node(uuid, node_name)
     rescue Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError, ForemanHyperv::OperationRefused => e
@@ -60,12 +56,9 @@ module ForemanHyperv
       vm_from_cluster_owner(uuid) || vm_on_another_node(uuid) || raise(e)
     end
 
-    # Reads the machine from one node. The cache holds the node name, because addresses can
-    # change.
+    # Reads the machine from one node; the cache holds the node name because addresses change.
     def read_vm_on_node(uuid, node_name)
-      # The whole read ladder speaks the canonical (lower) node name: the
-      # machine states its own name however its OS spells it, while
-      # discovery, per-node clients, overrides and the warm route all key lower.
+      # The ladder speaks the canonical lower node name; every lane keys lower.
       owner = node_name.to_s.strip.downcase
       drop_hypervisor_list_unless_named(owner)
       override = node_override(owner)
@@ -77,9 +70,7 @@ module ForemanHyperv
 
     private
 
-    # The route's own key rides the connection fingerprint: any connection
-    # edit reads live, and a route resolved under one set of credentials never
-    # answers a lookup under another.
+    # The key rides the connection fingerprint: a connection edit reads live, and routes never cross credentials.
     def cluster_route_cache_key(uuid)
       "foreman_hyperv/cluster-machine-route/#{id}/#{uuid.to_s.strip.downcase}/" \
         "#{connection_fingerprint(hyperv_node_overrides)}"
@@ -92,7 +83,7 @@ module ForemanHyperv
       @cluster_role_index = build_cluster_role_index
     end
 
-    # Builds the role index from live reads; transient failures stay nil (never standalone).
+    # Transient failures stay nil (never standalone).
     def build_cluster_role_index
       lane = take_pipelined_role_read
       return index_cluster_roles(lane) if lane
@@ -113,8 +104,7 @@ module ForemanHyperv
       nil
     end
 
-    # The lane's roles, or nil for "no lane". A failed lane is named once, then
-    # answers nil so the sequential path — and its retry — still runs.
+    # A failed lane answers nil so the sequential path — and its retry — still runs.
     def take_pipelined_role_read
       return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
 
@@ -123,15 +113,12 @@ module ForemanHyperv
       end
     end
 
-    # The lane's read body, on the pipeline's own fresh client (the
-    # one-client-one-thread WinRM rule), normalized like the sequential read.
     # The VM list needs membership only, so it skips the per-group owner read.
     def pipelined_role_read(roles_client)
       Array(roles_client.cluster_virtual_machine_roles.all(include_owners: false)).flatten.compact
     end
 
-    # Roles keyed by BOTH identities that name a machine — the shared body of
-    # the lane and sequential indexes, so the two paths cannot drift.
+    # Roles keyed by BOTH identities — shared body of the lane and sequential indexes.
     def index_cluster_roles(roles)
       roles.each_with_object({}) do |role, index|
         role_id = role.virtual_machine_id
@@ -141,7 +128,7 @@ module ForemanHyperv
       end
     end
 
-    # Retries supports_clusters? once on nil (transient failure); confident true/false returns immediately.
+    # Retries supports_clusters? once on nil; confident true/false return immediately.
     def cluster_membership_confirmed?
       answer = client.supports_clusters?
       return answer unless answer.nil?
@@ -150,17 +137,14 @@ module ForemanHyperv
       client.supports_clusters?
     end
 
-    # The roles listing retried once on a raise — the same flap, the same
-    # pause. A read that raises through the retry re-raises the original error.
-    # Pages about one machine use cluster_role_with_owners instead.
+    # The roles listing retried once on a raise; a raise through the retry re-raises the original error.
     def read_cluster_roles
       read_through_flap(FLAP_READ_ATTEMPTS) do
         Array(client.cluster_virtual_machine_roles.all(include_owners: false)).flatten.compact
       end
     end
 
-    # One machine's role with its owners, read once per request. Answers the
-    # role, :no_role, :not_a_cluster, or nil when the read failed.
+    # One machine's role with its owners, read once per request.
     def cluster_role_with_owners(vm)
       @cluster_roles_with_owners ||= {}
       key = vm.id.to_s.downcase
@@ -203,9 +187,7 @@ module ForemanHyperv
       role.name.to_s.casecmp("#{ROLE_NAME_PREFIX}#{vm.name}").zero?
     end
 
-    # The pause between retry attempts, on its own method so tests pin the CALLS
-    # without running the clock. The role index, the gate's re-ask and the
-    # listing retry wait out the same transport flap; one flap, one pause.
+    # The pause between retry attempts, on its own seam so tests pin the CALLS without running the clock.
     def flap_pause
       sleep Hyperv::FLAP_RETRY_DELAY_SECONDS
     end
@@ -215,8 +197,7 @@ module ForemanHyperv
     def add_cluster_role_proven(vm, service: client, target: vm.computer_name)
       send_error = nil
       begin
-        # Everything from here on is post-send: every exception class — including
-        # fog's decode error on a success — belongs to the readback, not a rollback.
+        # Post-send: every exception class — including fog's decode error — belongs to readback, not rollback.
         service.add_cluster_virtual_machine_role(id: vm.id, computer_name: target)
       rescue StandardError => e
         send_error = e
@@ -239,14 +220,12 @@ module ForemanHyperv
       raise StrandIndeterminate.new(strand_message_template(send_error), strand_message_params(vm, send_error))
     end
 
-    # The proof-wait's clock: monotonic, and alone on its own seam so the
-    # suite pins the budget's shape without running it.
+    # The proof-wait's clock: monotonic, alone on its own seam so the suite pins the budget's shape.
     def readback_clock
       Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 
-    # One pass of the proof: a role counts as found when it carries the
-    # machine's id, or when the id is empty and the role's name matches.
+    # One pass of the proof: match by machine id, or by name when the id is empty.
     def readback_finds_role?(vm)
       roles = Array(client.cluster_virtual_machine_roles.all(vm_id: vm.id)).flatten.compact
       [roles.any? { |role| role_of_vm?(role, vm) }, nil]
@@ -255,8 +234,6 @@ module ForemanHyperv
       [false, e]
     end
 
-    # The strand record: what was asked for, where the machine was left, and
-    # why the plugin will not guess.
     def record_role_strand(vm, error)
       logger.warn format(
         'Hyper-V cluster role strand: virtual machine %{uuid} (name %{name}) at %{path} was asked ' \

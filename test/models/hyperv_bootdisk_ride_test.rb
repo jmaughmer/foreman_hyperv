@@ -211,10 +211,10 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
   test 'an alias read failure after dispatch leaves a usable claim' do
     original_read = Rails.cache.method(:read)
     dispatched = false
-    Rails.cache.define_singleton_method(:read) do |key|
+    Rails.cache.define_singleton_method(:read) do |key, **opts|
       raise 'alias cache unavailable' if dispatched && key.to_s.include?('/bootdisk_alias/')
 
-      original_read.call(key)
+      original_read.call(key, **opts)
     end
     ForemanTasks.stubs(:async_task).with do |_klass, _cr_id, _key|
       dispatched = true
@@ -327,7 +327,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     yielded = false
 
     assert_raises(ForemanHyperv::OperationRefused) do
-      @ride.finish(old.key, 'old-nonce') { yielded = true }
+      @ride.finish(old.key, old[:claim_token]) { yielded = true }
     end
 
     refute yielded
@@ -340,16 +340,16 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     old = @ride.claim(UUID, { vm_id: UUID, nonce: 'old-nonce' })
     prefix = ForemanHyperv::BootdiskTickets
     power_key = "#{prefix::BOOTDISK_POWER_PREFIX}#{UUID.downcase}"
-    digest = Digest::SHA256.hexdigest('old-nonce')
-    ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}#{UUID.downcase}/claim/#{digest}"
+    digest = Digest::SHA256.hexdigest(old[:claim_token])
+    ticket_key = "#{prefix::BOOTDISK_TICKET_PREFIX}7/#{UUID.downcase}/claim/#{digest}"
     lock_key = Rails.cache.store.keys.find { |key| key.include?('/active/') }
     assert lock_key
     Rails.cache.write(power_key, true)
     original_delete = Rails.cache.method(:delete)
     ride = @ride
     replaced = false
-    Rails.cache.define_singleton_method(:delete) do |key|
-      result = original_delete.call(key)
+    Rails.cache.define_singleton_method(:delete) do |key, **opts|
+      result = original_delete.call(key, **opts)
       if key.to_s == ticket_key && !replaced
         replaced = true
         original_delete.call(lock_key)
@@ -360,7 +360,7 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     end
     ForemanHyperv::BootdiskTransfer.stubs(:discard)
 
-    assert_equal :finished, @ride.finish(old.key, 'old-nonce') { :finished }
+    assert_equal :finished, @ride.finish(old.key, old[:claim_token]) { :finished }
     assert replaced
     assert_equal 'new-nonce', Rails.cache.read(old.key)[:nonce]
     assert_equal 'ep-new', Rails.cache.read("#{prefix::BOOTDISK_TASK_PREFIX}#{UUID.downcase}")
@@ -370,10 +370,11 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
   end
 
   test 'native claim records use generation and SHA256 token keys' do
-    ticket = @ride.claim(UUID, vm_id: UUID, nonce: 'native-token')
+    ticket = @ride.claim(UUID, vm_id: UUID, nonce: 'native-nonce')
     assert ticket
-    keys = exact_keys(UUID, 'native-token')
-    digest = Digest::SHA256.hexdigest('native-token')
+    refute_equal 'native-nonce', ticket[:claim_token]
+    keys = exact_keys(UUID, ticket[:claim_token])
+    digest = Digest::SHA256.hexdigest(ticket[:claim_token])
 
     assert Rails.cache.read(keys[:ticket]).is_a?(Hash)
     assert_equal ticket.task_id, Rails.cache.read(keys[:task])
@@ -381,11 +382,58 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     assert @ride.defer_power(UUID)
     assert_equal true, Rails.cache.read(keys[:power])
 
-    assert_equal :finished, @ride.finish(ticket.key, 'native-token') { :finished }
+    ForemanHyperv::BootdiskTransfer.expects(:discard).with('native-nonce')
+    assert_equal :finished, @ride.finish(ticket.key, ticket[:claim_token]) { :finished }
     assert_nil Rails.cache.read(keys[:ticket])
     assert_nil Rails.cache.read(keys[:task])
     assert_nil Rails.cache.read(keys[:power])
     assert_nil @ride.active?(UUID)
+  end
+
+  test 'mismatched claim token leaves active claim and staged ISO intact' do
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-active'))
+    ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
+    active = @ride.claim(UUID, vm_id: UUID, nonce: 'live-iso-nonce')
+    ForemanHyperv::BootdiskTransfer.expects(:discard).never
+
+    assert_raises(ForemanHyperv::OperationRefused) do
+      @ride.finish(active.key, 'wrong-claim-token') { flunk 'mismatched token must not yield' }
+    end
+
+    assert_equal 'live-iso-nonce', @ride.active?(UUID)[:nonce]
+    assert Rails.cache.read(exact_keys(UUID, active[:claim_token])[:ticket])
+  end
+
+  test 'claim dispatches an independent claim token separate from the staged nonce' do
+    dispatched_token = nil
+    ForemanTasks.stubs(:async_task).with do |_klass, _cr_id, _key, token|
+      dispatched_token = token
+      true
+    end.returns(stub(id: 'ep-sep'))
+    ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
+
+    ticket = @ride.claim(UUID, vm_id: UUID, nonce: 'http-download-nonce')
+
+    refute_nil dispatched_token
+    refute_equal 'http-download-nonce', dispatched_token
+    assert_equal dispatched_token, ticket[:claim_token]
+  end
+
+  test 'claims are isolated across compute resources with different ids' do
+    other = ForemanHyperv::Hyperv.new(name: 'other-cr', url: 'http://other.example.com:5985', user: 'u', password: 'p')
+    other.stubs(:id).returns(8)
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-cr7'), stub(id: 'ep-cr8'))
+    ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
+
+    t7 = @ride.claim(UUID, vm_id: UUID, nonce: 'nonce-cr7')
+    t8 = other.bootdisk_ride.claim(UUID, vm_id: UUID, nonce: 'nonce-cr8')
+
+    assert_equal 'nonce-cr7', @ride.active?(UUID)[:nonce]
+    assert_equal 'nonce-cr8', other.bootdisk_ride.active?(UUID)[:nonce]
+    assert_equal :finished, @ride.finish(t7.key, t7[:claim_token]) { :finished }
+    assert_nil @ride.active?(UUID)
+    assert_equal 'nonce-cr8', other.bootdisk_ride.active?(UUID)[:nonce]
+    refute_nil t8
   end
 
   test 'claim fails closed without the native cache increment' do
@@ -397,15 +445,15 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
 
   test 'TTL expiry before old finish cannot delete replacement records' do
     old = @ride.claim(UUID, vm_id: UUID, nonce: 'old-ttl')
-    old_keys = exact_keys(UUID, 'old-ttl')
+    old_keys = exact_keys(UUID, old[:claim_token])
     Rails.cache.delete(old_keys[:ticket])
     replacement = @ride.claim(UUID, vm_id: UUID, nonce: 'new-ttl')
     assert replacement
     ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
 
-    assert_raises(ForemanHyperv::OperationRefused) { @ride.finish(old.key, 'old-ttl') }
+    assert_raises(ForemanHyperv::OperationRefused) { @ride.finish(old.key, old[:claim_token]) }
     assert_equal 'new-ttl', @ride.active?(UUID)[:nonce]
-    assert Rails.cache.read(exact_keys(UUID, 'new-ttl')[:ticket])
+    assert Rails.cache.read(exact_keys(UUID, replacement[:claim_token])[:ticket])
   end
 
   test 'stale native abandon retires only the captured generation' do
@@ -415,9 +463,9 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
     ForemanTasks::Task.stubs(:find_by).returns(stub(state: 'running'))
 
     refute @ride.abandon(old)
-    assert_nil Rails.cache.read(exact_keys(UUID, 'old-abandon')[:ticket])
+    assert_nil Rails.cache.read(exact_keys(UUID, old[:claim_token])[:ticket])
     assert_equal 'new-abandon', @ride.active?(UUID)[:nonce]
-    assert Rails.cache.read(exact_keys(UUID, 'new-abandon')[:ticket])
+    assert Rails.cache.read(exact_keys(UUID, replacement[:claim_token])[:ticket])
   end
 
   test 'dispatch failure retires the exact claim and returns nil' do
@@ -429,9 +477,18 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
   end
 
   def exact_keys(vm_id, token)
-    keys = ride_keys(vm_id)
+    keys = scoped_ride_keys(vm_id)
     digest = Digest::SHA256.hexdigest(token)
     keys.transform_values { |key| "#{key}/claim/#{digest}" }
+  end
+
+  def scoped_ride_keys(identity)
+    prefix = ForemanHyperv::BootdiskTickets
+    {
+      ticket: "#{prefix::BOOTDISK_TICKET_PREFIX}7/#{identity.downcase}",
+      task: "#{prefix::BOOTDISK_TASK_PREFIX}7/#{identity.downcase}",
+      power: "#{prefix::BOOTDISK_POWER_PREFIX}7/#{identity.downcase}"
+    }
   end
 
   def ride_keys(identity)

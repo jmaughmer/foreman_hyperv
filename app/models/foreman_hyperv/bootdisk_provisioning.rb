@@ -82,7 +82,7 @@ module ForemanHyperv
         # Wait for the SCVMM finish marker and resolve placement before pulling.
         ticket = scvmm_bootdisk_resolve_ticket(ticket) if scvmm_management?
 
-        server = bootdisk_find_machine(ticket[:vm_id])
+        server = ticket[:__probed_server] || bootdisk_find_machine(ticket[:vm_id])
         if server.nil?
           raise ForemanHyperv::OperationRefused.new(BOOTDISK_NO_MACHINE_REFUSAL,
                                                     vm_id: sanitize_text(ticket[:vm_id]))
@@ -122,9 +122,22 @@ module ForemanHyperv
 
     # Defers start_vm while a bootdisk transfer ticket is active so the VM never boots without media.
     def start_vm(uuid)
-      return super unless bootdisk_ride.defer_power(uuid)
+      deferred = bootdisk_ride.defer_power(uuid)
+      return super unless deferred
 
-      logger.info "Hyperv #{name}: the boot disk transfer owns #{uuid}; it answers for the power-on"
+      if deferred == :unsafe
+        safe_uuid = ForemanHyperv::Text.sanitize(uuid)
+        logger.error "Hyperv #{name}: the boot disk claim cache could not record deferred power-on " \
+                     "for #{safe_uuid}; refusing the power step"
+        raise ForemanHyperv::OperationRefused.new(
+          _('The boot disk transfer could not record deferred power-on for %{vm_id}: ' \
+            'the claim cache could not safely record it.'),
+          vm_id: safe_uuid
+        )
+      end
+
+      logger.info "Hyperv #{name}: the boot disk transfer owns #{ForemanHyperv::Text.sanitize(uuid)}; " \
+                  'it answers for the power-on'
       true
     end
 
@@ -160,7 +173,8 @@ module ForemanHyperv
         eject_loaded_drives(vm_id)
         true
       rescue StandardError => e
-        logger.warn "Hyperv #{name}: bootdisk iso_detach for #{vm_id} refused (#{e.message}); the build proceeds"
+        logger.warn "Hyperv #{name}: bootdisk iso_detach for #{ForemanHyperv::Text.sanitize(vm_id)} refused " \
+                    "(#{ForemanHyperv::Text.sanitize(e.message)}); the build proceeds"
         true
       end
     end
@@ -169,7 +183,8 @@ module ForemanHyperv
     # (a raise wedges the machine in build mode). Absence is the common answer.
     def iso_delete(isofile, vm_id)
       if isofile.blank?
-        logger.info "Hyperv #{name}: bootdisk iso_delete received no file for #{vm_id}; nothing to sweep"
+        logger.info "Hyperv #{name}: bootdisk iso_delete received no file for " \
+                    "#{ForemanHyperv::Text.sanitize(vm_id)}; nothing to sweep"
         return true
       end
       disk_name = bootdisk_filename!(File.basename(isofile.to_s), 'iso_delete')
@@ -199,11 +214,12 @@ module ForemanHyperv
           elsif removed
             logger.info "Hyperv #{name}: bootdisk iso_delete removed #{path}"
           else
-            logger.debug "Hyperv #{name}: bootdisk iso_delete: #{path} was not there"
+            logger.debug "Hyperv #{name}: bootdisk iso_delete: #{ForemanHyperv::Text.sanitize(path)} was not there"
           end
         end
       rescue StandardError => e
-        logger.warn "Hyperv #{name}: bootdisk iso_delete for #{vm_id} failed (#{e.message}); the build proceeds"
+        logger.warn "Hyperv #{name}: bootdisk iso_delete for #{ForemanHyperv::Text.sanitize(vm_id)} failed " \
+                    "(#{ForemanHyperv::Text.sanitize(e.message)}); the build proceeds"
       end
       true
     end
@@ -253,9 +269,10 @@ module ForemanHyperv
     # The eject's needle: the exact host path the attach mounted, recorded so
     # the eject never has to guess which loaded disc is the boot disk.
     def record_bootdisk_attach_path(vm_id, path)
-      Rails.cache.write(bootdisk_attach_key(vm_id), path, expires_in: BootdiskTickets::BOOTDISK_ATTACH_TTL)
+      bootdisk_ride.record_attach_path(vm_id, path)
     rescue StandardError => e
-      logger.warn "Hyperv #{name}: the boot disk attach path could not be recorded for #{vm_id} (#{e.message}); " \
+      logger.warn "Hyperv #{name}: the boot disk attach path could not be recorded for " \
+                  "#{ForemanHyperv::Text.sanitize(vm_id)} (#{ForemanHyperv::Text.sanitize(e.message)}); " \
                   'the eject falls back to the bootdisk shape rule'
     end
 
@@ -306,6 +323,14 @@ module ForemanHyperv
     # separator do not matter. An exact match answers the host's spelling.
     def bootdisk_storage_root!(storage_id, step, phase, roots)
       asked = storage_id.to_s.strip.chomp('\\')
+      if asked.split(%r{[\\/]}).include?('..') || asked.include?('/') || storage_id.to_s.match?(/[\x00-\x1f]/)
+        raise ArgumentError, format(
+          _('%{step}: storage_id %{storage_id} contains a traversal segment, forward slash, or control character. ' \
+            'Nothing was %{phase}.'),
+          step: step, storage_id: storage_id.inspect, phase: phase
+        )
+      end
+
       reported = roots.to_a
       exact = reported.find { |root| root.to_s.chomp('\\').casecmp(asked).zero? }
       return exact.to_s.chomp('\\') if exact

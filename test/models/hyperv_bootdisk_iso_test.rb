@@ -649,6 +649,69 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty fog.calls
   end
 
+  test 'iso_upload refuses a storage_id with traversal segments before any fog call' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+
+    error = assert_raises(ArgumentError) do
+      cr.iso_upload(iso, UUID, storage_id: 'C:\ClusterStorage\Volume1\..\..\Windows\System32')
+    end
+    assert_includes error.message, 'traversal'
+    assert_empty fog.calls, 'the refusal lands before any fog call'
+  end
+
+  test 'iso_upload refuses a storage_id with forward slashes before any fog call' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+
+    error = assert_raises(ArgumentError) do
+      cr.iso_upload(iso, UUID, storage_id: 'C:/ClusterStorage/Volume1')
+    end
+    assert_includes error.message, 'forward slash'
+    assert_empty fog.calls
+  end
+
+  test 'iso_upload refuses a storage_id with control characters before any fog call' do
+    iso = make_iso(Dir.mktmpdir('bd-iso'))
+    cr, fog = build_cr(FogBootdisk.new)
+
+    error = assert_raises(ArgumentError) do
+      cr.iso_upload(iso, UUID, storage_id: "C:\\ClusterStorage\\Volume1\n")
+    end
+    assert_includes error.message, 'control character'
+    assert_empty fog.calls
+  end
+
+  test 'iso_attach refuses a storage_id with traversal segments before any fog call' do
+    cr, fog = build_cr(FogBootdisk.new)
+
+    error = assert_raises(ArgumentError) do
+      cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\ClusterStorage\Volume1\..\..\Windows\System32')
+    end
+    assert_includes error.message, 'traversal'
+    assert_empty fog.calls
+  end
+
+  test 'iso_attach refuses a storage_id with forward slashes before any fog call' do
+    cr, fog = build_cr(FogBootdisk.new)
+
+    error = assert_raises(ArgumentError) do
+      cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:/ClusterStorage/Volume1')
+    end
+    assert_includes error.message, 'forward slash'
+    assert_empty fog.calls
+  end
+
+  test 'iso_attach refuses a storage_id with control characters before any fog call' do
+    cr, fog = build_cr(FogBootdisk.new)
+
+    error = assert_raises(ArgumentError) do
+      cr.iso_attach('host.example.com.iso', UUID, storage_id: "C:\\ClusterStorage\\Volume1\t")
+    end
+    assert_includes error.message, 'control character'
+    assert_empty fog.calls
+  end
+
   # ---- iso_attach --------------------------------------------------------------
 
   test 'iso_attach rides the fog compound with the host path and the holding node, and nothing else' do
@@ -974,6 +1037,15 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     Rails.cache.define_singleton_method(:read, original_read) if original_read
     Rails.cache.delete(TICKET_KEY)
     Rails.cache.delete(POWER_KEY)
+  end
+
+  test 'a power step with an unsafe deferral raises OperationRefused' do
+    cr, fog = build_cr(FogBootdisk.new)
+    cr.bootdisk_ride.stubs(:defer_power).returns(:unsafe)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { cr.start_vm(UUID) }
+    assert_includes error.message, 'could not record deferred power-on'
+    assert_empty fog.calls, 'no fog call should be made when the deferral is unsafe'
   end
 
   test 'a power step with no claim runs the compute resources own start' do
@@ -1428,7 +1500,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
     cr.iso_attach('host.example.com.iso', UUID, storage_id: 'C:\VMs')
 
-    assert_equal 'C:\VMs\host.example.com.iso', Rails.cache.read(ATTACH_KEY)
+    assert_equal 'C:\VMs\host.example.com.iso', cr.bootdisk_ride.read_attach_path(UUID)
   end
 
   test 'iso_detach ejects only the drive holding the path the attach recorded' do

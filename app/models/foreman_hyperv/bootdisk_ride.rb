@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
-# rubocop:disable Layout/EmptyLineAfterGuardClause, Style/ReturnNilInPredicateMethodDefinition
-
 module ForemanHyperv
   # Coordinates one asynchronous boot-disk transfer through generation-bound
-  # claim state. There is deliberately no custom claim lock: exact keys fence
-  # every authoritative read, write, and retirement.
+  # claim state. Exact keys fence every authoritative read, write, and retirement.
   class BootdiskRide
+    delegate :ticket_key, :power_key, :task_key, :attach_key, :alias_key,
+             :canonical_id, :write_alias, :record_attach_path, :read_attach_path, to: :@claims
+
     def initialize(compute_resource)
       @compute_resource = compute_resource
       @claims = ForemanHyperv::BootdiskClaimStore.new(compute_resource)
@@ -15,7 +15,7 @@ module ForemanHyperv
     def claim(vm_id, attributes)
       canonical = canonical_id(vm_id)
       ticket_attributes = (attributes || {}).with_indifferent_access
-      token = claim_token(ticket_attributes) || SecureRandom.hex(16)
+      token = ticket_attributes[:claim_token].presence || SecureRandom.hex(16)
       ticket_attributes[:claim_token] = token
       state = @claims.create(canonical, vm_id, ticket_attributes, token)
       raise claim_unavailable unless state
@@ -26,7 +26,7 @@ module ForemanHyperv
         raise claim_unavailable
       end
 
-      task = dispatch(compatibility_key(activated), token)
+      task = dispatch(compatibility_key(activated.claim_id), token)
       unless task
         retirement = @claims.retire(activated)
         current = @claims.current(canonical, vm_id)
@@ -54,11 +54,11 @@ module ForemanHyperv
       raise
     rescue StandardError => e
       retire_safely(state) if state
-      logger.warn "Hyperv #{@compute_resource.name}: the boot disk claim could not be established " \
-                  "(#{e.message}); the pull was not dispatched"
+      warn_log('the boot disk claim could not be established; the pull was not dispatched', e, vm_id: vm_id)
       raise claim_unavailable
     end
 
+    # rubocop:disable-next Style/ReturnNilInPredicateMethodDefinition -- returns RideTicket or nil by contract
     def active?(vm_id)
       canonical = canonical_id(vm_id)
       state = @claims.current(canonical, vm_id, active_only: true)
@@ -70,7 +70,7 @@ module ForemanHyperv
         return nil if seen.include?(generation)
 
         seen << generation
-        task_id = state.task_id
+        task_id = @claims.task_id_for(state)
         return ticket_from(state) if task_id.blank? || !defined?(ForemanTasks::Task)
 
         task = ForemanTasks::Task.find_by(id: task_id)
@@ -81,8 +81,7 @@ module ForemanHyperv
         return nil unless state&.active?
       end
     rescue StandardError => e
-      logger.warn "Hyperv #{@compute_resource.name}: the boot disk claim could not be read " \
-                  "(#{e.message}); it is not treated as live"
+      warn_log('the boot disk claim could not be read; it is not treated as live', e, vm_id: vm_id)
       nil
     end
 
@@ -98,21 +97,17 @@ module ForemanHyperv
     def finish(ticket_key, claim_token = nil)
       original = @claims.for_key(ticket_key, claim_token)
       state = original
+      owned = false
       retired = false
       begin
-        raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL unless state
+        raise claim_unavailable unless state
+        raise claim_unavailable unless @claims.current_matches?(original, active: true)
 
-        unless @claims.current_matches?(original, active: true)
-          raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
-        end
         state = @claims.migrate(state) if state.legacy?
-        unless state && @claims.current_matches?(state, active: true)
-          raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
-        end
-        if claim_token.present? && claim_token != claim_token_for(state)
-          raise ForemanHyperv::OperationRefused, BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL
-        end
+        raise claim_unavailable unless state && @claims.current_matches?(state, active: true)
+        raise claim_unavailable unless token_matches?(claim_token, claim_token_for(state))
 
+        owned = true
         claimed = ticket_from(state)
         result = yield(claimed)
         retirement = @claims.retire(state, consume_power: true)
@@ -120,46 +115,57 @@ module ForemanHyperv
         claimed.power_requested = retirement.power if retired
         result
       ensure
-        unless retired
-          retire_safely(state) if state
-          retire_safely(original) if original&.legacy? && (!state || state.legacy?)
-        end
-        discard_claim_tokens(claim_token, claim_token_for(state) || claim_token_for(original))
+        cleanup_finish(state, original, owned: owned, retired: retired)
       end
     end
 
     def abandon(vm_id_or_ticket)
       explicit = vm_id_or_ticket.is_a?(ForemanHyperv::RideTicket) || vm_id_or_ticket.is_a?(Hash)
-      state = if explicit
-                state_for(vm_id_or_ticket)
-              else
-                @claims.current(canonical_id(vm_id_or_ticket), vm_id_or_ticket)
-              end
+      state = explicit ? state_for(vm_id_or_ticket) : @claims.current(canonical_id(vm_id_or_ticket), vm_id_or_ticket)
       return true unless state
 
       original = state
       unless @claims.current_matches?(original, active: false)
         retire_safely(original)
-        discard_claim_tokens(claim_token_for(original))
+        discard_staged(original)
         return false
       end
       state = @claims.migrate(state) if state.legacy?
       unless state && @claims.current_matches?(state, active: false)
         retire_safely(state) if state
         retire_safely(original) if original.legacy? && !state
-        discard_claim_tokens(claim_token_for(original))
+        discard_staged(original)
         return false
       end
 
       retirement = @claims.retire(state)
-      discard_claim_tokens(claim_token_for(state)) if explicit || retirement&.retired
+      discard_staged(state) if explicit || retirement&.retired
       retirement&.retired ? true : false
     rescue StandardError => e
-      logger.warn "Hyperv #{@compute_resource.name}: retiring the boot disk ride failed (#{e.message})"
+      warn_log('retiring the boot disk ride failed', e)
       false
     end
 
+    def machine_proxy(uuid)
+      ForemanHyperv::BootdiskRideMachine.new(@compute_resource, uuid) if @compute_resource.live_bootdisk_ticket(uuid)
+    end
+
     private
+
+    def cleanup_finish(state, original, owned:, retired:)
+      if owned
+        unless retired
+          retire_safely(state) if state
+          retire_safely(original) if original&.legacy? && (!state || state.legacy?)
+        end
+        discard_staged(state)
+      elsif original && !@claims.current_matches?(original, active: true)
+        # Only a genuinely superseded claim may clean up its own retired records;
+        # a rejected/mismatched caller must never touch the active claim or ISO.
+        retire_safely(original)
+        discard_staged(original)
+      end
+    end
 
     def state_for(value)
       if value.is_a?(ForemanHyperv::RideTicket)
@@ -169,7 +175,7 @@ module ForemanHyperv
       attributes = value.with_indifferent_access
       vm_id = attributes[:vm_id]
       claim_id = attributes[:claim_id].presence || vm_id || canonical_id(vm_id)
-      key = attributes[:key].presence || @compute_resource.send(:bootdisk_ticket_key, claim_id)
+      key = attributes[:key].presence || compatibility_key(claim_id)
       @claims.for_key(key, claim_token(attributes), vm_id: vm_id)
     end
 
@@ -180,28 +186,25 @@ module ForemanHyperv
         return false unless @claims.current_matches?(original, active: false)
 
         @claims.retire(original)
-        discard_claim_tokens(claim_token_for(original))
+        discard_staged(original)
         return true
       end
 
       @claims.retire(state)
-      discard_claim_tokens(claim_token_for(state))
+      discard_staged(state)
       true
     end
 
-    def compatibility_key(state)
-      @compute_resource.send(:bootdisk_ticket_key, state.claim_id)
+    def compatibility_key(identity)
+      "#{BootdiskTickets::BOOTDISK_TICKET_PREFIX}#{identity.to_s.downcase}"
     end
 
     def ticket_from(state)
-      ride_ticket(compatibility_key(state), state.canonical_id, state.attributes,
-                  claim_id: state.claim_id, task_id: state.task_id)
-    end
-
-    def ride_ticket(key, canonical, raw, claim_id:, task_id: nil)
-      attributes = raw.with_indifferent_access
-      ForemanHyperv::RideTicket.new(key: key, vm_id: attributes[:vm_id] || canonical, canonical_id: canonical,
-                                    attributes: attributes, claim_id: claim_id, task_id: task_id)
+      ForemanHyperv::RideTicket.new(
+        key: compatibility_key(state.claim_id), vm_id: state.attributes[:vm_id] || state.canonical_id,
+        canonical_id: state.canonical_id, attributes: state.attributes.with_indifferent_access,
+        claim_id: state.claim_id, task_id: @claims.task_id_for(state)
+      )
     end
 
     def remember_task(state, task)
@@ -209,31 +212,38 @@ module ForemanHyperv
 
       @claims.remember_task(state, task.id)
     rescue StandardError => e
-      logger.warn "Hyperv #{@compute_resource.name}: the boot disk ride for #{state.vm_id} " \
-                  "runs without a recorded task (#{e.message}); its generation remains fenced"
+      warn_log('the boot disk ride runs without a recorded task; its generation remains fenced', e, vm_id: state.vm_id)
       false
     end
 
     def dispatch(key, token)
       ForemanTasks.async_task(ForemanHyperv::BootdiskPull, @compute_resource.id, key, token)
     rescue StandardError => e
-      logger.warn "Hyperv #{@compute_resource.name}: the boot disk transfer task could not start " \
-                  "(#{e.message}); the claim will be retired"
+      warn_log('the boot disk transfer task could not start; the claim will be retired', e)
       nil
     end
 
     def retire_safely(state)
       @claims.retire(state)
     rescue StandardError => e
-      logger.warn "Hyperv #{@compute_resource.name}: the boot disk claim could not be retired " \
-                  "(#{e.message}); its TTL will recover it"
+      warn_log('the boot disk claim could not be retired; its TTL will recover it', e, vm_id: state&.vm_id)
       nil
     end
 
-    def discard_claim_tokens(*tokens)
-      tokens.compact.uniq.each do |token|
-        BootdiskTransfer.discard(token) if token.present?
-      end
+    def discard_staged(ticket)
+      return unless ticket
+
+      raw = ticket.is_a?(ForemanHyperv::RideTicket) ? ticket.to_h : ticket.attributes
+      nonce = raw.with_indifferent_access[:nonce].presence || claim_token_for(ticket)
+      BootdiskTransfer.discard(nonce) if nonce.present?
+    end
+
+    def token_matches?(given, expected)
+      return true if given.blank?
+      return false unless given.is_a?(String) && expected.is_a?(String)
+      return false unless given.bytesize == expected.bytesize
+
+      ActiveSupport::SecurityUtils.secure_compare(given, expected)
     end
 
     def claim_token_for(ticket)
@@ -244,7 +254,7 @@ module ForemanHyperv
     end
 
     def claim_token(raw)
-      attributes = raw.with_indifferent_access
+      attributes = (raw.is_a?(ForemanHyperv::RideTicket) ? raw.to_h : raw).with_indifferent_access
       attributes[:claim_token].presence || attributes[:nonce]
     end
 
@@ -252,12 +262,10 @@ module ForemanHyperv
       ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_CLAIM_GONE_REFUSAL)
     end
 
-    def canonical_id(vm_id)
-      @compute_resource.send(:canonical_bootdisk_id, vm_id)
-    rescue StandardError => e
-      logger.warn "Hyperv #{@compute_resource.name}: the boot disk identity alias for #{vm_id} could not be read " \
-                  "(#{e.message}); the raw claim key is used"
-      vm_id
+    def warn_log(message, error, vm_id: nil)
+      safe_error = ForemanHyperv::Text.sanitize(error.message.to_s.lines.first.to_s)
+      prefix = vm_id.present? ? " (#{ForemanHyperv::Text.sanitize(vm_id.to_s)})" : ''
+      logger.warn "Hyperv #{@compute_resource.name}#{prefix}: #{message} (#{safe_error})"
     end
 
     def logger
@@ -265,4 +273,3 @@ module ForemanHyperv
     end
   end
 end
-# rubocop:enable Layout/EmptyLineAfterGuardClause, Style/ReturnNilInPredicateMethodDefinition
