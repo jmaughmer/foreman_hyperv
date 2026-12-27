@@ -75,9 +75,15 @@ module ForemanHyperv
       false
     end
 
+    # In SCVMM mode SCVMM reads the machine again, also when the eject did not succeed.
+    def eject_loaded_drive(node_client, node, vm_id, drive)
+      eject_on_node(node_client, node, vm_id, drive)
+      scvmm_refresh_after_eject(vm_id) if scvmm_management?
+    end
+
     # A read after the eject proves it; a disc that is still there is logged. The answer stays
     # true, because the save of /unattended/built fails on false.
-    def eject_loaded_drive(node_client, node, vm_id, drive)
+    def eject_on_node(node_client, node, vm_id, drive)
       drive_id = if drive.is_a?(Hash)
                    drive['id'] || drive[:id]
                  else

@@ -6,7 +6,7 @@ module ForemanHyperv
   module VMFinder
     extend ActiveSupport::Concern
 
-    def find_vm_by_uuid(uuid)
+    def direct_find_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       machine = bootdisk_ride.machine_proxy(uuid)
       return machine if machine
@@ -18,16 +18,15 @@ module ForemanHyperv
       core_miss_contract { node ? read_routed_vm(uuid, node) : find_real_vm_by_uuid(uuid) }
     end
 
-    # Direct host read used by bootdisk steps and proxies, bypassing stand-ins.
-    def find_real_vm_by_uuid(uuid)
+    def direct_find_real_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       find_vm_by_uuid_core(uuid)
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound, Fog::Hyperv::Errors::PSError => e
       vm_from_cluster_owner(uuid) || vm_on_another_node(uuid) || raise(e)
     end
 
-    # Always reads the real machine before mutations; misses fail if a node went unanswered.
-    def find_vm_for_change(uuid)
+    # A miss is refused when a node did not answer the search.
+    def direct_find_vm_for_change(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       node = cluster_route_identity(uuid)
       node ? read_routed_vm(uuid, node) : find_real_vm_by_uuid(uuid)

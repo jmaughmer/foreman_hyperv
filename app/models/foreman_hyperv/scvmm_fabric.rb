@@ -172,33 +172,6 @@ module ForemanHyperv
       scvmm_fabric_write(group, data, scope: pinned_scope)
     end
 
-    # The placement listings answer from the fabric. Direct mode answers super
-    # UNRESCUED — the direct path's own refusals must travel up untouched (the
-    # disk form's sweep warns on them); only the SCVMM arm fails open, an empty
-    # listing rather than a placement guess, when the fabric read fails.
-    def available_clusters
-      return super unless scvmm_management?
-
-      scvmm_available_clusters
-    end
-
-    # SCVMM networks are the fabric's VM networks; cloud/host-group scoping of
-    # them is a lifecycle concern, so the read-only answer is the
-    # whole fabric's set.
-    def available_networks(_cluster_id = nil)
-      return super unless scvmm_management?
-
-      scvmm_available_networks
-    end
-
-    # The volumes of a cluster, found by id or name. The id of a volume is its path, which the
-    # boot disk form also uses.
-    def available_storage_domains(cluster_id = nil)
-      return super unless scvmm_management?
-
-      scvmm_available_storage_domains(cluster_id)
-    end
-
     private
 
     # The read path: both groups cached — serve the merge and revalidate what

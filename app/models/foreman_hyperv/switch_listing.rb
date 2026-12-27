@@ -24,7 +24,7 @@ module ForemanHyperv
     ApiNetwork = Struct.new(:name, :id, :datacenter, :virtualswitch, :vlanid)
 
     # All switch names across cluster nodes; only a completed read proves absence.
-    def available_networks(cluster_id = nil)
+    def direct_available_networks(cluster_id = nil)
       cluster = cluster_named(cluster_id)
       return api_networks(switches(nil)) if cluster.nil?
 

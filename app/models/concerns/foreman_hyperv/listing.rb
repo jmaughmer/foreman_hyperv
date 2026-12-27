@@ -10,7 +10,7 @@ module ForemanHyperv
     # On a cluster the instance list is the cluster's inventory: Get-VM answers
     # only for the node it ran on, so the listing gets the same per-owner reach
     # actions use, with speculative reads overlapped on their own clients.
-    def vms(attrs = {})
+    def direct_vms(attrs = {})
       started = instance_variable_defined?(:@listing_pipeline) || cached_cluster_verdict == false
       launch_listing_pipeline unless started
 

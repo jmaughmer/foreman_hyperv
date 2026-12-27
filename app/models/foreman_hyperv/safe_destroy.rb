@@ -17,7 +17,7 @@ module ForemanHyperv
 
     # Roots the hypervisor named; nothing the user typed. A root that cannot be
     # read is not a root, so attribution against it fails closed.
-    def storage_roots
+    def direct_storage_roots
       roots = []
       begin
         host = hypervisor

@@ -67,7 +67,7 @@ module ForemanHyperv
     # Hyper-V cluster model does not have.
     ApiCluster = Struct.new(:name, :id, :full_path, :datacenter, :num_host)
 
-    def available_clusters
+    def direct_available_clusters
       clusters.map do |cluster|
         ApiCluster.new(cluster.name, cluster.id, nil, nil, cluster_node_count(cluster))
       end
@@ -89,7 +89,7 @@ module ForemanHyperv
       client.hosts.first&.attributes
     end
 
-    def available_storage_domains(cluster_id = nil)
+    def direct_available_storage_domains(cluster_id = nil)
       return [] if cluster_id.blank?
 
       cluster = clusters.detect { |c| c.id == cluster_id || c.name == cluster_id }

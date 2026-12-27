@@ -30,8 +30,7 @@ module ForemanHyperv
       @bootdisk_ride ||= ForemanHyperv::BootdiskRide.new(self)
     end
 
-    # The machine of a ride, refused unless it exists and is off. SCVMM mode overrides this.
-    def bootdisk_ride_check!(vm_id)
+    def direct_bootdisk_ride_check!(vm_id)
       server = bootdisk_find_machine(vm_id)
       unless server
         raise ForemanHyperv::OperationRefused.new(BOOTDISK_NO_MACHINE_REFUSAL,
@@ -249,8 +248,7 @@ module ForemanHyperv
       storage_roots
     end
 
-    # Storage roots formatted as domain rows (option value stays the root path).
-    def bootdisk_storage_choices
+    def direct_bootdisk_storage_choices
       bootdisk_storage_roots.map { |root| Hyperv::ApiStorageDomain.new(root, root, nil, nil, nil) }
     end
 
@@ -289,6 +287,8 @@ module ForemanHyperv
       record_bootdisk_attach_path(vm_id, path)
       # Warm the direct-cluster node route after a proven attach.
       cache_cluster_route(vm_id, node) if node.present? && !scvmm_management? && cluster_endpoint?
+      # SCVMM must see the media, or its next edit works on an old model.
+      scvmm_refresh_after_attach(vm_id) if scvmm_management?
       server
     end
 
@@ -321,7 +321,7 @@ module ForemanHyperv
     end
 
     # Returns the node client carried on the fog model, or the endpoint client.
-    def bootdisk_node_client(server)
+    def direct_bootdisk_node_client(server)
       return client unless server.respond_to?(:service)
 
       server.service || client
@@ -374,7 +374,7 @@ module ForemanHyperv
     end
 
     # Picks the longest host-reported root containing the VM path, or the default root.
-    def bootdisk_placement_root!(server, step, phase, roots)
+    def direct_bootdisk_placement_root!(server, step, phase, roots)
       path = server.path.to_s
       under = roots.to_a
                    .map { |root| root.to_s.chomp('\\') }

@@ -5,9 +5,8 @@ require 'active_support/test_case'
 require 'ostruct'
 require_relative '../support/fake_cache_store'
 
-# The SCVMM entry branches, via the module PREPENDED onto the resource. Every
-# branch answers super in direct mode (the existing suite is the direct-mode
-# gate); these pin the SCVMM arm: the capabilities withhold :image until the
+# The SCVMM side of the calls that ModeDispatch routes; the direct side is covered
+# by the rest of the suite. These pin: the capabilities withhold :image until the
 # image builds land, the connection
 # probe is the server-info read and never Get-VMHost WQL, the lifecycle verbs
 # delegate to the SCVMM concerns, the new-machine preview answers the unsaved

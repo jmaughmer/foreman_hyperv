@@ -2,7 +2,7 @@
 
 module ForemanHyperv
   # SCVMM boot-disk coordination: transfers and attaches on the owning node,
-  # then refreshes SCVMM. Delegates to super in direct mode.
+  # then refreshes SCVMM.
   module ScvmmBootdisk
     SCVMM_HOSTING_ROOT_REFUSAL =
       N_('%{step}: the machine reports no usable storage root: its path ' \
@@ -42,9 +42,7 @@ module ForemanHyperv
          'discarded and nothing was asked of the Hyper-V host. Retry the build ' \
          '— the transfer runs as its own task.')
 
-    def bootdisk_ride_check!(vm_id)
-      return super unless scvmm_management?
-
+    def scvmm_bootdisk_ride_check!(vm_id)
       marker = scvmm_wait_finish_ready(vm_id)
       server = marker.is_a?(Hash) ? marker['server'] : nil
       server ||= scvmm_bootdisk_probe_machine(vm_id)
@@ -137,9 +135,7 @@ module ForemanHyperv
       end
     end
 
-    def bootdisk_storage_choices
-      return super unless scvmm_management?
-
+    def scvmm_bootdisk_storage_choices
       choices = {}
       scvmm_csvs.each do |csv|
         root = scvmm_csv_root(csv)
@@ -164,42 +160,6 @@ module ForemanHyperv
     rescue StandardError => e
       logger.warn "Hyperv #{name}: the SCVMM bootdisk wait could not read the machine (#{e.class}); keeps waiting"
       nil
-    end
-
-    # Direct node data plane; SCVMM options stay on the primary client only.
-    def bootdisk_node_client(server)
-      return super unless scvmm_management?
-
-      client_for_node(reading_node(server))
-    end
-
-    def storage_roots
-      return super unless scvmm_management?
-
-      scvmm_storage_roots
-    end
-
-    def bootdisk_placement_root!(server, step, phase, _roots)
-      return super unless scvmm_management?
-
-      scvmm_hosting_root!(server, step, phase)
-    end
-
-    # SCVMM must refresh after attach so its model sees the mounted media.
-    def attach_bootdisk_iso(disk_name, vm_id, storage_id:, server: nil)
-      attached = super
-      return attached unless scvmm_management?
-
-      scvmm_refresh_after_attach(vm_id)
-      attached
-    end
-
-    # Refresh after eject warns only so /unattended/built never fails on it.
-    def eject_loaded_drive(node_client, node, vm_id, drive)
-      super
-      return unless scvmm_management?
-
-      scvmm_refresh_after_eject(vm_id)
     end
 
     def scvmm_storage_roots

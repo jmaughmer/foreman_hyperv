@@ -6,7 +6,7 @@ module ForemanHyperv
   module VMEdits
     extend ActiveSupport::Concern
 
-    def save_vm(uuid, web_attr)
+    def direct_save_vm(uuid, web_attr)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)

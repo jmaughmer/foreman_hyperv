@@ -33,6 +33,14 @@ module ForemanHyperv
     include ForemanHyperv::ScvmmSettings
     include ForemanHyperv::ScvmmVMSettings
     include ForemanHyperv::ScvmmFabric
+    include ForemanHyperv::ScvmmEntry
+    include ForemanHyperv::ScvmmPlacementGating
+    include ForemanHyperv::ScvmmLifecycle
+    include ForemanHyperv::ScvmmDisks
+    include ForemanHyperv::ScvmmDeviceEdits
+    include ForemanHyperv::ScvmmBootdisk
+    include ForemanHyperv::PowerStates
+    include ForemanHyperv::ModeDispatch
 
     before_validation :reconcile_key_pass_clear
 
@@ -137,7 +145,7 @@ module ForemanHyperv
     # fingerprinted cache.
     #
     # @return [String, nil] the reason the connection can not be used
-    def connection_error(fresh: false)
+    def direct_connection_error(fresh: false)
       attributes = fresh ? live_hypervisor_attributes : hypervisor_attributes
       cache.write(hypervisor_cache_key, attributes) if fresh && attributes && cache.cache_enabled?
       attributes ? nil : format(_('%{url} did not return a Hyper-V host'), url: url)
@@ -169,7 +177,7 @@ module ForemanHyperv
       []
     end
 
-    def new_vm(attr = {})
+    def direct_new_vm(attr = {})
       # Validate and gate the input before it reaches fog's mass-assign.
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       # Work on our own copy: the caller's hash is never mutated, and string
@@ -179,7 +187,7 @@ module ForemanHyperv
       apply_firmware_attributes(attr)
       attr.delete :id
 
-      vm = super
+      vm = ::ComputeResource.instance_method(:new_vm).bind_call(self, attr)
       # Core's new_vm returns nil when the connection test failed (and callers
       # like pretty_vm_attrs tolerate that).
       return nil if vm.nil?
@@ -190,7 +198,7 @@ module ForemanHyperv
 
     # Assembled here and nowhere else: every key fog is handed arrives through this one contract.
     # rubocop:disable-next Metrics/MethodLength
-    def create_vm(attr = {})
+    def direct_create_vm(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
@@ -282,7 +290,7 @@ module ForemanHyperv
 
     # One contract: NotFound, route invalidation and bootdisk cleanup run in exactly this order.
     # rubocop:disable-next Metrics/MethodLength
-    def destroy_vm(uuid)
+    def direct_destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       vm = find_vm_for_change(uuid)
       return true if vm.nil?

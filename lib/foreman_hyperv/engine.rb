@@ -181,24 +181,6 @@ module ForemanHyperv
       # pair; the action module answers a non-SCVMM resource 422, never 500.
       Api::V2::ComputeResourcesController.include ForemanHyperv::ScvmmFabricAction
       Api::V2::ComputeResourcesController.include ForemanHyperv::ConsoleAction
-
-      # Prepended, so its methods win over those of the class body.
-      ForemanHyperv::Hyperv.prepend ForemanHyperv::ScvmmEntry
-
-      # The SCVMM concerns ride the same to_prepare: included
-      # after the class body (so any override of theirs wins), and under the
-      # prepended entry (which owns the mode branches and delegates to them).
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmPlacementGating
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmLifecycle
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmDisks
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmDeviceEdits
-      # The power window's fleet snapshot: the status machine's tri-state
-      # lookup and the mutation invalidations ride it, in every mode.
-      ForemanHyperv::Hyperv.include ForemanHyperv::PowerStates
-      # The hybrid bootdisk arms ride LAST: they override seams owned by the
-      # class body's own concerns (node addressing, safe destroy, the bootdisk
-      # provisioning/eject machinery), so they must sit above all of them.
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmBootdisk
     end
   end
 end

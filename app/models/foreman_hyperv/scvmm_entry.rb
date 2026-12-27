@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The SCVMM side of the resource, prepended so that it wins over the class; every method calls super in direct mode.
+  # The SCVMM side of the connection test, the listing, the finders and the form preview.
   module ScvmmEntry
     SCVMM_NO_SERVER_REFUSAL =
       N_('%{url} did not answer as an SCVMM management server.')
@@ -9,8 +9,7 @@ module ForemanHyperv
     # Stable identities make the hint cache long-lived; fog falls back from a stale hint.
     SCVMM_ID_CACHE_TTL = 4.hours
 
-    def connection_error(fresh: false)
-      return super unless scvmm_management?
+    def scvmm_connection_error(fresh: false)
       return nil if !fresh && scvmm_fabric_warm?
 
       info = client.get_scvmm_server_info
@@ -19,60 +18,16 @@ module ForemanHyperv
       e.message
     end
 
-    def create_vm(attr = {})
-      return super unless scvmm_management?
-
-      result = scvmm_create_vm(attr)
-      invalidate_power_window
-      result
-    end
-
-    def save_vm(uuid, web_attr)
-      return super unless scvmm_management?
-
-      scvmm_save_vm(uuid, web_attr)
-    end
-
-    def destroy_vm(uuid)
-      return super unless scvmm_management?
-
-      result = scvmm_destroy_vm(uuid)
-      invalidate_power_window
-      result
-    end
-
-    def new_vm(attr = {})
-      return super unless scvmm_management?
-
-      scvmm_preview_vm(attr)
-    end
-
-    def vms(attrs = {})
-      return super unless scvmm_management?
-
+    def scvmm_vms(attrs = {})
       client.servers(attrs)
     end
 
     # A running bootdisk transfer answers first; the Hosts page reads the power window's cache.
-    def find_vm_by_uuid(uuid)
-      return super unless scvmm_management?
-
+    def scvmm_find_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       machine = bootdisk_ride.machine_proxy(uuid)
       return machine if machine
       return ForemanHyperv::StatusMachine.new(self, uuid) if ForemanHyperv::StatusWindow.open?
-
-      scvmm_find_vm_row(uuid)
-    end
-
-    def find_real_vm_by_uuid(uuid)
-      return super unless scvmm_management?
-
-      scvmm_find_vm_row(uuid)
-    end
-
-    def find_vm_for_change(uuid)
-      return super unless scvmm_management?
 
       scvmm_find_vm_row(uuid)
     end
