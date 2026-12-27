@@ -1,0 +1,8 @@
+# Enforce LF line endings across Ruby, Shell, YAML, Markdown, ERB, and JS files.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.gif binary
+*.iso binary

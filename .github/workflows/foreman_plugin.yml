@@ -12,6 +12,16 @@ on:
     - cron: '0 4 * * *'
 
 jobs:
+  bootdisk-seam:
+    name: Bootdisk seam contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Bootdisk coordinator seam
+        run: python3 tools/bootdisk_seam_check.py .
+      - name: Test the seam guard
+        run: python3 test/bootdisk_seam_check_test.py
+
   foreman-3-14:
     name: Foreman 3.14
     uses: theforeman/actions/.github/workflows/foreman_plugin.yml@v1
