@@ -167,15 +167,15 @@ module ForemanHyperv
       logger.warn "The compound create's rollback could not finish: #{e.class}"
     end
 
-    # Gives every adapter a static MAC before the create: its registered one, or the next free
-    # one of the node's range. An adapter that got none is handled after the create.
-    def preassign_static_macs(interfaces, build_client, machine_name)
+    # Picks a static MAC for every new adapter: its registered one, or the next free one of the
+    # node's range. The caller handles an adapter that got none.
+    def preassign_static_macs(interfaces, build_client, machine_name, also_taken: [])
       return [] if interfaces.empty?
 
       # Every registered MAC is known before the first one is picked: a later row
       # may hold the address that an earlier row would get.
       registered = interfaces.map { |iface| registered_mac(iface) }
-      taken = mac_inventory_on(build_client) + assigned_macs_on_this_resource + registered
+      taken = mac_inventory_on(build_client) + assigned_macs_on_this_resource + registered + also_taken
       claims = MacClaims.new(logger)
       registered.compact.each { |mac| claims.take(mac) }
       allocator = MacAllocator.new(host_mac_range(build_client), taken: taken, seed: machine_name, claims: claims)

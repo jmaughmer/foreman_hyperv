@@ -77,6 +77,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     )
     cr.stubs(:client)
     cr.stubs(:switches).returns([FakeSwitch.new('External', ENDPOINT_SWITCH_GUID)])
+    cr.stubs(:preassign_static_macs).returns(['00155D1FD201'])
     cr
   end
 
@@ -89,6 +90,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     vm.stubs(:network_adapters).returns(nics)
     # The update path decides the legacy shape on the machine's power state.
     vm.stubs(:state).returns(:Off)
+    vm.stubs(:name).returns('web01')
     vm
   end
 
@@ -248,6 +250,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     nics.expects(:all).never
     nics.expects(:new).once.returns(nic)
     vm = mock('vm')
+    vm.stubs(:name).returns('web01')
     vm.stubs(:network_adapters).returns(nics)
     vm.stubs(:state).returns(:Off)
     attrs = {

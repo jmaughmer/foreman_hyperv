@@ -218,6 +218,10 @@ class HypervNicConvertTest < ActiveSupport::TestCase
   class EditVm
     attr_reader :network_adapters, :state, :generation
 
+    def name
+      'web01'
+    end
+
     def initialize(nic, state: :Off, generation: :BIOS)
       @network_adapters = EditAdapters.new(nic)
       @state = state
@@ -285,6 +289,7 @@ class HypervNicConvertTest < ActiveSupport::TestCase
     cr.stubs(:find_vm_for_change).returns(vm)
     cr.stubs(:validate_placement!)
     cr.stubs(:update_volumes)
+    cr.stubs(:preassign_static_macs).returns(['00155D1FD201'])
     [cr, vm]
   end
 

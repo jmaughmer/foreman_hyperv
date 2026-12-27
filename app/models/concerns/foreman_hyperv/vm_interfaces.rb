@@ -98,10 +98,36 @@ module ForemanHyperv
         else
           {}
         end
-      interfaces.each { |interface| save_updated_interface(vm, interface, machine_off, adapters_by_id) }
+      macs = macs_for_added_interfaces(vm, interfaces)
+      interfaces.each do |interface|
+        save_updated_interface(vm, interface, machine_off, adapters_by_id, added_mac: macs[interface])
+      end
     end
 
-    def save_updated_interface(vm, interface, machine_off, adapters_by_id = {})
+    # The MAC of every adapter that this edit adds, by row. The restart that a create falls
+    # back to would stop a machine in use, so an edit without a free MAC is refused.
+    def macs_for_added_interfaces(vm, interfaces)
+      added = interfaces.select { |interface| adds_adapter?(interface) }
+      return {}.compare_by_identity if added.empty?
+
+      asked = interfaces.map { |interface| registered_mac(interface) }
+      macs = preassign_static_macs(added, vm_service(vm) || client, vm.name, also_taken: asked)
+      if macs.any?(&:nil?)
+        raise ForemanHyperv::OperationRefused,
+              _('No free MAC address was found for the new network adapter, so it was not added. ' \
+                'Enter a MAC address and try again.')
+      end
+      added.zip(macs).each_with_object({}.compare_by_identity) { |(row, mac), map| map[row] = mac }
+    end
+
+    # An existing Foreman row without an identity is the sync's to map, not the
+    # adapter's to create: an unmapped row must not grow an adapter on every edit.
+    def adds_adapter?(interface)
+      compute = interface[:compute_attributes] || interface
+      compute[:identity].blank? && interface[:id].blank? && interface[:_destroy] != '1'
+    end
+
+    def save_updated_interface(vm, interface, machine_off, adapters_by_id = {}, added_mac: nil)
       # The flat API payload carries the NIC keys at the top level; the form
       # nests the provider's under compute_attributes. Both are the intent.
       compute = resolve_nic_switch(interface[:compute_attributes] || interface, switch_host_for(vm))
@@ -113,17 +139,13 @@ module ForemanHyperv
         nic = adapters_by_id[attrs[:identity].to_s.downcase] || vm.network_adapters.get(attrs[:identity])
         return nic.destroy if interface[:_destroy] == '1'
       else
-        return if interface[:_destroy] == '1'
-        # An existing Foreman row without an identity is the sync's to map,
-        # not the adapter's to create: an unmapped row must not grow an
-        # adapter on every edit.
-        return if interface[:id].present?
+        return unless adds_adapter?(interface)
 
         nic = vm.network_adapters.new
       end
       apply_nic_writes(nic, attrs)
       apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
-      write_registered_mac(nic, interface[:mac])
+      added_mac ? nic.mac = added_mac : write_registered_mac(nic, interface[:mac])
       nic.save
     end
 

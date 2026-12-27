@@ -133,6 +133,10 @@ the machines you create in an hour. How well that works depends on the cache sto
 SCVMM creates take their address from an SCVMM pool and are not covered, and neither
 is anything else that creates machines on the same host.
 
+An adapter that is added to an existing machine gets its address in the same way. When the
+host has no free address or does not name its range, the change is refused until you enter an
+address.
+
 ### Cluster versus stand-alone endpoints
 
 Cluster membership is detected, not configured, from the endpoint's own reads;
