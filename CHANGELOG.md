@@ -1,21 +1,4 @@
-## Unreleased
-
-### Console (VMConnect)
-
-- Add Hyper-V VMConnect console support for direct, Failover Cluster, and
-  SCVMM-managed compute resources with default `display_type` of `hyperv`
-  (no database migration or per-resource opt-in required).
-- Add the Web UI console view (`hosts/console/hyperv`) with an inline
-  `Download RDP file` link, target host/port/VM ID details, and FreeRDP CLI
-  command, plus the Console action on the Compute Resource VM list for running
-  VMs.
-- Add `GET /api/v2/compute_resources/:id/available_virtual_machines/:vm_id/console`
-  authorized under core's `console_compute_resources_vms` permission.
-- Add `hyperv_console_overrides` (`NODE = host[:port]`) on Hyper-V compute
-  resources for environments where workstation VMConnect addresses or ports
-  differ from WinRM management endpoints.
-
-## v0.3.0 2026-12-23
+## v0.3.0
 
 ### SCVMM management mode
 
@@ -124,6 +107,23 @@
   by the control plane's refresh (mandatory after the attach, best-effort
   after the eject).
 
+### Console (VMConnect)
+
+- Add Hyper-V VMConnect console support for direct, Failover Cluster, and
+  SCVMM-managed compute resources with default `display_type` of `hyperv`
+  (no database migration or per-resource opt-in required).
+- Add the Web UI console view (`hosts/console/hyperv`) with an inline
+  `Download RDP file` link, target host/port/VM ID details, and FreeRDP CLI
+  command, plus the Console action on the Compute Resource VM list for running
+  VMs.
+- Add `GET /api/v2/compute_resources/:id/available_virtual_machines/:vm_id/console`
+  authorized under core's `console_compute_resources_vms` permission.
+- Add `hyperv_console_overrides` (`NODE = host[:port]`) on Hyper-V compute
+  resources for environments where workstation VMConnect addresses or ports
+  differ from WinRM management endpoints.
+- Use the address of `hyperv_node_overrides` for the console of a machine on the
+  node that the compute resource connects to, as for every other node.
+
 ### Direct mode and shared surfaces
 
 - Check every identifier the forms and the URL carry before it reaches the
@@ -133,6 +133,18 @@
 - Assign static MACs everywhere: a create picks from the target node's
   administered range before the adapters exist, and Foreman's own MAC address
   synchronizes onto the machine before it powers on.
+- Never give two adapters the same MAC address: neither two adapters of one
+  machine, nor two machines that are created at the same time. The Foreman
+  processes share the addresses they are about to use through the cache. With the
+  file cache two processes can still pick the same address; see the README.
+- Give an adapter that is added to an existing machine a static MAC address, and
+  store it in Foreman. In direct mode it was dynamic, and Foreman had no address for
+  it. The change is refused when the host has no free address.
+- Respect a VLAN that an API request turns off when a machine is created in SCVMM
+  mode. The VLAN ID that came with it was set anyway.
+- Simplify the claims of running boot disk transfers. A transfer that was started
+  by an older build is not taken over, so let running transfers finish before an
+  upgrade.
 - Show the machine's checkpoints on the VM show page in both modes — the
   count rides the page's own fleet read, so a machine without checkpoints
   pays no extra shell — and remove one by its Delete button, behind the
