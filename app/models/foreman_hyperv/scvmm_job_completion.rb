@@ -19,16 +19,8 @@ module ForemanHyperv
         compute_resource.send(:scvmm_remember_ids, rows)
       end
 
-      def scvmm_compose_nic_children(rows)
-        compute_resource.send(:scvmm_compose_nic_children, rows)
-      end
-
-      def scvmm_nic_compute(row)
-        compute_resource.send(:scvmm_nic_compute, row)
-      end
-
-      def reconcile_host_nics(host, result)
-        compute_resource.send(:scvmm_reconcile_host_nics, host, result)
+      def nics
+        compute_resource.send(:scvmm_nics)
       end
 
       private
@@ -65,7 +57,7 @@ module ForemanHyperv
       result = client.finish_scvmm_vm(**finish_payload(row, scvmm_id, interfaces, settings))
       resource.remember_ids([result[:vm]])
       refuse_incomplete_finish!(scvmm_id, result)
-      resource.reconcile_host_nics(host, result)
+      resource.nics.reconcile(host, result)
       vm_id = result.dig(:vm, :id).presence || row[:id].presence || scvmm_id
       write_finished(scvmm_id, vm_id: vm_id) if start_after
       client.start_scvmm_vm(id: vm_id, scvmm_id: scvmm_id) if start_after
@@ -219,8 +211,8 @@ module ForemanHyperv
 
     def finish_adapter_rows(interfaces)
       rows = Array(interfaces).map(&:deep_symbolize_keys)
-      resource.scvmm_compose_nic_children(rows).each_with_index.map do |(child, position), index|
-        compute = resource.scvmm_nic_compute(rows[position])
+      resource.nics.create_children(rows).each_with_index.map do |(child, position), index|
+        compute = ScvmmNics.settings(rows[position])
         {
           index: index,
           mac_address: child[:mac_address],

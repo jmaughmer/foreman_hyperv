@@ -16,7 +16,26 @@ module ForemanHyperv
       N_('The host %{value} does not belong to the placement scope named for the create; nothing was ' \
          'asked of the SCVMM server and nothing was created.')
 
+    # A reference the fabric does not have.
+    REFUSAL = {
+      host_missing: N_('The host %{value} is not one of this fabric\'s hosts; nothing was asked of the server'),
+      cloud_missing: N_('The cloud %{value} is not one of this fabric\'s clouds; nothing was attached'),
+      host_group_missing: N_('The host group %{value} is not one of this fabric\'s host groups'),
+      template_missing: N_('The VM template %{value} is not one of this fabric\'s VM templates; nothing ' \
+                           'was created'),
+      hardware_profile_missing: N_('The hardware profile %{value} is not one of this fabric\'s hardware ' \
+                                   'profiles; nothing was created'),
+      storage_missing: N_('The storage classification %{value} is not one of this fabric\'s storage ' \
+                          'classifications; nothing was created')
+    }.freeze
+
     private
+
+    # The value comes from the request, so a stray % or control character is taken out of it.
+    def scvmm_refusal(key, **args)
+      safe = args.transform_values { |value| ForemanHyperv::Text.sanitize(value) }
+      ForemanHyperv::OperationRefused.new(format(_(REFUSAL.fetch(key)), **safe))
+    end
 
     def scvmm_validate_placement!(attr)
       cloud = attr[:cloud_id].presence

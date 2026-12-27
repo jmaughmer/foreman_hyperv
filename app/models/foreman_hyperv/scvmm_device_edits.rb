@@ -3,7 +3,7 @@
 module ForemanHyperv
   # The adapter and disk changes of one SCVMM edit: at most one read of the
   # machine, then every refusal, then one fog call that makes all the changes.
-  # ScvmmNicWrites and ScvmmDisks build the rows.
+  # ScvmmNics and ScvmmDisks build the rows.
   module ScvmmDeviceEdits
     extend ActiveSupport::Concern
 
@@ -19,7 +19,7 @@ module ForemanHyperv
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       summary = scvmm_device_summary(vm, interfaces, volumes)
-      adapters = scvmm_adapter_edits(vm, interfaces, Array(summary[:network_adapters]))
+      adapters = scvmm_nics.edits(vm, interfaces, Array(summary[:network_adapters]))
       drives = scvmm_drive_edits(volumes, Array(summary[:hard_drives]))
       added = drives.any? { |row| row[:action] == 'add' }
 
@@ -29,7 +29,7 @@ module ForemanHyperv
 
     # Only a row that names an existing adapter or disk needs the read.
     def scvmm_device_summary(vm, interfaces, volumes)
-      needed = interfaces.any? { |iface| scvmm_nic_compute(iface)[:identity].present? } ||
+      needed = interfaces.any? { |iface| ForemanHyperv::ScvmmNics.settings(iface)[:identity].present? } ||
                volumes.any? { |volume| scvmm_drive_identity(volume) }
       needed ? client.get_scvmm_vm_display_summary(**scvmm_vm_ref(vm)) : {}
     end

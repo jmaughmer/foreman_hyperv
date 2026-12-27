@@ -122,15 +122,15 @@ class ScvmmCompletionResourceFake
     events << :ids
   end
 
-  def scvmm_compose_nic_children(rows)
+  def scvmm_nics
+    self
+  end
+
+  def create_children(rows)
     rows.map { |row| [row, 0] }
   end
 
-  def scvmm_nic_compute(row)
-    row
-  end
-
-  def scvmm_reconcile_host_nics(_host, _result)
+  def reconcile(_host, _result)
     events << :nics
   end
 end

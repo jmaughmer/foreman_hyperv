@@ -741,6 +741,29 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal false, device_row(tagged, 'set')[:vlans_enabled], 'a 0 on a tagged adapter removes the VLAN'
   end
 
+  def test_a_create_with_the_vlan_flag_off_still_sends_the_vlan_id
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+
+    handoff_interfaces(cr, create_attrs(vm_network_id: NETWORK_ID, registered_mac: EXPLICIT_MAC,
+                                        vlan_enabled: false, vlan_id: '100'))
+
+    assert_equal '100', cr.client.last_kwargs(:new_scvmm_vm)[:network_adapters].first[:vlan_id]
+  end
+
+  def test_the_finished_adapters_are_matched_to_the_host_interfaces_in_order
+    kept = { 'vm_network_id' => NETWORK_ID }
+    interfaces = Array.new(2) { stub(physical?: true, compute_attributes: kept.merge('mac_address' => 'x')) }
+    interfaces.each_with_index do |nic, index|
+      nic.expects(:compute_attributes=).with(kept.merge('identity' => "adapter-#{index}"))
+      nic.expects(:mac=).with("00:16:d3:cc:00:1#{index}")
+      nic.expects(:save!)
+    end
+    host = stub(interfaces: [interfaces.first, stub(physical?: false), interfaces.last])
+    adapters = Array.new(3) { |index| { id: "adapter-#{index}", mac_address: "0016D3CC001#{index}" } }
+
+    build_scvmm_cr.send(:scvmm_nics).reconcile(host, network_adapters: adapters)
+  end
+
   def test_a_filled_manual_vlan_rides_the_edit
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
 

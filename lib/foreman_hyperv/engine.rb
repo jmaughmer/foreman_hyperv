@@ -185,15 +185,13 @@ module ForemanHyperv
       # Prepended, so its methods win over those of the class body.
       ForemanHyperv::Hyperv.prepend ForemanHyperv::ScvmmEntry
 
-      # The SCVMM lifecycle + NIC concerns ride the same to_prepare: included
+      # The SCVMM concerns ride the same to_prepare: included
       # after the class body (so any override of theirs wins), and under the
       # prepended entry (which owns the mode branches and delegates to them).
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmPlacementGating
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmLifecycle
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmDisks
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmJobReconciliation
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmInterfaces
-      ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmNicWrites
       ForemanHyperv::Hyperv.include ForemanHyperv::ScvmmDeviceEdits
       # The power window's fleet snapshot: the status machine's tri-state
       # lookup and the mutation invalidations ride it, in every mode.

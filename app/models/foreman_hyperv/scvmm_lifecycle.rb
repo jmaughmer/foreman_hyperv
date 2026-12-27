@@ -46,8 +46,7 @@ module ForemanHyperv
       validate_vm(attr)
       scvmm_validate_placement!(attr)
       scvmm_validate_settings!(attr)
-      interfaces = scvmm_validate_interfaces(attr)
-      interfaces = scvmm_apply_default_mac_pools(interfaces, attr)
+      interfaces = scvmm_nics.create_rows(nested_attributes_for(:interfaces, attr[:interfaces_attributes]), attr)
       volumes = scvmm_validate_volumes(attr)
 
       answer = scvmm_compound_create(attr, interfaces, volumes)
@@ -95,6 +94,10 @@ module ForemanHyperv
 
     private
 
+    def scvmm_nics
+      ForemanHyperv::ScvmmNics.new(self)
+    end
+
     def scvmm_refuse_flat_nic_keys!(attr)
       key = SCVMM_FLAT_NIC_KEYS.find { |k| !attr[k].nil? && attr[k] != '' }
       return unless key
@@ -115,7 +118,7 @@ module ForemanHyperv
 
     # Once the wire runs, a transport failure is indeterminate rather than a refusal.
     def scvmm_compound_create(attr, interfaces, volumes)
-      client.new_scvmm_vm(**scvmm_create_intent(attr, scvmm_compose_nic_children(interfaces), volumes))
+      client.new_scvmm_vm(**scvmm_create_intent(attr, scvmm_nics.create_children(interfaces), volumes))
     rescue ArgumentError, Fog::Hyperv::Errors::OperationRefused, Fog::Errors::NotFound
       raise
     rescue StandardError => e
@@ -146,7 +149,7 @@ module ForemanHyperv
         cpu_count: scvmm_cpu_count(attr),
         network_adapters: pairs.map(&:first),
         hard_drives: scvmm_compose_disk_children(volumes, attr),
-        avoid_macs: scvmm_foreman_known_macs(pairs.map(&:first))
+        avoid_macs: scvmm_nics.macs_to_avoid(pairs.map(&:first))
       }
     end
 
@@ -187,7 +190,7 @@ module ForemanHyperv
       server = client.servers.new(row)
       server.scvmm_job_id = job[:id] if job
       server.placement_path = answer[:placement_path] if answer[:placement_path].present?
-      planned = scvmm_planned_mac_entries(answer[:chosen_macs], scvmm_compose_nic_children(interfaces))
+      planned = scvmm_nics.planned_macs(answer[:chosen_macs], interfaces)
       server.scvmm_planned_macs = planned if planned.any?
       if job
         scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
@@ -195,35 +198,6 @@ module ForemanHyperv
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
       end
       server
-    end
-
-    def scvmm_foreman_known_macs(rows)
-      refs = rows.filter_map { |row| row[:mac_address_pool] }.uniq
-      return [] if refs.empty?
-
-      macs = Nic::Base.where.not(mac: [nil, '']).pluck(:mac).uniq.filter_map do |mac|
-        FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac)
-      end
-      ranges = refs.map { |ref| scvmm_mac_pool_range(ref) }
-      return macs if ranges.any?(&:nil?)
-
-      macs.select { |mac| ranges.any? { |range| range.cover?(mac.delete(':').hex) } }
-    end
-
-    def scvmm_mac_pool_range(ref)
-      pool = scvmm_find_fabric(scvmm_mac_pools, :mac_pools, ref) || {}
-      first, last = pool.values_at(:mac_address_range_start, :mac_address_range_end).map { |mac| mac.to_s.delete(':-') }
-      first.hex..last.hex unless first.empty? || last.empty?
-    end
-
-    def scvmm_planned_mac_entries(chosen, pairs)
-      Array(chosen).filter_map do |entry|
-        position = pairs[entry[:index].to_i]&.last
-        next unless position
-
-        { index: entry[:index], mac_address: entry[:mac_address],
-          mac_address_pool_id: entry[:mac_address_pool_id], nic_position: position }
-      end
     end
 
     def scvmm_vm_changes(vm, attr)

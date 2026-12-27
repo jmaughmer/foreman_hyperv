@@ -291,6 +291,16 @@ module ForemanHyperv
       "#{ForemanHyperv::BackgroundRead::LOCK_PREFIX}/scvmm-fabric-#{group}/#{id}"
     end
 
+    # A row by its id or its name.
+    def scvmm_find(rows, ref)
+      wanted = ref.to_s.downcase
+      rows.find { |row| row[:id].to_s.downcase == wanted || row[:name].to_s.downcase == wanted }
+    end
+
+    def scvmm_ids(list)
+      Array(list).map { |id| id.to_s.downcase }
+    end
+
     # Finds a row in the cached fabric. A GUID that is missing is read again, once per create,
     # because it may be new; then it is refused.
     def scvmm_find_fabric(rows, section, ref)
