@@ -133,7 +133,7 @@ module ForemanHyperv
       host_name = vm.computer_name.to_s
       return nil if host_name.empty?
 
-      scvmm_hosts.find { |h| h[:computer_name].to_s.casecmp(host_name).zero? }
+      ForemanHyperv::ScvmmNodeDirectory.host_row(scvmm_hosts, host_name)
     rescue StandardError
       nil
     end

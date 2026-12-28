@@ -101,7 +101,7 @@ module ForemanHyperv
     end
 
     def scvmm_owner_fqdn(host_name)
-      host = scvmm_warm_hosts.find { |h| h[:computer_name].to_s.casecmp(host_name).zero? }
+      host = ForemanHyperv::ScvmmNodeDirectory.host_row(scvmm_warm_hosts, host_name)
       host&.fetch(:fqdn, nil).presence || host_name
     rescue StandardError
       host_name

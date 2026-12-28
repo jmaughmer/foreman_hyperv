@@ -380,6 +380,28 @@ class HypervScvmmFabricTest < ActiveSupport::TestCase
     assert_equal 'hv-cluster.example.com', cr.scvmm_cluster_name_for_host(host)
   end
 
+  def test_a_host_is_found_by_its_short_and_by_its_full_name
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_fabric).returns(fabric)
+
+    ['node2', 'NODE2', 'node2.example.com', 'Node2.Example.com.'].each do |name|
+      vm = stub('vm', computer_name: name)
+
+      assert_equal 'node2', cr.scvmm_host_row_for_vm(vm)&.fetch(:computer_name), name
+      assert_equal 'hv-cluster.example.com', cr.scvmm_cluster_name_for_vm(vm), name
+    end
+  end
+
+  def test_a_full_name_wins_over_a_host_of_another_domain
+    cr = build_scvmm_cr
+    hosts = [{ computer_name: 'node1', fqdn: 'node1.other.example.com' },
+             { computer_name: 'node1', fqdn: 'node1.example.com' }]
+    cr.stubs(:scvmm_fabric).returns(fabric.merge(hosts: hosts))
+
+    assert_equal hosts.last, cr.scvmm_host_row_for_vm(stub('vm', computer_name: 'node1.example.com'))
+    assert_nil cr.scvmm_host_row_for_vm(stub('vm', computer_name: ' '))
+  end
+
   def test_a_machine_the_fabric_cannot_place_answers_nil_never_a_guess
     cr = build_scvmm_cr
     cr.stubs(:scvmm_fabric).returns(fabric)

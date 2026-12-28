@@ -17,6 +17,18 @@ module ForemanHyperv
       %i[computer_name name fqdn].any? { |key| label_matches?(row[key], asked) }
     end
 
+    # The host row a name means. The same full name wins over a host of another domain with
+    # the same short name.
+    def self.host_row(rows, name)
+      asked = NodeMap.normalize_key(name)
+      return if asked.empty?
+
+      exact = rows.find do |row|
+        row.values_at(:fqdn, :computer_name, :name).any? { |value| NodeMap.normalize_key(value) == asked }
+      end
+      exact || rows.find { |row| names?(row, asked) }
+    end
+
     # Short-name fallback excludes IPv4 literals so "192" never matches.
     def self.label_matches?(value, asked)
       value = value.to_s.strip.downcase

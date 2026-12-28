@@ -277,6 +277,16 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     assert_equal 'vm-1', cr.find_vm_by_uuid(guid).name
   end
 
+  def test_the_owner_name_is_found_by_either_form
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_warm_hosts).returns([{ computer_name: 'node1', fqdn: 'node1.example.com' }])
+
+    %w[node1 NODE1.example.com].each do |name|
+      assert_equal 'node1.example.com', cr.send(:scvmm_owner_fqdn, name)
+    end
+    assert_equal 'node9', cr.send(:scvmm_owner_fqdn, 'node9')
+  end
+
   def test_the_route_warm_reads_only_the_warm_fabric_and_falls_back_to_the_machines_name
     cr = build_scvmm_cr
     guid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5e'
