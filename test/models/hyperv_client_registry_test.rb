@@ -246,6 +246,34 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
     end
   end
 
+  # Three requests, each with its own compute resource object, as in Foreman.
+  def assert_one_client_serves_three_requests
+    with_keep_session(true) do
+      Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)
+      client = PooledClient.new
+      Fog::Compute.expects(:new).once.returns(client)
+
+      3.times do |request|
+        cr = ForemanHyperv::Hyperv.new(name: 'cr', url: 'http://node1.example.com:5985/wsman', user: 'u', password: 'p')
+        cr.stubs(:node_routing).returns(stub(resolve: stub(endpoint: 'http://node2.example.com:5985/wsman')))
+        assert_same client, yield(cr), "request #{request}"
+        ForemanHyperv::ClientRegistry.close_all
+
+        assert_equal 0, client.close_count, "request #{request} hands the client back"
+      end
+      ForemanHyperv::ClientPool.close_all
+      assert_equal 1, client.close_count, 'after the last request the client waits in the pool'
+    end
+  end
+
+  def test_a_kept_session_returns_to_the_pool_after_every_request
+    assert_one_client_serves_three_requests(&:client)
+  end
+
+  def test_a_kept_session_of_a_node_returns_to_the_pool_after_every_request
+    assert_one_client_serves_three_requests { |cr| cr.client_for_node('node2') }
+  end
+
   def test_a_client_that_refuses_reuse_closes_at_checkin
     with_keep_session(true) do
       Concurrent::ScheduledTask.stubs(:execute).returns(fake_task)

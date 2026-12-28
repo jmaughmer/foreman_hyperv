@@ -27,9 +27,8 @@ module ForemanHyperv
 
       endpoint = node_routing.resolve(node_name, order: %i[override discovery]).endpoint
       key = session_pool_key(endpoint)
-      @node_clients[normalized] = ForemanHyperv::ClientPool.checkout(key) do
-        ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(endpoint)), pool_key: key)
-      end
+      pooled = ForemanHyperv::ClientPool.checkout(key) { Fog::Compute.new(fog_client_options(endpoint)) }
+      @node_clients[normalized] = ForemanHyperv::ClientRegistry.track(pooled, pool_key: key)
     end
 
     # Never cached: a second thread must not share a client's per-connection WinRM scratch.

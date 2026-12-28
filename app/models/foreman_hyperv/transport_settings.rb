@@ -176,10 +176,10 @@ module ForemanHyperv
     def client
       @client ||= begin
         key = session_pool_key
-        ForemanHyperv::ClientPool.checkout(key) do
-          ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(url, primary: true)),
-                                              pool_key: key)
+        pooled = ForemanHyperv::ClientPool.checkout(key) do
+          Fog::Compute.new(fog_client_options(url, primary: true))
         end
+        ForemanHyperv::ClientRegistry.track(pooled, pool_key: key)
       end
     end
 
