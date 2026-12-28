@@ -161,10 +161,12 @@ module ForemanHyperv
     end
 
     def finish_payload(row, scvmm_id, interfaces, settings)
+      pool = settings[:default_mac_pool]
       {
         id: row[:id].presence || scvmm_id,
         scvmm_id: row[:scvmm_id].presence || scvmm_id,
-        network_adapters: finish_adapter_rows(interfaces)
+        network_adapters: finish_adapter_rows(interfaces),
+        avoid_macs: pool ? resource.scvmm_nics.macs_to_avoid([{ mac_address_pool: pool }]) : []
       }.merge(settings.compact)
     end
 
@@ -205,7 +207,7 @@ module ForemanHyperv
         compute = ScvmmNics.settings(rows[position])
         {
           index: index,
-          mac_address: child[:mac_address],
+          mac_address: child[:mac_address] || rows[position][:chosen_mac],
           mac_address_pool: child[:mac_address_pool],
           vlan_id: child[:vlan_id],
           ipv4_address_pool: compute[:ipv4_address_pool_id].presence,

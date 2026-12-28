@@ -146,7 +146,8 @@ module ForemanHyperv
         cloud: payload[:cloud],
         highly_available: payload[:highly_available],
         preferred_owners: payload[:preferred_owners],
-        tpm_enabled: payload[:tpm_enabled]
+        tpm_enabled: payload[:tpm_enabled],
+        default_mac_pool: payload[:default_mac_pool]
       }.compact
     end
 

@@ -75,12 +75,27 @@ module ForemanHyperv
       end
     end
 
+    # The rows with the MACs SCVMM picked, so the finish finds each adapter by its address.
+    def with_chosen_macs(interfaces, planned)
+      macs = planned.to_h { |entry| [entry[:nic_position], entry[:mac_address]] }
+      interfaces.each_with_index.map do |iface, position|
+        macs[position] ? iface.merge(chosen_mac: macs[position]) : iface
+      end
+    end
+
+    # The pool for adapters that a template or a hardware profile brings itself.
+    def default_mac_pool(attr)
+      return nil if attr.values_at(:vm_template_id, :hardware_profile_id).all?(&:blank?)
+
+      pools.default_pool(attr)&.dig(:id).presence
+    end
+
     # The add, change and remove rows of an edit. +adapters+ are the adapters the machine has now.
     def edits(vm, interfaces, adapters)
       ScvmmNicEdits.new(resource, gates).rows(vm, interfaces, adapters)
     end
 
-    # Copies what the finished machine has onto the host's interfaces, in order.
+    # Copies what the finished machine has onto the host's interfaces.
     def reconcile(host, result)
       return nil unless host
 
@@ -93,12 +108,13 @@ module ForemanHyperv
         return nil
       end
 
-      adapters.first(nics.size).each_with_index do |adapter, index|
-        nic = nics[index]
+      nics.zip(adapters_for(nics, adapters)).each do |nic, adapter|
+        next unless adapter
+
         kept = (nic.compute_attributes || {}).except('mac_address')
         nic.compute_attributes = kept.merge('identity' => adapter[:id].to_s)
-        mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(adapter[:mac_address].to_s.delete(':-'))
-        nic.mac = mac if mac.present?
+        mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(adapter[:mac_address])
+        nic.mac = mac if mac
         nic.save!
       end
       return nil if adapters.size == nics.size
@@ -109,6 +125,18 @@ module ForemanHyperv
     private
 
     attr_reader :resource
+
+    # The adapter of each interface: the one with its MAC, else the next one left. A template can
+    # put its own adapter before the requested ones, so the order alone is not enough.
+    def adapters_for(nics, adapters)
+      left = adapters.dup
+      by_mac = nics.map do |nic|
+        mac = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac)
+        hit = mac && left.index { |row| FogExtensions::Hyperv::NetworkAdapter.normalize_mac(row[:mac_address]) == mac }
+        left.delete_at(hit) if hit
+      end
+      by_mac.map { |adapter| adapter || left.shift }
+    end
 
     # The id alone turns the VLAN on, so a row that turns it off sends no id.
     def create_vlan_id(compute)

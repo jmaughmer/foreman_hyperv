@@ -64,9 +64,11 @@ module ForemanHyperv
       scvmm_validate_settings!(attr)
       interfaces = scvmm_nics.create_rows(nested_attributes_for(:interfaces, attr[:interfaces_attributes]), attr)
       volumes = scvmm_validate_volumes(attr)
+      # Read before the create, because a failed read must not lose track of a new machine.
+      post_create = scvmm_post_create_payload(attr)
 
       answer = scvmm_compound_create(attr, interfaces, volumes)
-      scvmm_route_create_answer(answer, start, interfaces, host_expected, attr)
+      scvmm_route_create_answer(answer, start, interfaces, host_expected, post_create)
     end
 
     # Unnamed verb parameters stay absent; an unsupported key refuses the edit.
@@ -194,7 +196,7 @@ module ForemanHyperv
       count.positive? ? count : nil
     end
 
-    def scvmm_route_create_answer(answer, start, interfaces, host_expected, attr)
+    def scvmm_route_create_answer(answer, start, interfaces, host_expected, post_create)
       row = answer[:vm]
       job = answer[:job]
       return scvmm_indeterminate_create(job) if row.nil?
@@ -205,7 +207,8 @@ module ForemanHyperv
       planned = scvmm_nics.planned_macs(answer[:chosen_macs], interfaces)
       server.scvmm_planned_macs = planned if planned.any?
       if job
-        scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
+        interfaces = scvmm_nics.with_chosen_macs(interfaces, planned)
+        scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, post_create)
       else
         logger.warn "Hyperv #{name}: the SCVMM create answered no job; the machine stays untracked"
       end
@@ -214,13 +217,13 @@ module ForemanHyperv
 
     # The wait input carries the post-create settings because New-SCVirtualMachine cannot set them.
     # rubocop:disable-next Metrics/ParameterLists -- the wait's frozen input vocabulary names each field
-    def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, attr)
+    def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, post_create)
       ForemanTasks.async_task(
         ForemanHyperv::ScvmmJobWait,
         compute_resource_id: id, job_id: job[:id], scvmm_id: row[:scvmm_id].presence || row[:id],
         vm_name: row[:name], deadline_at: Time.now.to_i + effective_scvmm_job_timeout,
         host_expected: host_expected, start_after: start, interfaces: interfaces,
-        post_create_payload: scvmm_post_create_payload(attr)
+        post_create_payload: post_create
       )
     end
 
@@ -229,7 +232,8 @@ module ForemanHyperv
         cloud: attr[:cloud_id].presence,
         highly_available: scvmm_tri_state(attr[:highly_available]),
         preferred_owners: scvmm_owner_list(attr[:preferred_owners]).presence,
-        tpm_enabled: scvmm_tpm_create_value(attr)
+        tpm_enabled: scvmm_tpm_create_value(attr),
+        default_mac_pool: scvmm_nics.default_mac_pool(attr)
       }.compact
     end
 

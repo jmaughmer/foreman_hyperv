@@ -42,6 +42,8 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   PORT_CLASS_ID = '4d5e6f7a-8b9c-4d0e-1f2a-3b4c5d6e7f80'
   OTHER_PORT_CLASS_ID = '4e6f8a0b-9c1d-4e2f-3a4b-5c6d7e8f9012'
   MAC_POOL_ID = '5e6f7a8b-9c0d-4e1f-2a3b-4c5d6e7f8091'
+  TEMPLATE_ID = '4c5d6e7f-8091-4a2b-3c4d-5e6f708192a3'
+  PROFILE_ID = '5d6e7f80-91a2-4b3c-4d5e-6f708192a3b4'
   IP_POOL_ID = '6f7a8b9c-0d1e-4f2a-3b4c-5d6e7f8091a2'
   IP_POOL_2_ID = '7a8b9c0d-1e2f-4a3b-4c5d-6e7f8091a2b3'
   ADAPTER_ID = '3a4b5c6d-7e8f-4091-a2b3-c4d5e6f70819'
@@ -766,7 +768,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
   def test_the_finished_adapters_are_matched_to_the_host_interfaces_in_order
     kept = { 'vm_network_id' => NETWORK_ID }
-    interfaces = Array.new(2) { stub(physical?: true, compute_attributes: kept.merge('mac_address' => 'x')) }
+    interfaces = Array.new(2) { stub(physical?: true, mac: nil, compute_attributes: kept.merge('mac_address' => 'x')) }
     interfaces.each_with_index do |nic, index|
       nic.expects(:compute_attributes=).with(kept.merge('identity' => "adapter-#{index}"))
       nic.expects(:mac=).with("00:16:d3:cc:00:1#{index}")
@@ -776,6 +778,77 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     adapters = Array.new(3) { |index| { id: "adapter-#{index}", mac_address: "0016D3CC001#{index}" } }
 
     build_scvmm_cr.send(:scvmm_nics).reconcile(host, network_adapters: adapters)
+  end
+
+  # The template's adapter is listed first. Interfaces with a MAC find theirs, the other gets what is left.
+  def test_the_finished_adapters_are_matched_by_mac_before_the_order
+    macs = { '00:16:d3:cc:00:11' => 'requested-1', nil => 'template', '00:16:D3:CC:00:12' => 'requested-2' }
+    interfaces = macs.map do |mac, identity|
+      nic = stub(physical?: true, mac: mac, compute_attributes: nil)
+      nic.expects(:compute_attributes=).with('identity' => identity)
+      nic.expects(:mac=).with(mac ? mac.downcase : '00:16:d3:cc:00:99')
+      nic.expects(:save!)
+      nic
+    end
+    adapters = [{ id: 'template', mac_address: '0016D3CC0099' }, { id: 'requested-2', mac_address: '0016D3CC0012' },
+                { id: 'requested-1', mac_address: '0016D3CC0011' }]
+
+    build_scvmm_cr.send(:scvmm_nics).reconcile(stub(interfaces: interfaces), network_adapters: adapters)
+  end
+
+  # What the finisher gets for a machine whose template or hardware profile may bring an adapter.
+  def finish_kwargs_for(overrides, fabric = {})
+    chosen = { index: 0, mac_address: EXPLICIT_MAC, mac_address_pool_id: MAC_POOL_ID }
+    answer = completed_answer.merge(chosen_macs: [chosen])
+    cr = build_scvmm_cr({ new_scvmm_vm: answer, **finisher_answers },
+                        { scvmm_vm_templates: [{ id: TEMPLATE_ID }], scvmm_hardware_profiles: [{ id: PROFILE_ID }],
+                          scvmm_mac_pools: [{ id: MAC_POOL_ID, name: 'mac-pool-1', available_addresses: 100,
+                                              mac_address_range_start: '00:16:D3:CC:00:00',
+                                              mac_address_range_end: '00:16:D3:CC:FF:FF' }] }.merge(fabric))
+    input = nil
+    ForemanTasks.stubs(:async_task).with { |_klass, wait_input| input = wait_input }
+    cr.create_vm(create_attrs({ vm_network_id: NETWORK_ID, mac_address_pool_id: MAC_POOL_ID }, overrides))
+    relation = stub('nic-relation')
+    relation.stubs(:not).returns(relation)
+    relation.stubs(:pluck).returns(['00:16:d3:cc:00:1a', '00:16:d3:dd:00:1a'])
+    Nic::Base.stubs(:where).returns(relation)
+    stub_uncommitted_host(cr)
+    Rails.cache.delete(cr.scvmm_job_completion.ready_key(SCVMM_ID))
+    # The task stores its input as JSON.
+    action = ForemanHyperv::ScvmmJobWait.allocate
+    action.stubs(input: JSON.parse(input.to_json).with_indifferent_access, compute_resource: cr,
+                 external_task: { 'state' => 'ready_to_finish' })
+    action.send(:finish_scvmm_wait!)
+    cr.client.last_kwargs(:finish_scvmm_vm)
+  end
+
+  def test_the_finisher_gets_the_chosen_mac_and_a_pool_for_the_adapters_of_a_template
+    [{ vm_template_id: TEMPLATE_ID }, { hardware_profile_id: PROFILE_ID }].each do |source|
+      kwargs = finish_kwargs_for(source)
+
+      assert_equal EXPLICIT_MAC, kwargs[:network_adapters].first[:mac_address], source.inspect
+      assert_equal MAC_POOL_ID, kwargs[:network_adapters].first[:mac_address_pool]
+      assert_equal MAC_POOL_ID, kwargs[:default_mac_pool]
+      assert_equal ['00:16:d3:cc:00:1a'], kwargs[:avoid_macs], 'only what Foreman knows inside the pool'
+    end
+  end
+
+  def test_the_finisher_gets_no_default_pool_when_nothing_brings_an_adapter
+    kwargs = finish_kwargs_for({})
+
+    assert_equal EXPLICIT_MAC, kwargs[:network_adapters].first[:mac_address]
+    assert_not kwargs.key?(:default_mac_pool)
+    assert_empty kwargs[:avoid_macs]
+  end
+
+  def test_a_template_create_works_without_a_usable_pool
+    cr = build_scvmm_cr({ new_scvmm_vm: completed_answer },
+                        scvmm_vm_templates: [{ id: TEMPLATE_ID }], scvmm_mac_pools: [])
+
+    assert_nil cr.send(:scvmm_nics).default_mac_pool(vm_template_id: TEMPLATE_ID)
+    interfaces = handoff_interfaces(cr, create_attrs({ vm_network_id: NETWORK_ID, mac_address: EXPLICIT_MAC },
+                                                     vm_template_id: TEMPLATE_ID))
+    assert_equal 1, interfaces.size
   end
 
   def test_a_filled_manual_vlan_rides_the_edit

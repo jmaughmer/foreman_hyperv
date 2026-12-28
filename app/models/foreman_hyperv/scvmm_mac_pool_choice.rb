@@ -35,6 +35,20 @@ module ForemanHyperv
       macs.select { |mac| ranges.any? { |range| range.cover?(mac.delete(':').hex) } }
     end
 
+    # The best pool for the placement of this create, or nil when no pool is usable.
+    def default_pool(attr)
+      candidates = resource.scvmm_mac_pools.reject do |pool|
+        ScvmmNicGates.exhausted?(pool) || pool[:name].to_s.downcase.include?('vmware')
+      end
+      return nil if candidates.empty?
+
+      target_host_group_ids(attr).each do |group_id|
+        hit = candidates.find { |pool| resource.send(:scvmm_ids, pool[:host_group_ids]).include?(group_id) }
+        return hit if hit
+      end
+      candidates.first
+    end
+
     private
 
     attr_reader :resource
@@ -52,19 +66,6 @@ module ForemanHyperv
       return iface.merge(compute_attributes: attrs.merge(mac_address_pool_id: pool_id)) if attrs.is_a?(Hash)
 
       iface.merge(mac_address_pool_id: pool_id)
-    end
-
-    def default_pool(attr)
-      candidates = resource.scvmm_mac_pools.reject do |pool|
-        ScvmmNicGates.exhausted?(pool) || pool[:name].to_s.downcase.include?('vmware')
-      end
-      return nil if candidates.empty?
-
-      target_host_group_ids(attr).each do |group_id|
-        hit = candidates.find { |pool| resource.send(:scvmm_ids, pool[:host_group_ids]).include?(group_id) }
-        return hit if hit
-      end
-      candidates.first
     end
 
     def pool_range(ref)

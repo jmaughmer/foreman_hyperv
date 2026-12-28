@@ -1490,6 +1490,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       nic = mock('nic')
       nic.stubs(:physical?).returns(true)
       nic.stubs(:compute_attributes).returns(nil)
+      nic.stubs(:mac).returns(nil)
       nic.expects(:compute_attributes=).with('identity' => 'adapter-1')
       nic.expects(:mac=).with('00:15:5d:0a:0b:0c')
       nic.expects(:save!)
@@ -1518,6 +1519,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
       nic = mock('nic')
       nic.stubs(:physical?).returns(true)
       nic.stubs(:compute_attributes).returns(nil)
+      nic.stubs(:mac).returns(nil)
       nic.expects(:compute_attributes=).with('identity' => 'adapter-1')
       nic.expects(:mac=).never
       nic.expects(:save!)
