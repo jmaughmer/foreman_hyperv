@@ -77,4 +77,18 @@ class HypervVlanModeValidationTest < ActiveSupport::TestCase
       ['1', 4094, '4094'].each { |id| cr.send(:validate_interfaces, attrs_for(row.merge(key => id))) }
     end
   end
+
+  def test_a_vlan_list_needs_at_least_one_id
+    { allowed_vlan_ids: { vlan_operation_mode: 'Trunk', native_vlan_id: '1' },
+      secondary_vlan_ids: { vlan_operation_mode: 'Private', vlan_private_mode: 'Promiscuous', primary_vlan_id: '1' } }
+      .each do |key, row|
+      [nil, '', ' , ', []].each do |list|
+        error = assert_raises(Foreman::Exception, list.inspect) do
+          build_cr.send(:validate_interfaces, attrs_for(row.merge(key => list)))
+        end
+        assert_includes error.message, 'missing'
+      end
+      build_cr.send(:validate_interfaces, attrs_for(row.merge(key => '10,20-22')))
+    end
+  end
 end

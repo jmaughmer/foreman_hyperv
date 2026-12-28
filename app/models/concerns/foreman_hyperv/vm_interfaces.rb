@@ -33,7 +33,7 @@ module ForemanHyperv
         validate_vlan_id(compute[:access_vlan_id], _('Interface is missing access VLAN'))
       when 'Trunk'
         validate_vlan_id(compute[:native_vlan_id], _('Interface is missing native VLAN'))
-        raise Foreman::Exception, _('Interface is missing allowed VLANs') if compute[:allowed_vlan_ids].blank?
+        validate_vlan_list(compute[:allowed_vlan_ids], _('Interface is missing allowed VLANs'))
       when 'Private'
         validate_private_vlan(compute)
       else
@@ -58,9 +58,23 @@ module ForemanHyperv
       validate_vlan_id(compute[:primary_vlan_id], _('Interface is missing primary VLAN'))
 
       if compute[:vlan_private_mode].to_s == 'Promiscuous'
-        raise Foreman::Exception, _('Interface is missing secondary VLANs') if compute[:secondary_vlan_ids].blank?
+        validate_vlan_list(compute[:secondary_vlan_ids], _('Interface is missing secondary VLANs'))
       else
         validate_vlan_id(compute[:secondary_vlan_id], _('Interface is missing secondary VLAN'))
+      end
+    end
+
+    def validate_vlan_list(value, missing)
+      raise Foreman::Exception, missing if FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(value).empty?
+    end
+
+    # An edit writes both lists of a row in every mode, and a bad one stops it halfway.
+    def refuse_bad_vlan_lists(attr)
+      rows = nested_attributes_for :interfaces, attr[:interfaces_attributes]
+      rows.reject { |iface| iface[:_destroy] == '1' }.each do |iface|
+        (iface[:compute_attributes] || iface).values_at(:allowed_vlan_ids, :secondary_vlan_ids).each do |list|
+          FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(list)
+        end
       end
     end
 

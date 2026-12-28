@@ -20,6 +20,7 @@ module ForemanHyperv
 
       validate_vm(merged)
       validate_interfaces(merged)
+      refuse_bad_vlan_lists(merged)
       validate_volumes(merged)
 
       vm.processor_count = merged[:processor_count].to_i if attr.key?(:processor_count)

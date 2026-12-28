@@ -354,6 +354,35 @@ class HypervNicConvertTest < ActiveSupport::TestCase
     end
   end
 
+  test 'a bad VLAN list in a later row stops the edit before the first adapter is saved' do
+    [{ vlan_operation_mode: 'Trunk', native_vlan_id: '1', allowed_vlan_ids: '10,20-5000' },
+     { vlan_operation_mode: 'Private', vlan_private_mode: 'Promiscuous', primary_vlan_id: '1',
+       secondary_vlan_ids: '30-20' },
+     { vlan_operation_mode: 'Access', access_vlan_id: '7', allowed_vlan_ids: 'x' },
+     { secondary_vlan_ids: '4095' }].each do |bad|
+      [{ compute_attributes: bad }, bad].each do |row|
+        nic = EditNic.new(is_legacy: false)
+        cr, vm = edit_cr(nic)
+        rows = edit_attrs({ identity: NIC_ID }).merge('1' => row)
+
+        assert_raises(ForemanHyperv::OperationRefused, row.inspect) { cr.save_vm(VM_ID, interfaces_attributes: rows) }
+        refute nic.saved, row.inspect
+        assert_nil vm.network_adapters.built, row.inspect
+      end
+    end
+  end
+
+  test 'an edit accepts good VLAN lists and never reads those of a removed row' do
+    nic = EditNic.new(is_legacy: false)
+    cr, = edit_cr(nic)
+    good = { identity: NIC_ID, vlan_operation_mode: 'Trunk', native_vlan_id: '1', allowed_vlan_ids: '10,20-22' }
+    removed = { _destroy: true, compute_attributes: { allowed_vlan_ids: 'x' } }
+
+    cr.save_vm(VM_ID, interfaces_attributes: edit_attrs(good).merge('1' => removed))
+
+    assert nic.saved
+  end
+
   test 'an edit that destroys an unidentified adapter builds nothing to destroy' do
     nic = EditNic.new(is_legacy: true)
     cr, vm = edit_cr(nic)
