@@ -130,7 +130,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     @cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     @cr.stubs(:id).returns(7)
     @cr.stubs(:client).returns(@endpoint)
-    @cr.stubs(:bootdisk_ride).returns(stub(active?: nil, abandon: nil, machine_proxy: nil))
+    @cr.stubs(:bootdisk_ride).returns(stub(active?: nil, abandon: nil, read_file: nil, machine_proxy: nil))
     # The default route is the discovered-address arm: node2 is neither the
     # endpoint's own node nor overridden, and its client-role address is the
     # one the discovery would answer.
@@ -353,7 +353,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
                                             hyperv_node_overrides: "node2 = #{OVERRIDE_HOST}:5986")
     override_cr.stubs(:id).returns(7)
     override_cr.stubs(:client).returns(@endpoint)
-    override_cr.stubs(:bootdisk_ride).returns(stub(active?: nil, abandon: nil, machine_proxy: nil))
+    override_cr.stubs(:bootdisk_ride).returns(stub(active?: nil, abandon: nil, read_file: nil, machine_proxy: nil))
     override_cr.stubs(:client_for_node).returns(@node_client)
     override_cr.node_routing.expects(:discovered_address).never
 
