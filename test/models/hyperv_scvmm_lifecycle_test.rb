@@ -925,21 +925,17 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:set_scvmm_vm)
   end
 
-  def test_a_template_is_a_placement_for_the_create
-    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
-    cr.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'template-1' }])
+  def test_a_create_needs_a_placement_with_or_without_a_template
+    [nil, TEMPLATE_ID].each do |template|
+      cr = build_scvmm_cr
+      cr.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'template-1' }])
 
-    cr.create_vm(create_attrs(cloud_id: nil, host_group_id: nil, vm_host: nil, vm_template_id: TEMPLATE_ID))
-    assert_equal TEMPLATE_ID, cr.client.last_kwargs(:new_scvmm_vm)[:vm_template]
-
-    # Nothing at all refuses — naming the template is the only way past.
-    cr2 = build_scvmm_cr
-    cr2.stubs(:scvmm_clouds).returns([cloud_row])
-    error = assert_raises(ForemanHyperv::OperationRefused) do
-      cr2.create_vm(create_attrs(cloud_id: nil, host_group_id: nil, vm_host: nil))
+      error = assert_raises(ForemanHyperv::OperationRefused) do
+        cr.create_vm(create_attrs(cloud_id: nil, host_group_id: nil, vm_host: nil, vm_template_id: template))
+      end
+      assert_includes error.message, 'a cloud, a host group, or a host'
+      assert_equal 0, cr.client.call_count(:new_scvmm_vm)
     end
-    assert_includes error.message, 'VM template'
-    assert_equal 0, cr2.client.call_count(:new_scvmm_vm)
   end
 
   def test_the_host_scope_refusal_sanitizes_the_echoed_host

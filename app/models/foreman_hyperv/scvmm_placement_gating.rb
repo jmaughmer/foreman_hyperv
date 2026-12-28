@@ -9,9 +9,9 @@ module ForemanHyperv
       N_('Creating through an SCVMM-managed compute resource takes ONE placement scope: a cloud xor a host ' \
          'group. Both were named; nothing was asked of the SCVMM server and nothing was created.')
     PLACEMENT_NONE_REFUSAL =
-      N_('Creating through an SCVMM-managed compute resource needs a placement: a cloud, a host group, an ' \
-         'explicit host, or a VM template for SCVMM to rate and pick a host from. None was named; nothing ' \
-         'was asked of the SCVMM server and nothing was created.')
+      N_('Creating through an SCVMM-managed compute resource needs a placement: a cloud, a host group, or a ' \
+         'host. A VM template alone does not say where the machine goes. Nothing was asked of the SCVMM ' \
+         'server and nothing was created.')
     HOST_SCOPE_REFUSAL =
       N_('The host %{value} does not belong to the placement scope named for the create; nothing was ' \
          'asked of the SCVMM server and nothing was created.')
@@ -43,9 +43,7 @@ module ForemanHyperv
       raise ForemanHyperv::OperationRefused, format(_(PLACEMENT_BOTH_REFUSAL)) if cloud && group
 
       if cloud.blank? && group.blank?
-        if attr[:vm_host].blank? && attr[:vm_template_id].blank?
-          raise ForemanHyperv::OperationRefused, format(_(PLACEMENT_NONE_REFUSAL))
-        end
+        raise ForemanHyperv::OperationRefused, format(_(PLACEMENT_NONE_REFUSAL)) if attr[:vm_host].blank?
 
         scvmm_validate_host_scope!(attr, nil, nil)
       else
