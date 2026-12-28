@@ -750,6 +750,29 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'first volume named a CSV'
   end
 
+  def test_a_create_reads_a_disk_size_that_an_api_client_names_size
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+    cr.unstub(:validate_volumes)
+    standalone_create(cr)
+
+    cr.create_vm(raw_create_attrs(volumes_attributes: { '0' => { basename: 'disk-a', size: '1073741824' } }))
+
+    assert_equal [1_073_741_824], fog.compound_calls.last[:hard_drives].pluck(:size_bytes)
+  end
+
+  def test_a_disk_row_gets_both_size_keys_and_the_megabytes_win
+    cr, = build_cr
+    sizes = ->(row) { cr.send(:nested_attributes_for, :volumes, { '0' => row }).first.values_at(:size, :size_bytes) }
+
+    assert_equal [5, 5], sizes.call({ size: 5 })
+    assert_equal [5, 5], sizes.call({ size: '', size_bytes: 5 })
+    assert_equal [5, 7], sizes.call({ size: 5, size_bytes: 7 })
+    assert_equal [2_097_152, 2_097_152], sizes.call({ size: 5, size_bytes: 7, size_mb: '2' })
+    assert_equal [0, 0], sizes.call({ size_mb: 'abc' })
+    assert_equal [nil, nil], sizes.call({ size_mb: '' })
+  end
+
   # ---- 7b. the batch size read: one unreadable header must not cost the rest --
 
   # The batch read is one round trip for every kept disk: each path fails on
@@ -1246,6 +1269,32 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
     kept = { volumes_attributes: { '0' => { id: '1', _delete: false } } }
     assert_not cr.update_required?(old, kept)
+  end
+
+  def test_update_required_reads_every_removal_flag_of_an_adapter
+    cr, = build_cr
+    old = { interfaces_attributes: { '0' => { compute_attributes: { identity: 'nic-1' } } } }
+
+    ['1', true, 'true', 1].each do |flag|
+      [{ id: '5' }, { identity: 'nic-1' }, { compute_attributes: { identity: 'nic-1' } }].each do |row|
+        assert cr.update_required?(old, { interfaces_attributes: { '0' => { **row, _destroy: flag } } }),
+               [row, flag].inspect
+      end
+      unborn = { interfaces_attributes: { '1' => { _destroy: flag, compute_attributes: {} } } }
+      assert_not cr.update_required?(old, unborn), 'a new row that is removed again changes nothing'
+    end
+    kept = { interfaces_attributes: { '0' => { id: '5', _destroy: false } } }
+    assert_not cr.update_required?(old, kept)
+  end
+
+  def test_update_required_reads_a_resize_under_the_other_size_key
+    cr, = build_cr
+    row = ->(key, size) { { volumes_attributes: { '0' => { id: '1', key => size } } } }
+
+    %i[size size_bytes].permutation(2) do |stored, sent|
+      assert cr.update_required?(row.call(stored, 1_073_741_824), row.call(sent, '2147483648')), sent.inspect
+      assert_not cr.update_required?(row.call(stored, 1_073_741_824), row.call(sent, '1073741824')), sent.inspect
+    end
   end
 
   def test_update_required_reads_a_resize_the_top_arms_cannot_see

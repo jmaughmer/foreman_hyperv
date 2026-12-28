@@ -13,18 +13,23 @@ module ForemanHyperv
     protected
 
     # Core and this plugin read '1', the web form's removal flag. An API client sends
-    # true, so every disk row gets the one spelling here. Like core, a removed row
-    # that names no disk is dropped.
+    # true, so every disk and adapter row gets the one spelling here. Like core, a removed
+    # disk row that names no disk is dropped.
     def nested_attributes_for(type, opts)
       rows = super
-      return rows unless type.to_s == 'volumes'
-
-      normalize_volume_size_units!(rows, size_bytes: true, remove_unit: false)
-      rows.each { |row| row[:_delete] = '1' if volume_removal?(row) }
-      rows.reject { |row| volume_removal?(row) && row[:id].blank? && row[:identity].blank? }
+      case type.to_s
+      when 'interfaces'
+        rows.each { |row| row[:_destroy] = '1' if row_removal?(row) }
+      when 'volumes'
+        normalize_volume_size_units!(rows, remove_unit: false)
+        rows.each { |row| row[:_delete] = '1' if row_removal?(row) }
+        rows.reject { |row| row_removal?(row) && row[:id].blank? && row[:identity].blank? }
+      else
+        rows
+      end
     end
 
-    def volume_removal?(row)
+    def row_removal?(row)
       Foreman::Cast.to_bool(row[:_delete]) == true || Foreman::Cast.to_bool(row[:_destroy]) == true
     end
 
@@ -176,33 +181,36 @@ module ForemanHyperv
 
     private
 
-    def normalize_volume_size_units!(rows, size_bytes: false, remove_unit: true)
+    def normalize_volume_size_units!(rows, remove_unit: true)
       rows = rows.values if rows.respond_to?(:values)
       Array(rows).each do |row|
         next unless row.respond_to?(:key?)
 
-        normalize_volume_size_unit!(row, size_bytes: size_bytes, remove_unit: remove_unit)
+        normalize_volume_size_unit!(row, remove_unit: remove_unit)
         nested = row[:compute_attributes] || row['compute_attributes']
         next unless nested.respond_to?(:key?)
 
-        normalize_volume_size_unit!(nested, size_bytes: size_bytes, remove_unit: remove_unit)
+        normalize_volume_size_unit!(nested, remove_unit: remove_unit)
       end
     end
 
-    def normalize_volume_size_unit!(row, size_bytes:, remove_unit:)
+    # SCVMM reads size and direct mode reads size_bytes, so a row gets both. size_mb wins.
+    def normalize_volume_size_unit!(row, remove_unit:)
       key = row.key?(:size_mb) ? :size_mb : 'size_mb'
-      return unless row.key?(key)
+      megabytes = remove_unit ? row.delete(key) : row[key]
+      if megabytes.present?
+        row[:size] = row[:size_bytes] = megabytes_to_bytes(megabytes)
+      elsif row[:size].blank? && row[:size_bytes].present?
+        row[:size] = row[:size_bytes]
+      elsif row[:size_bytes].blank? && row[:size].present?
+        row[:size_bytes] = row[:size]
+      end
+    end
 
-      value = row[key]
-      row.delete(key) if remove_unit
-      return if value.blank?
-
-      bytes = (BigDecimal(value.to_s) * 1.megabyte).to_i
-      row[:size] = bytes
-      row[:size_bytes] = bytes if size_bytes
+    def megabytes_to_bytes(value)
+      (BigDecimal(value.to_s) * 1.megabyte).to_i
     rescue ArgumentError
-      row[:size] = 0
-      row[:size_bytes] = 0 if size_bytes
+      0
     end
 
     # The disk sizes in one round trip (lower-case path => bytes). A disk that cannot be read is

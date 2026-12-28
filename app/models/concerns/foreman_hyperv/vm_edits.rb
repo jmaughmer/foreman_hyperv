@@ -139,19 +139,19 @@ module ForemanHyperv
     # update on its own — the deep diff never sees a removal's old row.
     def structural_change?(new_cmp)
       new_cmp[:volumes_attributes]&.each_value do |hdd|
-        if hdd[:id].present? && volume_removal?(hdd)
+        if hdd[:id].present? && row_removal?(hdd)
           Rails.logger.debug 'Scheduling compute instance update because a volume was removed'
           return true
-        elsif hdd[:id].blank? && !volume_removal?(hdd)
+        elsif hdd[:id].blank? && !row_removal?(hdd)
           Rails.logger.debug 'Scheduling compute instance update because a new volume was added'
           return true
         end
       end
       new_cmp[:interfaces_attributes]&.each_value do |iface|
-        if iface[:id].present? && iface[:_destroy] == '1'
+        if row_removal?(iface) && (iface[:id].presence || (iface[:compute_attributes] || iface)[:identity].presence)
           Rails.logger.debug 'Scheduling compute instance update because an interface was removed'
           return true
-        elsif iface[:id].blank? && iface[:_destroy] != '1'
+        elsif iface[:id].blank? && !row_removal?(iface)
           Rails.logger.debug 'Scheduling compute instance update because a new interface was added'
           return true
         end

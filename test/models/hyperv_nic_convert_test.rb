@@ -124,6 +124,12 @@ class HypervNicConvertTest < ActiveSupport::TestCase
            'silence about the shape is not an intent: the row carries no legacy flag'
   end
 
+  test 'a create skips a row with any removal flag' do
+    ['1', true, 'true', 1].each do |flag|
+      assert_empty compound_rows(iface_attrs(_destroy: flag)), flag.inspect
+    end
+  end
+
   test 'the switch translation rides the row ahead of the Add' do
     rows = compound_rows(iface_attrs)
 
@@ -305,6 +311,30 @@ class HypervNicConvertTest < ActiveSupport::TestCase
 
     assert nic.destroyed?, 'the identified adapter is the one removed'
     refute nic.saved, 'a destroyed adapter carries no writes'
+  end
+
+  test 'every removal flag of an API row destroys the adapter' do
+    [{ _destroy: true }, { _destroy: 'true' }, { _destroy: 1 }, { _delete: true }].each do |flag|
+      nic = EditNic.new(is_legacy: false)
+      cr, = edit_cr(nic)
+
+      cr.save_vm(VM_ID, interfaces_attributes: edit_attrs({ identity: NIC_ID }, flag))
+
+      assert nic.destroyed?, flag.inspect
+      refute nic.saved, flag.inspect
+    end
+  end
+
+  test 'a row that is kept is never read as a removal' do
+    [false, 'false', 0, '0', '', nil].each do |flag|
+      nic = EditNic.new(is_legacy: false)
+      cr, = edit_cr(nic)
+
+      cr.save_vm(VM_ID, interfaces_attributes: edit_attrs({ identity: NIC_ID }, _destroy: flag))
+
+      refute nic.destroyed?, flag.inspect
+      assert nic.saved, flag.inspect
+    end
   end
 
   test 'an edit that destroys an unidentified adapter builds nothing to destroy' do

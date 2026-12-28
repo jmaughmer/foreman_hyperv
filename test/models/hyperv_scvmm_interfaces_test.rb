@@ -672,6 +672,16 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal ['192.0.2.10'], row[:revoke_ip_addresses]
   end
 
+  def test_every_removal_flag_of_an_api_row_removes_the_adapter
+    [{ _destroy: true }, { _destroy: 'true' }, { _destroy: 1 }, { _destroy: '1' }, { _delete: true }].each do |flag|
+      cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [{ id: ADAPTER_ID }] })
+
+      cr.save_vm(VM_GUID, interfaces_attributes: { '0' => { identity: ADAPTER_ID, **flag } })
+
+      assert_equal ADAPTER_ID, device_row(cr, 'remove')[:network_adapter_id], flag.inspect
+    end
+  end
+
   def test_the_removal_of_an_adapter_that_is_gone_changes_nothing
     cr = saved_cr(get_scvmm_vm_display_summary: { network_adapters: [] })
 

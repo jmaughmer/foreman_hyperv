@@ -45,9 +45,11 @@
   adapter's own ID, wrote the flag as "1", and sent compute attributes. Other
   changes to such a row now reach the adapter as well, and so does a new MAC
   address on an SCVMM machine.
-- Remove a disk when an API request marks it with true. Only the text "1" of the
-  web form counted, so the disk stayed, and a new disk that was marked as
-  removed was added.
+- Remove a disk or a network adapter when an API request marks it with true. Only
+  the text "1" of the web form counted, so it stayed, and a new disk that was
+  marked as removed was added.
+- Accept the size of a disk as `size` or `size_bytes` in both modes. Each mode read
+  only one of them, so growing a disk could succeed without growing it.
 - Change the machine as well when Foreman's interface API
   (/api/v2/hosts/:host_id/interfaces) adds, changes or removes an interface. It
   used to change Foreman only. If the machine refuses, Foreman keeps the old

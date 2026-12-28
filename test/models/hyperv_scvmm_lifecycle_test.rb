@@ -483,6 +483,16 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 16_000 * 1_048_576, drives.first[:size]
   end
 
+  def test_a_create_reads_a_disk_size_that_an_api_client_names_size_bytes
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+    cr.create_vm(create_attrs(volumes_attributes: { '0' => { bus: '0', lun: '1', name: 'data1',
+                                                             size_bytes: 32 * GIB } }))
+
+    assert_equal [32 * GIB], cr.client.last_kwargs(:new_scvmm_vm)[:hard_drives].pluck(:size)
+  end
+
   def test_the_create_names_the_machine_by_short_name_by_default
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])
@@ -591,6 +601,14 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     kwargs = drive_row(cr, 'expand')
     assert_equal DRIVE_ID, kwargs[:hard_disk_drive_id]
     assert_equal 64 * GIB, kwargs[:size]
+  end
+
+  def test_a_disk_grows_when_an_api_client_names_the_size_size_bytes
+    cr = saved_drive_cr(32 * GIB)
+
+    cr.save_vm(VM_GUID, volumes_attributes: { '0' => { id: DRIVE_ID, size_bytes: 64 * GIB } })
+
+    assert_equal 64 * GIB, drive_row(cr, 'expand')[:size]
   end
 
   def test_a_shrinking_disk_refuses_before_any_wire
