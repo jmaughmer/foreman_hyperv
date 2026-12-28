@@ -183,7 +183,9 @@ module ForemanHyperv
 
         normalize_volume_size_unit!(row, size_bytes: size_bytes, remove_unit: remove_unit)
         nested = row[:compute_attributes] || row['compute_attributes']
-        normalize_volume_size_unit!(nested, size_bytes: size_bytes, remove_unit: remove_unit) if nested.respond_to?(:key?)
+        next unless nested.respond_to?(:key?)
+
+        normalize_volume_size_unit!(nested, size_bytes: size_bytes, remove_unit: remove_unit)
       end
     end
 

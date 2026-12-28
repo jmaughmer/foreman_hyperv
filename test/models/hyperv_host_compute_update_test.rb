@@ -407,10 +407,11 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     host.interfaces = [FakeNicRecord.new('nic-1', compute_attributes: { 'identity' => 'a-1',
                                                                         'logical_switch_id' => 'switch-1' })]
     attributes = { 'compute_attributes' => {},
-                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1',
-                                                          'compute_attributes' => { 'identity' => 'a-1',
-                                                                                    'vm_network_id' => 'net-1',
-                                                                                    'logical_switch_id' => 'switch-1' } } } }
+                   'interfaces_attributes' => { '0' => {
+                     'id' => 'nic-1',
+                     'compute_attributes' => { 'identity' => 'a-1', 'vm_network_id' => 'net-1',
+                                               'logical_switch_id' => 'switch-1' }
+                   } } }
 
     host.update(attributes)
 
@@ -425,9 +426,10 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     host.interfaces = [FakeNicRecord.new('nic-1', compute_attributes: { 'identity' => 'a-1',
                                                                         'logical_switch_id' => 'switch-1' })]
     attributes = { 'compute_attributes' => {},
-                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1',
-                                                          'compute_attributes' => { 'identity' => 'a-1',
-                                                                                    'logical_switch_id' => 'switch-2' } } } }
+                   'interfaces_attributes' => { '0' => {
+                     'id' => 'nic-1',
+                     'compute_attributes' => { 'identity' => 'a-1', 'logical_switch_id' => 'switch-2' }
+                   } } }
 
     host.update(attributes)
 
@@ -455,9 +457,10 @@ class HypervHostComputeUpdateTest < ActiveSupport::TestCase
     host.interfaces = [FakeNicRecord.new('nic-1', compute_attributes: { 'identity' => 'a-1',
                                                                         'logical_switch_id' => 'switch-1' })]
     attributes = { 'compute_attributes' => {},
-                   'interfaces_attributes' => { '0' => { 'id' => 'nic-1',
-                                                          'compute_attributes' => { 'identity' => 'a-1',
-                                                                                    'logical_switch_id' => 'switch-1' } } } }
+                   'interfaces_attributes' => { '0' => {
+                     'id' => 'nic-1',
+                     'compute_attributes' => { 'identity' => 'a-1', 'logical_switch_id' => 'switch-1' }
+                   } } }
 
     host.update(attributes)
 
