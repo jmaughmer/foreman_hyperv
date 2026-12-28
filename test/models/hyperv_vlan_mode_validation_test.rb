@@ -55,4 +55,26 @@ class HypervVlanModeValidationTest < ActiveSupport::TestCase
     end
     assert_includes error.message, 'unknown VLAN mode'
   end
+
+  # Hyper-V refuses such an id itself, but only after earlier adapters of the edit are saved.
+  def test_every_single_vlan_id_must_be_a_whole_number_in_the_vlan_range
+    { access_vlan_id: { vlan_operation_mode: 'Access' },
+      native_vlan_id: { vlan_operation_mode: 'Trunk', allowed_vlan_ids: '10' },
+      primary_vlan_id: { vlan_operation_mode: 'Private', vlan_private_mode: 'Isolated', secondary_vlan_id: 20 },
+      secondary_vlan_id: { vlan_operation_mode: 'Private', vlan_private_mode: 'Isolated', primary_vlan_id: 10 } }
+      .each do |key, row|
+      cr = build_cr
+      ['4095', 4095, '10.5', 10.5, 'abc', '-1'].each do |id|
+        error = assert_raises(Foreman::Exception, "#{key} #{id}") do
+          cr.send(:validate_interfaces, attrs_for(row.merge(key => id)))
+        end
+        assert_includes error.message, '1 to 4094'
+      end
+      [nil, '', '0', 0].each do |id|
+        error = assert_raises(Foreman::Exception) { cr.send(:validate_interfaces, attrs_for(row.merge(key => id))) }
+        assert_includes error.message, 'missing'
+      end
+      ['1', 4094, '4094'].each { |id| cr.send(:validate_interfaces, attrs_for(row.merge(key => id))) }
+    end
+  end
 end

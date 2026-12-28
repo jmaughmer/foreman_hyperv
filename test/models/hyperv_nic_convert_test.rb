@@ -130,6 +130,23 @@ class HypervNicConvertTest < ActiveSupport::TestCase
     end
   end
 
+  test 'a create sends the allowed VLANs of a trunk as single numbers' do
+    trunk = { vlan_operation_mode: 'Trunk', native_vlan_id: '1', allowed_vlan_ids: '10,20-22,50' }
+
+    row = compound_rows(iface_attrs(trunk)).first
+
+    assert_equal [10, 20, 21, 22, 50], row[:allowed_vlan_ids]
+    sent = Fog::Hyperv::Utils::VmCompound.normalize!(name: 'vm1', path: 'C:\\VMs', network_adapters: [row])
+    assert_includes Fog::Hyperv::Utils::VmCompound.build_create_script(sent), "-AllowedVlanIdList '10,20,21,22,50'"
+  end
+
+  test 'a create ignores a VLAN list that the mode does not use' do
+    row = compound_rows(iface_attrs(vlan_operation_mode: 'Access', access_vlan_id: '7', allowed_vlan_ids: 'x')).first
+
+    assert_equal '7', row[:vlan_id]
+    refute row.key?(:allowed_vlan_ids)
+  end
+
   test 'the switch translation rides the row ahead of the Add' do
     rows = compound_rows(iface_attrs)
 

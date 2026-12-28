@@ -111,7 +111,9 @@ module ForemanHyperv
           row[:vlan_mode] = mode
           row[:vlan_id] = compute[:access_vlan_id] if compute[:access_vlan_id].present?
           row[:native_vlan_id] = compute[:native_vlan_id] if compute[:native_vlan_id].present?
-          row[:allowed_vlan_ids] = compute[:allowed_vlan_ids] if compute[:allowed_vlan_ids].present?
+          if mode == 'Trunk'
+            row[:allowed_vlan_ids] = FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(compute[:allowed_vlan_ids])
+          end
         end
         row
       end

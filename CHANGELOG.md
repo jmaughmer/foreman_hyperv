@@ -50,6 +50,8 @@
   marked as removed was added.
 - Accept the size of a disk as `size` or `size_bytes` in both modes. Each mode read
   only one of them, so growing a disk could succeed without growing it.
+- Refuse a VLAN ID that is not a whole number from 1 to 4094 before a direct mode
+  machine is changed.
 - Change the machine as well when Foreman's interface API
   (/api/v2/hosts/:host_id/interfaces) adds, changes or removes an interface. It
   used to change Foreman only. If the machine refuses, Foreman keeps the old

@@ -30,9 +30,9 @@ module ForemanHyperv
       case compute[:vlan_operation_mode].to_s
       when '', 'Untagged' then nil
       when 'Access'
-        raise Foreman::Exception, _('Interface is missing access VLAN') unless compute[:access_vlan_id].to_i.positive?
+        validate_vlan_id(compute[:access_vlan_id], _('Interface is missing access VLAN'))
       when 'Trunk'
-        raise Foreman::Exception, _('Interface is missing native VLAN') unless compute[:native_vlan_id].to_i.positive?
+        validate_vlan_id(compute[:native_vlan_id], _('Interface is missing native VLAN'))
         raise Foreman::Exception, _('Interface is missing allowed VLANs') if compute[:allowed_vlan_ids].blank?
       when 'Private'
         validate_private_vlan(compute)
@@ -55,13 +55,23 @@ module ForemanHyperv
     end
 
     def validate_private_vlan(compute)
-      raise Foreman::Exception, _('Interface is missing primary VLAN') unless compute[:primary_vlan_id].to_i.positive?
+      validate_vlan_id(compute[:primary_vlan_id], _('Interface is missing primary VLAN'))
 
       if compute[:vlan_private_mode].to_s == 'Promiscuous'
         raise Foreman::Exception, _('Interface is missing secondary VLANs') if compute[:secondary_vlan_ids].blank?
-      elsif !compute[:secondary_vlan_id].to_i.positive?
-        raise Foreman::Exception, _('Interface is missing secondary VLAN')
+      else
+        validate_vlan_id(compute[:secondary_vlan_id], _('Interface is missing secondary VLAN'))
       end
+    end
+
+    # Zero is how an adapter without a VLAN reads, so it counts as missing.
+    def validate_vlan_id(value, missing)
+      text = value.to_s.strip
+      raise Foreman::Exception, missing if text.empty? || text == '0'
+      return if text.match?(/\A\d+\z/) && FogExtensions::Hyperv::NetworkAdapter::VLAN_RANGE.cover?(text.to_i)
+
+      raise Foreman::Exception,
+            format(_('A VLAN ID must be a whole number from 1 to 4094, not %{id}'), id: sanitize_text(text))
     end
 
     # Switches are per-node (same NAME, own GUID per node); the row's GUID
