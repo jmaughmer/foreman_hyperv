@@ -749,6 +749,52 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
     killer&.join
   end
 
+  # The close of the row client is a network call. Ruby's Timeout runs a timer thread for it and
+  # kills that thread when the call ends; under an interrupt mask the kill never lands, and the
+  # listing hangs for the whole HTTP timeout.
+  def test_the_row_client_closes_outside_an_interrupt_mask
+    timer_ended = nil
+    cr = row_client_cr do
+      timer = Thread.new { sleep }
+      Thread.pass until timer.stop?
+      timer.kill
+      timer_ended = !timer.join(2).nil?
+    end
+
+    ForemanHyperv::ListingPipeline.start(cr, verdict: true).machines
+
+    assert timer_ended, 'a thread started during the close could not be ended'
+  end
+
+  def test_a_kill_during_the_close_leaves_the_client_to_the_executor
+    closes = 0
+    cr = row_client_cr do
+      closes += 1
+      if closes == 1
+        Thread.current.kill
+        sleep
+      end
+    end
+
+    assert_raises(RuntimeError) do
+      Timeout.timeout(5) { ForemanHyperv::ListingPipeline.start(cr, verdict: true).machines }
+    end
+
+    assert_equal 2, closes, 'the executor closes what the killed worker could not'
+  end
+
+  def row_client_cr(&on_close)
+    overlap = Overlap.new
+    row_client = EndpointFog.new(overlap: overlap, machines: endpoint_machines, node_names: [], sleep_s: 0)
+    row_client.define_singleton_method(:close, &on_close)
+    request_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines, node_names: %w[node1], sleep_s: 0)
+    resource_fog = EndpointFog.new(overlap: overlap, machines: endpoint_machines, node_names: [], sleep_s: 0)
+    cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
+    cr.stubs(client: resource_fog, endpoint_serves_node?: true)
+    cr.stubs(:fresh_endpoint_client).returns(request_fog, row_client)
+    cr
+  end
+
   # ---- 6: the frozen wire budget ----
 
   # The stand-alone page's wire budget: the gate is a WQL read (fog's

@@ -177,16 +177,17 @@ module ForemanHyperv
       end
     end
 
+    # Never under an interrupt mask: the timer thread of Timeout inherits it, and every HTTP call
+    # then lasts its whole timeout. After a kill the executor closes the client.
     def close_hop_client(client)
       return unless client
 
-      Thread.handle_interrupt(Object => :never) do
-        ForemanHyperv::ClientRegistry.untrack(client)
-      ensure
+      begin
         client.close if client.respond_to?(:close)
+      rescue StandardError
+        nil
       end
-    rescue StandardError
-      nil
+      ForemanHyperv::ClientRegistry.untrack(client)
     end
   end
 end
