@@ -9,12 +9,22 @@ module ForemanHyperv
 
     BYTES_PER_GIB = 1_073_741_824
 
+    # The highest bus and LUN of each controller; the fog gem has the same limits.
+    CONTROLLER_LIMITS = { 'SCSI' => [3, 63], 'IDE' => [3, 1] }.freeze
+
     VOLUME_REFUSAL =
       N_('An SCVMM disk must name the bus, the lun, and the disk\'s name (missing: %{keys}); ' \
          'nothing was asked of the SCVMM server and nothing was created.')
     STORAGE_CLASSIFICATION_NO_DISK_REFUSAL =
       N_('A storage classification governs the machine\'s disks: the create named one but carries no ' \
          'disk for it to govern. Nothing was asked of the SCVMM server and nothing was created.')
+    NEW_DISK_SIZE_REFUSAL =
+      N_('A new SCVMM disk needs a size that is a whole number of MiB (asked: %{size}). Nothing was changed.')
+    NEW_DISK_CONTROLLER_REFUSAL =
+      N_('The controller of a new SCVMM disk must be SCSI or IDE, not %{type}. Nothing was changed.')
+    NEW_DISK_SLOT_REFUSAL =
+      N_('A new SCVMM disk on %{type} needs a bus from 0 to %{max_bus} and a LUN from 0 to %{max_lun} ' \
+         '(asked: bus %{bus}, LUN %{lun}). Nothing was changed.')
     DISK_SHRINK_REFUSAL =
       N_('Shrinking an SCVMM virtual disk is not supported.')
     DISK_EXPAND_GIB_REFUSAL =
@@ -35,19 +45,42 @@ module ForemanHyperv
         raise ForemanHyperv::OperationRefused, format(_(STORAGE_CLASSIFICATION_NO_DISK_REFUSAL))
       end
 
-      volumes.each do |volume|
-        volume_disk_type(volume[:disk_type])
-        # The disk's path is optional: a blank inherits the machine's own
-        # placement (the create's disk child falls back to the machine's path).
-        missing = %i[bus lun name].reject { |key| volume[key].present? }
-        next if missing.empty?
-
-        raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', '))
-      end
-      volumes
+      volumes.each { |volume| scvmm_validate_new_disk!(volume) }
     end
 
     private
+
+    # The path is optional: without one the disk goes beside the machine's own.
+    def scvmm_validate_new_disk!(volume)
+      volume_disk_type(volume[:disk_type])
+      missing = %i[bus lun name].reject { |key| volume[key].present? }
+      raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
+
+      size = scvmm_whole_number(volume[:size])
+      unless size&.positive? && (size % 1.megabyte).zero?
+        raise ForemanHyperv::OperationRefused,
+              format(_(NEW_DISK_SIZE_REFUSAL), size: sanitize_text(volume[:size].presence || '-'))
+      end
+      scvmm_validate_disk_slot!(volume)
+    end
+
+    def scvmm_validate_disk_slot!(volume)
+      type = (volume[:controller_type].presence || 'SCSI').to_s.strip.upcase
+      max_bus, max_lun = CONTROLLER_LIMITS[type]
+      if max_bus.nil?
+        raise ForemanHyperv::OperationRefused, format(_(NEW_DISK_CONTROLLER_REFUSAL), type: sanitize_text(type))
+      end
+      return if scvmm_whole_number(volume[:bus])&.between?(0, max_bus) &&
+                scvmm_whole_number(volume[:lun])&.between?(0, max_lun)
+
+      raise ForemanHyperv::OperationRefused,
+            format(_(NEW_DISK_SLOT_REFUSAL), type: type, max_bus: max_bus, max_lun: max_lun,
+                                             bus: sanitize_text(volume[:bus]), lun: sanitize_text(volume[:lun]))
+    end
+
+    def scvmm_whole_number(value)
+      Integer(value.to_s, 10, exception: false)
+    end
 
     # The create's disk children: the wire's full composition — the controller
     # axis, the switch, the file name, the size, and the classification that
@@ -105,11 +138,8 @@ module ForemanHyperv
       ((bytes + BYTES_PER_GIB - 1) / BYTES_PER_GIB) * BYTES_PER_GIB
     end
 
-    # The path is optional: without one the disk goes beside the machine's own.
     def scvmm_drive_addition(volume)
-      volume_disk_type(volume[:disk_type])
-      missing = %i[bus lun name].reject { |key| volume[key].present? }
-      raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
+      scvmm_validate_new_disk!(volume)
 
       { action: 'add', bus: volume[:bus], lun: volume[:lun], controller_type: volume[:controller_type],
         path: volume[:path], file_name: volume[:name], size: volume[:size], disk_type: volume[:disk_type].presence }

@@ -58,7 +58,8 @@ module ForemanHyperv
       scvmm_refuse_secure_boot_generation!(attr[:generation].to_i) if attr.key?(:secure_boot_enabled)
       scvmm_validate_create_tpm!(attr)
       scvmm_refuse_flat_nic_keys!(attr)
-      validate_vm(attr)
+      # A template decides the generation of its machines.
+      validate_vm(attr, new: attr[:vm_template_id].blank?)
       scvmm_validate_placement!(attr)
       scvmm_validate_settings!(attr)
       interfaces = scvmm_nics.create_rows(nested_attributes_for(:interfaces, attr[:interfaces_attributes]), attr)

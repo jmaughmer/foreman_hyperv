@@ -493,6 +493,69 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal [32 * GIB], cr.client.last_kwargs(:new_scvmm_vm)[:hard_drives].pluck(:size)
   end
 
+  # Fog refuses these rows as well, but on an edit only after the settings are written.
+  BAD_NEW_DISKS = [
+    [{ size: nil }, 'MiB'], [{ size: '' }, 'MiB'], [{ size: 0 }, 'MiB'], [{ size: -1_048_576 }, 'MiB'],
+    [{ size: 1_048_577 }, 'MiB'], [{ size: '10.5' }, 'MiB'], [{ size_mb: 'abc' }, 'MiB'],
+    [{ controller_type: 'NVMe' }, 'SCSI or IDE'], [{ bus: '4' }, 'bus from 0 to 3'], [{ bus: 'a' }, 'bus from 0 to 3'],
+    [{ lun: '64' }, 'LUN from 0 to 63'], [{ controller_type: 'ide', lun: '2' }, 'LUN from 0 to 1']
+  ].freeze
+
+  def test_a_new_disk_that_fog_would_refuse_stops_the_edit_before_any_write
+    BAD_NEW_DISKS.each do |change, message|
+      cr = build_scvmm_cr(get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } })
+      disk = { bus: '0', lun: '1', name: 'data1', size: GIB }.merge(change)
+
+      error = assert_raises(ForemanHyperv::OperationRefused, change.inspect) do
+        cr.save_vm(VM_GUID, processor_count: 4, volumes_attributes: { '0' => disk })
+      end
+
+      assert_includes error.message, message
+      assert_equal 0, cr.client.call_count(:set_scvmm_vm), change.inspect
+      assert_equal 0, cr.client.call_count(:edit_scvmm_vm_devices), change.inspect
+    end
+  end
+
+  def test_a_new_disk_that_fog_would_refuse_stops_the_create
+    BAD_NEW_DISKS.each do |change, message|
+      cr = build_scvmm_cr
+      cr.stubs(:scvmm_clouds).returns([cloud_row])
+      disk = { bus: '0', lun: '1', name: 'data1', size: GIB }.merge(change)
+
+      error = assert_raises(ForemanHyperv::OperationRefused, change.inspect) do
+        cr.create_vm(create_attrs(volumes_attributes: { '0' => disk }))
+      end
+
+      assert_includes error.message, message
+      assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+    end
+  end
+
+  def test_the_last_slot_of_each_controller_is_accepted
+    [{ bus: 3, lun: 63 }, { bus: '3', lun: '63', controller_type: 'scsi' },
+     { bus: '0', lun: '1', controller_type: 'IDE' }].each do |slot|
+      cr = build_scvmm_cr(get_scvmm_vm: { VM_GUID => { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1' } })
+
+      cr.save_vm(VM_GUID, volumes_attributes: { '0' => { name: 'data1', size: GIB }.merge(slot) })
+
+      assert_equal slot[:lun], drive_row(cr, 'add')[:lun]
+    end
+  end
+
+  def test_a_blank_generation_is_refused_unless_a_template_decides_it
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    error = assert_raises(Foreman::Exception) { cr.create_vm(create_attrs(generation: '')) }
+    assert_includes error.message, 'generation'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+
+    cr2 = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr2.stubs(:scvmm_clouds).returns([cloud_row])
+    cr2.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'template-1', generation: 2 }])
+    cr2.create_vm(create_attrs(generation: '', vm_template_id: TEMPLATE_ID))
+    assert_equal 1, cr2.client.call_count(:new_scvmm_vm)
+  end
+
   def test_the_create_names_the_machine_by_short_name_by_default
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])
@@ -827,6 +890,26 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
     cr.save_vm(VM_GUID, secure_boot_enabled: false)
     assert_equal false, cr.client.last_kwargs(:set_scvmm_vm)[:secure_boot_enabled], 'an explicit API request still can'
+  end
+
+  def test_an_edit_of_the_startup_memory_alone_stays_inside_the_dynamic_limits
+    row = { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Off, memory_startup: 2 * GIB,
+            dynamic_memory_enabled: true, memory_minimum: GIB, memory_maximum: 4 * GIB }
+    cr = build_scvmm_cr(get_scvmm_vm: { VM_GUID => row }, set_scvmm_vm: { id: VM_GUID })
+
+    [GIB / 2, 8 * GIB].each do |startup|
+      error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_GUID, memory_startup: startup) }
+      assert_includes error.message, 'startup memory'
+    end
+    assert_equal 0, cr.client.call_count(:set_scvmm_vm)
+
+    cr.save_vm(VM_GUID, memory_startup: 3 * GIB)
+    assert_equal 3072, cr.client.last_kwargs(:set_scvmm_vm)[:memory]
+
+    static = build_scvmm_cr(get_scvmm_vm: { VM_GUID => row.merge(dynamic_memory_enabled: false) },
+                            set_scvmm_vm: { id: VM_GUID })
+    static.save_vm(VM_GUID, memory_startup: 8 * GIB)
+    assert_equal 8192, static.client.last_kwargs(:set_scvmm_vm)[:memory], 'static memory has no limits'
   end
 
   def test_the_edit_refuses_zero_memory_and_cpu

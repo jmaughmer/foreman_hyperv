@@ -241,7 +241,8 @@ module ForemanHyperv
     # nil row reads as false, so a replayed false is no change), and the bounds
     # pair rides in whole MB when named.
     def scvmm_dynamic_memory_changes(changes, vm, attr)
-      return unless %i[dynamic_memory_enabled memory_minimum memory_maximum].any? { |key| attr.key?(key) }
+      keys = %i[memory_startup dynamic_memory_enabled memory_minimum memory_maximum]
+      return unless keys.any? { |key| attr.key?(key) }
 
       scvmm_dynamic_memory_bounds!(attr, vm)
       if attr.key?(:dynamic_memory_enabled)
