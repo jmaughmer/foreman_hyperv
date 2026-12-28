@@ -6,10 +6,89 @@ Microsoft Hyper-V compute resource for Foreman.
 
 Uses the [`fog-hyperv`](https://github.com/ananace/fog-hyperv) gem.
 
-## Nota Bene
+## What is supported
 
-Currently the plugin only supports Hyper-V hosts where the names are well defined in DNS and in connection
-strings, avoid using IP addresses for now.
+One compute resource manages one of these:
+
+* a **stand-alone Hyper-V host**
+* a **failover cluster**, through any one of its nodes
+* a **System Center Virtual Machine Manager (SCVMM) server**, and the hosts and
+  clusters it manages
+
+The first two are *direct mode*. The third is *SCVMM mode*. You choose the mode with
+**Management mode** on the compute resource.
+
+### New in 0.3.0
+
+* **SCVMM mode**: create, edit, power and delete machines through an SCVMM server.
+* **Failover clusters**: machines on every node, placement on shared volumes, preferred
+  owners and automatic failback. A machine is found on the node that has it now.
+* **Boot disk provisioning**, for networks without PXE or DHCP. The Hyper-V host
+  fetches the image itself, also over slow links.
+* **Console** through VMConnect, for Windows, Linux and macOS workstations.
+* **Virtual TPM**, and **checkpoints** that you can list and delete.
+* **Static MAC addresses** for every adapter, always the same in Foreman and Hyper-V.
+* **Interface API**: adding, changing or removing an interface changes the machine too.
+* **Disks**: grow a disk while the machine runs, and see the free space of a volume.
+* **Kerberos and client certificate logon**, and certificate checks for HTTPS.
+* **Foreman 5.0** support.
+
+### Features by mode
+
+| Feature | Direct mode | SCVMM mode |
+|---|---|---|
+| Create, edit and delete machines | Yes | Yes. A create runs as an SCVMM job, and Foreman follows it in a task |
+| Power on, off, reset, power cycle and soft reboot | Yes | Yes |
+| Network (PXE) provisioning | Yes | Yes, with a MAC address you enter |
+| Boot disk provisioning, full or light image | Yes | Yes |
+| Clone a template | No | Yes, a VM template of the SCVMM library |
+| Placement | Cluster, host, shared volume | Cloud, host group or host, storage classification, placement path |
+| Generation 1 (BIOS), Generation 2 (UEFI), Secure Boot | Yes | Yes. A clone has the generation of its template |
+| Virtual TPM (Generation 2) | Yes | Yes, while the machine is off |
+| Dynamic memory | Yes | Yes |
+| Preferred owners of a clustered machine | Yes, on an existing machine | Yes, in order of priority |
+| Automatic failback | Yes | No |
+| High availability setting | From the placement | Yes, or automatic |
+| Add and remove disks, grow a disk | Yes | Yes |
+| Add, change and remove network adapters | Yes | Yes |
+| VLANs | Access, trunk and private | From the VM subnet, or a VLAN ID on a network without isolation |
+| Static MAC addresses | From the host's range, or the one you enter | From an SCVMM pool, or the one you enter |
+| List and delete checkpoints | Yes | Yes |
+| Console (VMConnect) | Yes | Yes |
+| Associate existing machines with Foreman hosts | Yes, by MAC address | Yes, by MAC address |
+
+Connections to WinRM can use NTLM, Kerberos or a client certificate, over HTTP or HTTPS.
+
+### Not supported
+
+* Foreman's image provisioning method (**Image Based**). In SCVMM mode, choose a VM
+  template on the machine form instead.
+* Creating or restoring checkpoints, saving or pausing a machine, and live migration
+  from Foreman.
+* Making a disk smaller, or moving it after it was created.
+* Private VLAN mode while a machine is created. Set it on the existing machine.
+* Dynamic MAC addresses. Every adapter is static.
+* A cluster name or cluster IP address in the URL. Use one of the nodes.
+* A console inside the browser. The console opens in an RDP client on your
+  workstation, which must reach the Hyper-V host on TCP 2179.
+* IP addresses from an SCVMM pool are limited; see
+  [SCVMM addressing](docs/scvmm-addressing-boundary.md).
+
+[CHANGELOG.md](CHANGELOG.md) has the full list of changes in 0.3.0.
+
+### Upgrading to 0.3.0
+
+* Upgrade `fog-hyperv` to 0.3 together with the plugin, and restart the Foreman
+  services.
+* Foreman 3.14 or newer is required.
+* Let running boot disk transfers finish first. The new version does not take over a
+  transfer that an older one started.
+* Existing compute resources stay in direct mode.
+
+## Before you start
+
+Use the full DNS name of a host in the URL. Kerberos and certificate checks need a
+name, and usually do not work with an IP address.
 
 If you're using SELinux, Foreman needs to open the WinRM port. 5985 falls
 inside the `vnc_port_t` range (5900-5999), so `foreman_rails_t` is not allowed
@@ -56,8 +135,6 @@ Follow the Foreman manual for
 [advanced installation from gems](https://theforeman.org/plugins/#2.3AdvancedInstallationfromGems) for `fog-hyperv`
 and `foreman_hyperv`.
 
-Do bear in mind that this is still very early in development, so plenty of issues may exist.
-
 ## Operator Guide
 
 ### Prerequisites
@@ -79,6 +156,17 @@ Do bear in mind that this is still very early in development, so plenty of issue
   The URL must address a single physical node's own name or address;
   floating cluster IP/VIP endpoints are not supported.
 * **User / password** — the WinRM credentials.
+* **`hyperv_transport`** — how Foreman logs on: Negotiate (NTLM), Kerberos or a client
+  certificate. Automatic, the default, takes Kerberos when a realm is set, the
+  certificate when only a certificate is set, and Negotiate otherwise. Microsoft is
+  phasing out NTLM, so prefer Kerberos in a domain.
+* **`hyperv_realm`**, **`hyperv_service`** — the Kerberos realm, and the service class
+  when the listener does not use `WSMAN`.
+* **`hyperv_client_cert`**, **`hyperv_client_key`**, **`hyperv_key_pass`** — absolute
+  paths on the Foreman host to the client certificate and its key, and the passphrase
+  of the key. They need an https URL.
+* **`hyperv_vm_name_style`** — the name of a new machine: `short` (`web1`, the default)
+  or `fqdn` (`web1.example.com`). Existing machines keep their names.
 * **`hyperv_ssl_verify`** — on by default: an https endpoint is dialed only
   when its certificate verifies. Switching it off is a deliberate,
   per-resource choice; verification then stays off for the resource's own
@@ -111,11 +199,28 @@ Do bear in mind that this is still very early in development, so plenty of issue
   endpoint is a Hyper-V host) or `scvmm` (the endpoint is an SCVMM server and
   every machine verb rides the control plane).
 * **`hyperv_scvmm_server`** — SCVMM mode only: a bare host name (no scheme, no
-  path) the VMM service answers on; refused on save, never repaired.
-* **`hyperv_scvmm_port`** — SCVMM mode only: the VMM service port (1–65535).
+  path) the VMM service answers on; refused on save, never repaired. Blank, the
+  default, is the server in the URL.
+* **`hyperv_scvmm_port`** — SCVMM mode only: the VMM service port (1–65535, default
+  8100).
 * **`hyperv_scvmm_job_timeout`** — SCVMM mode only: how long the create's job
   wait polls (60–7200 s, default 1800); it must sit strictly below the
   effective operation wait.
+
+### Setting up SCVMM mode
+
+1. Set the **URL** to the WinRM endpoint of the VMM server, and the user to an account
+   that may manage the fabric.
+2. Set **Management mode** to *SCVMM management server*. Leave **SCVMM server** blank
+   when the VMM service runs on the host in the URL.
+3. Use **Test Connection**, and save.
+4. For boot disks, Foreman also connects to the Hyper-V node that has the machine, with
+   the same account. Give that account the rights of *Hyper-V host prerequisites* on
+   the nodes.
+
+On the machine form, choose a cloud or a host group, or name a host. Without a host,
+SCVMM rates the hosts and places the machine. Then clone a VM template, or create a blank
+machine, optionally with a hardware profile.
 
 ### Static MAC addresses
 
@@ -130,8 +235,12 @@ the machines you create in an hour. How well that works depends on the cache sto
   directory.
 * A store private to one process protects only that process.
 
-SCVMM creates take their address from an SCVMM pool and are not covered, and neither
-is anything else that creates machines on the same host.
+SCVMM creates take their address from an SCVMM pool. In the rare case that two creates pick
+the same address, SCVMM refuses one of them: its *Wait for the SCVMM job to finish* task fails
+with `MacAddressUnavailable`. Delete that host and create it again under another name, or enter
+a MAC address.
+
+Nothing protects against other tools that create machines on the same host.
 
 An adapter that is added to an existing machine gets its address in the same way. When the
 host has no free address or does not name its range, the change is refused until you enter an
@@ -203,6 +312,10 @@ log. Set `hyperv_bootdisk_allow_http_pull` to No to refuse it. With a
 thumbprint set, only an `https` pull URL is accepted, because `http` has no
 certificate to check.
 
+**Deleting a host while it is still being built leaves its boot disk image on the Hyper-V
+host**, in the storage root or in the machine's folder. The image can hold tokens and network
+settings, so delete the file `<host name>.iso` yourself. A build that finishes removes it.
+
 Failure modes: a misconfigured or unreachable pull URL is refused before a
 byte is staged; an aborted pull leaves its `.part` file on the host, out of
 reach of the Foreman-side sweep until the next pull overwrites it; the hourly
@@ -246,7 +359,7 @@ adapter to synthetic.
 When the compute resource runs in SCVMM management mode, machine creation is
 **asynchronous**: the SCVMM server answers the create immediately and
 materializes the machine's hardware — network adapters, pool-allocated MACs and
-IPs — only after its clone job completes. Foreman therefore defers NIC matching
+IPs — only after its clone job completes, which takes minutes for a large template. Foreman therefore defers NIC matching
 and pool grants while the machine is `UnderCreation`, and a **"Wait for the
 SCVMM job to finish"** task reconciles the machine's UUID, executes the deferred
 grants, maps the materialized adapters onto the host's interfaces, and powers
@@ -263,8 +376,9 @@ materialized a pool-allocated MAC. Name an explicit MAC address at create time
 for those hosts. Image/template, unmanaged, static-IP, and boot-disk flows work
 with deferred NIC matching and need no explicit MAC.
 
-Template (image) provisioning is not part of this release: the capability stays
-off until its guest-OS-profile surface is verified against a live SCVMM server.
+Foreman's image provisioning method is not part of this release: it stays off until its
+guest OS profiles are verified against a live SCVMM server. Cloning a VM template that
+you choose on the machine form is supported.
 
 The addressing depth is bounded: MAC-grant addressing (explicit static MAC +
 the pool grant coupling) is the supported depth; **address-from-pool is a
@@ -272,11 +386,29 @@ documented headless-infeasible boundary** on SCVMM 2025's PowerShell surface —
 see `docs/scvmm-addressing-boundary.md` for the shapes and the operator
 decision.
 
+### Changing adapters over the API
+
+Foreman's interface API changes the machine as well as the Foreman host:
+
+```console
+curl -u admin -H 'Content-Type: application/json' -X POST \
+  -d '{"interface":{"type":"interface","managed":true,"compute_attributes":{"switch_id":"<switch id>"}}}' \
+  https://foreman.example.com/api/v2/hosts/<host id>/interfaces
+```
+
+`PUT` and `DELETE` on `/api/v2/hosts/<host id>/interfaces/<interface id>` change and
+remove an adapter. `PUT /api/v2/hosts/<host id>` does the same with
+`interfaces_attributes`. **To add an adapter that way, send `compute_attributes` next to
+it, which may be empty.** Without it, only Foreman gets the interface.
+
+In SCVMM mode, name a `vm_network_id` instead of a `switch_id`, and a MAC address or a
+`mac_address_pool_id`.
+
 ### Machine settings and show-page surfaces
 
 * The Edit Host form carries dynamic memory (with its minimum and maximum),
-  the high-availability ask, the cluster's preferred owners, and virtual TPM in
-  SCVMM mode. SCVMM TPM requires Generation 2, the machine must be off to change
+  the cluster's preferred owners and virtual TPM, and in SCVMM mode the
+  high-availability setting. SCVMM TPM requires Generation 2, the machine must be off to change
   the setting, and SCVMM must support the `TPMEnabled` cmdlet parameter.
 * Direct cluster machines carry automatic failback: it is set once at create
   (after the cluster role add is proven) and editable afterwards — the control
