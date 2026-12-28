@@ -80,6 +80,11 @@ module TestSupport
       @fetch_answer.nil? ? size : @fetch_answer
     end
 
+    def remove_files(targets:, computer_name: nil, **_options)
+      @calls << [:remove_files, targets, computer_name]
+      targets.map { |target| { path: target[:path], removed: true, error: '' } }
+    end
+
     def call_count(request)
       @calls.count { |(name, _)| name == request }
     end

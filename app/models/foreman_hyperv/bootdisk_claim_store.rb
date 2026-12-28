@@ -11,6 +11,7 @@ module ForemanHyperv
     BOOTDISK_POWER_PREFIX = 'foreman_hyperv/bootdisk_power/'
     BOOTDISK_TASK_PREFIX = 'foreman_hyperv/bootdisk_task/'
     BOOTDISK_ATTACH_PREFIX = 'foreman_hyperv/bootdisk_attach/'
+    BOOTDISK_FILE_PREFIX = 'foreman_hyperv/bootdisk_file/'
     BOOTDISK_ALIAS_PREFIX = 'foreman_hyperv/bootdisk_alias/'
     BOOTDISK_TICKET_TTL = 4.hours
     BOOTDISK_ATTACH_TTL = 7.days
@@ -91,6 +92,7 @@ module ForemanHyperv
     def task_key(identity) = "#{BOOTDISK_TASK_PREFIX}#{scope}/#{identity.to_s.downcase}"
     def power_key(identity) = "#{BOOTDISK_POWER_PREFIX}#{scope}/#{identity.to_s.downcase}"
     def attach_key(identity) = "#{BOOTDISK_ATTACH_PREFIX}#{scope}/#{identity.to_s.downcase}"
+    def file_key(identity) = "#{BOOTDISK_FILE_PREFIX}#{scope}/#{identity.to_s.downcase}"
     def alias_key(identity) = "#{BOOTDISK_ALIAS_PREFIX}#{scope}/#{identity.to_s.downcase}"
     def current_key(canonical) = "#{ticket_key(canonical)}/current"
     def token_ticket_key(canonical, token_id) = "#{ticket_key(canonical)}/claim/#{token_id}"
@@ -117,6 +119,26 @@ module ForemanHyperv
 
     def read_attach_path(vm_id)
       Rails.cache.read(attach_key(vm_id))
+    rescue StandardError
+      nil
+    end
+
+    # The ISO on the node, known from before the copy until a sweep removed it.
+    def record_file(vm_id, path:, node:)
+      Rails.cache.write(file_key(vm_id), { 'path' => path, 'node' => node }, expires_in: BOOTDISK_ATTACH_TTL)
+    rescue StandardError => e
+      log_warn("the boot disk file could not be recorded for #{vm_id} (#{e.message})")
+    end
+
+    def read_file(vm_id)
+      file = Rails.cache.read(file_key(vm_id))
+      file.with_indifferent_access if file.is_a?(Hash) && file['path'].present?
+    rescue StandardError
+      nil
+    end
+
+    def forget_file(vm_id)
+      Rails.cache.delete(file_key(vm_id))
     rescue StandardError
       nil
     end

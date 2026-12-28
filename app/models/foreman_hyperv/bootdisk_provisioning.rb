@@ -79,6 +79,7 @@ module ForemanHyperv
         end
         return staged.bytes if handed_off
 
+        note_bootdisk_file([vm_id], target, node)
         received = node_client.fetch_url_to_path(url: staged.url, path: target, sha256: staged.sha256,
                                                  size: staged.bytes, computer_name: node,
                                                  ca_thumbprint: ForemanHyperv::BootdiskTransfer.ca_thumbprint!)
@@ -112,12 +113,16 @@ module ForemanHyperv
         # Attach uses the Hyper-V VMId; ticket keys remain under the original create id.
         attach_vm_id = server.id
         disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
+        note_bootdisk_file([vm_id, attach_vm_id], ticket[:target], reading_node(server))
         bootdisk_pull_staged!(server, ticket)
         # The claim stays live through the attach. The SCVMM pull's resolve
         # already ran the ride's gate; the direct pull's gate rides the attach.
         gated = scvmm_management? ? server : nil
         server = attach_bootdisk_iso(disk_name, attach_vm_id, storage_id: ticket[:root], server: gated)
         true
+      rescue StandardError
+        sweep_orphaned_bootdisk(attach_vm_id, ticket[:target], server) if attach_vm_id
+        raise
       end
       bootdisk_power_after_pull(server, ticket.power_requested, vm_id, attach_vm_id)
       true
@@ -216,12 +221,11 @@ module ForemanHyperv
       end
 
       begin
-        roots = storage_roots
-        if roots.blank?
+        targets = bootdisk_sweep_targets(vm_id, storage_roots, disk_name)
+        if targets.empty?
           logger.warn "Hyperv #{name}: bootdisk iso_delete: #{BOOTDISK_NO_ROOTS_WARNING}"
           return true
         end
-        targets = roots.map { |root| { path: bootdisk_host_path(root, disk_name), root: root } }
         sweep_client, sweep_node = bootdisk_sweep_target(vm_id)
         answers = sweep_client.remove_files(targets: targets, computer_name: sweep_node)
         Array(answers).each_with_index do |result, index|
@@ -237,6 +241,8 @@ module ForemanHyperv
             logger.debug "Hyperv #{name}: bootdisk iso_delete: #{ForemanHyperv::Text.sanitize(path)} was not there"
           end
         end
+        failed = Array(answers).any? { |answer| answer.is_a?(Hash) && answer.with_indifferent_access[:error].present? }
+        bootdisk_ride.forget_file(vm_id) unless failed
       rescue StandardError => e
         logger.warn "Hyperv #{name}: bootdisk iso_delete for #{ForemanHyperv::Text.sanitize(vm_id)} failed " \
                     "(#{ForemanHyperv::Text.sanitize(e.message)}); the build proceeds"

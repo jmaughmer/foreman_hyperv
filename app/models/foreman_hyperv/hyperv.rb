@@ -14,6 +14,7 @@ module ForemanHyperv
     include ForemanHyperv::TransportSettings
     include ForemanHyperv::BootdiskProvisioning
     include ForemanHyperv::BootdiskEject
+    include ForemanHyperv::BootdiskCleanup
     include ForemanHyperv::ClusterInventory
     include ForemanHyperv::VMAssociation
     include ForemanHyperv::VMCheckpoints
@@ -352,11 +353,11 @@ module ForemanHyperv
       # send the next lookup on a doomed dial, and a ride claim for a machine
       # that no longer exists would hold its staged bytes for the whole TTL.
       drop_cluster_route(uuid)
-      bootdisk_ride.abandon(uuid)
+      discard_bootdisk(uuid, server: vm)
       true
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       drop_cluster_route(uuid)
-      bootdisk_ride.abandon(uuid)
+      discard_bootdisk(uuid, server: vm)
       true
     end
   end

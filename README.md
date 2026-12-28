@@ -312,9 +312,12 @@ log. Set `hyperv_bootdisk_allow_http_pull` to No to refuse it. With a
 thumbprint set, only an `https` pull URL is accepted, because `http` has no
 certificate to check.
 
-**Deleting a host while it is still being built leaves its boot disk image on the Hyper-V
-host**, in the storage root or in the machine's folder. The image can hold tokens and network
-settings, so delete the file `<host name>.iso` yourself. A build that finishes removes it.
+The image can hold tokens and network settings, so it is removed from the Hyper-V host when
+the build finishes, and also when you delete the host while it is still being built. If the
+Hyper-V host does not answer at that moment, the Foreman log names the file that stayed and you
+must delete it yourself. The same applies when the Foreman cache was cleared after the image was
+copied, or when a build runs longer than seven days: Foreman then no longer knows the file, so
+look for `<host name>.iso` in the storage root or in the machine's folder.
 
 Failure modes: a misconfigured or unreachable pull URL is refused before a
 byte is staged; an aborted pull leaves its `.part` file on the host, out of

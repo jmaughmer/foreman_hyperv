@@ -145,6 +145,9 @@
 - Simplify the claims of running boot disk transfers. A transfer that was started
   by an older build is not taken over, so let running transfers finish before an
   upgrade.
+- Remove the boot disk image from the Hyper-V host when a host is deleted during
+  its build. It stayed there in both modes, and it can hold build tokens. In SCVMM
+  mode it also stayed after a finished build when it lay in the machine's folder.
 - Show the machine's checkpoints on the VM show page in both modes — the
   count rides the page's own fleet read, so a machine without checkpoints
   pays no extra shell — and remove one by its Delete button, behind the

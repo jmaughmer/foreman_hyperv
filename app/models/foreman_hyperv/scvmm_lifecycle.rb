@@ -96,14 +96,14 @@ module ForemanHyperv
       client.remove_scvmm_vm(id: uuid, scvmm_id: cached_scvmm_id(uuid), force: false, delete_vhd: true)
       forget_scvmm_id(uuid)
       drop_cluster_route(uuid)
-      bootdisk_ride.abandon(uuid)
+      discard_bootdisk(uuid)
       true
     rescue Fog::Hyperv::Errors::OperationRefused => e
       raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       forget_scvmm_id(uuid)
       drop_cluster_route(uuid)
-      bootdisk_ride.abandon(uuid)
+      discard_bootdisk(uuid)
       true
     end
 
