@@ -94,13 +94,18 @@ module ForemanHyperv
       end
     end
 
+    # The machine is there before a direct transfer is dispatched, so nothing waits.
+    def direct_bootdisk_wait_state(_ticket_key, _claim_token, _last)
+      { 'state' => 'ended' }
+    end
+
     # Task entrypoint: pull, attach, release ticket, then apply any held power-on.
     def bootdisk_finish_pull(ticket_key, claim_token)
       ticket = nil
       server = vm_id = attach_vm_id = nil
       bootdisk_ride.finish(ticket_key, claim_token) do |claimed|
         ticket = claimed
-        # Wait for the SCVMM finish marker and resolve placement before pulling.
+        # Check that SCVMM finished the machine and resolve placement before pulling.
         ticket = scvmm_bootdisk_resolve_ticket(ticket) if scvmm_management?
 
         server = ticket[:__probed_server] || bootdisk_find_machine(ticket[:vm_id])

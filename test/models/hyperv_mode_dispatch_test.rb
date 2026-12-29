@@ -19,6 +19,7 @@ class HypervModeDispatchTest < ActiveSupport::TestCase
     available_networks: [%i[direct_available_networks scvmm_available_networks], []],
     available_storage_domains: [%i[direct_available_storage_domains scvmm_available_storage_domains], []],
     bootdisk_ride_check!: [%i[direct_bootdisk_ride_check! scvmm_bootdisk_ride_check!], ['id']],
+    bootdisk_wait_state: [%i[direct_bootdisk_wait_state scvmm_bootdisk_wait_state], ['key', 'token', nil]],
     bootdisk_storage_choices: [%i[direct_bootdisk_storage_choices scvmm_bootdisk_storage_choices], []],
     storage_roots: [%i[direct_storage_roots scvmm_storage_roots], []],
     bootdisk_node_client: [%i[direct_bootdisk_node_client client_for_node], [nil]],

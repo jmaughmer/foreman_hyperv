@@ -45,7 +45,7 @@ class ScvmmCompletionLoggerFake
 end
 
 class ScvmmCompletionFogFake
-  attr_accessor :finish_answer, :job_answer, :start_error
+  attr_accessor :finish_answer, :job_answer, :start_error, :row_error
   attr_reader :events
 
   def initialize(events, row)
@@ -58,6 +58,8 @@ class ScvmmCompletionFogFake
 
   def get_scvmm_vm(**_kwargs)
     record(:get_scvmm_vm)
+    raise row_error if row_error
+
     @row
   end
 
@@ -72,6 +74,8 @@ class ScvmmCompletionFogFake
 
   def finish_scvmm_vm(**_kwargs)
     record(:finish_scvmm_vm)
+    raise finish_answer if finish_answer.is_a?(Exception)
+
     finish_answer
   end
 
@@ -207,6 +211,46 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal VM_ID, finish(completion)
     assert_equal 1, fog.call_count(:start_scvmm_vm)
     assert_equal 'ready', cache.value['state']
+  end
+
+  # The boot disk transfer waits for the marker, so an error without one would keep it waiting.
+  def test_every_error_before_the_start_marks_the_finish_as_failed
+    { row_error: 'the read dropped', finish_answer: 'the finish dropped' }.each do |step, text|
+      completion, fog, _resource, _events, cache = build_completion
+      fog.public_send("#{step}=", Fog::Hyperv::Errors::ServiceError.new(text))
+
+      assert_raises(Fog::Hyperv::Errors::ServiceError) { finish(completion) }
+      assert_equal 'failed', cache.value['state']
+      assert_includes cache.value['error'], text
+      assert_equal 0, fog.call_count(:start_scvmm_vm)
+    end
+
+    completion, _fog, resource, _events, cache = build_completion
+    resource.stubs(:reconcile).raises(Foreman::Exception, 'the interface did not save')
+    assert_raises(Foreman::Exception) { finish(completion) }
+    assert_equal 'failed', cache.value['state']
+  end
+
+  def test_the_pending_marker_keeps_the_deadline_and_outlives_it
+    completion, _fog, _resource, _events, cache = build_completion
+    freeze_time do
+      deadline = Time.now.to_i + 7200
+      cache.expects(:write).with(completion.ready_key(SCVMM_ID),
+                                 { 'state' => 'pending', 'job_id' => 'job-1', 'deadline_at' => deadline },
+                                 has_entry(expires_in: 7200 + 1.hour))
+
+      completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: deadline)
+    end
+  end
+
+  def test_the_finish_runs_under_a_pending_marker
+    completion, _fog, _resource, _events, cache = build_completion
+    completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: 42)
+
+    assert_equal 42, completion.deadline_at(SCVMM_ID)
+    assert_equal VM_ID, finish(completion)
+    assert_equal 'ready', cache.value['state']
+    assert_nil completion.deadline_at(SCVMM_ID)
   end
 
   def test_terminal_failure_marks_the_completion_without_finishing_or_powering

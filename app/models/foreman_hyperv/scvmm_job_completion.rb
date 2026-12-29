@@ -43,13 +43,8 @@ module ForemanHyperv
       return marker['vm_id'] if ready?(marker)
       return finish_interrupted(marker, scvmm_id) if finished?(marker)
 
-      row = client.get_scvmm_vm(id: scvmm_id)
-      host = reconcile_host_uuid(row, host_expected: host_expected, vm_name: vm_name)
-      result = client.finish_scvmm_vm(**finish_payload(row, scvmm_id, interfaces, settings))
-      resource.scvmm_remember_ids([result[:vm]])
-      refuse_incomplete_finish!(scvmm_id, result)
-      resource.scvmm_nics.reconcile(host, result)
-      vm_id = result.dig(:vm, :id).presence || row[:id].presence || scvmm_id
+      vm_id = finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
+                                       settings: settings)
       write_finished(scvmm_id, vm_id: vm_id) if start_after
       client.start_scvmm_vm(id: vm_id, scvmm_id: scvmm_id) if start_after
       write_ready(scvmm_id, vm_id: vm_id)
@@ -66,6 +61,19 @@ module ForemanHyperv
 
     def read_ready(scvmm_id)
       Rails.cache.read(ready_key(scvmm_id))
+    end
+
+    # The deadline of the job wait, while the machine is not finished.
+    def deadline_at(scvmm_id)
+      marker = read_ready(scvmm_id)
+      marker['deadline_at'] if marker.is_a?(Hash)
+    end
+
+    # Outlives the deadline, so a transfer that starts late still finds it.
+    def write_pending(scvmm_id, job_id:, deadline_at:)
+      Rails.cache.write(ready_key(scvmm_id),
+                        { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
+                        expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL)
     end
 
     def write_ready(scvmm_id, vm_id:)
@@ -142,12 +150,11 @@ module ForemanHyperv
       nil
     end
 
-    def refuse_incomplete_finish!(scvmm_id, result)
+    def refuse_incomplete_finish!(result)
       return if result[:completed]
 
       details = finish_failure_details(result)
       resource.logger.warn "Hyperv #{resource.name}: the SCVMM post-create finish did not complete: #{details}"
-      write_failed(scvmm_id, error: details)
       refusal = SCVMM_FINISH_INCOMPLETE_REFUSAL
       raise Foreman::Exception, format(_(refusal), details: details)
     end
@@ -176,6 +183,21 @@ module ForemanHyperv
 
     def client
       resource.client
+    end
+
+    # Everything before the start. A boot disk transfer waits for the result, so it learns of
+    # every error here. An error of the start is not one: its marker lets a retry only start.
+    def finish_machine(scvmm_id, interfaces:, host_expected:, vm_name:, settings:)
+      row = client.get_scvmm_vm(id: scvmm_id)
+      host = reconcile_host_uuid(row, host_expected: host_expected, vm_name: vm_name)
+      result = client.finish_scvmm_vm(**finish_payload(row, scvmm_id, interfaces, settings))
+      resource.scvmm_remember_ids([result[:vm]])
+      refuse_incomplete_finish!(result)
+      resource.scvmm_nics.reconcile(host, result)
+      result.dig(:vm, :id).presence || row[:id].presence || scvmm_id
+    rescue StandardError => e
+      write_failed(scvmm_id, error: ForemanHyperv::Text.sanitize(e.message.to_s.truncate(500)))
+      raise
     end
 
     def finish_interrupted(marker, scvmm_id)

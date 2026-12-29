@@ -478,6 +478,8 @@ and does not store credentials in the generated `.rdp` file.
   default) closes every session at request end. Before enabling, check the
   hosts' shell ceiling (`winrm get winrm/config/winrs`, `MaxShellsPerUser`):
   the pool holds at most one extra idle session per process.
+* A boot-disk transfer that waits for SCVMM to create the machine holds no
+  Foreman worker while it waits.
 * Boot-disk pulls scale their operation window with image size — a 128 KiB/s
   floor plus slack, capped at two hours — and the pull itself is a streaming,
   resumable fetch on the host side; WinRM only verifies what landed.

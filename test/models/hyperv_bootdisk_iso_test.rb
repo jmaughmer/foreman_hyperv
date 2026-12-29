@@ -1207,7 +1207,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   test 'the dispatched task rides a real plan: run executes the transfer' do
     finished = []
-    compute = Object.new
+    compute = stub(bootdisk_wait_state: { 'state' => 'ended' })
     compute.define_singleton_method(:bootdisk_finish_pull) do |key, claim_token|
       finished << [key, claim_token]
       true

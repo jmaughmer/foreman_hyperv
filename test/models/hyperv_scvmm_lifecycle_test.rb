@@ -119,6 +119,23 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
+  # A boot disk transfer must find both before it can look at the new machine.
+  def test_the_pending_marker_and_the_alias_are_written_before_the_job_wait_starts
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
+    seen = nil
+    ForemanTasks.expects(:async_task).with do |_klass, input|
+      seen = [cr.scvmm_job_completion.read_ready(SCVMM_ID), cr.bootdisk_ride.canonical_id(VM_GUID), input[:deadline_at]]
+    end
+
+    cr.create_vm(create_attrs)
+
+    marker, canonical, deadline_at = seen
+    assert_equal({ 'state' => 'pending', 'job_id' => JOB_ID, 'deadline_at' => deadline_at }, marker)
+    assert_equal SCVMM_ID, canonical
+  end
+
   def test_the_compound_create_maps_the_intent_and_rides_one_shell
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])

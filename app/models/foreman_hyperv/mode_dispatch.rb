@@ -65,6 +65,13 @@ module ForemanHyperv
       scvmm_management? ? scvmm_bootdisk_ride_check!(vm_id) : direct_bootdisk_ride_check!(vm_id)
     end
 
+    # Whether the wait before a transfer has ended, as plain values for the task that waits.
+    def bootdisk_wait_state(ticket_key, claim_token, last)
+      return scvmm_bootdisk_wait_state(ticket_key, claim_token, last) if scvmm_management?
+
+      direct_bootdisk_wait_state(ticket_key, claim_token, last)
+    end
+
     # Storage roots formatted as domain rows (option value stays the root path).
     def bootdisk_storage_choices
       scvmm_management? ? scvmm_bootdisk_storage_choices : direct_bootdisk_storage_choices

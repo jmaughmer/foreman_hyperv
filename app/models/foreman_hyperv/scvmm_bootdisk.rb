@@ -16,7 +16,6 @@ module ForemanHyperv
          'rather than ride on a drifted model.')
 
     SCVMM_FINISH_WAIT_SLACK = 300
-    SCVMM_RIDE_POLL_INTERVAL = 5
     SCVMM_FALLBACK_PROBE_INTERVAL = 30
 
     SCVMM_FINISH_FAILED_REFUSAL =
@@ -24,11 +23,10 @@ module ForemanHyperv
          'without a finished machine (%{error}). The build retries rather ' \
          'than attach to a machine the control plane never completed.')
 
-    SCVMM_BOOTDISK_SETTLE_REFUSAL =
-      N_('The boot disk ride waited for the SCVMM create to finish, but the machine ' \
-         'did not reach a usable state within %{ceiling}. The create job may ' \
-         'still be running or may have failed; its outcome is for the operator ' \
-         'to check. Nothing was attached or changed.')
+    SCVMM_NOT_READY_REFUSAL =
+      N_('The boot disk cannot be attached: SCVMM has not finished the machine, or the machine ' \
+         'is not off. The create job may still be running or may have failed; check it in ' \
+         'SCVMM. Nothing was attached or changed.')
 
     SCVMM_UNUSABLE_MACHINE_STATUSES = %w[creationfailed missing unsupported].freeze
 
@@ -43,9 +41,10 @@ module ForemanHyperv
          '— the transfer runs as its own task.')
 
     def scvmm_bootdisk_ride_check!(vm_id)
-      marker = scvmm_wait_finish_ready(vm_id)
-      server = marker.is_a?(Hash) ? marker['server'] : nil
-      server ||= scvmm_bootdisk_probe_machine(vm_id)
+      ready = scvmm_finish_state(vm_id)
+      raise ForemanHyperv::OperationRefused, _(SCVMM_NOT_READY_REFUSAL) unless ready
+
+      server = ready['server'] || scvmm_bootdisk_probe_machine(vm_id)
       unless server
         raise ForemanHyperv::OperationRefused.new(BootdiskProvisioning::BOOTDISK_NO_MACHINE_REFUSAL,
                                                   vm_id: sanitize_text(vm_id))
@@ -58,8 +57,7 @@ module ForemanHyperv
                                                   state: sanitize_text(server.state.inspect))
       end
 
-      raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL,
-                                                ceiling: effective_scvmm_job_timeout + SCVMM_FINISH_WAIT_SLACK)
+      raise ForemanHyperv::OperationRefused, _(SCVMM_NOT_READY_REFUSAL)
     end
 
     def scvmm_refuse_unusable_machine!(vm_id, server)
@@ -108,31 +106,44 @@ module ForemanHyperv
         sha256: staged.sha256, bytes: staged.bytes }
     end
 
-    # Polls the finish marker on a 5s tick; falls back to a remote SCVMM probe at most every 30s.
-    def scvmm_wait_finish_ready(scvmm_id)
-      ceiling = effective_scvmm_job_timeout + SCVMM_FINISH_WAIT_SLACK
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + ceiling
-      last_probe_at = nil
-      loop do
-        marker = scvmm_job_completion.read_ready(scvmm_id)
-        if marker.is_a?(Hash) && marker['state'] == 'ready'
-          return marker
-        elsif marker.is_a?(Hash) && marker['state'] == 'failed'
-          raise ForemanHyperv::OperationRefused.new(SCVMM_FINISH_FAILED_REFUSAL,
-                                                    error: sanitize_text(marker['error'].to_s))
-        end
+    # One look for the waiting task, in plain values. The transfer makes the same check when it
+    # starts, so it refuses whatever ended the wait here, and releases the claim and the ISO.
+    def scvmm_bootdisk_wait_state(ticket_key, claim_token, last)
+      last ||= {}
+      ticket = bootdisk_ride.claimed(ticket_key, claim_token)
+      return { 'state' => 'ended' } unless ticket
 
-        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        if last_probe_at.nil? || now - last_probe_at >= SCVMM_FALLBACK_PROBE_INTERVAL
-          server = scvmm_bootdisk_probe_machine(scvmm_id)
-          last_probe_at = now
-          return { 'state' => 'ready', 'vm_id' => server.id, 'server' => server } if server && server.state == :Off
-        end
+      scvmm_id = bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
+      now = Time.now.to_i
+      probe = now - last['probed_at'].to_i >= SCVMM_FALLBACK_PROBE_INTERVAL
+      return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe)
 
-        raise ForemanHyperv::OperationRefused.new(SCVMM_BOOTDISK_SETTLE_REFUSAL, ceiling: ceiling) if now >= deadline
+      deadline = scvmm_job_completion.deadline_at(scvmm_id) || last['deadline_at']
+      deadline ||= now + effective_scvmm_job_timeout
+      return { 'state' => 'ended' } if now >= deadline + SCVMM_FINISH_WAIT_SLACK
 
-        sleep SCVMM_RIDE_POLL_INTERVAL
+      { 'state' => 'waiting', 'deadline_at' => deadline, 'probed_at' => probe ? now : last['probed_at'] }
+    rescue ForemanHyperv::OperationRefused
+      { 'state' => 'ended' }
+    end
+
+    # One check without waiting: the marker when the machine is ready, nil when it is not yet.
+    # SCVMM reports a machine off before the job wait has finished it, so while the marker is
+    # pending only the marker counts. A rebuild has none, and there a machine that is off is ready.
+    def scvmm_finish_state(scvmm_id, probe: true)
+      marker = scvmm_job_completion.read_ready(scvmm_id)
+      marker = {} unless marker.is_a?(Hash)
+      return marker if marker['state'] == 'ready'
+      if marker['state'] == 'failed'
+        raise ForemanHyperv::OperationRefused.new(SCVMM_FINISH_FAILED_REFUSAL,
+                                                  error: sanitize_text(marker['error'].to_s))
       end
+
+      server = scvmm_bootdisk_probe_machine(scvmm_id) if probe
+      return unless server
+
+      scvmm_refuse_unusable_machine!(scvmm_id, server)
+      { 'state' => 'ready', 'server' => server } if server.state == :Off && marker['state'] != 'pending'
     end
 
     def scvmm_bootdisk_storage_choices

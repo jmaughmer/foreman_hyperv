@@ -218,10 +218,15 @@ module ForemanHyperv
     # The wait input carries the post-create settings because New-SCVirtualMachine cannot set them.
     # rubocop:disable-next Metrics/ParameterLists -- the wait's frozen input vocabulary names each field
     def scvmm_schedule_job_wait(row, job, start, interfaces, host_expected, post_create)
+      scvmm_id = row[:scvmm_id].presence || row[:id]
+      deadline_at = Time.now.to_i + effective_scvmm_job_timeout
+      # Before the task, so a boot disk transfer never sees a new machine without them.
+      bootdisk_ride.write_alias(row[:id], scvmm_id) if row[:id].present?
+      scvmm_job_completion.write_pending(scvmm_id, job_id: job[:id], deadline_at: deadline_at)
       ForemanTasks.async_task(
         ForemanHyperv::ScvmmJobWait,
-        compute_resource_id: id, job_id: job[:id], scvmm_id: row[:scvmm_id].presence || row[:id],
-        vm_name: row[:name], deadline_at: Time.now.to_i + effective_scvmm_job_timeout,
+        compute_resource_id: id, job_id: job[:id], scvmm_id: scvmm_id,
+        vm_name: row[:name], deadline_at: deadline_at,
         host_expected: host_expected, start_after: start, interfaces: interfaces,
         post_create_payload: post_create
       )

@@ -686,10 +686,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   # ---- the SCVMM ride gate: the finish marker gates the pull -----------------------
   #
   # fog's create answers immediately and the machine materializes when the
-  # create job lands, so the pull waits for the job wait's finish marker
-  # instead of polling the machine itself: ready proceeds, failed aborts at
-  # once with the job's own detail, and nothing-ready rides the monotonic
-  # deadline. The machine's own state read then decides power.
+  # create job lands, so the task waits for the job wait's finish marker. The
+  # gate itself makes one check and never waits: ready proceeds, failed aborts
+  # with the job's own detail, and anything else refuses.
 
   def test_the_scvmm_ride_gate_proceeds_when_the_marker_says_ready_and_the_machine_is_off
     cr, control = build_cr
@@ -699,16 +698,21 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal machine, cr.bootdisk_ride_check!(UUID)
   end
 
-  def test_the_scvmm_ride_gate_waits_on_the_finish_marker
+  # SCVMM reports the machine off as soon as its job ends, before the job wait has set the MAC
+  # addresses, the cloud and the TPM.
+  def test_the_scvmm_ride_gate_refuses_a_machine_that_is_off_but_not_finished
     cr, control = build_cr
+    node = build_ride(cr)
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    # Two reads answer nothing (the job wait has not finished), the third
-    # answers ready — the gate polls the marker, never the machine.
-    cr.scvmm_job_completion.stubs(:read_ready).returns(nil, nil, READY_MARKER)
-    cr.stubs(:sleep)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(pending_marker(600))
+    cr.expects(:sleep).never
 
-    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+    [-> { cr.bootdisk_ride_check!(UUID) }, -> { cr.iso_attach(ISO_NAME, UUID) }].each do |step|
+      error = assert_raises(ForemanHyperv::OperationRefused, &step)
+      assert_match(/SCVMM has not finished the machine/, error.message)
+    end
+    assert_empty node.calls
   end
 
   # The marker is one hour's fact: a rebuild after it expired (or under an
@@ -748,7 +752,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
 
     err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
-    assert_match(/did not reach a usable state/, err.message)
+    assert_match(/SCVMM has not finished the machine/, err.message)
   end
 
   # The machine's raw status decides — the states the control plane
@@ -767,54 +771,23 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     end
   end
 
-  def test_the_scvmm_ride_gate_refuses_honestly_when_the_marker_never_comes
+  def test_the_scvmm_ride_gate_refuses_without_a_marker_and_a_machine
     cr, = build_cr
     cr.stubs(:find_real_vm_by_uuid).returns(nil)
     cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
-    cr.stubs(:sleep)
-    # The deadline rides the monotonic clock: the first read sets it, the
-    # second is already past it — the wait ends itself honestly, never spins.
-    Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 100_000)
+    cr.expects(:sleep).never
 
     err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
-    assert_match(/did not reach a usable state/, err.message)
-  end
-
-  def test_the_scvmm_ride_gate_probes_the_machine_at_most_once_per_interval
-    cr, control = build_cr
-    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
-    cr.stubs(:find_real_vm_by_uuid).returns(machine)
-    # The first marker read answers nil (expired-marker rebuild), so the gate
-    # probes the machine; the second read answers ready — no further probe.
-    cr.scvmm_job_completion.stubs(:read_ready).returns(nil, READY_MARKER)
-    cr.expects(:scvmm_bootdisk_probe_machine).once.returns(machine)
-
-    assert_equal machine, cr.bootdisk_ride_check!(UUID)
+    assert_match(/SCVMM has not finished the machine/, err.message)
   end
 
   def test_the_scvmm_ride_gate_reuses_the_probed_server_without_a_second_lookup
     cr, control = build_cr
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
-    # The marker never comes; the machine is already materialized and off.
-    # The gate probes once and returns the server in the marker; the ride
-    # check reuses it — no second SCVMM probe.
     cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
-    cr.stubs(:sleep)
-    Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 1, 100_000)
     cr.expects(:scvmm_bootdisk_probe_machine).once.returns(machine)
 
     assert_equal machine, cr.bootdisk_ride_check!(UUID)
-  end
-
-  def test_the_scvmm_ride_gate_aborts_honestly_when_the_marker_never_comes_and_no_machine
-    cr, = build_cr
-    cr.stubs(:find_real_vm_by_uuid).returns(nil)
-    cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
-    cr.stubs(:sleep)
-    Process.stubs(:clock_gettime).with(Process::CLOCK_MONOTONIC).returns(0, 100_000)
-
-    err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
-    assert_match(/did not reach a usable state/, err.message)
   end
 
   def test_the_scvmm_ride_gate_refuses_when_the_machine_is_gone_after_ready
@@ -823,6 +796,116 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
     err = assert_raises(ForemanHyperv::OperationRefused) { cr.bootdisk_ride_check!(UUID) }
     assert_match(/no virtual machine/, err.message)
+  end
+
+  # ---- the wait of the transfer task: one look at a time ----------------------------
+
+  def pending_marker(seconds_left)
+    { 'state' => 'pending', 'job_id' => 'job-1', 'deadline_at' => Time.now.to_i + seconds_left }
+  end
+
+  def wait_state(cr, last = nil)
+    cr.bootdisk_wait_state(cr.bootdisk_ride.ticket_key(@claim.claim_id), @claim.token, last)
+  end
+
+  # A resource with a staged transfer and one machine; the marker is what the job wait has written.
+  def waiting_cr(marker, state: :Off, status: 'PowerOff')
+    cr, control = build_cr
+    build_ride(cr)
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: state, scvmm_status: status)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(marker)
+    cr.expects(:sleep).never
+    stage_ticket
+    cr
+  end
+
+  def test_the_wait_goes_on_while_the_marker_is_pending_though_the_machine_is_off
+    freeze_time do
+      cr = waiting_cr(pending_marker(600))
+
+      assert_equal({ 'state' => 'waiting', 'deadline_at' => Time.now.to_i + 600, 'probed_at' => Time.now.to_i },
+                   wait_state(cr))
+      cr.scvmm_job_completion.stubs(:read_ready).returns(READY_MARKER)
+      assert_equal({ 'state' => 'ended' }, wait_state(cr))
+    end
+  end
+
+  # A task that starts late has the deadline of the job, not one of its own.
+  def test_the_wait_ends_at_the_deadline_of_the_job_plus_the_slack
+    freeze_time do
+      slack = ForemanHyperv::ScvmmBootdisk::SCVMM_FINISH_WAIT_SLACK
+
+      assert_equal 'waiting', wait_state(waiting_cr(pending_marker(1 - slack)))['state']
+      assert_equal 'ended', wait_state(waiting_cr(pending_marker(-slack)))['state']
+    end
+  end
+
+  def test_the_wait_without_a_marker_goes_by_the_machine_and_keeps_its_first_deadline
+    freeze_time do
+      assert_equal 'ended', wait_state(waiting_cr(nil))['state'], 'a rebuild has no marker'
+
+      cr = waiting_cr(nil, state: :Running, status: 'Running')
+      first = wait_state(cr)
+      assert_equal Time.now.to_i + cr.effective_scvmm_job_timeout, first['deadline_at']
+      travel 60.seconds
+      assert_equal first['deadline_at'], wait_state(cr, first)['deadline_at']
+      travel_to Time.zone.at(first['deadline_at'] + ForemanHyperv::ScvmmBootdisk::SCVMM_FINISH_WAIT_SLACK)
+      assert_equal 'ended', wait_state(cr, first)['state']
+    end
+  end
+
+  def test_the_wait_reads_the_machine_at_most_every_thirty_seconds
+    freeze_time do
+      cr = waiting_cr(pending_marker(600))
+      cr.expects(:scvmm_bootdisk_probe_machine).twice.returns(nil)
+
+      last = wait_state(cr)
+      travel 29.seconds
+      last = wait_state(cr, last)
+      travel 1.second
+      wait_state(cr, last)
+    end
+  end
+
+  # Whatever ends the wait, the transfer that follows refuses and leaves nothing behind.
+  def test_a_failed_and_a_timed_out_wait_release_the_claim_and_the_iso
+    [[{ 'state' => 'failed', 'error' => 'canceled' }, {}, /canceled/],
+     [pending_marker(600), { state: nil, status: 'CreationFailed' }, /cannot carry a build/],
+     [pending_marker(-3600), {}, /SCVMM has not finished/]].each do |marker, machine, refusal|
+      cr = waiting_cr(marker, **machine)
+      iso = "#{ride_record(:ticket, UUID)[:nonce]}.iso"
+
+      assert_equal 'ended', wait_state(cr)['state']
+      assert ForemanHyperv::BootdiskTransfer.staged_file(iso), 'the wait itself removes nothing'
+      error = assert_raises(ForemanHyperv::OperationRefused) { finish_ride(cr, @claim) }
+      assert_match refusal, error.message
+      assert_nil ride_record(:ticket, UUID)
+      assert_nil ForemanHyperv::BootdiskTransfer.staged_file(iso)
+      again = assert_raises(ForemanHyperv::OperationRefused) { finish_ride(cr, @claim) }
+      assert_match(/claim expired or was retired/, again.message)
+    end
+  end
+
+  def test_the_wait_ends_when_the_claim_is_gone_or_replaced
+    cr = waiting_cr(pending_marker(600))
+    old = @claim
+    stage_ticket
+    current = @claim
+    @claim = old
+    assert_equal 'ended', wait_state(cr)['state'], 'a newer transfer has the machine'
+
+    @claim = current
+    cr.bootdisk_ride.abandon(UUID)
+    assert_equal 'ended', wait_state(cr)['state']
+  end
+
+  def test_the_claim_and_the_staged_file_outlive_the_longest_wait
+    longest = ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_RANGE.max +
+              ForemanHyperv::ScvmmBootdisk::SCVMM_FINISH_WAIT_SLACK
+
+    assert_operator ForemanHyperv::BootdiskClaimStore::BOOTDISK_TICKET_TTL, :>, longest
+    assert_operator ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE, :>, longest
   end
 
   # ---- the identity alias: the reconciled VMId finds the frozen claim --------------

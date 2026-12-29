@@ -184,7 +184,7 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
   def test_the_pull_task_closes_tracked_clients_when_it_finishes
     task = build_task
     client = ClosableClient.new
-    compute = Object.new
+    compute = stub(bootdisk_wait_state: { 'state' => 'ended' })
     compute.define_singleton_method(:bootdisk_finish_pull) do |_key, _token|
       ForemanHyperv::ClientRegistry.track(client)
       true
@@ -200,7 +200,7 @@ class HypervClientRegistryTest < ActiveSupport::TestCase
   def test_the_pull_task_closes_tracked_clients_even_when_the_pull_raises
     task = build_task
     client = ClosableClient.new
-    compute = Object.new
+    compute = stub(bootdisk_wait_state: { 'state' => 'ended' })
     compute.define_singleton_method(:bootdisk_finish_pull) do |_key, _token|
       ForemanHyperv::ClientRegistry.track(client)
       raise ForemanHyperv::OperationRefused, 'the pull died mid-flight'

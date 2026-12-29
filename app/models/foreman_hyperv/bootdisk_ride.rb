@@ -63,6 +63,12 @@ module ForemanHyperv
       :unsafe
     end
 
+    # The ticket of a claim that is still current, or nil. It takes nothing.
+    def claimed(ticket_key, claim_token)
+      state = @claims.for_key(ticket_key, claim_token)
+      ticket_from(state) if state && @claims.current_matches?(state)
+    end
+
     def finish(ticket_key, claim_token)
       state = @claims.for_key(ticket_key, claim_token)
       raise claim_unavailable unless state
