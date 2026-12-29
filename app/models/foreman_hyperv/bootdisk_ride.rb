@@ -3,8 +3,7 @@
 module ForemanHyperv
   # Coordinates one asynchronous boot-disk transfer through its claim.
   class BootdiskRide
-    delegate :ticket_key, :power_key, :task_key, :attach_key, :alias_key,
-             :canonical_id, :write_alias, :record_attach_path, :read_attach_path,
+    delegate :ticket_key, :canonical_id, :write_alias, :record_attach_path, :read_attach_path,
              :record_file, :read_file, :forget_file, to: :@claims
 
     def initialize(compute_resource)

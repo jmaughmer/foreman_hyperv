@@ -142,7 +142,7 @@ module ForemanHyperv
     end
 
     def read_cluster_listing
-      read_through_flap(FLAP_READ_ATTEMPTS) { client.clusters.all }
+      read_through_flap { client.clusters.all }
     end
 
     def cluster_named(identifier)
@@ -202,10 +202,7 @@ module ForemanHyperv
       attributes = host&.attributes
       if attributes && cache.cache_enabled?
         cache.write(node_hosts_cache_key(node.name, fingerprint), attributes)
-        if endpoint_serves_node?(node.name) || (node_client.respond_to?(:hyperv_endpoint) &&
-                                                node_client.hyperv_endpoint.to_s.casecmp?(url.to_s))
-          cache.write(hypervisor_cache_key, attributes)
-        end
+        cache.write(hypervisor_cache_key, attributes) if endpoint_serves_node?(node.name)
       end
       piggyback_switch_cache(host)
       host

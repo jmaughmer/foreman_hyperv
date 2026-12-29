@@ -95,6 +95,16 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_no_match(/\bonload:/, base_src, 'dead onload: select option back in _base.html.erb')
   end
 
+  test 'the scripts of the disk and adapter rows load once, from the base form' do
+    sources = %w[base network volume].index_with do |name|
+      File.read(ForemanHyperv::Engine.root.join("app/views/compute_resources_vms/form/hyperv/_#{name}.html.erb"))
+    end
+    %w[interface_modal_select2.js volume_defaults.js].each do |script|
+      assert_equal 1, sources['base'].scan(script).size
+      assert_no_match(/#{Regexp.escape(script)}/, sources['network'] + sources['volume'])
+    end
+  end
+
   # The cluster-listing flap: the verdict is cached true and the listing
   # fails, so every listing answers empty. The new-host form used to 500 on
   # `computers.first.name` against the empty answer, and the banner caught
@@ -153,7 +163,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                            memory_startup: 2.gigabytes, processor_count: 2,
                            iso_upload_storage: 'C:\VMs', bootdisk_mode: 'full')
     f = ActionView::Helpers::FormBuilder.new('host[compute_attributes]', attrs, @view, {})
-    @cr.stubs(:bootdisk_storage_roots).returns(['C:\VMs', 'C:\ClusterStorage\Volume1'])
+    @cr.stubs(:storage_roots).returns(['C:\VMs', 'C:\ClusterStorage\Volume1'])
 
     html = render_partial('compute_resources_vms/form/hyperv/base',
                           locals: { f: f, compute_resource: @cr, new_host: true, new_vm: true })
@@ -178,7 +188,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
   # them the form renders one phantom row and trips a local it never passes).
   test 'the direct vm form renders against the real preview object' do
     @cr.stubs(:test_connection).returns(true)
-    @cr.stubs(:bootdisk_storage_roots).returns(['C:\VMs'])
+    @cr.stubs(:storage_roots).returns(['C:\VMs'])
     vm = @cr.new_vm
     refute_nil vm, 'the preview builds under the mocked client'
     assert vm.respond_to?(:boot_device), 'the boot-device reader the select reads'
@@ -590,11 +600,6 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
                  'the fresh disk row renders pre-populated with lun 0')
     assert_includes hdd_html, 'Bus 0, LUN 1 is reserved for the boot-disk DVD drive',
                     'the form warns that bus 0 lun 1 belongs to the DVD drive'
-    partial_source = File.read(
-      ForemanHyperv::Engine.root.join('app/views/compute_resources_vms/form/hyperv/_volume.html.erb')
-    )
-    assert_includes partial_source, "javascript_include_tag('foreman_hyperv/volume_defaults.js')",
-                    'the row carries the disk numbering script'
     assert_includes hdd_html, 'vm_volumes_attributes_new_volumes_disk_type',
                     'the fresh disk row offers a disk type'
     assert_match(/<label[^>]*for="disk_type"[^>]*>Disk type/, hdd_html,
@@ -665,7 +670,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
   # regression class.
   test 'every provider partial renders against a real fog object in both modes' do
     @cr.stubs(:test_connection).returns(true)
-    @cr.stubs(:bootdisk_storage_roots).returns(['C:\\VMs'])
+    @cr.stubs(:storage_roots).returns(['C:\\VMs'])
     scvmm_cr = build_scvmm_cr
     scvmm_cr.stubs(:test_connection).returns(true)
 

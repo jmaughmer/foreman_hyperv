@@ -244,7 +244,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   def test_storage_roots_derive_the_canonical_csv_mounts_at_zero_extra_shells
     cr, control = build_cr
 
-    roots = cr.bootdisk_storage_roots
+    roots = cr.send(:storage_roots)
 
     assert_equal [CSV_ROOT, 'C:\\ClusterStorage\\Volume2'], roots
     assert_empty control.calls, 'the roots ride the cached fabric — no control-plane call'
@@ -254,7 +254,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr, = build_cr
     cr.stubs(:scvmm_fabric).raises(Fog::Hyperv::Errors::ServiceError.new('no answer'))
 
-    assert_empty cr.bootdisk_storage_roots
+    assert_empty cr.send(:storage_roots)
   end
 
   def test_a_csv_name_the_canonical_form_cannot_carry_names_no_root
@@ -263,7 +263,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
                           { cluster_name: 'cluster-a.example.com', name: 'Volume2', capacity: 1,
                             free_space: 1 }])
 
-    assert_equal ['C:\\ClusterStorage\\Volume2'], cr.bootdisk_storage_roots
+    assert_equal ['C:\\ClusterStorage\\Volume2'], cr.send(:storage_roots)
   end
 
   def test_the_storage_domain_id_is_the_derived_root_and_round_trips
@@ -274,7 +274,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal [CSV_ROOT, 'C:\\ClusterStorage\\Volume2'], domains.map(&:id)
     # The round-trip the form rides: a pick from the dropdown validates
     # against the roots the bootdisk seam answers.
-    assert_equal domains.map(&:id), cr.bootdisk_storage_roots
+    assert_equal domains.map(&:id), cr.send(:storage_roots)
   end
 
   # ---- the seam swap: the fabric's reported paths ----
@@ -288,7 +288,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
                           { cluster_name: 'cluster-a.example.com', name: 'Volume2',
                             capacity: 1, free_space: 1 }])
 
-    assert_equal [CSV_ROOT, 'C:\\ClusterStorage\\Volume2'], cr.bootdisk_storage_roots
+    assert_equal [CSV_ROOT, 'C:\\ClusterStorage\\Volume2'], cr.send(:storage_roots)
   end
 
   # A name the gate drops names itself in the log — the silence was the trap
@@ -302,7 +302,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     recorder = CsvDropRecorder.new
     cr.stubs(:logger).returns(recorder)
 
-    assert_empty cr.bootdisk_storage_roots, 'a name that names no root names no root'
+    assert_empty cr.send(:storage_roots), 'a name that names no root names no root'
     assert_equal 3, recorder.warnings.size, 'every drop names itself — the silent drop was the trap'
     assert(recorder.warnings.all? { |w| w.include?('scvmm-cr') }, 'the warning names the resource')
     assert(recorder.warnings.any? { |w| w.include?('empty') }, 'the empty reason rides')
@@ -340,7 +340,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     domains = cr.available_storage_domains('cluster-a.example.com')
 
     assert_equal [CSV_ROOT], domains.map(&:id)
-    assert_equal domains.map(&:id), cr.bootdisk_storage_roots
+    assert_equal domains.map(&:id), cr.send(:storage_roots)
   end
 
   # ---- the placement: the machine's own reported Location ----------------------
@@ -996,6 +996,6 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr.stubs(:hypervisor).returns(host)
     cr.stubs(:clusters).returns([])
 
-    assert_equal ['C:\\VMs', 'C:\\Disks'], cr.bootdisk_storage_roots
+    assert_equal ['C:\\VMs', 'C:\\Disks'], cr.send(:storage_roots)
   end
 end

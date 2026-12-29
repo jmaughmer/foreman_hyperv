@@ -130,7 +130,7 @@ module ForemanHyperv
 
     # The roles listing retried once on a raise; a raise through the retry re-raises the original error.
     def read_cluster_roles
-      read_through_flap(FLAP_READ_ATTEMPTS) do
+      read_through_flap do
         Array(client.cluster_virtual_machine_roles.all(include_owners: false)).flatten.compact
       end
     end
@@ -161,7 +161,7 @@ module ForemanHyperv
       return :not_a_cluster if membership == false
       return nil if membership.nil?
 
-      roles = read_through_flap(FLAP_READ_ATTEMPTS) do
+      roles = read_through_flap do
         Array(client.cluster_virtual_machine_roles.all(vm_id: vm.id)).flatten.compact
       end
       roles.find { |role| role_of_vm?(role, vm) } || :no_role

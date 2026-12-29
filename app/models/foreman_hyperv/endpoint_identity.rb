@@ -45,10 +45,6 @@ module ForemanHyperv
     PRE_FLIGHT_LEGS = %w[service svc cdir params clusdb].freeze
     MARKER_LEGS = %w[params clusdb].freeze
 
-    # SafeDestroy's pre-flight checkpoint probe. It rides the compound script
-    # as a bare PowerShell statement, not inside a double-quoted string, so
-    # the script's own quotes are correct exactly as they stand.
-    CHECKPOINT_PROBE_SCRIPT = ForemanHyperv::SafeDestroy::CHECKPOINT_PREFLIGHT_SCRIPT
     CHECKPOINT_GUID_PATTERN = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/i
 
     # One fact, two verbs: this endpoint cannot reach a machine on another
@@ -283,7 +279,7 @@ module ForemanHyperv
       return nil unless vm_id.to_s.match?(CHECKPOINT_GUID_PATTERN)
 
       quoted = Fog::Hyperv::Utils::PsQuote.quote(vm_id.to_s)
-      "$ForemanHypervServiceRead.checkpoints = #{format(CHECKPOINT_PROBE_SCRIPT, id: quoted)}"
+      "$ForemanHypervServiceRead.checkpoints = #{format(SafeDestroy::CHECKPOINT_PREFLIGHT_SCRIPT, id: quoted)}"
     end
 
     def self_rung?(vm)

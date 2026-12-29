@@ -292,8 +292,8 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
 
   def test_per_node_clients_are_cached_per_node_and_never_touch_the_cr_client
     cr, fog = build_cr(overrides: "node2 = #{OVERRIDE_HOST}\nnode3 = 192.0.2.68")
-    first = Object.new
-    second = Object.new
+    first = stub(reusable?: true)
+    second = stub(reusable?: true)
     # Exact-hash expectations, no block matchers: the complete options hash IS
     # the claim (hyperv_host absent by construction, and the the contract WinRM
     # waits present on every composed client), and mocha's count stays

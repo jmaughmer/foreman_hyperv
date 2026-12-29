@@ -112,7 +112,7 @@ module ForemanHyperv
 
     def update_interfaces(vm, attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      logger.debug "Updating interfaces with: #{interfaces}"
+      logger.debug { "Updating interfaces with: #{interfaces}" }
       machine_off = vm.state == :Off
       # One read for every identity the edit carries, instead of one per NIC;
       # an edit with only brand-new NICs pays no adapter read at all.

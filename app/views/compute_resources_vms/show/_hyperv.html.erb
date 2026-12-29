@@ -3,10 +3,8 @@
 <div class='col-md-12'>
   <%# One shell for every read below. %>
   <% @vm.load_display_summary! %>
-  <%# The SCVMM show answers from the control plane's own row: no firmware
-      read (direct-only), the disks as path + size (no VHD object), the NICs
-      as the fabric names them, and the cluster from the cached fabric — the
-      direct cluster mechanism (roles, HA settings) never rides it. %>
+  <%# In SCVMM mode everything comes from SCVMM: no firmware, the disks with path and size only,
+      and the cluster from the cached fabric. %>
   <% scvmm = @compute_resource.scvmm_management? -%>
   <table class="<%= table_css_classes %>">
     <thead>
@@ -64,15 +62,12 @@
       <%= prop :status %>
       <%= prop :notes %>
       <% if scvmm -%>
-        <%# The cluster names itself through the cached fabric — the direct
-            role/HA listing is the direct mechanism this page never rides. -%>
         <tr>
           <td><%= _('Cluster') %></td>
           <td><%= @compute_resource.scvmm_cluster_name_for_vm(@vm) %></td>
         </tr>
       <% else -%>
-        <%# The HA rows ride the cluster's role listing, read live once on this
-            page (a resource already known stand-alone answers without it). The
+        <%# Read live from the cluster, once for this page. The
             preferred owners are edited on the Edit Host form; the other knobs
             change in Failover Cluster Manager. %>
         <% ha = @compute_resource.cluster_ha_settings(@vm) -%>

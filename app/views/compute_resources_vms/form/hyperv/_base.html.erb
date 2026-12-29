@@ -1,3 +1,4 @@
+<%= javascript_include_tag('foreman_hyperv/interface_modal_select2.js', 'foreman_hyperv/volume_defaults.js') %>
 <% if compute_resource.scvmm_management? -%>
   <%# The SCVMM mode's placement surface: the control plane's fabric, not the
       endpoint's cluster. The direct body below stays byte-identical for direct
@@ -15,9 +16,7 @@
     computers = new_host ? compute_resource.form_computers(f.object.cluster_name) : compute_resource.edit_form_computers(f.object.cluster_name)
     f.object.computer_name ||= computers.first&.name
   rescue StandardError => ex
-    # Any read failure rides the warning banner below: a WinRM flap, a
-    # refused node address, or the empty-listing flap answers degraded,
-    # never a 500 mid-form.
+    # The form still renders, with the error above it.
     clusters = []
     computers = []
 
@@ -25,11 +24,9 @@
   end
 -%>
 <% if clusters.any? -%>
-  <%# The cluster select also drives the disk placement select; core's nested route
-      answers cluster names, so the URL rides only the resource's own path. -%>
+  <%# The script reads the storage of the chosen cluster from this address. -%>
   <%= select_f f, :cluster_name, clusters, :to_s, :to_s, { include_blank: true }, label: _('Cluster'), disabled: !new_host, onchange: 'hypervClusterChange(this);', data: { hyperv_storage_domains_base_url: "#{api_compute_resource_path(compute_resource)}/available_clusters" } %>
   <% if computers.count > 1 -%>
-    <%# The switch-hosts endpoint URL rides the host select; the JS reads it off the element. -%>
     <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onchange: 'hypervHostChange(this);', data: { hyperv_switch_hosts_url: switch_hosts_api_compute_resource_path(compute_resource) } %>
   <% end -%>
   <%

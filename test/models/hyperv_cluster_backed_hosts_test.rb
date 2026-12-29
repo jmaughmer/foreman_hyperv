@@ -125,6 +125,10 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       self
     end
 
+    def local_host_names
+      []
+    end
+
     def new(attrs = {})
       FakeHost.new(attrs[:name], attrs)
     end

@@ -79,7 +79,7 @@ module ForemanHyperv
 
     def update_volumes(vm, attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
-      logger.debug "Updating volumes with: #{volumes}"
+      logger.debug { "Updating volumes with: #{volumes}" }
       # One drive listing, one root read, one folder verdict shared below.
       drives_by_id = vm.hard_drives.index_by(&:id)
       roots = storage_roots

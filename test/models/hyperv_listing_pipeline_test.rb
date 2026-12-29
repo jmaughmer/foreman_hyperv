@@ -116,6 +116,8 @@ class HypervListingPipelineTest < ActiveSupport::TestCase
       @start_log = Queue.new
     end
 
+    def close; end
+
     def servers(_attrs = {})
       @servers
     end

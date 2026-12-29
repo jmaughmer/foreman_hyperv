@@ -183,7 +183,7 @@ module ForemanHyperv
       return unless client
 
       begin
-        client.close if client.respond_to?(:close)
+        client.close
       rescue StandardError
         nil
       end

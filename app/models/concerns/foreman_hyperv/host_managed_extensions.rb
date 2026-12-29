@@ -175,7 +175,7 @@ module ForemanHyperv
       end
 
       unmapped_ifaces.each do |nic|
-        logger.debug "Matching #{nic.inspect} against #{fog_nics}"
+        logger.debug { "Matching #{nic.inspect} against #{fog_nics}" }
         selected_nic = vm.select_nic(fog_nics, nic)
         if selected_nic.nil?
           logger.warn "Orchestration::Compute: Could not match network interface #{nic.inspect}"
@@ -183,7 +183,7 @@ module ForemanHyperv
                                       [nic.identifier, nic.ip, nic.name, nic.type].find(&:present?))
         end
 
-        logger.debug "Orchestration::Compute: nic #{nic.inspect} assigned to #{selected_nic.inspect}"
+        logger.debug { "Orchestration::Compute: nic #{nic.inspect} assigned to #{selected_nic.inspect}" }
         # The form posts an empty MAC field as ''.
         nic.mac = selected_nic.mac if nic.mac.blank?
         # save!, because an interface that is not saved stays unmapped.

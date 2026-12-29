@@ -12,16 +12,14 @@ module ForemanHyperv
     SCVMM_ATTACH_SYNC_REFUSAL =
       N_('The boot disk attached, but the SCVMM control plane could not ' \
          're-read the machine to sync its model (%{error}): SCVMM may ' \
-         'still read the machine as having no media. The build retries ' \
-         'rather than ride on a drifted model.')
+         'still read the machine as having no media. The build tries again.')
 
     SCVMM_FINISH_WAIT_SLACK = 300
     SCVMM_FALLBACK_PROBE_INTERVAL = 30
 
     SCVMM_FINISH_FAILED_REFUSAL =
-      N_('The boot disk ride aborted: the SCVMM create it waits on ended ' \
-         'without a finished machine (%{error}). The build retries rather ' \
-         'than attach to a machine the control plane never completed.')
+      N_('The boot disk transfer stopped: the SCVMM create it waits for ended ' \
+         'without a finished machine (%{error}).')
 
     SCVMM_NOT_READY_REFUSAL =
       N_('The boot disk cannot be attached: SCVMM has not finished the machine, or the machine ' \
@@ -31,7 +29,7 @@ module ForemanHyperv
     SCVMM_UNUSABLE_MACHINE_STATUSES = %w[creationfailed missing unsupported].freeze
 
     SCVMM_MACHINE_STATUS_REFUSAL =
-      N_('The boot disk ride refused the machine: the SCVMM server reports the machine %{vm_id} ' \
+      N_('The boot disk transfer refused the machine: the SCVMM server reports the machine %{vm_id} ' \
          'status as %{status} — a machine in that state cannot carry a build. Nothing was ' \
          'attached or changed.')
 

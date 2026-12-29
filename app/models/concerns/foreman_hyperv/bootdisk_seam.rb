@@ -72,7 +72,7 @@ module ForemanHyperv
       logger.info "Rolling back the boot disk power-up for #{uuid} on #{name}"
       if compute_resource.bootdisk_ride.active?(uuid).present?
         # Its pull task would attach and power a machine whose host record no longer exists.
-        logger.info "Abandoning the boot disk ride for #{uuid}: the host record rolled back"
+        logger.info "Abandoning the boot disk transfer for #{uuid}: the host record rolled back"
         compute_resource.bootdisk_ride.abandon(uuid)
         return
       end

@@ -1,4 +1,3 @@
-<%= javascript_include_tag('foreman_hyperv/volume_defaults.js') %>
 <% if compute_resource.scvmm_management? -%>
   <%# A disk of an SCVMM machine. A new one needs bus, lun, name and size; the path may be
       blank. An existing one can only grow or be removed. Bus 0, LUN 1 is reserved for
@@ -8,7 +7,7 @@
   <%= f.hidden_field :id %>
   <% end -%>
   <%= text_f f, :name, label: _('Name'), required: true, disabled: f.object.persisted?,
-             help_block: _('The disk\'s name; it rides a disk added to an existing machine. Defaults to the host short name plus _disk_1, _disk_2, …') %>
+             help_block: _('The name of the disk. Defaults to the host short name plus _disk_1, _disk_2, …') %>
   <%= number_f f, :bus, label: _('Bus'), required: true, disabled: f.object.persisted?,
                help_inline: _('Bus 0, LUN 1 is reserved for the boot-disk DVD drive; new disks number around it.') %>
   <%= number_f f, :lun, label: _('LUN'), required: true, disabled: f.object.persisted? %>

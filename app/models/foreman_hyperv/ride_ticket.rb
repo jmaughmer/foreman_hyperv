@@ -23,17 +23,5 @@ module ForemanHyperv
       @attributes.merge!(attributes.with_indifferent_access)
       self
     end
-
-    def with_indifferent_access
-      self
-    end
-
-    def present?
-      true
-    end
-
-    def blank?
-      false
-    end
   end
 end

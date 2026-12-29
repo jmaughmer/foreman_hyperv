@@ -52,8 +52,7 @@ module ForemanHyperv
 
       # An empty answer is not remembered, so the next call asks again.
       @endpoint_self_names ||= begin
-        reported = client.local_host_names if client.respond_to?(:local_host_names)
-        names = Array(reported).map { |n| n.to_s.strip.downcase.delete_suffix('.') }.reject(&:empty?)
+        names = Array(client.local_host_names).map { |n| n.to_s.strip.downcase.delete_suffix('.') }.reject(&:empty?)
         names.freeze if names.any?
       end
       @endpoint_self_names ? @endpoint_self_names.include?(asked) : false
@@ -63,9 +62,7 @@ module ForemanHyperv
 
     # The executor closes the clients of a finished worker, and this cache can still hold them.
     def node_client_reusable?(client)
-      return false if client.respond_to?(:closed?) && client.closed?
-
-      !client.respond_to?(:reusable?) || client.reusable?
+      client.reusable?
     rescue StandardError
       false
     end

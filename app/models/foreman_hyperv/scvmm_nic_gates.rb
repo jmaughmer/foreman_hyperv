@@ -19,9 +19,9 @@ module ForemanHyperv
       vlan_isolation: N_('A manual 802.1Q VLAN is refused on a %{isolation} VM network: the fabric owns ' \
                          'the VLAN there and a manual override drifts the machine out of SCVMM\'s model'),
       vlan_no_id: N_('On a VLAN-backed VM network the VLAN comes from the chosen VM Subnet; a manual VLAN ' \
-                     'must carry the id the subnet rides'),
+                     'must have the id of that subnet'),
       vlan_from_subnet: N_('The manual VLAN %{value} is not the one the subnet %{subnet} carries'),
-      vlan_subnet_unnamed: N_('On a VLAN-backed VM network a manual VLAN must name the VM Subnet it rides'),
+      vlan_subnet_unnamed: N_('On a VLAN-backed VM network a manual VLAN needs the VM Subnet it belongs to'),
       mac_dynamic: N_('Dynamic MAC addresses are not supported on SCVMM; static MACs are required.'),
       mac_mutual: N_('An explicit MAC address and a MAC address pool are two ways to answer the same ' \
                      'question; name one or the other'),

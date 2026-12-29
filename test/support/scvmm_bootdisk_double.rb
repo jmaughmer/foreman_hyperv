@@ -59,6 +59,8 @@ module TestSupport
       @fetch_answer = fetch_answer
     end
 
+    def reusable? = true
+
     def attach_vm_boot_dvd(vm_id:, path:, secure_boot_template: nil, computer_name: nil, **_rest)
       @calls << [:attach_vm_boot_dvd, vm_id, path, secure_boot_template, computer_name]
       []

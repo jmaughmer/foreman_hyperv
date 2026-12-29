@@ -9,7 +9,7 @@ module ForemanHyperv
          'machine powered off. Nothing was changed.')
 
     BOOTDISK_NO_MACHINE_REFUSAL =
-      N_('The boot disk ride is refused: no virtual machine %{vm_id} answers on this ' \
+      N_('The boot disk transfer is refused: no virtual machine %{vm_id} answers on this ' \
          'resource (the catalog does not hold it and the cluster-owner lookup found ' \
          'nothing). Nothing was transferred or changed.')
 
@@ -255,12 +255,8 @@ module ForemanHyperv
       true
     end
 
-    def bootdisk_storage_roots
-      storage_roots
-    end
-
     def direct_bootdisk_storage_choices
-      bootdisk_storage_roots.map { |root| Hyperv::ApiStorageDomain.new(root, root, nil, nil, nil) }
+      storage_roots.map { |root| Hyperv::ApiStorageDomain.new(root, root, nil, nil, nil) }
     end
 
     private

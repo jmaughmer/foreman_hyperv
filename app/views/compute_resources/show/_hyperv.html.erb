@@ -1,9 +1,6 @@
 <%# One row per setting that is not a secret; the password and the key passphrase are never
     shown. A setting without a value shows its default or a dash. -%>
 <% compute_resource = local_assigns.fetch(:compute_resource, @compute_resource) -%>
-<%# The management mode is structural: the row rides every resource, and the
-    SCVMM rows behind it only an SCVMM one (a direct resource's mode-specific
-    settings would be noise). -%>
 <tr>
   <td><%= _('Management Mode') %></td>
   <td><%= compute_resource.scvmm_management? ? _('SCVMM management server') : _('Direct (Hyper-V on the WinRM endpoint)') %></td>

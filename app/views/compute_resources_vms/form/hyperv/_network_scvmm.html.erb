@@ -1,7 +1,4 @@
-<%# The SCVMM mode's NIC row: every knob rides the fabric, and the seven gates
-    validate them before any wire (the save path re-gates; the create path
-    gates the compound's children). The direct _network stays byte-identical
-    for direct resources — this partial renders only in SCVMM mode. %>
+<%# An adapter in SCVMM mode. %>
 <%= f.hidden_field :identity %>
 <%
   fabric_errors = []
@@ -34,12 +31,7 @@
   isolation = selected_network ? selected_network[:isolation_type].to_s : ''
   manual_vlan_allowed = isolation == 'NoIsolation'
 -%>
-<% fabric_errors.each do |err| -%>
-<div class="alert alert-warning alert-dismissable">
-  <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
-  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= ForemanHyperv::Text.sanitize(err.message) %></span>
-</div>
-<% end -%>
+<%= render partial: 'compute_resources_vms/form/hyperv/errors', locals: { failures: fabric_errors } %>
 
 <%# The VM Network + the isolation badge it answers (the JS updates it when
     the selection changes; the server renders the preselected network's). -%>
@@ -70,15 +62,13 @@
              label: _('MAC pool'),
              help_inline: _('Leave interface MAC blank to auto-assign a static MAC from the selected pool.') %>
 
-<%# Address families: the pool is the knob that rides the grant; Foreman's own
-    NIC address rides first, else the pool allocates. %>
 <%= select_f f, :ipv4_address_type, [['Dynamic', _('Dynamic (default)')], ['Static', _('Static')]], :first, :last,
              { include_blank: true }, label: _('IPv4 address type'),
              onchange: 'hypervScvmmAddressTypeChange(this, "ipv4");' %>
 <div data-hyperv-scvmm-ipv4-static class="<%= 'hide' unless f.object.ipv4_address_type.to_s == 'Static' %>">
   <%= select_f f, :ipv4_address_pool_id, ip_pool_choices, :first, :last, { include_blank: true },
                label: _('IPv4 static pool'), disabled: (f.object.ipv4_address_type.to_s != 'Static'),
-               help_inline: _('The pool the IPv4 address is granted from. The machine\'s Foreman IP address rides the grant first; leave it blank and the pool allocates.') %>
+               help_inline: _('The pool the IPv4 address is granted from. The address that Foreman has for the interface is used. Without one, the pool assigns the next free address.') %>
 </div>
 <%= select_f f, :ipv6_address_type, [['Dynamic', _('Dynamic (default)')], ['Static', _('Static')]], :first, :last,
              { include_blank: true }, label: _('IPv6 address type'),
@@ -86,13 +76,12 @@
 <div data-hyperv-scvmm-ipv6-static class="<%= 'hide' unless f.object.ipv6_address_type.to_s == 'Static' %>">
   <%= select_f f, :ipv6_address_pool_id, ip_pool_choices, :first, :last, { include_blank: true },
                label: _('IPv6 static pool'), disabled: (f.object.ipv6_address_type.to_s != 'Static'),
-               help_inline: _('The pool the IPv6 address is granted from. The machine\'s Foreman IPv6 address rides the grant first; leave it blank and the pool allocates.') %>
+               help_inline: _('The pool the IPv6 address is granted from. The address that Foreman has for the interface is used. Without one, the pool assigns the next free address.') %>
 </div>
 
 <%# The manual VLAN: allowed only where nothing is isolated; a VLAN-backed
-    network takes its VLAN from the subnet, and a software-defined/external
-    network refuses it (the field rides disabled there; the gate refuses it
-    at save). An empty field is the gate's own "no VLAN intent". %>
+    network takes its VLAN from the subnet, and a software-defined or external
+    network has none. %>
 <%= number_f f, :vlan_id, label: _('Manual VLAN (802.1Q)'),
-             help_block: _('Allowed only on a network with no isolation; a VLAN-backed network takes its VLAN from the chosen VM Subnet, and a software-defined or external network refuses a manual VLAN. Leave blank for no VLAN intent.'),
+             help_block: _('Allowed only on a network with no isolation; a VLAN-backed network takes its VLAN from the chosen VM Subnet, and a software-defined or external network refuses a manual VLAN. Leave it blank for no VLAN.'),
              disabled: !manual_vlan_allowed %>

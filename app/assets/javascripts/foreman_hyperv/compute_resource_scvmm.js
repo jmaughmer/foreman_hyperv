@@ -49,24 +49,18 @@ function hypervScvmmRow(item) {
   return row.length ? row : $(item).closest('form');
 }
 
-// Rebuild a select's options from fabric rows through the shared DOM rebuild.
-// A row that names capacity and free space (the CSVs do) rides the label;
-// every other section answers the bare name. The option's VALUE stays the
-// raw id — the label is display only.
+// Fill a select with the id and name of each fabric row.
 function hypervScvmmFillOptions(select, rows) {
   var pairs = rows.map(function (row) {
     var value = row.id === undefined || row.id === null ? '' : String(row.id);
     var name = row.name === undefined || row.name === null ? '' : String(row.name);
-    var free = row.free_space === undefined ? row.freespace : row.free_space;
-    return [value, hypervFormatStorageLabel(name, free, row.capacity)];
+    return [value, name];
   });
   hypervRebuildOptions(select, pairs);
 }
 
-// Show/hide + enable/disable a gated field group. Bootstrap's .hide is
-// display:none !important, so the class rides with the inline style in both
-// directions, and only the visible group's fields stay enabled (a hidden
-// enabled field still submits its value).
+// Show or hide a group of fields. Hidden fields are disabled, or the browser would submit them.
+// Bootstrap's .hide is !important, so show() alone is not enough.
 function hypervScvmmToggle(group, on) {
   if (group.length === 0) { return; }
   if (on) {
@@ -141,9 +135,8 @@ function hypervScvmmNetworkChange(item) {
   });
 }
 
-// VM Subnet → the Static IP pools of that subnet, per family. A pool whose
-// family the fabric did not answer rides BOTH selects — the fail-open
-// posture the save-time family gate enforces (a wrong family refuses there).
+// VM Subnet → the Static IP pools of that subnet, per family. A pool of an unknown family is in
+// both lists; the save refuses a wrong one.
 function hypervScvmmSubnetChange(item) {
   var row = hypervScvmmRow(item);
   var url = $(item).data('hyperv-scvmm-fabric-url');

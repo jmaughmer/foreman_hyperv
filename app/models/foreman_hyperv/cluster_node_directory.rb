@@ -101,7 +101,7 @@ module ForemanHyperv
       return node if node.include?('.')
 
       names = [resource.endpoint_host_name]
-      names += Array(resource.client.local_host_names) if resource.client.respond_to?(:local_host_names)
+      names += Array(resource.client.local_host_names)
       full = names.compact.find { |name| name.include?('.') && !Fog::Hyperv::Utils::HostInput.ip_literal?(name) }
       return "#{node}.#{full.split('.', 2).last}" if full
 

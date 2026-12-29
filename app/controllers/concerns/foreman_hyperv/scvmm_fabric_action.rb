@@ -17,7 +17,7 @@ module ForemanHyperv
            'of an SCVMM-managed Hyper-V compute resource')
     param :id, :number, desc: N_('ID of a compute resource')
     param :fresh, :bool,
-          desc: N_('Read the fabric live instead of riding the cached answer.'),
+          desc: N_('Read the fabric live instead of from the cache.'),
           allow_nil: true
 
     def scvmm_fabric

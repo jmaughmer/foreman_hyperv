@@ -30,9 +30,6 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     end
   end
 
-  # A fog before the self-report vocabulary does not exist on it.
-  SilentFog = Class.new
-
   def build_cr(url: IP_URL)
     ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
   end
@@ -99,19 +96,6 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     assert_not serves?(cr, 'NODE2'), 'a node nobody reported is not the endpoint'
     assert_not serves?(cr, ''), 'the blank name answers false'
     assert_not serves?(cr, nil), 'nil answers false'
-  end
-
-  def test_an_old_fog_keeps_exactly_the_url_rule
-    cr = build_cr
-    stage_compositions(SilentFog.new)
-    cr.send(:client)
-
-    assert_nil cr.instance_variable_get(:@endpoint_self_names), 'a fog with no self-report vocabulary leaves no note'
-    assert_not serves?(cr, 'NODE1'),
-               'with old fog the IP miss is kept — the capability gate degrades, it does not guess'
-    assert_not serves?(cr, '192'),
-               'an IPv4 endpoint has no first label to skip to — the refusal IS the URL rule'
-    assert serves?(cr, '192.0.2.5'), 'the whole URL host matches, as it did'
   end
 
   def test_a_report_of_no_names_leaves_the_rule_on_the_url

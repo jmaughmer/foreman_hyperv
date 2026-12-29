@@ -10,14 +10,14 @@
               ['scvmm', _('SCVMM management server')]],
              :first, :last, include_blank: false, label: _('Management mode'),
              onchange: 'hypervManagementModeChange(this);',
-             help_block: _('Direct dials the endpoint\'s own Hyper-V. SCVMM rides a System Center Virtual Machine Manager management server as the control plane, while the boot disk keeps dialing the owning Hyper-V node directly.') %>
+             help_block: _('Direct manages the Hyper-V host or cluster of the endpoint. SCVMM manages the machines through a System Center Virtual Machine Manager server; only the boot disk is still copied to the Hyper-V node directly.') %>
 <%= select_f f, :hyperv_vm_name_style,
              [['short', _('Short name (default)')], ['fqdn', _('Fully qualified name')]],
              :first, :last, include_blank: false, label: _('VM name style'),
              help_block: _('The name a new machine is created under: the short name drops the domain (web1), the fully qualified name keeps it (web1.example.com). Applies to new machines only; existing machines keep their names.') %>
 <div data-hyperv-scvmm-fields class="<%= 'hide' unless f.object.scvmm_management? %>">
   <%= text_f f, :hyperv_scvmm_server, label: _('SCVMM server'),
-             help_block: _('The management server the control plane names. Blank is the VMM server itself (the WinRM endpoint\'s own host — no Kerberos double-hop); an FQDN, an IPv4/IPv6 address, or a NetBIOS name.') %>
+             help_block: _('The SCVMM management server. Leave it blank when it is the WinRM endpoint itself, which also needs no Kerberos delegation; an FQDN, an IPv4/IPv6 address, or a NetBIOS name.') %>
   <%= text_f f, :hyperv_scvmm_port, label: _('SCVMM port'),
              help_block: _('The VMM service port (TCP) — the default is 8100, the VMM service port rather than the WinRM listener. Must be a number between 1 and 65535.') %>
   <%= text_f f, :hyperv_scvmm_job_timeout, label: _('SCVMM job timeout (seconds)'),
