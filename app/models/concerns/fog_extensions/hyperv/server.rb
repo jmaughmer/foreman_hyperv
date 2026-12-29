@@ -55,9 +55,7 @@ module FogExtensions
         firmware.save
       end
 
-      # SCVMM: the fabric's read surface carries no secure-boot column, so there
-      # is no honest on/off to answer — nil is "not read on this channel", and the
-      # firmware class rides generation, which the fabric does report.
+      # nil in SCVMM mode, which does not report Secure Boot.
       def secure_boot_enabled
         return nil if service&.scvmm?
 
@@ -79,10 +77,10 @@ module FogExtensions
       # The endpoint's switch-GUID-to-name translation, supplied by the compute resource.
       attr_accessor :switch_name_resolver
 
-      # Create-form request state; the write rides the cluster-role request, never this model.
+      # A field of the create form. The cluster role request writes it, not this model.
       attr_accessor :auto_failback
 
-      # Lets the form key survive servers.new mass assignment; the write rides the cluster-role request.
+      # As auto_failback.
       attr_accessor :preferred_owners
 
       # ISO-upload storage id read back by the bootdisk orchestration; fog never persists it.

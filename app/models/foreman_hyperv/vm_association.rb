@@ -41,8 +41,9 @@ module ForemanHyperv
       nil
     end
 
-    # The MACs of every SCVMM machine in one read, under both ids. A failed read is remembered
-    # too, so it is not repeated per machine.
+    # The MACs of every SCVMM machine in one read, by the Hyper-V id: a machine that is not
+    # placed yet has none and is left out. A failed read is remembered too, so it is not repeated
+    # per machine.
     def scvmm_node_adapter_macs
       return @scvmm_node_adapter_macs if instance_variable_defined?(:@scvmm_node_adapter_macs)
 

@@ -183,9 +183,7 @@ module ForemanHyperv
     end
 
     def cache_checkpoint_verdict(vm_id, token)
-      # The script bag pre-declares checkpoints, so a no-vm_id pre-flight
-      # answers null; null rides the same road as an absent key — the live
-      # fallback probe owns the chain question then.
+      # Without a machine id the script answers null, and the checkpoints are read later.
       return if vm_id.blank? || token['checkpoints'].nil?
 
       answer = token['checkpoints'].to_s
@@ -350,8 +348,7 @@ module ForemanHyperv
       Rails.logger.warn "The Hyper-V membership verdict for #{name} could not be cached: #{e.message.lines.first}"
     end
 
-    # The verdict rides the connection fingerprint: a credential or endpoint
-    # edit must not be served the previous connection's membership answer.
+    # The key holds the connection fingerprint, so an edited connection reads live.
     def cluster_verdict_cache_key
       :"hyperv_cluster_verdict-#{connection_fingerprint}"
     end

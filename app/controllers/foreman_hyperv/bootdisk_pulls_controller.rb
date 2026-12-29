@@ -26,9 +26,7 @@ module ForemanHyperv
     rescue ForemanHyperv::BootdiskTransfer::ConfiguredRootError
       head :service_unavailable
     rescue Errno::ENOENT, ActionController::MissingFile
-      # A sweep or a discarded ride can unlink the file between the lookup
-      # and the serve: fog reads a 500 as a dead shelf and gives up on the
-      # pull, so a vanished file must answer as one.
+      # The file can be deleted after the lookup. The transfer needs a 404 for it, not a 500.
       head :not_found
     end
 

@@ -12,7 +12,6 @@ module ForemanHyperv
     end
 
     def bootdisk_payload_would_go_stale?
-      # The seam rides every provider; the staleness contract is Hyper-V's alone.
       return false unless provider == 'Hyper-V'
       return false unless provision_method == 'bootdisk'
       return false unless (old.nil? || !old.build?) && build?

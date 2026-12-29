@@ -1,17 +1,13 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The create machine's follow-ups that are not the compound itself: the
-  # failback ride after the proven role add, and the rollback that un-builds
-  # a failed create.
+  # The steps after a create: automatic failback, and the rollback of a failed create.
   module VMCreation
     extend ActiveSupport::Concern
 
     private
 
-    # Failback rides the role add's client and identity; an unproven add skips
-    # here. The caller holds the add's answer, so a failback failure still
-    # rolls the role back.
+    # Uses the client and the id of the role. An error here makes the caller remove the role again.
     def ride_failback_after_role(vm, service:, target:, auto_failback:)
       return unless auto_failback
 

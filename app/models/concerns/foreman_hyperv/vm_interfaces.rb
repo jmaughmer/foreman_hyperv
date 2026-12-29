@@ -88,8 +88,8 @@ module ForemanHyperv
             format(_('A VLAN ID must be a whole number from 1 to 4094, not %{id}'), id: sanitize_text(text))
     end
 
-    # Switches are per-node (same NAME, own GUID per node); the row's GUID
-    # rides the endpoint's listing, so translate there first, then the node's.
+    # Each node has its own id for a switch of the same name. The form sends the id of the
+    # endpoint, so that listing is asked first and then the node.
     def resolve_nic_switch(iface, switch_host = nil)
       iface ||= {}
       guid = iface[:switch_id].presence

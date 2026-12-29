@@ -120,8 +120,7 @@ module ForemanHyperv
         disk_name = bootdisk_filename!(ticket[:target].to_s.split('\\').last.to_s, 'iso_attach')
         note_bootdisk_file([vm_id, attach_vm_id], ticket[:target], reading_node(server))
         bootdisk_pull_staged!(server, ticket)
-        # The claim stays live through the attach. The SCVMM pull's resolve
-        # already ran the ride's gate; the direct pull's gate rides the attach.
+        # In SCVMM mode the machine is checked already; in direct mode the attach checks it.
         gated = scvmm_management? ? server : nil
         server = attach_bootdisk_iso(disk_name, attach_vm_id, storage_id: ticket[:root], server: gated)
         true
@@ -172,8 +171,8 @@ module ForemanHyperv
       true
     end
 
-    # Mount the transferred ISO and move the DVD first in one shell. Off
-    # required; the call rides the holding node.
+    # Mounts the transferred ISO and makes the DVD drive the first boot device, on the node that has
+    # the machine. It must be off.
     def iso_attach(filename, vm_id, options = {})
       storage_id = options[:storage_id]
       # NOT named `name`: a local by that word shadows ComputeResource#name

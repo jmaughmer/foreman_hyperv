@@ -3,10 +3,8 @@
 require 'openssl'
 
 module ForemanHyperv
-  # What the endpoint says exists: clusters, nodes, shared volumes, the
-  # hypervisor's own limits, and the cache that keeps a WAN page from re-asking.
-  # Cache keys carry the resource's own scope; a read that flaps retries once and
-  # then says nothing — where nothing is never rendered as empty.
+  # The clusters, nodes, shared volumes and limits that the endpoint reports, and their cache. A
+  # failed read is tried once more. After that the answer is unknown, never empty.
   module ClusterInventory
     include ForemanHyperv::FlapRetry
 
@@ -35,8 +33,7 @@ module ForemanHyperv
       cluster_backed_hosts(cluster)
     end
 
-    # Edit Host disables the computer-name select, so reading node names from the
-    # cluster avoids fanning out per-node WinRM host+switch probes on a cold edit.
+    # The edit form shows only the names, so the nodes themselves are not read.
     def edit_form_computers(cluster_name = nil)
       cluster = cluster_named(cluster_name)
       return hypervisors if cluster.nil?
@@ -83,8 +80,7 @@ module ForemanHyperv
       cache.cache(hypervisor_cache_key) { live_hypervisor_attributes }
     end
 
-    # The dial itself: an explicit Test Connection takes this path, so a
-    # click is never answered from a warm cache.
+    # Always reads. The connection test uses it, so its answer never comes from the cache.
     def live_hypervisor_attributes
       client.hosts.first&.attributes
     end
@@ -115,10 +111,7 @@ module ForemanHyperv
         end
     end
 
-    # A list that cannot be read answers nil: no guess, no dead page. The
-    # endpoint's own cluster's cached node list answers first — the Edit Host
-    # form renders right after the inventory read populated it, and a
-    # preferred-owners save must not re-dial what the request already holds.
+    # The node names, from the cached list when there is one. nil when they cannot be read.
     def cluster_node_names
       cluster = endpoint_cluster
       nodes = cluster ? cached_cluster_nodes(cluster) : client.cluster_nodes
@@ -136,8 +129,7 @@ module ForemanHyperv
 
     private
 
-    # TRI-STATE: [] is a CONFIRMED VERDICT, nil is "the read failed"; a raise
-    # answers nil and stays out of the cache.
+    # [] means that there are no clusters, nil that the read failed. A failed read is not cached.
     def _clusters
       return nil if @cluster_probe_raised
       return [] unless cluster_endpoint?
@@ -159,9 +151,8 @@ module ForemanHyperv
       clusters.detect { |cluster| cluster.id == identifier || cluster.name == identifier }
     end
 
-    # Each node through its own node client; an unreachable node stays in the
-    # list with only its name. Memoized per instance: one request walks the
-    # node ladder once, however many listings ask for it.
+    # The hosts of the nodes, read once per request. A node that does not answer stays in the list
+    # with only its name.
     def cluster_backed_hosts(cluster = nil)
       return client.hosts.all unless cluster
 

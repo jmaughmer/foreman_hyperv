@@ -2,7 +2,7 @@
 
 module ForemanHyperv
   # Waits for the machine without holding a worker, then pulls a staged boot-disk ISO, mounts it
-  # and applies the deferred power step. All ride facts come from the cache ticket, which it clears.
+  # and applies the deferred power step. Everything it needs is in the cached ticket, which it clears.
   class BootdiskPull < ::Actions::Base
     include ::Dynflow::Action::Polling
 

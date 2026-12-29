@@ -13,9 +13,7 @@ module ForemanHyperv
       end
     end
 
-    # The window's answer rides the same tri-state: a known state answers,
-    # an absence delegates, and an unavailable window answers nil — the
-    # caller's status output renders unknown, never a guess.
+    # nil when the states could not be read; the page then shows the state as unknown.
     def state
       verdict, state = power_lookup
       case verdict
@@ -24,8 +22,7 @@ module ForemanHyperv
       end
     end
 
-    # The reload re-evaluates the window (the cache read, never the wire) —
-    # a status-only request must never turn a reload into a dial.
+    # Looks at the cached states again, without a read.
     def reload
       @power_lookup = nil
       self

@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Identifiers and error text kept safe for a sprintf target and the log:
-  # a refusal reaches Foreman::Exception#message, which runs the message
-  # through `_(...) % params`, so a stray % in an interpolated value crashes
-  # the read, and control characters ride onto operator screens.
+  # Makes names and error text safe for a message and the log. Foreman::Exception formats its
+  # message again, so a % in a value would raise an error there.
   module Text
     module_function
 

@@ -10,10 +10,7 @@ module ForemanHyperv
       super
     end
 
-    # The REST update assigns through `attributes=` (ActiveModel's alias), never
-    # `update`, so the copy above never runs on the API path — change-detect
-    # compares an empty compute side and the edit seam's refusal stays
-    # unreachable. `!new_record?` keeps the certified create path unchanged.
+    # The API assigns through attributes=, not update, so it needs the same copy.
     def attributes=(new_attributes)
       saved_host = provider == 'Hyper-V' && !new_record?
       hyperv_add_attributes(new_attributes) if saved_host && hyperv_machine_edit?(new_attributes)
@@ -36,16 +33,12 @@ module ForemanHyperv
       hyperv_sync_interfaces
       true
     rescue StandardError => e
-      # failure(...) answers false, and false IS this method's answer on
-      # exception: orchestration rolls back instead of committing the next
-      # task on an update that never finished.
+      # failure answers false, so the orchestration rolls back.
       failure format(_('Failed to update a compute %{compute_resource} instance %{name}: %{e}'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
 
-    # SCVMM creates are asynchronous: while the job runs the machine is
-    # UnderCreation, so core's sync NIC match and power-on defer to the job
-    # wait. Direct/synchronous/reloaded shapes take super untouched.
+    # While the SCVMM create job runs, the job wait does the matching and the start.
     def match_macs_to_nics(*args)
       return super unless scvmm_async_nic_deferral?
 
@@ -122,8 +115,8 @@ module ForemanHyperv
       managed? && interfaces.any? { |nic| nic.marked_for_destruction? && (nic.primary? || nic.provision?) }
     end
 
-    # The deferral gate: an SCVMM-mode create whose job has not finished. The
-    # job id rides the transient create-answer fog object core reuses throughout.
+    # Whether the SCVMM job of this create still runs. Only the machine that the create answered
+    # has the job id.
     def scvmm_async_nic_deferral?
       provider == 'Hyper-V' && compute_resource&.scvmm_management? &&
         vm.present? && vm.scvmm_job_id.present?
@@ -193,9 +186,7 @@ module ForemanHyperv
         logger.debug "Orchestration::Compute: nic #{nic.inspect} assigned to #{selected_nic.inspect}"
         # The form posts an empty MAC field as ''.
         nic.mac = selected_nic.mac if nic.mac.blank?
-        # save! — a NIC that cannot save leaves its identity unmapped, and
-        # the silent no-op used to let the sync answer "done" on a row that
-        # never landed.
+        # save!, because an interface that is not saved stays unmapped.
         nic.save!
         fog_nics.delete selected_nic
       end
@@ -258,7 +249,7 @@ module ForemanHyperv
 
     # An entry describes a Hyper-V adapter only when the interface is a
     # physical one: BMC, bond, bridge and virtual (VLAN-alias) rows carry no
-    # adapter, and copying them used to grow one on every host edit.
+    # adapter.
     def hyperv_adapter_row?(entry)
       return false unless entry.is_a?(Hash)
 
@@ -279,9 +270,8 @@ module ForemanHyperv
       gate = ForemanHyperv::InputValidation::NIC_KEYS.map(&:to_s) - %w[tag attached_to]
       row = name_stored_adapter(interface.to_h.transform_keys(&:to_s).slice(*gate))
       row['_destroy'] = '1' if hyperv_removal?(row)
-      # SCVMM: Foreman's own MAC rides as :registered_mac — the explicit-MAC
-      # gate never sees :mac beside a named pool, and the ask vocabulary stays
-      # one key. Direct rows keep :mac; their gates carry no such exclusion.
+      # In SCVMM mode Foreman's own MAC address is sent as :registered_mac, because :mac together
+      # with a pool is refused.
       if scvmm
         registered = row.delete('mac')
         row['registered_mac'] = registered if registered.present? && row['registered_mac'].blank?
@@ -293,11 +283,8 @@ module ForemanHyperv
       row
     end
 
-    # A resubmitted logical switch that is the stored one is no ask: the
-    # stored value is a create-time intent the wire may never have bound (a
-    # template's adapter keeps its own binding), so naming it again reads as
-    # a rebind and refuses every host edit, disk included. Only a switch
-    # different from the stored one reaches the edit seam's refusal.
+    # Leaves out a logical switch that is the stored one. The adapter of a template keeps its own
+    # switch, so the stored one would look like a change, which is refused.
     def drop_stored_logical_switch(row)
       stored = hyperv_stored_nic(row['id'])&.compute_attributes
       wanted = stored && (stored['logical_switch_id'] || stored[:logical_switch_id])

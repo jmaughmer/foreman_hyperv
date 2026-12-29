@@ -7,9 +7,7 @@ module ForemanHyperv
   module ScvmmVMSettings
     extend ActiveSupport::Concern
 
-    # The settings the wire applies only while the machine is OFF: a change
-    # riding a running machine refuses, naming the setting — never an
-    # auto-stop.
+    # The settings that SCVMM changes only while the machine is off.
     SCVMM_VM_OFF_KEYS = %i[
       dynamic_memory_enabled memory_minimum memory_maximum highly_available preferred_owners tpm_enabled
     ].freeze
@@ -59,9 +57,8 @@ module ForemanHyperv
       current + remaining
     end
 
-    # The fabric's hosts of one cluster, for the edit form's owner list. The
-    # caller rides the already-read fabric rows: a degraded form never
-    # re-dials.
+    # The hosts of one cluster from rows that the caller has read, for the owner list of the edit
+    # form.
     def scvmm_cluster_hosts(cluster_name, cluster_rows, host_rows)
       cluster = Array(cluster_rows).find { |row| row[:name].to_s.casecmp(cluster_name.to_s).zero? }
       return [] if cluster.nil?
@@ -69,16 +66,14 @@ module ForemanHyperv
       Array(host_rows).select { |row| row[:host_cluster_id].to_s.casecmp(cluster[:id].to_s).zero? }
     end
 
-    # The create gate: every ask is checked against the cached fabric before
-    # any wire runs — a refusal names the ask, and nothing is changed.
+    # Checks the settings of a create against the cached fabric, before anything is changed.
     def scvmm_validate_settings!(attr)
       scvmm_validate_highly_available!(attr)
       scvmm_validate_preferred_owners!(attr, cluster_name: scvmm_create_cluster_name(attr))
     end
 
-    # The edit's settings changes: each named key diffs the machine's own row,
-    # the bounds gate re-checks the effective values, and the VM-off rule
-    # refuses a change riding a running machine.
+    # Adds the settings that differ from the machine. Refuses wrong memory limits, and changes that
+    # need the machine off while it runs.
     def scvmm_settings_changes(changes, vm, attr)
       scvmm_tpm_change(changes, vm, attr)
       scvmm_dynamic_memory_changes(changes, vm, attr)
@@ -93,8 +88,7 @@ module ForemanHyperv
       scvmm_tri_state(attr[:tpm_enabled]) == true
     end
 
-    # A disabled TPM rides only on a template clone, whose inherited state fog
-    # cannot read back; a blank machine inherits the setting from SCVMM.
+    # TPM off is sent only for a clone, which can inherit one from its template.
     def scvmm_tpm_create_value(attr)
       requested = scvmm_tri_state(attr[:tpm_enabled])
       return true if requested == true
@@ -237,9 +231,8 @@ module ForemanHyperv
       Array(value).map { |owner| owner.to_s.strip }.reject(&:empty?)
     end
 
-    # The edit's dynamic memory changes: the enabled ask diffs as a boolean (a
-    # nil row reads as false, so a replayed false is no change), and the bounds
-    # pair rides in whole MB when named.
+    # The changed memory settings, in whole MB. A machine that reports no dynamic memory setting has
+    # it off.
     def scvmm_dynamic_memory_changes(changes, vm, attr)
       keys = %i[memory_startup dynamic_memory_enabled memory_minimum memory_maximum]
       return unless keys.any? { |key| attr.key?(key) }
@@ -254,8 +247,7 @@ module ForemanHyperv
       scvmm_bound_changes(changes, vm, attr, :memory_maximum)
     end
 
-    # The bounds gate on the edit's effective values: the submission's named
-    # keys ride over the machine's row.
+    # Checks the submitted memory values, and those of the machine where none is submitted.
     def scvmm_dynamic_memory_bounds!(attr, vm)
       return unless Foreman::Cast.to_bool(attr.fetch(:dynamic_memory_enabled, vm.dynamic_memory_enabled))
 
@@ -271,9 +263,7 @@ module ForemanHyperv
       changes[key] = scvmm_mb(attr[key]) if scvmm_mb(attr[key]) != scvmm_mb(current)
     end
 
-    # The edit's high-availability change: blank is Automatic (the ask is
-    # absent), and the true form refuses on a machine the fabric places on no
-    # cluster.
+    # Blank means Automatic. Turning it on is refused for a machine that is on no cluster.
     def scvmm_highly_available_changes(changes, vm, attr)
       return unless attr.key?(:highly_available)
 
@@ -285,9 +275,7 @@ module ForemanHyperv
       changes[:highly_available] = value
     end
 
-    # The edit's owner change: an unchanged list rides no write — validating
-    # it would refuse a state the operator never asked to change — and a
-    # changed list is gated on the cluster the machine's own row names.
+    # An unchanged owner list is not checked, because nobody asked to change it.
     def scvmm_preferred_owner_changes(changes, vm, attr)
       return unless attr.key?(:preferred_owners)
 
@@ -300,9 +288,7 @@ module ForemanHyperv
       changes[:preferred_owners] = owners
     end
 
-    # The VM-off rule: a named VM-off change riding a running machine refuses
-    # before any wire — the wire applies these only while off, and an edit
-    # never auto-stops.
+    # Refuses such a change on a running machine. An edit never stops one.
     def scvmm_refuse_running_off_changes!(changes, vm)
       return if changes.empty? || vm.state.to_s.casecmp('off').zero?
 

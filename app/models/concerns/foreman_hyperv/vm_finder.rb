@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Finder routing, bootdisk ride stand-in, power-window lazy route proxy,
-  # and Foreman core's ActiveRecord::RecordNotFound miss contract.
+  # Finds a machine. During a boot disk transfer or a power read of the Hosts page it answers a
+  # stand-in that reads nothing. A missing machine raises ActiveRecord::RecordNotFound.
   module VMFinder
     extend ActiveSupport::Concern
 

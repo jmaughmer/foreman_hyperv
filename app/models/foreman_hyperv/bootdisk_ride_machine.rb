@@ -5,17 +5,12 @@ module ForemanHyperv
   # limit, which a slow link exceeds. The plugin created the machine off and holds back its
   # start, so this answers off without a read; everything else reads the real machine.
   class BootdiskRideMachine < LazyMachineProxy
-    # A start landing mid-ride is exactly what the deferral exists for: ask
-    # the compute resource, which marks the ride while the claim is live and
-    # powers on for real if the ride released between the read and this call.
+    # start_vm holds the start back while the transfer runs, and starts the machine otherwise.
     def start
       @compute_resource.start_vm(@uuid)
     end
 
-    # While the ride lives its own steps keep the machine off until the media
-    # is mounted, so power answers from the claim. Once the claim is gone the
-    # proxy must stop claiming :Off — the ride is over and the real read,
-    # fresh every time, is the only answer.
+    # Off while the transfer runs. After it, the state is read each time.
     def state
       return :Off if live_ride?
 

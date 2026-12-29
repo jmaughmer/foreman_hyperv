@@ -67,7 +67,7 @@ module ForemanHyperv
       # nil means the role did not say; the SCVMM form has no failback field.
       registration = scvmm_management? ? nil : vm_registration(vm, with_owners: true)
       attr[:auto_failback] = registration.auto_failback if registration&.state == :clustered
-      # Blank-path creates ride SCVMM's pick back (the row's Location), so the disabled edit field shows the landing.
+      # The folder that SCVMM chose, for the locked field of the edit form.
       attr[:placement_path] = vm.path if scvmm_management? && vm.path.present?
       # SCVMM reads owners from the machine's own row; the cluster role listing is the direct mechanism.
       owners = scvmm_management? ? vm.preferred_owners : cluster_preferred_owners_for(vm)
@@ -87,9 +87,8 @@ module ForemanHyperv
     def set_vm_interfaces_attributes(vm, vm_attrs)
       interfaces = vm.interfaces || []
       vm_attrs[:interfaces_attributes] = interfaces.each_with_index.to_h do |interface, index|
-        # Nested shape the form submits: provider keys ride under compute_attributes for change-detection.
+        # The same nesting as a submitted form, because the two are compared.
         row = { compute_attributes: interface.compute_attributes }
-        # The adapter's current MAC rides normalized at the row level; submissions fold onto the same key.
         row[:mac] = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(interface.mac_address)
         [index.to_s, row]
       end

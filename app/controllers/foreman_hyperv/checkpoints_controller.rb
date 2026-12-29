@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The checkpoint delete button on the VM show page: one route, one action,
-  # the compute-resources-VMs destroy permission — no new permission is
-  # registered for a route that removes one checkpoint of one machine. CSRF
-  # protects it like every browser verb: the delete link rides the UJS token.
+  # The checkpoint delete button of the machine page. It needs the permission to destroy the
+  # machines of a compute resource.
   class CheckpointsController < ApplicationController
     before_action :find_compute_resource
     before_action :find_vm
@@ -15,8 +13,6 @@ module ForemanHyperv
       redirect_to compute_resource_vm_path(compute_resource_id: params[:compute_resource_id],
                                            id: @vm.identity)
     rescue StandardError => e
-      # The raw wire words can name paths, accounts, and internals the
-      # browser must not see: the flash rides the sanitized message only.
       error format(_('The checkpoint could not be removed: %{message}'),
                    message: ForemanHyperv::Text.sanitize(e.message))
       redirect_to compute_resource_vm_path(compute_resource_id: params[:compute_resource_id],

@@ -57,7 +57,7 @@ module ForemanHyperv
       value.is_a?(Integer) && SCVMM_JOB_TIMEOUT_RANGE.cover?(value) ? value : SCVMM_JOB_TIMEOUT_DEFAULT
     end
 
-    # True when the control plane rides SCVMM; blank mode is direct.
+    # Whether SCVMM manages the machines. A blank mode is direct.
     def scvmm_management?
       hyperv_management_mode.to_s == 'scvmm'
     end

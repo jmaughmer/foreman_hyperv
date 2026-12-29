@@ -102,9 +102,7 @@ module ForemanHyperv
       end
     end
 
-    # A row whose drive the machine does not carry is already satisfied:
-    # there is nothing to attribute and nothing to destroy — nil.path used to
-    # crash the walk instead.
+    # A row without a drive on the machine needs no removal.
     def requested_deletions(volumes, drives_by_id, vm, roots:, machine_folder:)
       volumes.filter_map do |volume|
         next unless volume[:id].present? && volume[:_delete] == '1'

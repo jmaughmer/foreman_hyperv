@@ -98,7 +98,7 @@ module ForemanHyperv
       :unknown
     end
 
-    # exclude_paths are files this rollback just deleted. A disk at any depth counts, because
+    # A disk at any depth counts, because
     # the folder delete is recursive. Normalize before the split, so forward slashes count too.
     def file_lives_in?(hdd, folder)
       full = normalize_windows_path(hdd.path)

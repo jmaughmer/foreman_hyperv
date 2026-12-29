@@ -40,10 +40,8 @@ module FogExtensions
         FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac_address)
       end
 
-      # An operator-spoken MAC becomes a static write: fog puts a MAC on the
-      # wire only when the dynamic flag is off, so the flag rides the write —
-      # and an all-zero MAC means "unset": it never flips the flag. The value
-      # normalizes first, so every separator spelling rides the same path.
+      # A MAC address makes the adapter static, because fog sends one only then. An all-zero address
+      # means that there is none.
       def mac=(m)
         text = FogExtensions::Hyperv::NetworkAdapter.bare_mac(m)
         self.mac_address = text || Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC
@@ -175,10 +173,8 @@ module FogExtensions
 
       private
 
-      # The SCVMM adapter's change-detect row: the fabric keys are the adapter's
-      # identity here, and a nil is the honest "unbound" fact — compacting it would
-      # hide a nil-to-bind change, leaving the edit seam's logical-switch refusal
-      # unreachable. The VLAN readers ride a wire read this channel never answers.
+      # The SCVMM settings to compare with a submission. A nil stays, because it is a change when a
+      # value is submitted for it.
       def scvmm_compute_attributes
         SCVMM_KEYS.index_with { |key| attributes[key] }.merge(id: id, identity: id)
       end

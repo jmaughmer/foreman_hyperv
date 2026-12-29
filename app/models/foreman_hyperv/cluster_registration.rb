@@ -61,10 +61,8 @@ module ForemanHyperv
       end
     end
 
-    # The SCVMM verdict: the machine's own row answers clustered or not, and
-    # the cached fabric names the cluster and the hosting node — zero extra
-    # reads, the direct role listing never rides this page. A machine the
-    # fabric cannot place answers the bare stand-alone, never a guessed node.
+    # In SCVMM mode the machine itself says whether it is clustered, and the cached fabric names the
+    # cluster and the node. A machine on an unknown host is reported as stand-alone.
     def scvmm_registration(vm)
       return Registration.new(state: :unknown) if vm.id.blank?
 
@@ -205,9 +203,7 @@ module ForemanHyperv
     end
 
     # nil is the refuse: stand-alone endpoint, closed gate, no role, or failed owner read.
-    # The list rides the cluster's stored order — the first entry is the highest
-    # failover priority — so the form and the change-detect both compare against
-    # the cluster's own answer.
+    # The order is the failover priority, highest first.
     def cluster_preferred_owners_for(vm)
       return nil unless cluster_endpoint?
 

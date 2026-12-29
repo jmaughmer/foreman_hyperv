@@ -217,9 +217,7 @@ module ForemanHyperv
 
     private
 
-    # A wait or a lifetime rides as a whole-seconds Integer; anything that is
-    # not one is stored VERBATIM, so the validators refuse what the operator
-    # actually typed — "90s" is not 90 and "abc" is not 0.
+    # Whole seconds. Anything else stays as it was typed, so that the validation names it.
     def whole_seconds(value)
       text = value.to_s.strip
       return nil if text.empty?

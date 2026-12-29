@@ -57,9 +57,7 @@ module ForemanHyperv
 
       machine = compound_machine_model(reply, build_client: build_client,
                                               attr: attr, computer: computer, config_root: config_root)
-      # The rare fallback: a NIC the pre-assign walk could not place rides
-      # dynamic; the post-create walk pins it. Every NIC pre-assigned pays no
-      # adapter re-read at all.
+      # An adapter that got no address in advance is dynamic. It gets one now.
       if macs.any?(&:nil?)
         adapters = machine.network_adapters.all
         assign_static_macs(machine, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
@@ -67,16 +65,13 @@ module ForemanHyperv
       machine
     end
 
-    # A memory bound the create actually carries: a blank or non-positive
-    # bound is no bound — the compound carries bounds only with dynamic
-    # memory, and a machine that never spoke them speaks no zero.
+    # A memory limit in bytes, or nil for a blank or non-positive one.
     def compound_memory_bound(value)
       int = value.to_i
       int.positive? ? int : nil
     end
 
-    # The rows the UI marked for removal before the machine existed never join
-    # it.
+    # The adapter rows without those that the user removed in the form.
     def compound_interface_rows(attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       interfaces.reject! { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
@@ -91,9 +86,6 @@ module ForemanHyperv
       interfaces.each_with_index.map do |iface, index|
         compute = iface[:compute_attributes] || iface
         resolved = resolve_nic_switch(compute, switch_host)
-        # The translation lists answer the form's GUID or the row carries no
-        # switch to translate: an id no listing answers refuses here — before
-        # the compound, before any wire — naming the switch nothing can deliver.
         if compute[:switch_id].present? && resolved[:switch_name].blank?
           raise ForemanHyperv::OperationRefused.new(COMPOUND_SWITCH_REFUSAL,
                                                     switch: sanitize_text(compute[:switch_id]))
@@ -119,18 +111,15 @@ module ForemanHyperv
       end
     end
 
-    # The host answering the machine's switch names, ahead of the machine: a
-    # routed create's client IS the target node's; the endpoint's own is the
-    # default read.
+    # The host whose switches the machine can use.
     def compound_switch_host(build_client)
       return nil if build_client.equal?(client)
 
       node_host(build_client)
     end
 
-    # The disk rows: each volume's own CSV when the row names one, the
-    # machine's folder otherwise — the composition fog's own VHD path made,
-    # made here where the compound can carry it.
+    # The disk rows. A disk goes to the volume that its row names, otherwise to the folder of the
+    # machine.
     def compound_disk_rows(attr, config_root)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       volumes.reject! { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
@@ -143,8 +132,7 @@ module ForemanHyperv
       end
     end
 
-    # The machine model the follow-ups ride: the answer's own rows, plus the
-    # identity the create asked for (the answer carries none of it).
+    # The machine model from the rows of the answer and the identity that the create asked for.
     def compound_machine_model(reply, build_client:, attr:, computer:, config_root:)
       machine = build_client.servers.load([reply[:vm] || {}]).first
       machine.computer_name = computer || hypervisor.name

@@ -2,8 +2,7 @@
 
 module ForemanHyperv
   # The SCVMM fabric in one cached read: the configuration for an hour, clusters and capacity
-  # for minutes. A failed read is not cached, but remembered in this instance. Included last, so
-  # its lists win over the direct ones.
+  # for minutes. A failed read is not cached, but remembered in this instance.
   module ScvmmFabric
     extend ActiveSupport::Concern
 
@@ -138,9 +137,7 @@ module ForemanHyperv
       nil
     end
 
-    # The cluster name a host row names (its cluster id -> the fabric's
-    # clusters): the show page's Cluster row and the registration verdict
-    # ride the same lookup.
+    # The name of the cluster of a host, or nil.
     def scvmm_cluster_name_for_host(host)
       return nil if host.nil?
 
@@ -153,17 +150,13 @@ module ForemanHyperv
       nil
     end
 
-    # The machine's cluster name from the cached fabric: the host names the
-    # machine, the host names the cluster, the cluster names itself — the
-    # page's one answer, zero extra reads. A machine whose host the fabric
-    # does not name answers nil — the row stays blank, never a guess.
+    # The name of the machine's cluster from the cached fabric, or nil when its host is unknown.
     def scvmm_cluster_name_for_vm(vm)
       scvmm_cluster_name_for_host(scvmm_host_row_for_vm(vm))
     end
 
-    # The background writer (the block carries an explicit receiver, so this
-    # rides the public side): the re-read lands only while the pinned scope
-    # still speaks — a rolled scope means a Refresh Cache beat it here.
+    # Reads the group again in the background. Nothing is stored when the cache was cleared in the
+    # meantime. Public, because the background job calls it.
     def scvmm_fabric_revalidate(group, pinned_scope)
       cache = scvmm_fabric_cache(group)
       return if cache.cache_scope != pinned_scope

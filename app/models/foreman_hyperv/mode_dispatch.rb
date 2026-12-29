@@ -60,7 +60,7 @@ module ForemanHyperv
       scvmm_management? ? scvmm_available_storage_domains(cluster_id) : direct_available_storage_domains(cluster_id)
     end
 
-    # The machine of a boot disk ride, refused unless it exists and is off.
+    # The machine of a boot disk transfer, refused unless it exists and is off.
     def bootdisk_ride_check!(vm_id)
       scvmm_management? ? scvmm_bootdisk_ride_check!(vm_id) : direct_bootdisk_ride_check!(vm_id)
     end

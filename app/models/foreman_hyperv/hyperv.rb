@@ -142,8 +142,7 @@ module ForemanHyperv
     end
 
     # Get-VMHost proves the account can manage Hyper-V, unlike fog's valid?.
-    # An explicit or edited test reads live; form renders ride the
-    # fingerprinted cache.
+    # A test of the connection reads live, a form uses the cached answer.
     #
     # @return [String, nil] the reason the connection can not be used
     def direct_connection_error(fresh: false)
@@ -349,9 +348,7 @@ module ForemanHyperv
         vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false,
                     remove_cluster_role: role_answer)
       end
-      # The machine is gone; a route naming the node that held it would only
-      # send the next lookup on a doomed dial, and a ride claim for a machine
-      # that no longer exists would hold its staged bytes for the whole TTL.
+      # The machine is gone, so its cached node and its boot disk transfer go as well.
       drop_cluster_route(uuid)
       discard_bootdisk(uuid, server: vm)
       true

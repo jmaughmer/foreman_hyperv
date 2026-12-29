@@ -70,7 +70,7 @@ module ForemanHyperv
 
     private
 
-    # The key rides the connection fingerprint: a connection edit reads live, and routes never cross credentials.
+    # The key holds the connection fingerprint, so an edited connection reads live.
     def cluster_route_cache_key(uuid)
       connection_cache_key('cluster-machine-route', uuid.to_s.strip.downcase,
                            fingerprint: connection_fingerprint(hyperv_node_overrides))
@@ -98,7 +98,7 @@ module ForemanHyperv
 
       index_cluster_roles(read_cluster_roles)
     rescue StandardError => e
-      # "Could not answer" stays its own answer; a raising probe rides here too.
+      # nil means that the roles are unknown, not that there are none.
       logger.warn "The instance list could not read cluster roles for #{name}: " \
                   "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
@@ -259,9 +259,6 @@ module ForemanHyperv
       base
     end
 
-    # The shared sanitizer rides ForemanHyperv::Text (the transfer store and
-    # the fog extensions reach it there); this private keeps the call short
-    # for the modules included into Hyperv, where refusals are raised from.
     def sanitize_text(text)
       ForemanHyperv::Text.sanitize(text)
     end

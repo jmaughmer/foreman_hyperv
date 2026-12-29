@@ -31,9 +31,7 @@ module ForemanHyperv
     FORBIDDEN_VM_KEYS = %i[path service].freeze
 
     # The send() fixpoint: fog's writable attributes, the plugin accessors, and form traffic.
-    # The SCVMM fabric attributes ride the NIC list: an SCVMM adapter is
-    # attached through VM Network / VM Subnet / Logical Switch / Port
-    # Classification and its addresses come from the MAC / Static IP pools.
+    # The names from vm_network_id on belong to SCVMM adapters.
     NIC_KEYS = %i[
       _destroy _delete id identity mac mac_address registered_mac stored_mac name switch_name switch_id
       ip ip6

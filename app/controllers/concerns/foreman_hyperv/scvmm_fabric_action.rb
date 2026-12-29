@@ -39,9 +39,6 @@ module ForemanHyperv
     def read_scvmm_fabric
       @scvmm_fabric = @compute_resource.scvmm_fabric(fresh: Foreman::Cast.to_bool(params[:fresh]))
     rescue StandardError => e
-      # The sanitized first line of the message rides beside the class: the
-      # operator reads the reason in the log, and a stray % or control
-      # character never joins it.
       detail = ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
       Rails.logger.warn "The SCVMM fabric for #{@compute_resource.name} could not be read: " \
                         "#{e.class}: #{detail}"
