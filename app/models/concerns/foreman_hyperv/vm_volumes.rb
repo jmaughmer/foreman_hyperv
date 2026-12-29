@@ -8,8 +8,6 @@ module ForemanHyperv
   # over volumes_attributes, the deletion-attribution questions, and the
   # batched size read.
   module VMVolumes
-    extend ActiveSupport::Concern
-
     protected
 
     # Core and this plugin read '1', the web form's removal flag. An API client sends
@@ -217,7 +215,8 @@ module ForemanHyperv
       return {} if paths.blank?
 
       quoted = paths.map { |path| Fog::Hyperv::Utils::PsQuote.quote(path.to_s) }.join(', ')
-      script = "foreach ($p in @(#{quoted})) { try { $v = Get-VHD -Path $p -ErrorAction Stop; " \
+      script = "foreach ($p in @(#{quoted})) { try { $v = Get-VHD -Path " \
+               '([Management.Automation.WildcardPattern]::Escape($p)) -ErrorAction Stop; ' \
                '$v.Path + "|" + $v.Size } catch { } }'
       out = vm.service.run_cmd(script, _skip_json: true)&.stdout.to_s
       out.each_line.filter_map do |line|

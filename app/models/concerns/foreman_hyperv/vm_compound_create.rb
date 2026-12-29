@@ -5,8 +5,6 @@ module ForemanHyperv
   # rollback does not guess. The cluster role is a separate call after it, because its proof
   # needs the final storage.
   module VMCompoundCreate
-    extend ActiveSupport::Concern
-
     # A switch is sent by its name, so an id that no listing knows is refused; leaving it out
     # would connect the adapter to the default switch.
     COMPOUND_SWITCH_REFUSAL =
@@ -24,6 +22,8 @@ module ForemanHyperv
     def create_machine_compound(attr, build_client:, computer:, config_root:, start:, created_disk_rows:)
       interfaces = compound_interface_rows(attr)
       macs = preassign_static_macs(interfaces, build_client, attr[:name])
+      # An adapter without an address in advance gets one while the machine is off.
+      start_later = start && macs.any?(&:nil?)
       reply = build_client.new_vm_compound(
         name: attr[:name],
         path: config_root,
@@ -43,26 +43,31 @@ module ForemanHyperv
         network_adapters: compound_adapter_rows(interfaces, macs, build_client),
         hard_drives: created_disk_rows,
         cluster_role: false,
-        start: start
+        start: start && !start_later
       )
+      # The teardown names PATHS: the rows compose them, the script's guards
+      # decide which of the files ever existed.
+      place = { build_client: build_client, attr: attr, computer: computer, config_root: config_root }
+      paths = created_disk_rows.pluck(:path)
       if reply[:error] == 'FOG_ERROR'
-        # The teardown names PATHS: the rows compose them, the script's guards
-        # decide which of the files ever existed.
-        rollback_compound_failure(reply, build_client: build_client, attr: attr,
-                                         computer: computer, config_root: config_root,
-                                         vhd_paths: created_disk_rows.pluck(:path))
+        rollback_compound_failure(reply, vhd_paths: paths, **place)
         raise Fog::Hyperv::Errors::ServiceError,
               "the compound create stopped at the #{reply[:step]} step: #{reply[:message]}"
       end
 
-      machine = compound_machine_model(reply, build_client: build_client,
-                                              attr: attr, computer: computer, config_root: config_root)
-      # An adapter that got no address in advance is dynamic. It gets one now.
-      if macs.any?(&:nil?)
-        adapters = machine.network_adapters.all
-        assign_static_macs(machine, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
-      end
+      machine = compound_machine_model(reply, **place)
+      assign_late_macs(machine) if macs.any?(&:nil?)
+      machine.start if start_later
       machine
+    rescue StandardError
+      # The caller does not know this machine yet, so its rollback cannot remove it.
+      rollback_compound_failure({ vm_id: machine.id }, vhd_paths: paths, **place) if machine
+      raise
+    end
+
+    def assign_late_macs(machine)
+      adapters = machine.network_adapters.all
+      assign_static_macs(machine, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
     end
 
     # A memory limit in bytes, or nil for a blank or non-positive one.

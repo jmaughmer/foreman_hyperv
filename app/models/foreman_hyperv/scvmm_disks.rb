@@ -5,8 +5,6 @@ module ForemanHyperv
   # rows of an edit, and the refusals of both. ScvmmDeviceEdits sends an edit's
   # rows in one call. A disk can grow, never shrink.
   module ScvmmDisks
-    extend ActiveSupport::Concern
-
     BYTES_PER_GIB = 1_073_741_824
 
     # The highest bus and LUN of each controller; the fog gem has the same limits.

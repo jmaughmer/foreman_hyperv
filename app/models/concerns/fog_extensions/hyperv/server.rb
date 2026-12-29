@@ -3,7 +3,6 @@
 module FogExtensions
   module Hyperv
     module Server
-      extend ActiveSupport::Concern
       include ActionView::Helpers::NumberHelper
 
       def to_s

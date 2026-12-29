@@ -5,8 +5,6 @@ module ForemanHyperv
   # through the listing pipeline the verdict gates; on a stand-alone it is
   # the bare fog collection.
   module Listing
-    extend ActiveSupport::Concern
-
     # On a cluster the instance list is the cluster's inventory: Get-VM answers
     # only for the node it ran on, so the listing gets the same per-owner reach
     # actions use, with speculative reads overlapped on their own clients.

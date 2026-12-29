@@ -3,8 +3,6 @@
 module FogExtensions
   module Hyperv
     module HardDrive
-      extend ActiveSupport::Concern
-
       # Survives the volume-assignment pass so placement validation can read it;
       # not a declared fog attribute, so it stays out of the composed request.
       attr_accessor :datastore

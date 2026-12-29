@@ -312,6 +312,9 @@ module ForemanHyperv
 
         refuse_unless_absolute_path(field, value)
       end
+      return if hyperv_client_cert.nil? || !url.to_s.downcase.start_with?('http://')
+
+      errors.add(:hyperv_client_cert, _('needs an https URL: over http the client certificate is not sent'))
     end
 
     # Waits are seconds in range; absent sides stand in with their defaults for the comparison.

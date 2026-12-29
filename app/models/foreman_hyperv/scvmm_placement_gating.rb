@@ -3,8 +3,6 @@
 module ForemanHyperv
   # Pre-wire placement and fabric-membership gates for SCVMM creates.
   module ScvmmPlacementGating
-    extend ActiveSupport::Concern
-
     PLACEMENT_BOTH_REFUSAL =
       N_('Creating through an SCVMM-managed compute resource takes ONE placement scope: a cloud xor a host ' \
          'group. Both were named; nothing was asked of the SCVMM server and nothing was created.')

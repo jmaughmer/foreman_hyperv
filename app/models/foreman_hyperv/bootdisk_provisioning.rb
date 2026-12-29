@@ -289,7 +289,7 @@ module ForemanHyperv
       path = bootdisk_host_path(root, disk_name)
 
       node_client.attach_vm_boot_dvd(vm_id: vm_id, path: path,
-                                     secure_boot_template: bootdisk_secure_boot_template(server),
+                                     secure_boot_template: bootdisk_secure_boot_template(server, node_client, node),
                                      computer_name: node)
       record_bootdisk_attach_path(vm_id, path)
       # Warm the direct-cluster node route after a proven attach.
@@ -346,10 +346,22 @@ module ForemanHyperv
       [bootdisk_node_client(server), reading_node(server)]
     end
 
-    # A machine reporting Secure Boot gets the certificate-authority template
-    # switched in the same compound write.
-    def bootdisk_secure_boot_template(server)
-      server.foreman_firmware_type == 'uefi_secure_boot' ? 'MicrosoftUEFICertificateAuthority' : nil
+    # Linux media needs this template when Secure Boot is on.
+    def bootdisk_secure_boot_template(server, node_client, node)
+      'MicrosoftUEFICertificateAuthority' if bootdisk_secure_boot?(server, node_client, node)
+    end
+
+    # SCVMM does not report Secure Boot, so the node is asked. Without an answer the machine keeps
+    # its settings.
+    def bootdisk_secure_boot?(server, node_client, node)
+      return server.foreman_firmware_type == 'uefi_secure_boot' unless scvmm_management?
+      return false if server.generation == :BIOS
+
+      node_client.servers.new(id: server.id, computer_name: node, generation: :UEFI).firmware.secure_boot == :On
+    rescue StandardError => e
+      logger.warn "Hyperv #{name}: Secure Boot of #{ForemanHyperv::Text.sanitize(server.id)} could not be read " \
+                  "(#{ForemanHyperv::Text.sanitize(e.message)}); its Secure Boot template stays as it is"
+      false
     end
 
     # The storage_id must be a root the host reported or a path below one; case and a final

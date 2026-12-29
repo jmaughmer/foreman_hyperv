@@ -269,8 +269,9 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     fog = ScvmmFogDouble.new(rows: { guid => row }, servers: ScvmmServersDouble.new)
     cr.stubs(:client).returns(fog)
     cache = TestSupport::FakeCacheStore.new
-    cache.store['fabric-fast'] = { fetched_at: Time.now.utc.to_f, scope: 's',
-                                   data: { hosts: [{ computer_name: 'node1', fqdn: 'node1.example.com' }] } }
+    warm = { fetched_at: Time.now.utc.to_f, scope: 's',
+             data: { hosts: [{ computer_name: 'node1', fqdn: 'node1.example.com' }] } }
+    cache.store[cr.send(:scvmm_fabric_group_key, :fast)] = warm
     cr.stubs(:scvmm_fabric_cache).returns(cache)
     cr.expects(:cache_cluster_route).with(guid, 'node1.example.com')
 

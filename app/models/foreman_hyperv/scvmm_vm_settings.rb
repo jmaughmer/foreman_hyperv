@@ -5,8 +5,6 @@ module ForemanHyperv
   # cached fabric at create. On an edit they are refused while the machine runs, because SCVMM
   # changes them only when it is off.
   module ScvmmVMSettings
-    extend ActiveSupport::Concern
-
     # The settings that SCVMM changes only while the machine is off.
     SCVMM_VM_OFF_KEYS = %i[
       dynamic_memory_enabled memory_minimum memory_maximum highly_available preferred_owners tpm_enabled

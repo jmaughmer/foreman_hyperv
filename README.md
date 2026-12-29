@@ -83,6 +83,11 @@ Connections to WinRM can use NTLM, Kerberos or a client certificate, over HTTP o
 * Foreman 3.14 or newer is required.
 * Let running boot disk transfers finish first. The new version does not take over a
   transfer that an older one started.
+* The certificate of an `https` endpoint is now checked. Make sure that the Foreman
+  host trusts it. Otherwise set `hyperv_ca_trust_path`, or turn off
+  `hyperv_ssl_verify`, on the compute resource right after the upgrade.
+* A new machine gets the short host name. Set `hyperv_vm_name_style` to `fqdn` to keep
+  the domain in the name.
 * Existing compute resources stay in direct mode.
 
 ## Before you start
@@ -173,7 +178,8 @@ and `foreman_hyperv`.
   client (Test Connection included) and every routed node client, and https
   composes for any identity, IPv4 included.
 * **`hyperv_ca_trust_path`** — absolute path on the Foreman host to a CA
-  bundle PEM that node certificates are verified against.
+  bundle PEM that node certificates are verified against. Kerberos connections do
+  not use it: there the CA must be in the system's trust store.
 * **`hyperv_node_overrides`** — one `NODE = host[:port]` line per node whose
   address the endpoint does not serve:
 
@@ -204,8 +210,8 @@ and `foreman_hyperv`.
 * **`hyperv_scvmm_port`** — SCVMM mode only: the VMM service port (1–65535, default
   8100).
 * **`hyperv_scvmm_job_timeout`** — SCVMM mode only: how long the create's job
-  wait polls (60–7200 s, default 1800); it must sit strictly below the
-  effective operation wait.
+  wait polls (60–7200 s, default 1800). It is independent of the WinRM
+  operation timeout.
 
 ### Setting up SCVMM mode
 

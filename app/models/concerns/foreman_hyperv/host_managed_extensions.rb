@@ -2,8 +2,6 @@
 
 module ForemanHyperv
   module HostManagedExtensions
-    extend ActiveSupport::Concern
-
     def update(attributes = {})
       hyperv_add_attributes(attributes) if provider == 'Hyper-V' && hyperv_machine_edit?(attributes)
 

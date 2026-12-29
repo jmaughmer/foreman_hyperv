@@ -630,6 +630,15 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_empty fog.fog_calls_named(:remove_item, :remove_vm), 'nothing destructive went out'
   end
 
+  def test_a_blank_name_is_refused_before_any_call
+    ['', ' ', '.example.com'].each do |name|
+      cr, = build_cr
+      cr.expects(:client).never
+      error = assert_raises(ForemanHyperv::OperationRefused, name.inspect) { cr.create_vm(create_attrs(name: name)) }
+      assert_includes error.message, 'needs a name'
+    end
+  end
+
   # The power gate: foreman_bootdisk mounts the ISO at queue prio 900, a
   # running machine refuses the DVD write, and core's own setComputePowerUp
   # (prio 1000) boots the machine after that attach. create is the prio-3

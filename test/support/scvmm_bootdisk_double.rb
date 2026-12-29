@@ -51,7 +51,7 @@ module TestSupport
   # nil (no drive), one bare Hash, or an Array of Hashes.
   class ScvmmBootdiskNodeDouble
     attr_reader :calls
-    attr_accessor :dvd_rows
+    attr_accessor :dvd_rows, :secure_boot
 
     def initialize(dvd_rows: nil, fetch_answer: nil)
       @calls = []
@@ -60,6 +60,21 @@ module TestSupport
     end
 
     def reusable? = true
+
+    # Only the firmware of the machine that a caller builds is ever read here.
+    def servers = self
+
+    def new(id:, computer_name:, generation:)
+      @firmware_of = [id, computer_name, generation]
+      self
+    end
+
+    def firmware
+      @calls << [:firmware, *@firmware_of]
+      raise secure_boot if secure_boot.is_a?(Exception)
+
+      Struct.new(:secure_boot).new(secure_boot)
+    end
 
     def attach_vm_boot_dvd(vm_id:, path:, secure_boot_template: nil, computer_name: nil, **_rest)
       @calls << [:attach_vm_boot_dvd, vm_id, path, secure_boot_template, computer_name]

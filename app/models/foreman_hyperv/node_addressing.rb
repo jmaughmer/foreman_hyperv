@@ -16,19 +16,17 @@ module ForemanHyperv
       @node_routing ||= ForemanHyperv::NodeRouting.new(self)
     end
 
-    # A SEPARATE Fog::Compute per node; one instance per node. Pooled under
-    # the node's own endpoint URL when hyperv_keep_session is on (the pool is
-    # inert while the setting is off).
+    # One client for each address, because a node can be asked for by its short and by its full
+    # name. With hyperv_keep_session on, the clients come from the pool.
     def client_for_node(node_name)
-      @node_clients ||= {}
-      normalized = node_name.to_s.strip.downcase.delete_suffix('.')
-      cached = @node_clients[normalized]
+      endpoint = (@node_endpoints ||= {})[NodeMap.normalize_key(node_name)] ||=
+        node_routing.resolve(node_name, order: %i[override discovery]).endpoint
+      cached = (@node_clients ||= {})[endpoint]
       return cached if cached && node_client_reusable?(cached)
 
-      endpoint = node_routing.resolve(node_name, order: %i[override discovery]).endpoint
       key = session_pool_key(endpoint)
       pooled = ForemanHyperv::ClientPool.checkout(key) { Fog::Compute.new(fog_client_options(endpoint)) }
-      @node_clients[normalized] = ForemanHyperv::ClientRegistry.track(pooled, pool_key: key)
+      @node_clients[endpoint] = ForemanHyperv::ClientRegistry.track(pooled, pool_key: key)
     end
 
     # Never cached: a second thread must not share a client's per-connection WinRM scratch.

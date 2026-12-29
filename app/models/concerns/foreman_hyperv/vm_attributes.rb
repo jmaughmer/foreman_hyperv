@@ -3,8 +3,6 @@
 module ForemanHyperv
   # VM attribute builders called by core and forms: constructors, defaults, attribute projection, nested setters.
   module VMAttributes
-    extend ActiveSupport::Concern
-
     MEMORY_BOUNDS_REFUSAL =
       N_('Dynamic memory needs the startup memory between its minimum and maximum (%{minimum} MB .. ' \
          '%{maximum} MB); the machine\'s startup memory is %{startup} MB. Nothing was changed.')

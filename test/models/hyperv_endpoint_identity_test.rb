@@ -99,9 +99,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
   end
 
   def test_a_report_of_no_names_leaves_the_rule_on_the_url
-    # A fog that carries the vocabulary but learned nothing (discovery
-    # failed): the note is not written and the answer is the URL rule alone.
-    # (The no-vocabulary-at-all leg is SilentFog, pinned above.)
+    # Fog could not learn the names of the endpoint, so only the URL decides.
     cr = build_cr
     stage_compositions(ReportingFog.new([]))
     cr.send(:client)
@@ -270,9 +268,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
   end
 
   def test_the_listing_degrades_to_the_url_rule_when_fog_reports_no_names
-    # A fog that answers local_host_names with nothing (the no-method-at-all
-    # leg is SilentFog, pinned above) reads every node — the same shape the
-    # cluster gate gives, reached by silence instead of by verdict.
+    # Without the endpoint's names, every node is read.
     cr, endpoint_servers, node1, node2 = build_listing_cr(endpoint_names: nil)
 
     rows = ForemanHyperv::ClusterNodeServers.new(cr).all({})

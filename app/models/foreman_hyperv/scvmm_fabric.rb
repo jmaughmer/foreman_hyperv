@@ -4,8 +4,6 @@ module ForemanHyperv
   # The SCVMM fabric in one cached read: the configuration for an hour, clusters and capacity
   # for minutes. A failed read is not cached, but remembered in this instance.
   module ScvmmFabric
-    extend ActiveSupport::Concern
-
     # The section groups: the configuration changes rarely (an hour); the
     # membership and capacity change with the fleet (minutes). The resource's
     # own TTL override names both. SLOW + FAST == the fog SECTIONS — the test
@@ -250,7 +248,7 @@ module ForemanHyperv
     end
 
     def scvmm_fabric_group_key(group)
-      "fabric-#{group}"
+      "fabric-#{group}-#{connection_fingerprint}"
     end
 
     def scvmm_fabric_lock_key(group)

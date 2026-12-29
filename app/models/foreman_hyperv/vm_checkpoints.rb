@@ -12,6 +12,7 @@ module ForemanHyperv
       end
     end
 
+    # Answers the machine.
     def remove_vm_checkpoint(uuid, checkpoint_id)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       ForemanHyperv::InputValidation.validate_id!(checkpoint_id)
@@ -23,6 +24,7 @@ module ForemanHyperv
       else
         vm.service.remove_vm_checkpoint(vm_id: vm.id, id: checkpoint_id, computer_name: vm.computer_name)
       end
+      vm
     end
   end
 end

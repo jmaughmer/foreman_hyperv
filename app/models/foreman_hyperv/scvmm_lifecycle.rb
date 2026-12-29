@@ -3,8 +3,6 @@
 module ForemanHyperv
   # Create, change and destroy in SCVMM mode; disks and device edits live in their own concerns.
   module ScvmmLifecycle
-    extend ActiveSupport::Concern
-
     SCVMM_SECURE_BOOT_TEMPLATE = 'MicrosoftUEFICertificateAuthority'
 
     SECURE_BOOT_GENERATION_REFUSAL =

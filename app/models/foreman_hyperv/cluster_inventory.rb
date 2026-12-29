@@ -226,7 +226,7 @@ module ForemanHyperv
     end
 
     def node_hosts_cache_key(node_name, fingerprint)
-      :"node-hosts-#{node_name.to_s.parameterize.presence || node_name}-#{fingerprint}"
+      :"node-hosts-#{NodeMap.normalize_key(node_name)}-#{fingerprint}"
     end
 
     # Two threads may not queue on the one shared client, so compose a fresh one.
@@ -271,7 +271,7 @@ module ForemanHyperv
       shape =
         if verdict
           cluster = clusters.first
-          cluster && (cluster.name.to_s.parameterize.presence || 'cluster')
+          cluster && (NodeMap.normalize_key(cluster.name).presence || 'cluster')
         else
           'standalone'
         end
@@ -305,8 +305,7 @@ module ForemanHyperv
     end
 
     def switches_cache_key(host)
-      name = host.name.to_s.parameterize.presence || host.name
-      :"#{name}-switches-#{connection_fingerprint(hyperv_node_overrides)}"
+      :"#{NodeMap.normalize_key(host.name)}-switches-#{connection_fingerprint(hyperv_node_overrides)}"
     end
 
     def clusters_cache_key
@@ -315,12 +314,12 @@ module ForemanHyperv
 
     def cluster_nodes_cache_key(cluster)
       scope = hyperv_cache_scope
-      scope && :"#{scope}-cluster-nodes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
+      scope && :"#{scope}-cluster-nodes-#{NodeMap.normalize_key(cluster.name).presence || 'cluster'}"
     end
 
     def shared_volumes_cache_key(cluster)
       scope = hyperv_cache_scope
-      scope && :"#{scope}-shared-volumes-#{cluster.name.to_s.parameterize.presence || 'cluster'}"
+      scope && :"#{scope}-shared-volumes-#{NodeMap.normalize_key(cluster.name).presence || 'cluster'}"
     end
 
     def node_addresses_cache_key

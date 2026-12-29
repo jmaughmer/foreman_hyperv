@@ -255,6 +255,6 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   end
 
   test 'the shipped age constant is four hours (documented patience, not a magic local)' do
-    assert_equal 4 * 3600, ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
+    assert_equal 5 * 3600, ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
   end
 end

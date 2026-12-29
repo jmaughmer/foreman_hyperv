@@ -9,6 +9,8 @@ module ForemanHyperv
 
     VM_NAME_STYLES = %w[short fqdn].freeze
 
+    VM_NAME_BLANK_REFUSAL = N_('A virtual machine needs a name, and "%{name}" gives none. Nothing was created.')
+
     included do
       validate :hyperv_vm_name_style_shape
     end
@@ -21,12 +23,12 @@ module ForemanHyperv
       attrs[:hyperv_vm_name_style] = value.to_s.strip.downcase.presence
     end
 
-    # The create-time name: short style drops the domain, fqdn keeps the
-    # name as given. A name with no dot answers itself under both styles.
+    # The name of a new machine: the short style drops the domain.
     def vm_name_for_create(name)
-      return name if hyperv_vm_name_style == 'fqdn' || name.to_s.strip.empty?
+      chosen = hyperv_vm_name_style == 'fqdn' ? name : name.to_s.split('.').first
+      raise ForemanHyperv::OperationRefused.new(VM_NAME_BLANK_REFUSAL, name: name.to_s) if chosen.blank?
 
-      name.split('.').first
+      chosen
     end
 
     private

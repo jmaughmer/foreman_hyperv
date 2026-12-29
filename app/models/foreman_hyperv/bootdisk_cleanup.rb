@@ -8,7 +8,7 @@ module ForemanHyperv
 
     # Written before the copy starts: a delete can overtake the transfer at any point.
     def note_bootdisk_file(vm_ids, path, node)
-      vm_ids.map(&:to_s).uniq.each { |vm_id| bootdisk_ride.record_file(vm_id, path: path, node: node.to_s) }
+      bootdisk_ride.record_file(vm_ids, path: path, node: node.to_s)
     end
 
     # The machine is deleted: its claim ends first, so no new transfer can start behind the sweep.
@@ -25,7 +25,7 @@ module ForemanHyperv
     def sweep_orphaned_bootdisk(vm_id, path, server)
       return unless bootdisk_find_machine(vm_id).nil?
 
-      sweep_bootdisk_file(path, reading_node(server), server)
+      bootdisk_ride.forget_file(vm_id) if sweep_bootdisk_file(path, reading_node(server), server)
     rescue StandardError => e
       warn_bootdisk_left(path, e.message)
     end

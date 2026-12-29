@@ -94,9 +94,10 @@ class HypervVMCheckpointsTest < ActiveSupport::TestCase
   def test_the_direct_removal_validates_both_ids_and_rides_the_machines_service
     service = ServiceDouble.new
     cr = build_cr
-    cr.stubs(:find_vm_for_change).returns(direct_vm(service))
+    vm = direct_vm(service)
+    cr.expects(:find_vm_for_change).once.returns(vm)
 
-    cr.remove_vm_checkpoint(VM_ID, CP_ID)
+    assert_same vm, cr.remove_vm_checkpoint(VM_ID, CP_ID), 'the caller needs no second read for the name'
 
     assert_equal [[:remove_vm_checkpoint, { vm_id: VM_ID, id: CP_ID, computer_name: NODE }]], service.calls,
                  'fog\'s remover carries the checkpoint as :id — the machine\'s own vocabulary'

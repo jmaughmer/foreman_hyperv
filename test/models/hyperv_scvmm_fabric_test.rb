@@ -114,8 +114,6 @@ class HypervScvmmFabricTest < ActiveSupport::TestCase
 
   CR_URL = 'http://vmm.example:5985/wsman'
   CLUSTER_ID = '7c9f4b2e-8a1d-4c6e-b3f0-5d8e2a1c9b44'
-  SLOW_KEY = 'fabric-slow'
-  FAST_KEY = 'fabric-fast'
 
   # A provisional RFC 2606/5737 fabric: one cluster with two hosts and two
   # CSVs, one VM network. The remaining sections answer their empty shape.
@@ -205,11 +203,15 @@ class HypervScvmmFabricTest < ActiveSupport::TestCase
 
   # ---- the split: one cold group reads only its own sections ----------------------
 
+  def seed_group(cache, resource, group, data, age: 0)
+    cache.store[resource.send(:scvmm_fabric_group_key, group)] =
+      { fetched_at: Time.now.utc.to_f - age, scope: 'fabric-scope', data: data }
+  end
+
   def test_one_cold_group_reads_only_its_sections_live
     cr = build_scvmm_cr
     fake = FakeFabricCache.new
-    fake.store[SLOW_KEY] = { fetched_at: Time.now.utc.to_f, scope: 'fabric-scope',
-                             data: { clusters: fabric[:clusters], hosts: fabric[:hosts] } }
+    seed_group(fake, cr, :slow, { clusters: fabric[:clusters], hosts: fabric[:hosts] })
     fog = FabricFog.new(fabric: fabric)
     cr.stubs(:scvmm_fabric_cache).returns(fake)
     cr.stubs(:client).returns(fog)
@@ -222,14 +224,24 @@ class HypervScvmmFabricTest < ActiveSupport::TestCase
     assert_equal fabric[:vm_networks], merged[:vm_networks]
   end
 
+  def test_an_edited_scvmm_server_reads_the_fabric_again
+    cr = build_scvmm_cr
+    keys = [cr.send(:scvmm_fabric_group_key, :fast)]
+    cr.hyperv_scvmm_server = 'vmm2.example.com'
+    keys << cr.send(:scvmm_fabric_group_key, :fast)
+    cr.hyperv_scvmm_port = '8101'
+    keys << cr.send(:scvmm_fabric_group_key, :fast)
+
+    assert_equal 3, keys.uniq.size
+  end
+
   def test_an_aged_group_revalidates_in_the_background_past_the_fraction
     ForemanHyperv::BackgroundRead.synchronous = true
     cr = build_scvmm_cr
     fake = FakeFabricCache.new
-    now = Time.now.utc.to_f
-    fake.store[SLOW_KEY] = { fetched_at: now, scope: 'fabric-scope', data: { clusters: fabric[:clusters] } }
+    seed_group(fake, cr, :slow, { clusters: fabric[:clusters] })
     # The fast group past 80% of its TTL: served AND refreshed behind the scene.
-    fake.store[FAST_KEY] = { fetched_at: now - 270, scope: 'fabric-scope', data: { hosts: fabric[:hosts] } }
+    seed_group(fake, cr, :fast, { hosts: fabric[:hosts] }, age: 270)
     fog = FabricFog.new(fabric: fabric)
     cr.stubs(:scvmm_fabric_cache).returns(fake)
     cr.stubs(:client).returns(fog)

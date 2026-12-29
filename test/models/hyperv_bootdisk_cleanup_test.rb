@@ -107,6 +107,18 @@ class HypervBootdiskCleanupTest < ActiveSupport::TestCase
     assert @cr.destroy_vm(SCVMM_ID)
 
     assert_equal [[ISO_PATH, FOLDER, NODE]], swept
+    assert_nil @cr.bootdisk_ride.read_file(SCVMM_ID)
+    assert_nil @cr.bootdisk_ride.read_file(UUID), 'the record under the other id goes as well'
+  end
+
+  test 'a machine with Secure Boot gets the template that Linux media needs' do
+    { On: 'MicrosoftUEFICertificateAuthority', Off: nil, RuntimeError.new('down') => nil }.each do |answer, template|
+      @node.secure_boot = answer
+      finish_ride(@cr, seed_transfer)
+
+      assert_equal template, @node.calls.reverse.find { |call| call.first == :attach_vm_boot_dvd }[3], answer.inspect
+    end
+    assert_includes @node.calls, [:firmware, UUID, NODE, :UEFI]
   end
 
   test 'a transfer that lands after the delete removes its own file' do

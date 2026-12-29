@@ -290,6 +290,23 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     assert_same sentinel, cr.send(:client_for_node, OWNER_NODE)
   end
 
+  def test_an_override_with_a_short_name_is_used_for_the_full_name
+    cr, = build_cr(overrides: "node2 = #{OVERRIDE_HOST}")
+    Fog::Compute.expects(:new).once.returns(stub(reusable?: true))
+
+    short = cr.client_for_node('node2')
+
+    assert_same short, cr.client_for_node('NODE2.example.com'), 'both names have one address and one client'
+  end
+
+  def test_the_same_short_name_in_two_domains_stays_two_nodes
+    cr, = build_cr(overrides: "node2.a.example = 192.0.2.67\nnode2.b.example = 192.0.2.68")
+    Fog::Compute.stubs(:new).returns(stub(reusable?: true), stub(reusable?: true))
+
+    refute_same cr.client_for_node('node2.a.example'), cr.client_for_node('node2.b.example')
+    assert_nil cr.node_routing.resolve('node2', order: %i[override])
+  end
+
   def test_per_node_clients_are_cached_per_node_and_never_touch_the_cr_client
     cr, fog = build_cr(overrides: "node2 = #{OVERRIDE_HOST}\nnode3 = 192.0.2.68")
     first = stub(reusable?: true)

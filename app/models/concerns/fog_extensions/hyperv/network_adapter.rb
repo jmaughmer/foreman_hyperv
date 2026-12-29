@@ -3,8 +3,6 @@
 module FogExtensions
   module Hyperv
     module NetworkAdapter
-      extend ActiveSupport::Concern
-
       # 802.1Q's bounds: a token past them refuses instead of expanding into
       # a billion-element range, and a malformed token refuses instead of
       # converting to a silent VLAN 0.

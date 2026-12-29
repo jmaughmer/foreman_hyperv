@@ -112,13 +112,13 @@ module ForemanHyperv
                         value: value, min: SCVMM_PORT_RANGE.min, max: SCVMM_PORT_RANGE.max))
     end
 
-    # Blank uses the default; below-range reads as default; above is refused.
+    # Blank uses the default. A lower value that an older version stored is accepted while nobody
+    # changes it, so that other settings can still be saved.
     def hyperv_scvmm_job_timeout_shape
       value = hyperv_scvmm_job_timeout
-      return if value.nil?
-      return if value.is_a?(Integer) && value < SCVMM_JOB_TIMEOUT_RANGE.min
-
-      return if value.is_a?(Integer) && SCVMM_JOB_TIMEOUT_RANGE.cover?(value)
+      return if value.nil? || (value.is_a?(Integer) && SCVMM_JOB_TIMEOUT_RANGE.cover?(value))
+      return if value.is_a?(Integer) && value < SCVMM_JOB_TIMEOUT_RANGE.min && persisted? &&
+                attrs_in_database.to_h[:hyperv_scvmm_job_timeout] == value
 
       errors.add(:hyperv_scvmm_job_timeout,
                  format(_('%{value} is not a job timeout in whole seconds between %{min} and %{max}'),

@@ -5,8 +5,6 @@ module ForemanHyperv
   # machine, then every refusal, then one fog call that makes all the changes.
   # ScvmmNics and ScvmmDisks build the rows.
   module ScvmmDeviceEdits
-    extend ActiveSupport::Concern
-
     SCVMM_DEVICE_EDIT_INCOMPLETE_REFUSAL =
       N_('The SCVMM machine\'s network adapters and disks were not all updated: %{details}. Every change ' \
          'before the failed step is already on the machine, and no change after it was made. Correct the ' \

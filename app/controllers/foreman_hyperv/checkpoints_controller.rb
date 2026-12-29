@@ -5,18 +5,17 @@ module ForemanHyperv
   # machines of a compute resource.
   class CheckpointsController < ApplicationController
     before_action :find_compute_resource
-    before_action :find_vm
 
     def destroy
-      @compute_resource.remove_vm_checkpoint(params[:id], params[:checkpoint_id])
-      success format(_('The checkpoint was removed from %{vm}.'), vm: @vm.name)
-      redirect_to compute_resource_vm_path(compute_resource_id: params[:compute_resource_id],
-                                           id: @vm.identity)
+      vm = @compute_resource.remove_vm_checkpoint(params[:id], params[:checkpoint_id])
+      success format(_('The checkpoint was removed from %{vm}.'), vm: vm.name)
+      redirect_to_machine
+    rescue ActiveRecord::RecordNotFound, ForemanHyperv::UnsafeIdentifier
+      not_found
     rescue StandardError => e
       error format(_('The checkpoint could not be removed: %{message}'),
                    message: ForemanHyperv::Text.sanitize(e.message))
-      redirect_to compute_resource_vm_path(compute_resource_id: params[:compute_resource_id],
-                                           id: params[:id])
+      redirect_to_machine
     end
 
     private
@@ -39,10 +38,8 @@ module ForemanHyperv
       not_found
     end
 
-    def find_vm
-      @vm = @compute_resource.find_vm_by_uuid(params[:id])
-    rescue ActiveRecord::RecordNotFound, ForemanHyperv::UnsafeIdentifier
-      not_found
+    def redirect_to_machine
+      redirect_to compute_resource_vm_path(compute_resource_id: params[:compute_resource_id], id: params[:id])
     end
   end
 end

@@ -123,11 +123,16 @@ module ForemanHyperv
       nil
     end
 
-    # The ISO on the node, known from before the copy until a sweep removed it.
-    def record_file(vm_id, path:, node:)
-      Rails.cache.write(file_key(vm_id), { 'path' => path, 'node' => node }, expires_in: BOOTDISK_ATTACH_TTL)
+    # The ISO on the node, known from before the copy until a sweep removed it. It is recorded
+    # under every id of the machine, and forgetting it under one id forgets them all.
+    def record_file(vm_ids, path:, node:)
+      ids = Array(vm_ids).map(&:to_s).uniq
+      ids.each do |vm_id|
+        Rails.cache.write(file_key(vm_id), { 'path' => path, 'node' => node, 'ids' => ids },
+                          expires_in: BOOTDISK_ATTACH_TTL)
+      end
     rescue StandardError => e
-      log_warn("the boot disk file could not be recorded for #{vm_id} (#{e.message})")
+      log_warn("the boot disk file could not be recorded for #{ids.join(', ')} (#{e.message})")
     end
 
     def read_file(vm_id)
@@ -138,7 +143,8 @@ module ForemanHyperv
     end
 
     def forget_file(vm_id)
-      Rails.cache.delete(file_key(vm_id))
+      ids = Array(read_file(vm_id)&.dig(:ids)) | [vm_id.to_s]
+      ids.each { |id| Rails.cache.delete(file_key(id)) }
     rescue StandardError
       nil
     end

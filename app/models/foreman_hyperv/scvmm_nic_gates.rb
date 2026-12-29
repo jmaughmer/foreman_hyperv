@@ -126,7 +126,7 @@ module ForemanHyperv
     # software-defined/external network (or one whose isolation did not
     # answer) refuses the manual override.
     def gate_vlan(compute, network, subnet)
-      return unless compute[:vlan_enabled].present? || compute[:vlan_id].present?
+      return unless Foreman::Cast.to_bool(compute[:vlan_enabled]) || compute[:vlan_id].present?
 
       isolation = network ? network[:isolation_type].to_s : ''
       case isolation
@@ -171,15 +171,23 @@ module ForemanHyperv
       subnet[:vm_network_id].to_s.casecmp(network[:id].to_s).zero?
     end
 
+    # The id as a whole number, 0 for none.
+    def asked_vlan_id(compute)
+      text = compute[:vlan_id].to_s.strip
+      raise refusal(:vlan_range) unless text.match?(/\A\d*\z/)
+
+      text.to_i
+    end
+
     def manual_vlan_id(compute)
-      id = compute[:vlan_id].to_i
+      id = asked_vlan_id(compute)
       raise refusal(:vlan_range) unless VLAN_RANGE.cover?(id)
 
       id
     end
 
     def vlan_from_subnet!(compute, subnet)
-      asked = compute[:vlan_id].to_i
+      asked = asked_vlan_id(compute)
       raise refusal(:vlan_range) unless asked.zero? || VLAN_RANGE.cover?(asked)
       raise refusal(:vlan_no_id) unless asked.positive?
       raise refusal(:vlan_subnet_unnamed) unless subnet

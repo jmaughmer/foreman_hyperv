@@ -219,16 +219,29 @@ class HypervScvmmSettingsTest < ActiveSupport::TestCase
     assert_equal 3600, cr.effective_scvmm_job_timeout
   end
 
-  # The old sync-window default (45) is below the new floor — it never meant
-  # the async wait. It reads as the default and rides unrefused: refusing it
-  # would force a re-save on a field the operator never touched, and silently
-  # repairing it would invent an intent the field never carried.
-  def test_a_legacy_window_era_timeout_reads_as_the_default
+  def test_a_job_timeout_below_the_range_is_refused
+    %w[30 0 -5].each do |value|
+      cr = build_cr
+      cr.hyperv_management_mode = 'scvmm'
+      cr.hyperv_scvmm_job_timeout = value
+
+      refute cr.valid?, value
+      assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, value
+    end
+  end
+
+  # An older version stored 45. That value must not block a change of another setting.
+  def test_a_stored_low_job_timeout_allows_an_unrelated_edit
     cr = build_cr
     cr.hyperv_management_mode = 'scvmm'
     cr.hyperv_scvmm_job_timeout = '45'
+    cr.stubs(persisted?: true, attrs_in_database: cr.attrs.dup)
+    cr.hyperv_scvmm_port = '8101'
 
-    assert cr.valid?
+    assert cr.valid?, cr.errors.full_messages.to_sentence
+    cr.hyperv_scvmm_job_timeout = '44'
+    refute cr.valid?, 'a new low value is refused'
+    cr.hyperv_scvmm_job_timeout = '45'
     assert_equal 45, cr.hyperv_scvmm_job_timeout, 'the stored value is never repaired'
     assert_equal ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT, cr.effective_scvmm_job_timeout
   end
@@ -238,10 +251,7 @@ class HypervScvmmSettingsTest < ActiveSupport::TestCase
     assert_equal ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT, cr.effective_scvmm_job_timeout
   end
 
-  # The operation wait is no longer the job wait's gate: the wait runs on its
-  # own worker, so the old comparison could neither apply nor crash. A
-  # non-numeric operation wait refuses on ITS key and leaves the job wait's
-  # verdict alone — the ArgumentError the comparison used to raise is gone.
+  # The job timeout does not depend on the operation timeout, valid or not.
   def test_a_non_numeric_operation_timeout_no_longer_crashes_the_job_timeout_gate
     cr = build_cr
     cr.hyperv_management_mode = 'scvmm'

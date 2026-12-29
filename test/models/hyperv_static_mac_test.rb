@@ -351,15 +351,28 @@ class HypervStaticMacTest < ActiveSupport::TestCase
     assert_equal RESTART, vm.calls
   end
 
-  # Foreman runs its own power step after the create, so the machine ends on.
-  def test_a_create_that_needs_the_restart_leaves_the_machine_off
+  def test_a_create_that_needs_the_restart_ends_with_a_running_machine
     nic = NicDouble.new(dynamic: true)
 
     fog, vm = create([{}], nics: [nic], ranges: [UNREADABLE], extra: { start: '1' })
 
-    assert_equal true, fog.creates.last[:start]
-    assert_equal RESTART, vm.calls
+    assert_equal false, fog.creates.last[:start], 'the addresses are assigned while the machine is off'
+    assert_equal RESTART + [:start], vm.calls
     assert_not_predicate nic, :dynamic_mac_address_enabled
+  end
+
+  def test_a_machine_that_cannot_get_its_addresses_is_removed_again
+    nic = NicDouble.new(dynamic: true)
+    removed = []
+
+    assert_raises(Fog::Errors::Error) do
+      create([{}], nics: [nic], ranges: [UNREADABLE], extra: { start: '1' }) do |cr, vm|
+        vm.define_singleton_method(:start) { raise Fog::Errors::Error, 'no memory' }
+        cr.define_singleton_method(:rollback_compound_failure) { |reply, **_place| removed << reply[:vm_id] }
+      end
+    end
+
+    assert_equal ['11111111-2222-3333-4444-555555555555'], removed
   end
 
   def test_a_range_smaller_than_the_machine_places_what_it_can

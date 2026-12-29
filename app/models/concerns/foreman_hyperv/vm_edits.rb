@@ -4,8 +4,6 @@ module ForemanHyperv
   # The edit path: core's save_vm verb applied key by key to the machine,
   # and the change-detect core asks before it schedules an update at all.
   module VMEdits
-    extend ActiveSupport::Concern
-
     def direct_save_vm(uuid, web_attr)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys

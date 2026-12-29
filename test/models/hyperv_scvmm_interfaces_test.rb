@@ -303,6 +303,31 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.call_count(:new_scvmm_vm)
   end
 
+  def test_a_vlan_flag_sent_as_text_is_read_as_a_flag
+    %w[NoIsolation VLANNetwork WindowsNetworkVirtualization].each do |isolation|
+      network = { id: NETWORK_ID, name: 'net', isolation_type: isolation }
+      cr = build_scvmm_cr({}, scvmm_vm_networks: [network])
+      gates = ForemanHyperv::ScvmmNicGates.new(cr)
+      [false, 'false', '0', ''].each do |flag|
+        assert_nil gates.send(:gate_vlan, { vlan_enabled: flag }, network, nil), "#{isolation} #{flag.inspect}"
+      end
+      assert_raises(ForemanHyperv::OperationRefused, isolation) do
+        gates.send(:gate_vlan, { vlan_enabled: 'true' }, network, nil)
+      end
+    end
+  end
+
+  def test_a_vlan_id_must_be_a_whole_number
+    cr = build_scvmm_cr
+    gates = ForemanHyperv::ScvmmNicGates.new(cr)
+    %w[NoIsolation VLANNetwork].product(%w[10.5 10x -10]).each do |isolation, value|
+      error = assert_raises(ForemanHyperv::OperationRefused, "#{isolation} #{value}") do
+        gates.send(:gate_vlan, { vlan_id: value }, { isolation_type: isolation }, { subnet_vlans: [10] })
+      end
+      assert_includes error.message, '4094'
+    end
+  end
+
   def test_a_manual_vlan_outside_the_range_refuses
     cr = build_scvmm_cr
 

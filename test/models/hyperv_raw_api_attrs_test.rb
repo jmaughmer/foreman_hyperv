@@ -686,6 +686,19 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
+  # Get-VHD -Path reads [1] as a wildcard.
+  def test_the_size_read_escapes_a_path_with_brackets
+    cr, = build_cr
+    service = mock('service')
+    escaped = 'Get-VHD -Path ([Management.Automation.WildcardPattern]::Escape($p))'
+    service.expects(:run_cmd).with { |script, **| script.include?(escaped) }
+           .returns(stub(stdout: "C:\\VMs\\data[1].vhdx|1073741824\n"))
+
+    sizes = cr.send(:batch_vhd_sizes, stub(name: 'vm', service: service), ['C:\\VMs\\data[1].vhdx'])
+
+    assert_equal({ 'c:\\vms\\data[1].vhdx' => 1.gigabyte }, sizes)
+  end
+
   def test_a_resize_of_a_drive_the_machine_does_not_carry_refuses_clearly
     vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     cr = volume_cr(vm)

@@ -4,8 +4,6 @@ module ForemanHyperv
   # Finds a machine. During a boot disk transfer or a power read of the Hosts page it answers a
   # stand-in that reads nothing. A missing machine raises ActiveRecord::RecordNotFound.
   module VMFinder
-    extend ActiveSupport::Concern
-
     def direct_find_vm_by_uuid(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       machine = bootdisk_ride.machine_proxy(uuid)

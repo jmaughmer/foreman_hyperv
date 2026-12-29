@@ -5,8 +5,6 @@ module ForemanHyperv
   # resolution, the write application (create, update, legacy shape), and
   # the static-MAC walk with its populate-by-restart fallback.
   module VMInterfaces
-    extend ActiveSupport::Concern
-
     protected
 
     def validate_interfaces(attr)

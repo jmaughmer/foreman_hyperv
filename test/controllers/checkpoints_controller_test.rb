@@ -61,10 +61,9 @@ class CheckpointsControllerTest < ActiveSupport::TestCase
   def test_destroy_removes_the_checkpoint_and_returns_to_the_show_page
     controller = controller_for
     cr = stub('cr', name: 'hv-cr')
-    cr.expects(:remove_vm_checkpoint).with(VM_UUID, CP_ID).returns([{ removed: true }])
-    vm = stub('vm', name: 'web1', identity: VM_UUID)
+    cr.expects(:find_vm_by_uuid).never
+    cr.expects(:remove_vm_checkpoint).with(VM_UUID, CP_ID).returns(stub('vm', name: 'web1'))
     controller.instance_variable_set(:@compute_resource, cr)
-    controller.instance_variable_set(:@vm, vm)
     controller.expects(:success).with do |message|
       message.include?('web1') && message.include?('removed')
     end
@@ -77,9 +76,7 @@ class CheckpointsControllerTest < ActiveSupport::TestCase
     controller = controller_for
     cr = stub('cr', name: 'hv-cr')
     cr.expects(:remove_vm_checkpoint).raises(Fog::Hyperv::Errors::ServiceError, "bad\nC:\\VMs\\x 100% done")
-    vm = stub('vm', name: 'web1', identity: VM_UUID)
     controller.instance_variable_set(:@compute_resource, cr)
-    controller.instance_variable_set(:@vm, vm)
     flashed_assertions = proc do |message|
       assert_includes message, 'could not be removed', 'the flash names what failed'
       refute_includes message, '%', 'the raw wire words never ride the flash — printable, percent-free'
@@ -95,11 +92,11 @@ class CheckpointsControllerTest < ActiveSupport::TestCase
   def test_a_machine_the_endpoint_does_not_answer_is_not_found
     controller = controller_for
     cr = stub('cr')
-    cr.expects(:find_vm_by_uuid).with(VM_UUID).raises(ActiveRecord::RecordNotFound)
+    cr.expects(:remove_vm_checkpoint).with(VM_UUID, CP_ID).raises(ActiveRecord::RecordNotFound)
     controller.instance_variable_set(:@compute_resource, cr)
     controller.expects(:not_found)
 
-    controller.send(:find_vm)
+    controller.destroy
   end
 
   def test_a_non_hyperv_compute_resource_answers_not_found
@@ -116,10 +113,10 @@ class CheckpointsControllerTest < ActiveSupport::TestCase
   def test_an_identifier_the_door_refused_is_not_found_not_a_server_error
     controller = controller_for
     cr = stub('cr')
-    cr.expects(:find_vm_by_uuid).raises(ForemanHyperv::UnsafeIdentifier.new('not a guid'))
+    cr.expects(:remove_vm_checkpoint).raises(ForemanHyperv::UnsafeIdentifier.new('not a guid'))
     controller.instance_variable_set(:@compute_resource, cr)
     controller.expects(:not_found)
 
-    controller.send(:find_vm)
+    controller.destroy
   end
 end

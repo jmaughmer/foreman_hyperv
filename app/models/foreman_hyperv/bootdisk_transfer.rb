@@ -23,8 +23,9 @@ module ForemanHyperv
          'boot disk pull base URL setting (it overrides the unattended URL for ' \
          'the pull) and that the port it names is listening. Nothing was staged.')
 
-    # Only files of a crashed transfer get this old.
-    JANITOR_MAX_AGE = 4 * 3600
+    # Only files of a crashed transfer get this old. Longer than the ticket lives, because the file
+    # is written before the ticket.
+    JANITOR_MAX_AGE = 5 * 3600
 
     # A file either matches what stage() writes or it is not the janitor's to delete.
     JANITOR_SERVED_NAME = /\A[0-9a-f]{32}\.iso\z/

@@ -5,8 +5,6 @@ module ForemanHyperv
   # The firmware merge resolves the form's choice into the generation and
   # secure-boot settings the machine is built with.
   module FirmwareAttributes
-    extend ActiveSupport::Concern
-
     protected
 
     def apply_firmware_attributes(attr, set_generation: true)

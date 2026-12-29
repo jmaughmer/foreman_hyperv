@@ -133,7 +133,8 @@ module ForemanHyperv
     end
 
     def override_route(node)
-      override = NodeMap.lookup(NodeMap.parse(resource.hyperv_node_overrides), node)
+      override = NodeMap.lookup(NodeMap.parse(resource.hyperv_node_overrides), node,
+                                short_label_fallback: true)
       Route.new(self, node, :override, *Fog::Hyperv::Utils::HostInput.split_host_port(override)) if override
     end
 

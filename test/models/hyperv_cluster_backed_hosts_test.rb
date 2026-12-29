@@ -390,6 +390,10 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     assert_match(/\Anode-hosts-node2-/, cr.send(:node_hosts_cache_key, 'NODE2', plain).to_s)
   end
 
+  def test_names_that_differ_in_punctuation_have_their_own_key
+    refute_equal cr.send(:node_hosts_cache_key, 'NODE-1', 'x'), cr.send(:node_hosts_cache_key, 'NODE_1', 'x')
+  end
+
   # The form's entry point: the named cluster gets the resilient listing, no
   # cluster name gets the resource's own listing, and fog's heavy
   # Cluster#hosts — the one that dials every node through the resource client

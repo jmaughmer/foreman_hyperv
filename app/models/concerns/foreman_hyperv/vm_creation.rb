@@ -3,8 +3,6 @@
 module ForemanHyperv
   # The steps after a create: automatic failback, and the rollback of a failed create.
   module VMCreation
-    extend ActiveSupport::Concern
-
     private
 
     # Uses the client and the id of the role. An error here makes the caller remove the role again.
