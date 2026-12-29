@@ -54,7 +54,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
   class CanonicalTransportDouble
     def run_cmd(cmd, _skip_json: false, _target_computer: nil, _operation_timeout: nil, _retryable: nil, **options); end
 
-    def run_wql(query, _namespace: 'root/virtualization/v2', **where); end
+    def run_wql(query, _namespace: 'root/virtualization/v2'); end
   end
 
   def build_cr(double)

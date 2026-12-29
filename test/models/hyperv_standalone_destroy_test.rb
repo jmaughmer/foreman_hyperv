@@ -322,8 +322,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     assert teardown, 'the machine is torn down'
     assert_equal true, teardown[:remove_cluster_role],
                  'the machine’s own role rides the fused teardown — the one script releases it first'
-    assert_empty fog.fog_calls_named(:remove_cluster_virtual_machine_role),
-                 'the role is no separate fog call: the script releases it inside the teardown'
+    assert(fog.cmd_calls.none? { |script| script.include?('Remove-ClusterGroup') },
+           'the role is no separate call: the script releases it inside the teardown')
     vm.hard_drives_under_test.each do |hdd|
       assert_includes hdd.calls, [:destroy, false], 'no file rides a delete the endpoint could not attribute'
     end
