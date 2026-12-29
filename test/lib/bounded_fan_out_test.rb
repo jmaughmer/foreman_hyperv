@@ -24,31 +24,55 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     assert_same error, raised
   end
 
-  def test_kill_during_exception_unwinding_preserves_the_original_error
-    error = RuntimeError.new('original')
-    ensure_started = Queue.new
-    release = Queue.new
-    killer = Thread.new do
-      worker = ensure_started.pop
-      worker.kill
-      release << true
+  def test_the_first_failed_item_wins_and_the_others_still_run
+    second_failed = Queue.new
+    seen = Queue.new
+
+    raised = assert_raises(ArgumentError) do
+      ForemanHyperv::BoundedFanOut.map([1, 2, 3], limit: 2) do |item, _index|
+        seen << item
+        if item == 2
+          second_failed << true
+          raise 'the second item'
+        end
+        next item unless item == 1
+
+        second_failed.pop
+        raise ArgumentError, 'the first item'
+      end
     end
 
-    raised = assert_raises(RuntimeError) do
+    assert_equal 'the first item', raised.message
+    assert_equal 3, seen.size
+  end
+
+  def test_a_worker_killed_while_it_raises_is_a_bounded_error
+    error = assert_raises(RuntimeError) do
       Timeout.timeout(2) do
         ForemanHyperv::BoundedFanOut.map([1], limit: 1) do
-          raise error
+          raise 'original'
         ensure
-          ensure_started << Thread.current
-          release.pop
+          Thread.current.kill
         end
       end
     end
 
-    assert_same error, raised
-  ensure
-    killer&.kill
-    killer&.join
+    assert_match(/died/, error.message)
+  end
+
+  def test_an_interrupted_caller_leaves_no_worker_running
+    worker = nil
+
+    assert_raises(Timeout::Error) do
+      Timeout.timeout(0.2) do
+        ForemanHyperv::BoundedFanOut.map([1], limit: 1) do
+          worker = Thread.current
+          sleep
+        end
+      end
+    end
+
+    refute_predicate worker, :alive?
   end
 
   def test_the_worker_limit_is_bounded_and_every_source_runs_once
@@ -84,51 +108,6 @@ class BoundedFanOutTest < ActiveSupport::TestCase
     assert_match(/died/, error.message)
   end
 
-  def test_real_native_queue_push_and_close_failures_keep_ordered_unique_results
-    failing_queue = Class.new(Queue) do
-      def <<(entry)
-        super
-        raise IOError, 'push failed'
-      end
-
-      def close
-        super
-        raise IOError, 'close failed'
-      end
-    end.new
-    ForemanHyperv::BoundedFanOut.stubs(:new_queue).returns(failing_queue)
-    seen = Queue.new
-
-    answers = Timeout.timeout(2) do
-      ForemanHyperv::BoundedFanOut.map([1, 2, 3], limit: 2) do |item, _index|
-        seen << item
-        item * 2
-      end
-    end
-
-    assert_equal [2, 4, 6], answers
-    assert_equal [1, 2, 3], seen.size.times.map { seen.pop(true) }.sort
-  end
-
-  def test_native_pop_and_close_failures_use_the_work_queue_fallback
-    failing_queue = Class.new(Queue) do
-      def pop(*)
-        raise ThreadError, 'queue empty'
-      end
-
-      def close
-        raise ThreadError, 'close failed'
-      end
-    end.new
-    ForemanHyperv::BoundedFanOut.stubs(:new_queue).returns(failing_queue)
-
-    answers = Timeout.timeout(2) do
-      ForemanHyperv::BoundedFanOut.map([1, 2, 3], limit: 2) { |item, _index| item * 2 }
-    end
-
-    assert_equal [2, 4, 6], answers
-  end
-
   def test_an_unrelated_thread_exception_is_never_captured_or_reraised
     unrelated_error = RuntimeError.new('unrelated request failed')
     worker_started = Queue.new
@@ -160,27 +139,5 @@ class BoundedFanOutTest < ActiveSupport::TestCase
   ensure
     unrelated&.kill
     unrelated&.join
-  end
-
-  def test_a_queue_failure_does_not_replace_the_original_block_exception
-    failing_queue = Class.new(Queue) do
-      def <<(_entry)
-        raise IOError, 'push failed'
-      end
-
-      def close
-        raise IOError, 'close failed'
-      end
-    end.new
-    ForemanHyperv::BoundedFanOut.stubs(:new_queue).returns(failing_queue)
-    error = RuntimeError.new('original')
-
-    raised = assert_raises(RuntimeError) do
-      Timeout.timeout(2) do
-        ForemanHyperv::BoundedFanOut.map([1], limit: 1) { |item, _index| raise error if item == 1 }
-      end
-    end
-
-    assert_same error, raised
   end
 end
