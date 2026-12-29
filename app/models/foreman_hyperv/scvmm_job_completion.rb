@@ -46,7 +46,7 @@ module ForemanHyperv
       vm_id = finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
                                        settings: settings)
       write_finished(scvmm_id, vm_id: vm_id) if start_after
-      client.start_scvmm_vm(id: vm_id, scvmm_id: scvmm_id) if start_after
+      start(vm_id, scvmm_id) if start_after
       write_ready(scvmm_id, vm_id: vm_id)
       vm_id
     end
@@ -202,9 +202,14 @@ module ForemanHyperv
 
     def finish_interrupted(marker, scvmm_id)
       vm_id = marker['vm_id']
-      client.start_scvmm_vm(id: vm_id, scvmm_id: scvmm_id)
+      start(vm_id, scvmm_id)
       write_ready(scvmm_id, vm_id: vm_id)
       vm_id
+    end
+
+    def start(vm_id, scvmm_id)
+      client.start_scvmm_vm(id: vm_id, scvmm_id: scvmm_id)
+      resource.invalidate_power_window
     end
 
     def ready?(marker)

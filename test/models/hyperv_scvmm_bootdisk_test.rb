@@ -540,6 +540,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     node = build_ride(cr)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
     stage_ticket(vm_id: SCVMM_ID, power: true, task_id: 'ep-stale')
+    cr.expects(:invalidate_power_window).once
 
     assert finish_ride(cr, @claim)
 

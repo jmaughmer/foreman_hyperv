@@ -47,6 +47,10 @@ class StatesFog
 
     @states
   end
+
+  def supports_clusters?
+    false
+  end
 end
 
 class HypervPowerStatesTest < ActiveSupport::TestCase
@@ -159,7 +163,7 @@ class HypervPowerStatesTest < ActiveSupport::TestCase
     end
   end
 
-  def test_a_cluster_node_that_cannot_answer_costs_its_own_rows
+  def test_a_machine_of_a_node_that_cannot_answer_is_unavailable_and_reads_nothing
     cr = build_direct_cr
     endpoint = StatesFog.new(states: [{ id: VM_GUID, state: :Running }])
     broken = StatesFog.new(states: [], error: Fog::Hyperv::Errors::ServiceError.new('no answer'))
@@ -175,8 +179,52 @@ class HypervPowerStatesTest < ActiveSupport::TestCase
 
       assert_equal %i[known Running], cr.power_state_lookup(VM_GUID),
                    'the answering sources still speak'
-      assert_equal [:missing, nil], cr.power_state_lookup(OTHER_GUID),
-                   "the dead node's machines answer the window's absence — the real read decides"
+      cr.expects(:find_real_vm_by_uuid).never
+      assert_equal [:unavailable, nil], cr.power_state_lookup(OTHER_GUID)
+      assert_nil ForemanHyperv::StatusMachine.new(cr, OTHER_GUID).state
+    end
+  end
+
+  # Without the node list, or with an unknown cluster state, a machine of another node looks
+  # missing as well.
+  def test_a_cluster_whose_nodes_are_unknown_reports_no_machine_as_missing
+    { cached_cluster_nodes: ->(cr) { cr.stubs(:cached_cluster_nodes).raises(Fog::Hyperv::Errors::ServiceError, 'no') },
+      endpoint_cluster: ->(cr) { cr.stubs(:endpoint_cluster).returns(nil) },
+      cluster_probe: lambda { |cr|
+        cr.unstub(:cluster_endpoint?)
+        cr.client.stubs(:supports_clusters?).returns(nil)
+      } }.each do |source, breaks|
+      cr = cluster_cr(StatesFog.new(states: [{ id: VM_GUID, state: :Running }]))
+      breaks.call(cr)
+
+      with_fake_cache do
+        cr.power_states_refresh
+
+        assert_equal %i[known Running], cr.power_state_lookup(VM_GUID), source
+        assert_equal [:unavailable, nil], cr.power_state_lookup(OTHER_GUID), source
+      end
+    end
+  end
+
+  def test_states_whose_read_began_before_a_power_action_are_ignored
+    cr = build_direct_cr
+    fog = StatesFog.new(states: [{ id: VM_GUID, state: :Running }])
+    cr.stubs(:client).returns(fog)
+    during_read = lambda do
+      travel 1.second
+      cr.invalidate_power_window
+      travel 1.second
+    end
+    fog.define_singleton_method(:get_vm_states) do |**args|
+      super(**args).tap { during_read.call }
+    end
+
+    with_fake_cache do
+      freeze_time do
+        cr.power_states_refresh
+
+        assert_nil cr.send(:power_states_snapshot)
+      end
     end
   end
 
@@ -194,7 +242,7 @@ class HypervPowerStatesTest < ActiveSupport::TestCase
     cr = cluster_cr(StatesFog.new(states: [{ id: VM_GUID, state: :Running }]))
     cr.stubs(:client_for_node).raises(ForemanHyperv::OperationRefused, 'no address')
 
-    assert_equal [VM_GUID], cr.send(:power_states_rows).pluck(:id)
+    assert_equal [VM_GUID], cr.send(:power_states_read).first.pluck(:id)
   end
 
   def test_an_endpoint_that_does_not_answer_raises_instead_of_reporting_the_nodes_alone
@@ -202,7 +250,7 @@ class HypervPowerStatesTest < ActiveSupport::TestCase
     cr = cluster_cr(StatesFog.new(states: [], error: error))
     cr.stubs(:client_for_node).returns(StatesFog.new(states: [{ id: OTHER_GUID, state: :Off }]))
 
-    assert_same error, assert_raises(Fog::Hyperv::Errors::ServiceError) { cr.send(:power_states_rows) }
+    assert_same error, assert_raises(Fog::Hyperv::Errors::ServiceError) { cr.send(:power_states_read) }
   end
 
   def test_a_direct_power_mutation_invalidates_the_window

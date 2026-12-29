@@ -16,9 +16,9 @@ module ForemanHyperv
     POWER_STATES_INVALIDATION_TTL = 120.seconds
     POWER_STATES_LOCK_TTL = 60.seconds
 
-    # The tri-state lookup: [:known, state] from a fresh window, [:missing,
-    # nil] when the fresh window proves the machine absent, [:unavailable,
-    # nil] when a cold or invalidated window could not answer in time.
+    # [:known, state] when the states name the machine, [:missing, nil] when a complete read does
+    # not, and [:unavailable, nil] when nothing was read in time or a node did not answer: its
+    # machines are not missing, and reading each one would cost one call per row.
     def power_state_lookup(uuid)
       key = uuid.to_s.downcase
       snapshot = power_states_snapshot
@@ -26,7 +26,7 @@ module ForemanHyperv
 
       age = Time.now.utc.to_f - snapshot[:started_at].to_f
       power_states_refresh_async if age >= POWER_STATES_FRESH_WINDOW
-      snapshot[:rows].key?(key) ? [:known, snapshot[:rows][key]] : [:missing, nil]
+      power_states_answer(snapshot, key)
     end
 
     # A power mutation (or a create/destroy) just landed: the snapshot no
@@ -39,10 +39,12 @@ module ForemanHyperv
 
     # The background worker: the fleet read (or the cluster's per-node
     # fan-out), the snapshot write, and — SCVMM mode only — the id-hint
-    # cache's fleet fill: every row names both identities.
+    # cache's fleet fill: every row names both identities. The time is taken before the read, so
+    # a power action during the read makes the states too old.
     def power_states_refresh
-      rows = power_states_rows
-      snapshot = { started_at: Time.now.utc.to_f,
+      started_at = Time.now.utc.to_f
+      rows, complete = power_states_read
+      snapshot = { started_at: started_at, incomplete: !complete,
                    rows: rows.each_with_object({}) do |row, map|
                            vmid = row[:id].to_s.downcase
                            next if vmid.empty?
@@ -56,15 +58,21 @@ module ForemanHyperv
 
     private
 
-    # The mode dispatch: SCVMM's rows carry the control plane's own state
+    def power_states_answer(snapshot, key)
+      return [:known, snapshot[:rows][key]] if snapshot[:rows].key?(key)
+
+      [snapshot[:incomplete] ? :unavailable : :missing, nil]
+    end
+
+    # The rows, and whether every source answered. The mode dispatch: SCVMM's rows carry the control plane's own state
     # words (mapped through the fabric's enum, and keeping the SCVMM id
     # beside the state — the refresh fills the id-hint cache from these very
     # rows); the direct rows arrive already mapped by fog's own enum.
-    def power_states_rows
-      return scvmm_power_rows if scvmm_management?
-      return client.get_vm_states unless cluster_endpoint?
+    def power_states_read
+      return [scvmm_power_rows, true] if scvmm_management?
+      return cluster_power_states if cluster_endpoint?
 
-      cluster_power_state_rows
+      [client.get_vm_states, !@cluster_probe_raised]
     end
 
     def scvmm_power_rows
@@ -74,28 +82,27 @@ module ForemanHyperv
     end
 
     # A node that does not answer costs only its own machines; the endpoint's failure raises.
-    def cluster_power_state_rows
-      answers = NodeFanOut.new(self).read(power_state_nodes, endpoint: -> { client.get_vm_states }, &:get_vm_states)
-      answers.flat_map do |answer|
-        next answer.value unless answer.error
-
+    def cluster_power_states
+      nodes = power_state_nodes
+      answers = NodeFanOut.new(self).read(nodes || [], endpoint: -> { client.get_vm_states }, &:get_vm_states)
+      failed, answered = answers.partition(&:error)
+      failed.each do |answer|
         Rails.logger.warn "Hyper-V node #{answer.node} of cluster #{name} did not answer the power-status read: " \
                           "#{answer.error.class}: #{answer.error.message.to_s.lines.first.to_s.strip}"
-        []
       end
+      [answered.flat_map(&:value), !nodes.nil? && failed.empty?]
     end
 
-    # Without the node list the endpoint still answers for its own machines, and the real read
-    # decides about the others.
+    # Nil without the node list: the endpoint still answers for its own machines.
     def power_state_nodes
       cluster = endpoint_cluster
-      return [] if cluster.nil?
+      return nil if cluster.nil?
 
       Array(cached_cluster_nodes(cluster)).map { |node| node.name.to_s.strip }.reject(&:empty?)
     rescue StandardError => e
       Rails.logger.warn "Hyper-V cluster node list for #{name} could not be read for the power-status " \
                         "fan-out: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
-      []
+      nil
     end
 
     # Cold or invalidated: one coalesced refresh, polled briefly. A snapshot
@@ -106,7 +113,7 @@ module ForemanHyperv
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + POWER_STATES_POLL_CEILING
       loop do
         snapshot = power_states_snapshot
-        return snapshot[:rows].key?(key) ? [:known, snapshot[:rows][key]] : [:missing, nil] if snapshot
+        return power_states_answer(snapshot, key) if snapshot
 
         break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
 

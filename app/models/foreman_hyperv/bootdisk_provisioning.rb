@@ -148,6 +148,7 @@ module ForemanHyperv
       end
 
       server&.start
+      invalidate_power_window
     end
 
     # Defers start_vm while a bootdisk transfer ticket is active so the VM never boots without media.

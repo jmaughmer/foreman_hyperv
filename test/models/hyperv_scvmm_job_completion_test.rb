@@ -141,6 +141,10 @@ class ScvmmCompletionResourceFake
   def reconcile(_host, _result)
     events << :nics
   end
+
+  def invalidate_power_window
+    events << :power_states_dropped
+  end
 end
 
 class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
@@ -182,7 +186,8 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
     assert_equal VM_ID, finish(completion)
 
-    assert_equal %i[read_marker get_scvmm_vm finish_scvmm_vm ids nics finished start_scvmm_vm ready], events
+    assert_equal %i[read_marker get_scvmm_vm finish_scvmm_vm ids nics finished start_scvmm_vm
+                    power_states_dropped ready], events
   end
 
   def test_a_ready_marker_makes_retry_idempotent
@@ -314,6 +319,7 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 1, fog.call_count(:finish_scvmm_vm)
     assert_equal 2, fog.call_count(:start_scvmm_vm)
     assert_equal 1, events.count(:nics)
+    assert_equal 1, events.count(:power_states_dropped)
     assert_equal 'ready', cache.value['state']
   end
 end
