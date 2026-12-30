@@ -860,9 +860,9 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   end
 
   # What the finisher gets for a machine whose template or hardware profile may bring an adapter.
-  def finish_kwargs_for(overrides, fabric = {})
+  def finish_kwargs_for(overrides, fabric = {}, create_answer: {})
     chosen = { index: 0, mac_address: EXPLICIT_MAC, mac_address_pool_id: MAC_POOL_ID }
-    answer = completed_answer.merge(chosen_macs: [chosen])
+    answer = completed_answer.merge(chosen_macs: [chosen]).merge(create_answer)
     cr = build_scvmm_cr({ new_scvmm_vm: answer, **finisher_answers },
                         { scvmm_vm_templates: [{ id: TEMPLATE_ID }], scvmm_hardware_profiles: [{ id: PROFILE_ID }],
                           scvmm_mac_pools: [{ id: MAC_POOL_ID, name: 'mac-pool-1', available_addresses: 100,
@@ -894,6 +894,24 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
       assert_equal MAC_POOL_ID, kwargs[:default_mac_pool]
       assert_equal ['00:16:d3:cc:00:1a'], kwargs[:avoid_macs], 'only what Foreman knows inside the pool'
     end
+  end
+
+  def test_the_template_create_produces_existing_adapter_ids_end_to_end
+    fabric = {
+      scvmm_host_groups: [{ id: GROUP_ID, name: 'Lab', path: 'Lab' }],
+      scvmm_hosts: [{ id: 'h-1', name: 'node1', host_group_id: GROUP_ID }]
+    }
+
+    kwargs = finish_kwargs_for(
+      { vm_template_id: TEMPLATE_ID, host_group_id: GROUP_ID, vm_host: 'node1', cloud_id: nil },
+      fabric, create_answer: { existing_adapter_ids: [ADAPTER_ID] }
+    )
+
+    assert_equal [ADAPTER_ID], kwargs[:existing_adapter_ids],
+                 'the create response rides through the real wait without manual injection'
+    assert_equal GROUP_ID, kwargs[:host_group]
+    assert_equal MAC_POOL_ID, kwargs[:default_mac_pool]
+    assert_equal ['00:16:d3:cc:00:1a'], kwargs[:avoid_macs]
   end
 
   def test_the_finisher_gets_row_pool_avoidance_without_a_default_pool

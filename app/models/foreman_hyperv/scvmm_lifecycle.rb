@@ -66,6 +66,7 @@ module ForemanHyperv
       post_create = scvmm_post_create_payload(attr, interfaces)
 
       answer = scvmm_compound_create(attr, interfaces, volumes, post_create[:avoid_macs])
+      post_create[:existing_adapter_ids] = Array(answer[:existing_adapter_ids])
       scvmm_route_create_answer(answer, start, interfaces, host_expected, post_create)
     end
 
