@@ -137,6 +137,29 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal SCVMM_ID, canonical
   end
 
+  def test_a_failed_pending_write_refuses_to_schedule_the_job_wait
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.scvmm_job_completion.stubs(:write_pending).returns(false)
+    ForemanTasks.expects(:async_task).never
+
+    error = assert_raises(Foreman::Exception) { cr.create_vm(create_attrs) }
+
+    assert_includes error.message, 'pending marker'
+  end
+
+  def test_the_create_job_identity_is_available_to_the_bootdisk_ticket
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'wait-1'))
+
+    cr.create_vm(create_attrs(provision_method: 'bootdisk'))
+    staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
+    payload = cr.bootdisk_scvmm_ticket_payload('host.iso', VM_GUID, staged, nil)
+
+    assert_equal JOB_ID, payload[:job_id]
+  end
+
   def test_the_compound_create_maps_the_intent_and_rides_one_shell
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])

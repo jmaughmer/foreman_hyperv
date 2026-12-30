@@ -16,12 +16,13 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 class ScvmmCompletionCacheFake
   attr_reader :events
-  attr_accessor :before_write, :after_write, :before_lock
+  attr_accessor :before_write, :after_write, :before_lock, :before_marker_write, :atomic_release
 
   def initialize(events)
     @events = events
     @values = {}
     @mutex = Mutex.new
+    @atomic_release = true
   end
 
   def read(key)
@@ -34,6 +35,7 @@ class ScvmmCompletionCacheFake
     _ = expires_in
     before_lock&.call(key, value) if key.end_with?('/lock')
     before_write&.call(key, value)
+    before_marker_write&.call(key, value) if value.is_a?(Hash) && value['state']
     written = @mutex.synchronize do
       next false if unless_exist && @values.key?(key)
 
@@ -50,6 +52,21 @@ class ScvmmCompletionCacheFake
   end
 
   def delete(key)
+    @mutex.synchronize { @values.delete(key) }
+  end
+
+  def compare_and_delete(key, token)
+    return false unless atomic_release
+
+    @mutex.synchronize do
+      next false unless @values[key] == token
+
+      @values.delete(key)
+      true
+    end
+  end
+
+  def expire(key)
     @mutex.synchronize { @values.delete(key) }
   end
 
@@ -370,6 +387,96 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
         old_thread&.join
       end
     end
+  end
+
+  def test_a_same_job_pending_write_cannot_resurrect_a_terminal_marker
+    %w[ready failed finished].each do |terminal|
+      completion, _fog, _resource, = build_completion
+      if terminal == 'ready'
+        completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
+      elsif terminal == 'failed'
+        completion.write_failed(SCVMM_ID, error: 'failed', job_id: 'job-1')
+      else
+        completion.write_finished(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
+      end
+
+      completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
+
+      assert_equal terminal, completion.marker_snapshot(SCVMM_ID)['state']
+      assert_equal 'job-1', completion.marker_snapshot(SCVMM_ID)['job_id']
+    end
+  end
+
+  def test_identified_pending_replaces_a_legacy_terminal_marker_without_increment
+    [NotImplementedError, nil].each do |failure|
+      completion, = build_completion
+      if failure
+        Rails.cache.stubs(:increment).raises(failure)
+      else
+        Rails.cache.stubs(:increment).returns(nil)
+      end
+      completion.write_ready(SCVMM_ID, vm_id: VM_ID)
+
+      assert completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 600)
+      assert_equal 'pending', completion.marker_snapshot(SCVMM_ID)['state']
+      assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
+    end
+  end
+
+  def test_an_unsupported_increment_fails_closed_for_terminal_replacement
+    completion, = build_completion
+    cache = Rails.cache
+    cache.stubs(:increment).raises(NotImplementedError)
+
+    completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
+    completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 900)
+
+    assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
+    assert_equal 'job-old', completion.marker_snapshot(SCVMM_ID)['job_id']
+  end
+
+  def test_a_nil_increment_uses_the_same_terminal_fallback
+    completion, = build_completion
+    Rails.cache.stubs(:increment).returns(nil)
+
+    completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
+    completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 900)
+
+    assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
+  end
+
+  def test_release_does_not_delete_a_replacement_lease_without_atomic_delete
+    completion, = build_completion
+    cache = Rails.cache
+    cache.atomic_release = false
+    lock_key = "#{completion.ready_key(SCVMM_ID)}/lock"
+    cache.write(lock_key, 'old-owner', unless_exist: true)
+    cache.expire(lock_key)
+    cache.write(lock_key, 'new-owner', unless_exist: true)
+
+    completion.send(:release_marker_lock, lock_key, 'old-owner')
+
+    assert_equal 'new-owner', cache.read(lock_key)
+  end
+
+  def test_a_writer_is_fenced_when_its_lease_expires_before_the_write
+    completion, _fog, resource, = build_completion
+    cache = Rails.cache
+    worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
+    lock_key = "#{completion.ready_key(SCVMM_ID)}/lock"
+    cache.before_marker_write = lambda do |_key, value|
+      next unless value['job_id'] == 'job-old'
+
+      cache.expire(lock_key)
+      worker.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new')
+    end
+
+    completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+
+    assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
+    assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
   end
 
   def test_an_old_writer_cannot_overwrite_a_new_marker_after_its_read

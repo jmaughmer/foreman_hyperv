@@ -139,6 +139,54 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     action.plan(7, 'key', 'token')
   end
 
+  def test_plan_captures_terminal_job_identity_after_handoff
+    ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID }
+    ride = stub
+    ride.stubs(:claimed).returns(ticket)
+    ride.stubs(:canonical_id).returns(SCVMM_ID)
+    completion = stub(marker_snapshot: { 'state' => 'failed', 'job_id' => 'job-new', 'error' => 'failed' })
+    resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
+    ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
+    action = ForemanHyperv::BootdiskPull.allocate
+
+    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token', job_id: 'job-new')
+
+    action.plan(7, 'key', 'token')
+  end
+
+  def test_plan_does_not_capture_the_handoffs_stale_terminal_identity
+    ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID,
+               handoff_terminal: { 'state' => 'failed', 'job_id' => 'job-old' } }
+    ride = stub
+    ride.stubs(:claimed).returns(ticket)
+    ride.stubs(:canonical_id).returns(SCVMM_ID)
+    completion = stub(marker_snapshot: { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'failed' })
+    resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
+    ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
+    action = ForemanHyperv::BootdiskPull.allocate
+
+    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token')
+
+    action.plan(7, 'key', 'token')
+  end
+
+  def test_plan_keeps_the_explicit_create_job_identity
+    ticket_deadline = Time.now.to_i + 600
+    ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID, job_id: 'job-create', deadline_at: ticket_deadline }
+    ride = stub
+    ride.stubs(:claimed).returns(ticket)
+    ride.stubs(:canonical_id).returns(SCVMM_ID)
+    completion = stub(marker_snapshot: { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'old' })
+    resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
+    ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
+    action = ForemanHyperv::BootdiskPull.allocate
+
+    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token',
+                                    deadline_at: ticket_deadline, job_id: 'job-create')
+
+    action.plan(7, 'key', 'token')
+  end
+
   def test_plan_uses_one_marker_snapshot_when_the_marker_is_replaced
     first_deadline = Time.now.to_i + 600
     second_deadline = Time.now.to_i + 900

@@ -70,7 +70,13 @@ module ForemanHyperv
       scvmm_id = resource.bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
       marker = resource.scvmm_job_completion.marker_snapshot(scvmm_id)
       job_id = ticket[:job_id]
-      job_id ||= marker['job_id'] if marker['state'] == 'pending'
+      # The job may not have written a pending marker when the ticket was
+      # handed off. A later terminal marker still authenticates the wait;
+      # the handoff's own terminal snapshot remains stale.
+      handoff_terminal = ticket[:handoff_terminal]
+      stale_terminal = handoff_terminal && marker['state'] == handoff_terminal['state'] &&
+                       marker['job_id'].to_s == handoff_terminal['job_id'].to_s
+      job_id ||= marker['job_id'] if marker['job_id'].present? && !stale_terminal
       matching_marker = job_id.present? && marker['job_id'].to_s == job_id.to_s
       deadline_at = matching_marker ? marker['deadline_at'] : ticket[:deadline_at]
       { deadline_at: deadline_at, job_id: job_id }.compact

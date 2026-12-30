@@ -494,12 +494,13 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   # The handoff's frozen shape: the create-time identity, the staged bytes,
   # and NOTHING resolved — the pull derives the placement (root/target/node)
   # after the marker says the machine exists.
-  def stage_ticket(vm_id: UUID, deadline_at: nil, job_id: nil, **ride)
+  def stage_ticket(vm_id: UUID, deadline_at: nil, job_id: nil, handoff_terminal: nil, **ride)
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
     File.binwrite(iso, 'ISO-PAYLOAD')
     staged = ForemanHyperv::BootdiskTransfer.stage(iso)
     attributes = { scvmm_id: vm_id, iso_filename: ISO_NAME, url: staged.url, nonce: staged.nonce,
-                   sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id }.compact
+                   sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id,
+                   handoff_terminal: handoff_terminal }.compact
     @claim = seed_ride(vm_id, attributes, **ride)
     staged
   end
@@ -672,6 +673,17 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal CSV_ROOT, ticket[:storage_id], 'the pull lands the bytes where the operator chose'
   end
 
+  def test_iso_upload_carries_the_explicit_create_job_identity
+    cr, = build_cr
+    iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
+    File.binwrite(iso, 'payload')
+    ForemanTasks.stubs(:async_task).returns(stub(id: 'ep-job'))
+
+    cr.iso_upload(iso, UUID, job_id: 'job-create')
+
+    assert_equal 'job-create', ride_record(:ticket, UUID)[:job_id]
+  end
+
   def test_a_handoff_whose_task_cannot_start_refuses_and_discards_the_staged_image
     cr, = build_cr
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
@@ -836,16 +848,29 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal 'job-new', payload[:job_id]
   end
 
-  def test_the_handoff_captures_terminal_job_identity_when_the_ticket_has_none
+  def test_the_handoff_uses_the_explicit_create_job_identity
     cr, = build_cr
     cr.scvmm_job_completion.stubs(:marker_snapshot).with(UUID).returns(
-      { 'state' => 'failed', 'job_id' => 'job-fast', 'error' => 'failed' }
+      { 'state' => 'pending', 'job_id' => 'job-old', 'deadline_at' => Time.now.to_i + 60 }
+    )
+    staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
+
+    payload = cr.bootdisk_scvmm_ticket_payload(ISO_NAME, UUID, staged, nil, job_id: 'job-create')
+
+    assert_equal 'job-create', payload[:job_id]
+    assert_nil payload[:deadline_at], 'another job cannot supply this create\'s deadline'
+  end
+
+  def test_the_handoff_does_not_capture_a_stale_terminal_job_identity
+    cr, = build_cr
+    cr.scvmm_job_completion.stubs(:marker_snapshot).with(UUID).returns(
+      { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'failed' }
     )
     staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
 
     payload = cr.bootdisk_scvmm_ticket_payload(ISO_NAME, UUID, staged, nil)
 
-    assert_equal 'job-fast', payload[:job_id]
+    assert_nil payload[:job_id]
     assert_nil payload[:deadline_at]
   end
 
@@ -940,17 +965,27 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     end
   end
 
-  def test_the_wait_rejects_tagged_terminal_markers_without_ticket_job_identity
+  def test_the_wait_captures_terminal_job_identity_after_handoff
     freeze_time do
       [
-        { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'old job failed' },
-        { 'state' => 'ready', 'job_id' => 'job-old', 'vm_id' => UUID }
+        { 'state' => 'failed', 'job_id' => 'job-new', 'error' => 'new job failed' },
+        { 'state' => 'ready', 'job_id' => 'job-new', 'vm_id' => UUID }
       ].each do |marker|
         cr = waiting_cr(marker, state: :Running, status: 'Running')
 
-        assert_equal 'waiting', wait_state(cr)['state'],
-                     'an unscoped ticket cannot accept another job\'s terminal marker'
+        assert_equal 'ended', wait_state(cr)['state'],
+                     'the terminal marker authenticates the job after handoff'
       end
+    end
+  end
+
+  def test_the_wait_does_not_adopt_the_handoffs_stale_terminal_identity
+    freeze_time do
+      terminal = { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'old job failed' }
+      cr = waiting_cr(terminal, state: :Running, status: 'Running',
+                                handoff_terminal: terminal.slice('state', 'job_id'))
+
+      assert_equal 'waiting', wait_state(cr)['state']
     end
   end
 

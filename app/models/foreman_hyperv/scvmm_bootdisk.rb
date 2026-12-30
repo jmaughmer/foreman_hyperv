@@ -84,12 +84,14 @@ module ForemanHyperv
     end
 
     # Stages the ISO and hands off immediately so HTTP requests never wait on SCVMM placement.
-    def scvmm_iso_handoff(isofile, vm_id, storage_id)
+    def scvmm_iso_handoff(isofile, vm_id, storage_id, job_id: nil)
       ForemanHyperv::BootdiskTransfer.ensure_roots!
       staged = ForemanHyperv::BootdiskTransfer.stage(isofile)
       handed_off = false
       begin
-        claimed = bootdisk_ride.claim(vm_id, bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id))
+        claimed = bootdisk_ride.claim(
+          vm_id, bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id, job_id: job_id)
+        )
         raise ForemanHyperv::OperationRefused, format(_(BOOTDISK_HANDOFF_REFUSAL)) unless claimed
 
         handed_off = true
@@ -99,17 +101,24 @@ module ForemanHyperv
       end
     end
 
-    def bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id)
+    def bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id, job_id: nil)
       scvmm_id = bootdisk_ride.canonical_id(vm_id)
       # One snapshot keeps the job identity and deadline from the same state.
-      # A fast job can finish before the handoff, so retain terminal identity too.
       marker = scvmm_job_completion.marker_snapshot(scvmm_id)
+      # The create's explicit identity is authoritative. The pending marker
+      # is only the legacy fallback; a terminal snapshot is retained so the
+      # plan cannot mistake a pre-handoff result for a late result.
       pending = marker if marker['state'] == 'pending'
-      deadline_at = pending ? pending['deadline_at'] : nil
-      job_id = marker['job_id'] if marker['job_id'].present?
+      handoff_terminal = marker.slice('state', 'job_id') if
+        SCVMM_FINISH_TERMINAL_STATES.include?(marker['state'])
+      create_job_id = job_id.presence || @scvmm_create_job_id
+      job_id = create_job_id || (pending['job_id'] if pending && pending['job_id'].present?)
+      matching_pending = pending && job_id.to_s == pending['job_id'].to_s
+      deadline_at = matching_pending ? pending['deadline_at'] : nil
       { vm_id: vm_id, scvmm_id: vm_id, storage_id: storage_id.presence,
         iso_filename: File.basename(isofile), url: staged.url, nonce: staged.nonce,
-        sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id }.compact
+        sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id,
+        handoff_terminal: handoff_terminal }.compact
     end
 
     # One look for the waiting task, in plain values. The transfer makes the same check when it
@@ -124,7 +133,13 @@ module ForemanHyperv
       probe = now - last['probed_at'].to_i >= SCVMM_FALLBACK_PROBE_INTERVAL
       job_id = last['job_id'] || ticket[:job_id]
       marker = scvmm_job_completion.marker_snapshot(scvmm_id)
-      job_id ||= marker['job_id'] if marker['state'] == 'pending'
+      # A terminal marker can appear after handoff. Capture its identity so
+      # the terminal result is authenticated as belonging to this wait, but
+      # never adopt the terminal snapshot already present at handoff.
+      handoff_terminal = ticket[:handoff_terminal]
+      stale_terminal = handoff_terminal && marker['state'] == handoff_terminal['state'] &&
+                       marker['job_id'].to_s == handoff_terminal['job_id'].to_s
+      job_id ||= marker['job_id'] if marker['job_id'].present? && !stale_terminal
       matching_marker = job_id.present? && marker['job_id'].to_s == job_id.to_s
       return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe, job_id: job_id, marker: marker)
 

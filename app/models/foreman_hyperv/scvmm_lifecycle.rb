@@ -24,6 +24,9 @@ module ForemanHyperv
          'SCVMM server\'s state is unknown. Nothing was torn down — the server\'s state is the ' \
          'operator\'s to check.')
 
+    SCVMM_PENDING_WRITE_REFUSAL =
+      N_('The SCVMM job wait could not record its pending marker for job %{job}; the wait was not scheduled.')
+
     INDETERMINATE_REFUSAL =
       N_('The SCVMM create ended indeterminate: the job %{job} is tracked but no virtual ' \
          'machine has materialized. Nothing was torn down — the job\'s outcome is the operator\'s to check.')
@@ -43,6 +46,7 @@ module ForemanHyperv
 
     def scvmm_create_vm(attr)
       @scvmm_fabric_reread = {}
+      @scvmm_create_job_id = nil
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       attr = vm_instance_defaults.merge(attr)
@@ -221,7 +225,12 @@ module ForemanHyperv
       deadline_at = Time.now.to_i + effective_scvmm_job_timeout
       # Before the task, so a boot disk transfer never sees a new machine without them.
       bootdisk_ride.write_alias(row[:id], scvmm_id) if row[:id].present?
-      scvmm_job_completion.write_pending(scvmm_id, job_id: job[:id], deadline_at: deadline_at)
+      written = scvmm_job_completion.write_pending(scvmm_id, job_id: job[:id], deadline_at: deadline_at)
+      raise Foreman::Exception, format(_(SCVMM_PENDING_WRITE_REFUSAL), job: job[:id]) unless written
+
+      # The bootdisk handoff happens after create returns. Keep the create's
+      # own identity here instead of inferring it from a later marker.
+      @scvmm_create_job_id = job[:id]
       ForemanTasks.async_task(
         ForemanHyperv::ScvmmJobWait,
         compute_resource_id: id, job_id: job[:id], scvmm_id: scvmm_id,

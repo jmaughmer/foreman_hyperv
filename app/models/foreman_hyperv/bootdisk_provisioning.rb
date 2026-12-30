@@ -53,7 +53,8 @@ module ForemanHyperv
       raise ArgumentError, _('iso_upload requires a virtual machine id') if vm_id.blank?
 
       # SCVMM creates are async, so bootdisk pulls always hand off to the task.
-      return scvmm_iso_handoff(isofile, vm_id, storage_id) if scvmm_management?
+      job_id = options[:job_id] || options['job_id']
+      return scvmm_iso_handoff(isofile, vm_id, storage_id, job_id: job_id) if scvmm_management?
 
       server = bootdisk_ride_check!(vm_id)
       roots = storage_roots

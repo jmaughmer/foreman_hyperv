@@ -8,8 +8,8 @@ module ForemanHyperv
     SCVMM_FINISH_READY_PREFIX = 'foreman_hyperv/scvmm-finish-ready/'
     SCVMM_FINISH_READY_TTL = 1.hour
     TERMINAL_MARKER_STATES = %w[ready failed finished].freeze
-    SCVMM_MARKER_LOCK_TTL = 10
-    SCVMM_MARKER_LOCK_WAIT = 1
+    SCVMM_MARKER_LOCK_TTL = 1
+    SCVMM_MARKER_LOCK_WAIT = 2
     SCVMM_MARKER_LOCK_RETRY = 0.01
     SCVMM_MARKER_REVISION_TTL = 7 * 24 * 60 * 60
 
@@ -264,14 +264,41 @@ module ForemanHyperv
 
         current_job = current['job_id']
         new_job = marker['job_id']
-        return false if replace == :pending && revision.nil? &&
-                        TERMINAL_MARKER_STATES.include?(current['state'])
+        if replace == :pending && TERMINAL_MARKER_STATES.include?(current['state'])
+          # An identified pending write may replace a legacy terminal marker
+          # that has no job identity. A tagged terminal marker needs revision
+          # ordering, except that the same job can never resurrect it.
+          return false if new_job.blank?
+          return false if current_job.present? && current_job.to_s == new_job.to_s
+          return false if revision.nil? && current_job.present?
+        end
         return false if !replace && current.present? && current_job.present? &&
                         (new_job.blank? || current_job.to_s != new_job.to_s)
 
-        Rails.cache.write(key, marker, expires_in: expires_in)
+        # The lease can expire while this writer is between its checks and
+        # the write. The write helper checks both fences again.
+        fence = { lock_key: lock_key, token: token, revision: revision }
+        written = write_marker_value(key, current, marker, expires_in, fence)
+        written && marker_lock_owned?(lock_key, token)
       ensure
         release_marker_lock(lock_key, token)
+      end
+    end
+
+    # Where the store offers compare-and-delete, pair it with an
+    # unless_exist write. The second writer therefore loses the write even
+    # when the lease expires between the fence check and the cache write.
+    def write_marker_value(key, current, marker, expires_in, fence)
+      cache = Rails.cache
+      return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
+      return false if stale_marker_revision?(key, fence[:revision])
+
+      if cache.respond_to?(:compare_and_delete)
+        return false unless current.empty? || cache.compare_and_delete(key, current)
+
+        cache.write(key, marker, expires_in: expires_in, unless_exist: true)
+      else
+        cache.write(key, marker, expires_in: expires_in)
       end
     end
 
@@ -286,7 +313,7 @@ module ForemanHyperv
       )
       revision = Rails.cache.increment(revision_key, 1)
       revision if revision
-    rescue StandardError
+    rescue NotImplementedError, StandardError
       nil
     end
 
@@ -295,7 +322,7 @@ module ForemanHyperv
 
       current = Rails.cache.read("#{key}/revision")
       current.present? && revision.to_i < current.to_i
-    rescue StandardError
+    rescue NotImplementedError, StandardError
       true
     end
 
@@ -303,20 +330,31 @@ module ForemanHyperv
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + SCVMM_MARKER_LOCK_WAIT
       loop do
         if Rails.cache.write(key, token, unless_exist: true, expires_in: SCVMM_MARKER_LOCK_TTL) &&
-           Rails.cache.read(key).to_s == token
+           marker_lock_owned?(key, token)
           return true
         end
         return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
 
         sleep SCVMM_MARKER_LOCK_RETRY
       end
-    rescue StandardError
+    rescue NotImplementedError, StandardError
+      false
+    end
+
+    def marker_lock_owned?(key, token)
+      Rails.cache.read(key).to_s == token
+    rescue NotImplementedError, StandardError
       false
     end
 
     def release_marker_lock(key, token)
-      Rails.cache.delete(key) if Rails.cache.read(key).to_s == token
-    rescue StandardError
+      cache = Rails.cache
+      # Rails.cache has no portable compare-and-delete. Stores without it
+      # retain the lease until expiry, so an old owner can never delete a
+      # replacement owner's lock. A cache with atomic compare-and-delete can
+      # release immediately without introducing a read/delete race.
+      cache.compare_and_delete(key, token) if cache.respond_to?(:compare_and_delete)
+    rescue NotImplementedError, StandardError
       nil
     end
 
