@@ -100,9 +100,9 @@ module ForemanHyperv
       end
     end
 
-    # Where the store offers compare-and-delete, pair it with an
-    # unless_exist write. The second writer therefore loses the write even
-    # when the lease expires between the fence check and the cache write.
+    # Native compare-and-delete and an unless_exist write make replacement
+    # atomic where the store provides them. Other standard stores use the
+    # lock-based equivalent below instead of failing every replacement.
     def write_marker_value(key, current, marker, expires_in, fence)
       cache = Rails.cache
       return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
@@ -110,11 +110,43 @@ module ForemanHyperv
 
       if cache.respond_to?(:compare_and_delete)
         return false unless current.empty? || cache.compare_and_delete(key, current)
-      else
-        return false unless current.empty?
+
+        return cache.write(key, marker, expires_in: expires_in, unless_exist: true)
       end
 
-      cache.write(key, marker, expires_in: expires_in, unless_exist: true)
+      # An absent key needs no delete; unless_exist alone is the atomic claim.
+      return cache.write(key, marker, expires_in: expires_in, unless_exist: true) if current.empty?
+
+      replace_marker_without_compare_and_delete(key, current, marker, expires_in, fence)
+    end
+
+    # MemoryStore, RedisCacheStore and MemCacheStore all provide atomic
+    # unless_exist writes, but not compare_and_delete. Hold a non-expiring
+    # lock across the compare/delete/write sequence so a lease expiring in
+    # the middle cannot admit a second writer. The lock is released only by
+    # its owner; if the store cannot provide these primitives, replacement
+    # fails closed rather than performing a racy delete/write.
+    def replace_marker_without_compare_and_delete(key, current, marker, expires_in, fence)
+      cache = Rails.cache
+      return false unless cache.respond_to?(:delete)
+
+      lock_key = "#{key}/write"
+      token = SecureRandom.hex(16)
+      return false unless cache.write(lock_key, token, unless_exist: true)
+
+      begin
+        return false unless cache.read(lock_key).to_s == token
+        return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
+        return false if stale_marker_revision?(key, fence[:revision])
+        return false unless (cache.read(key) || {}) == current
+        return false unless cache.delete(key)
+
+        cache.write(key, marker, expires_in: expires_in, unless_exist: true)
+      ensure
+        cache.delete(lock_key) if cache.read(lock_key).to_s == token
+      end
+    rescue NotImplementedError, StandardError
+      false
     end
 
     def next_marker_revision(key)

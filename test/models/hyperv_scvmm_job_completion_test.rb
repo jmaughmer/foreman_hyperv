@@ -2,6 +2,7 @@
 
 require 'test_helper'
 require 'active_support/test_case'
+require 'active_support/cache'
 require 'timeout'
 
 ENV['RAILS_ENV'] = 'test'
@@ -496,15 +497,29 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'pending', cache.value['state']
   end
 
-  def test_a_cache_without_compare_and_delete_fails_closed_for_a_replacement
+  def test_a_cache_without_atomic_replacement_fails_closed_for_a_replacement
     completion, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
+    cache.singleton_class.undef_method(:delete)
     assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
 
     refute completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
     assert_equal 'pending', completion.marker_snapshot(SCVMM_ID)['state']
     assert_equal 'job-1', completion.marker_snapshot(SCVMM_ID)['job_id']
+  end
+
+  def test_a_real_memory_store_replaces_pending_with_terminal
+    completion, = build_completion
+    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
+
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
+    assert completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
+
+    marker = completion.marker_snapshot(SCVMM_ID)
+    assert_equal 'ready', marker['state']
+    assert_equal 'job-1', marker['job_id']
+    assert_equal VM_ID, marker['vm_id']
   end
 
   def test_a_non_cas_delete_does_not_restore_a_marker_written_by_another_writer
