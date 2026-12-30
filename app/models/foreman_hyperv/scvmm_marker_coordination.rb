@@ -318,6 +318,8 @@ module ForemanHyperv
     end
 
     def marker_matches_job?(marker, job_id)
+      return false if job_id.blank? && marker['job_id'].present?
+
       job_id.blank? || marker['job_id'].to_s == job_id.to_s
     end
 

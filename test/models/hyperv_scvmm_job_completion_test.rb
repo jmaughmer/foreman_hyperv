@@ -485,6 +485,33 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-other', cache.value['job_id']
   end
 
+  def test_an_unscoped_ready_replacement_is_rejected
+    completion, = build_completion
+    cache = Rails.cache
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'vm_id' => VM_ID,
+                    'write_token' => 'new' }
+    cache.after_write = lambda do |_key, value|
+      next unless value.is_a?(Hash) && value['state'] == 'ready' && value['job_id'].blank?
+
+      cache.after_write = nil
+      cache.write(completion.ready_key(SCVMM_ID), replacement)
+    end
+
+    error = assert_raises(Foreman::Exception) do
+      finish(completion, start_after: false, job_id: nil)
+    end
+
+    assert_includes error.message, 'stale'
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_an_unscoped_finish_accepts_a_legacy_ready_marker
+    completion, = build_completion
+    completion.write_ready(SCVMM_ID, vm_id: VM_ID)
+
+    assert_equal VM_ID, finish(completion, job_id: nil)
+  end
+
   def test_a_new_pending_marker_replaces_the_previous_job_marker
     completion, = build_completion
     completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
