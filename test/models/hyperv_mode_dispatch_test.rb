@@ -60,4 +60,20 @@ class HypervModeDispatchTest < ActiveSupport::TestCase
       end
     end
   end
+
+  test 'bootdisk ride check forwards the job identity to SCVMM' do
+    compute = resource('scvmm')
+    compute.expects(:scvmm_bootdisk_ride_check!).with('id', job_id: 'job-1').returns(:answer)
+    compute.expects(:direct_bootdisk_ride_check!).never
+
+    assert_equal :answer, compute.bootdisk_ride_check!('id', job_id: 'job-1')
+  end
+
+  test 'bootdisk ride check accepts the job identity in direct mode' do
+    compute = resource('direct')
+    compute.expects(:direct_bootdisk_ride_check!).with('id').returns(:answer)
+    compute.expects(:scvmm_bootdisk_ride_check!).never
+
+    assert_equal :answer, compute.bootdisk_ride_check!('id', job_id: 'job-1')
+  end
 end

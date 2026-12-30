@@ -61,8 +61,10 @@ module ForemanHyperv
     end
 
     # The machine of a boot disk transfer, refused unless it exists and is off.
-    def bootdisk_ride_check!(vm_id)
-      scvmm_management? ? scvmm_bootdisk_ride_check!(vm_id) : direct_bootdisk_ride_check!(vm_id)
+    def bootdisk_ride_check!(vm_id, job_id: nil)
+      return direct_bootdisk_ride_check!(vm_id) unless scvmm_management?
+
+      scvmm_bootdisk_ride_check!(vm_id, job_id: job_id)
     end
 
     # Whether the wait before a transfer has ended, as plain values for the task that waits.
