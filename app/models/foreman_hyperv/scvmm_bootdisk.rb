@@ -133,13 +133,11 @@ module ForemanHyperv
       probe = now - last['probed_at'].to_i >= SCVMM_FALLBACK_PROBE_INTERVAL
       job_id = last['job_id'] || ticket[:job_id]
       marker = scvmm_job_completion.marker_snapshot(scvmm_id)
-      # A terminal marker can appear after handoff. Capture its identity so
-      # the terminal result is authenticated as belonging to this wait, but
-      # never adopt the terminal snapshot already present at handoff.
+      # An unscoped wait cannot adopt a terminal marker from another job.
       handoff_terminal = ticket[:handoff_terminal]
       stale_terminal = handoff_terminal && marker['state'] == handoff_terminal['state'] &&
                        marker['job_id'].to_s == handoff_terminal['job_id'].to_s
-      job_id ||= marker['job_id'] if marker['job_id'].present? && !stale_terminal
+      job_id ||= marker['job_id'] if marker['state'] == 'pending' && marker['job_id'].present? && !stale_terminal
       matching_marker = job_id.present? && marker['job_id'].to_s == job_id.to_s
       return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe, job_id: job_id, marker: marker)
 

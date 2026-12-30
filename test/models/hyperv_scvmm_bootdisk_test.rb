@@ -965,16 +965,19 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     end
   end
 
-  def test_the_wait_captures_terminal_job_identity_after_handoff
+  def test_the_wait_does_not_adopt_an_unscoped_terminal_marker
     freeze_time do
       [
-        { 'state' => 'failed', 'job_id' => 'job-new', 'error' => 'new job failed' },
-        { 'state' => 'ready', 'job_id' => 'job-new', 'vm_id' => UUID }
+        { 'state' => 'failed', 'job_id' => 'job-other', 'error' => 'other job failed' },
+        { 'state' => 'ready', 'job_id' => 'job-other', 'vm_id' => UUID },
+        { 'state' => 'finished', 'job_id' => 'job-other', 'vm_id' => UUID }
       ].each do |marker|
         cr = waiting_cr(marker, state: :Running, status: 'Running')
 
-        assert_equal 'ended', wait_state(cr)['state'],
-                     'the terminal marker authenticates the job after handoff'
+        state = wait_state(cr)
+        assert_equal 'waiting', state['state'],
+                     'an unscoped ticket cannot accept another job\'s terminal marker'
+        assert_nil state['job_id']
       end
     end
   end

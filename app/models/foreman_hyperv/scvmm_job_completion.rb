@@ -278,8 +278,7 @@ module ForemanHyperv
         # The lease can expire while this writer is between its checks and
         # the write. The write helper checks both fences again.
         fence = { lock_key: lock_key, token: token, revision: revision }
-        written = write_marker_value(key, current, marker, expires_in, fence)
-        written && marker_lock_owned?(lock_key, token)
+        write_marker_value(key, current, marker, expires_in, fence)
       ensure
         release_marker_lock(lock_key, token)
       end
@@ -295,11 +294,11 @@ module ForemanHyperv
 
       if cache.respond_to?(:compare_and_delete)
         return false unless current.empty? || cache.compare_and_delete(key, current)
-
-        cache.write(key, marker, expires_in: expires_in, unless_exist: true)
       else
-        cache.write(key, marker, expires_in: expires_in)
+        return false unless current.empty?
       end
+
+      cache.write(key, marker, expires_in: expires_in, unless_exist: true)
     end
 
     def next_marker_revision(key)

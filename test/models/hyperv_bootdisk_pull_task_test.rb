@@ -139,17 +139,17 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     action.plan(7, 'key', 'token')
   end
 
-  def test_plan_captures_terminal_job_identity_after_handoff
+  def test_plan_does_not_adopt_an_unscoped_terminal_marker
     ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID }
     ride = stub
     ride.stubs(:claimed).returns(ticket)
     ride.stubs(:canonical_id).returns(SCVMM_ID)
-    completion = stub(marker_snapshot: { 'state' => 'failed', 'job_id' => 'job-new', 'error' => 'failed' })
+    completion = stub(marker_snapshot: { 'state' => 'failed', 'job_id' => 'job-other', 'error' => 'failed' })
     resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
     ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
     action = ForemanHyperv::BootdiskPull.allocate
 
-    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token', job_id: 'job-new')
+    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token')
 
     action.plan(7, 'key', 'token')
   end
