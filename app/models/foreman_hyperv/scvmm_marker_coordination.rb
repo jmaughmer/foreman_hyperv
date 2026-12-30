@@ -93,10 +93,12 @@ module ForemanHyperv
           return false if new_job.blank?
           return false if current_job.present? && current_job.to_s == new_job.to_s
         end
+        # Revisions order writes, not the jobs which produced them.
         return false if !replace && current.present? && current_job.present? &&
                         (new_job.blank? ||
                          (current_job.to_s != new_job.to_s &&
-                          (current['state'] != 'pending' || revision.nil?)))
+                          (current['state'] != 'pending' || revision.nil? ||
+                           marker['state'] == 'failed')))
 
         # The lease can expire while this writer is between its checks and
         # the write. The write helper checks both fences again.

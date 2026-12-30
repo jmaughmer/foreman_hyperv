@@ -399,6 +399,17 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal VM_ID, marker['vm_id']
   end
 
+  def test_a_stale_failed_marker_cannot_replace_a_newer_pending_marker
+    completion, = build_completion
+
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 600)
+    refute completion.write_failed(SCVMM_ID, error: 'old job failed', job_id: 'job-old')
+
+    marker = completion.marker_snapshot(SCVMM_ID)
+    assert_equal 'pending', marker['state']
+    assert_equal 'job-new', marker['job_id']
+  end
+
   def test_a_stale_job_is_refused_before_finish_machine
     completion, fog, _resource, _events, cache = build_completion
     completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 600)
