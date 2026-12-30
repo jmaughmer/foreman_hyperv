@@ -898,7 +898,7 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal marker, completion.marker_snapshot(SCVMM_ID)
   end
 
-  def test_non_cas_replacement_fails_closed_when_replacement_is_published_before_delete
+  def test_non_cas_replacement_restores_prior_marker_when_lease_is_lost
     completion, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
@@ -920,7 +920,31 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
                               3600, { lock_key: lock_key, token: 'old-owner', revision: nil })
 
     refute written
-    assert_empty completion.marker_snapshot(SCVMM_ID)
+    assert_equal old_marker, completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_non_cas_replacement_restores_prior_marker_after_delete_crash
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{key}/lock"
+    old_marker = { 'state' => 'pending', 'job_id' => 'job-old', 'write_token' => 'old' }
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, old_marker)
+    cache.write(lock_key, 'old-owner', unless_exist: true)
+    cache.after_delete = lambda do |deleted_key|
+      next unless deleted_key == key
+
+      cache.after_delete = nil
+      raise 'cache crashed after delete'
+    end
+
+    written = completion.send(:replace_marker_without_compare_and_delete, key, old_marker, replacement,
+                              3600, { lock_key: lock_key, token: 'old-owner', revision: nil })
+
+    refute written
+    assert_equal old_marker, completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_non_cas_rollback_fails_closed_without_changing_ttl

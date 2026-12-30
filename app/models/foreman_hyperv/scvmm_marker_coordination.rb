@@ -143,7 +143,6 @@ module ForemanHyperv
 
       replacement_attempted = false
       written = false
-      lease_owned = false
       begin
         return false unless cache.read(lock_key).to_s == token
         return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
@@ -158,14 +157,14 @@ module ForemanHyperv
         replacement_attempted = true
         return false unless cache.delete(key)
 
-        lease_owned = marker_lock_owned?(fence[:lock_key], fence[:token])
-        return false unless lease_owned
+        return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
 
         written = cache.write(key, marker, expires_in: expires_in, unless_exist: true)
       rescue NotImplementedError, StandardError
         written = false
       ensure
-        restore_marker(key, current, expires_in) if replacement_attempted && !written && lease_owned
+        # Lease loss and exceptions after the delete must not lose the old marker.
+        restore_marker(key, current, expires_in) if replacement_attempted && !written
         release_write_lock(cache, lock_key, token)
       end
       written
