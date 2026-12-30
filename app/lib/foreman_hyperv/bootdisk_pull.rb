@@ -86,7 +86,8 @@ module ForemanHyperv
       return unless ticket
 
       scvmm_id = resource.bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
-      resource.scvmm_job_completion.pending_job_id(scvmm_id)
+      pending = resource.scvmm_job_completion.pending_job(scvmm_id)
+      pending ? pending['job_id'] : nil
     rescue StandardError
       nil
     end

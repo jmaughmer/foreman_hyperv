@@ -825,8 +825,9 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   def test_the_handoff_freezes_the_pending_job_identity_and_deadline_in_the_ticket
     cr, = build_cr
     deadline = Time.now.to_i + 600
-    cr.scvmm_job_completion.stubs(:deadline_at).with(UUID).returns(deadline)
-    cr.scvmm_job_completion.stubs(:pending_job_id).with(UUID).returns('job-new')
+    cr.scvmm_job_completion.stubs(:pending_job).with(UUID).returns(
+      { 'job_id' => 'job-new', 'deadline_at' => deadline }
+    )
     staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
 
     payload = cr.bootdisk_scvmm_ticket_payload(ISO_NAME, UUID, staged, nil)

@@ -69,11 +69,11 @@ module ForemanHyperv
       marker['deadline_at'] if marker.is_a?(Hash)
     end
 
-    # The job a boot-disk pull is waiting for. Failed and ready markers do not
-    # describe a job that is still pending.
-    def pending_job_id(scvmm_id)
+    # One snapshot of the job a boot-disk pull is waiting for. Failed and ready
+    # markers do not describe a job that is still pending.
+    def pending_job(scvmm_id)
       marker = read_ready(scvmm_id)
-      marker['job_id'] if marker.is_a?(Hash) && marker['state'] == 'pending'
+      marker if marker.is_a?(Hash) && marker['state'] == 'pending'
     end
 
     # Outlives the deadline, so a transfer that starts late still finds it.

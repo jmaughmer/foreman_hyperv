@@ -127,7 +127,8 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     ride = stub
     ride.stubs(:claimed).returns(ticket)
     ride.stubs(:canonical_id).returns(SCVMM_ID)
-    completion = stub(deadline_at: deadline, pending_job_id: 'job-new')
+    completion = stub(deadline_at: deadline,
+                      pending_job: { 'job_id' => 'job-new' })
     resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
     ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
     action = ForemanHyperv::BootdiskPull.allocate

@@ -100,8 +100,9 @@ module ForemanHyperv
 
     def bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id)
       scvmm_id = bootdisk_ride.canonical_id(vm_id)
-      deadline_at = scvmm_job_completion.deadline_at(scvmm_id)
-      job_id = scvmm_job_completion.pending_job_id(scvmm_id)
+      pending = scvmm_job_completion.pending_job(scvmm_id)
+      deadline_at = pending ? pending['deadline_at'] : nil
+      job_id = pending ? pending['job_id'] : nil
       { vm_id: vm_id, scvmm_id: vm_id, storage_id: storage_id.presence,
         iso_filename: File.basename(isofile), url: staged.url, nonce: staged.nonce,
         sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id }.compact
