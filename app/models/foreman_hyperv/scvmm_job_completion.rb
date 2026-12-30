@@ -59,12 +59,12 @@ module ForemanHyperv
       return marker['vm_id'] if ready?(marker) && matching_marker
       return finish_interrupted(marker, scvmm_id, job_id: job_id) if finished?(marker) && matching_marker
 
-      vm_id = with_job_fence(scvmm_id, marker) do
+      vm_id = with_job_fence(scvmm_id, marker, job_id: job_id) do
         finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
                                  job_id: job_id, settings: settings)
       end
       write_terminal!('finished', scvmm_id, vm_id: vm_id, job_id: job_id) if start_after
-      start(vm_id, scvmm_id) if start_after
+      start_fenced(vm_id, scvmm_id, job_id: job_id) if start_after
       write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
       vm_id
     end
@@ -177,17 +177,34 @@ module ForemanHyperv
     end
 
     # Keep the lifecycle operation in the job generation that authenticated it.
-    def with_job_fence(scvmm_id, marker)
-      refuse_stale_marker(scvmm_id, marker)
+    def with_job_fence(scvmm_id, marker, job_id:)
+      refuse_stale_marker(scvmm_id, marker, job_id: job_id)
       result = yield
-      refuse_stale_marker(scvmm_id, marker)
+      refuse_stale_marker(scvmm_id, marker, job_id: job_id)
       result
     end
 
-    def refuse_stale_marker(scvmm_id, marker)
-      return if marker_snapshot(scvmm_id) == marker
+    def refuse_stale_marker(scvmm_id, marker, job_id:)
+      current = marker_snapshot(scvmm_id)
+      same_marker = current == marker
+      same_job = current['job_id'].blank? || marker_matches_job?(current, job_id)
+      return if same_marker && same_job
 
       raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'stale')
+    end
+
+    # Power-on belongs to the job which wrote the finished marker. In
+    # particular, a retry must not start a replacement job's machine.
+    def start_fenced(vm_id, scvmm_id, job_id:)
+      marker = marker_snapshot(scvmm_id)
+      same_job = marker['job_id'].blank? || marker_matches_job?(marker, job_id)
+      unless finished?(marker) && same_job
+        raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'stale')
+      end
+
+      with_job_fence(scvmm_id, marker, job_id: job_id) do
+        start(vm_id, scvmm_id)
+      end
     end
 
     # Everything before the start. A boot disk transfer waits for the result, so it learns of
@@ -209,7 +226,7 @@ module ForemanHyperv
 
     def finish_interrupted(marker, scvmm_id, job_id:)
       vm_id = marker['vm_id']
-      start(vm_id, scvmm_id)
+      start_fenced(vm_id, scvmm_id, job_id: job_id)
       write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
       vm_id
     end

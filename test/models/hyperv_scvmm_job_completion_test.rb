@@ -18,7 +18,7 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 class ScvmmCompletionCacheFake
   attr_reader :events
   attr_accessor :before_write, :after_write, :before_lock, :before_marker_write, :atomic_release,
-                :failed_terminal_state, :before_lock_read, :before_delete, :after_delete
+                :failed_terminal_state, :before_lock_read, :before_delete, :after_delete, :after_read
 
   def initialize(events)
     @events = events
@@ -35,6 +35,7 @@ class ScvmmCompletionCacheFake
     end
     events << :read_marker unless key.end_with?('/lock', '/revision')
     before_lock_read&.call(key) if key.end_with?('/lock')
+    after_read&.call(key)
     value
   end
 
@@ -278,7 +279,7 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal VM_ID, finish(completion)
 
     assert_equal %i[read_marker read_marker get_scvmm_vm finish_scvmm_vm ids nics read_marker read_marker finished
-                    start_scvmm_vm power_states_dropped read_marker ready], events
+                    read_marker read_marker start_scvmm_vm power_states_dropped read_marker read_marker ready], events
   end
 
   def test_a_ready_marker_makes_retry_idempotent
@@ -414,6 +415,41 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
     assert_includes error.message, 'stale'
     assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
+  end
+
+  def test_a_replacement_before_start_prevents_power_on
+    completion, fog, = build_completion(host: Object.new)
+    cache = Rails.cache
+    replacement = { 'state' => 'pending', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.after_write = lambda do |_key, value|
+      next unless value.is_a?(Hash) && value['state'] == 'finished' && value['job_id'] == 'job-old'
+
+      cache.after_write = nil
+      cache.write(completion.ready_key(SCVMM_ID), replacement)
+    end
+
+    assert_raises(Foreman::Exception) { finish(completion, job_id: 'job-old') }
+
+    assert_equal 0, fog.call_count(:start_scvmm_vm)
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_a_replacement_before_retry_start_prevents_power_on
+    completion, fog, = build_completion
+    completion.write_finished(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
+    cache = Rails.cache
+    replacement = { 'state' => 'pending', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.after_read = lambda do |key|
+      next unless key == completion.ready_key(SCVMM_ID)
+
+      cache.after_read = nil
+      cache.write(key, replacement)
+    end
+
+    assert_raises(Foreman::Exception) { finish(completion, job_id: 'job-old') }
+
+    assert_equal 0, fog.call_count(:start_scvmm_vm)
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_an_unscoped_finish_rejects_a_tagged_marker_from_another_job
@@ -646,6 +682,9 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'ready', marker['state']
     assert_equal 'job-1', marker['job_id']
     assert_equal VM_ID, marker['vm_id']
+    key = completion.ready_key(SCVMM_ID)
+    assert_nil Rails.cache.read("#{key}/lock")
+    assert_nil Rails.cache.read("#{key}/write")
   end
 
   def test_a_failed_non_cas_replacement_restores_the_pending_marker
@@ -1060,6 +1099,33 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
     refute written
     assert_equal old_marker, completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_non_cas_rollback_fails_closed_when_delete_lease_is_lost
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{key}/lock"
+    marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
+    previous = { 'state' => 'pending', 'job_id' => 'job-old', 'write_token' => 'prior' }
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, marker)
+    cache.write(lock_key, 'owner')
+    deleted = false
+    cache.before_delete = lambda do |deleted_key|
+      next unless deleted_key == key
+
+      deleted = true
+      cache.write("#{key}/write", 'replacement-writer')
+      cache.write(key, replacement)
+    end
+
+    completion.send(:rollback_marker_write, key, marker,
+                    { lock_key: lock_key, token: 'owner', current: previous, expires_in: 3600 })
+
+    assert deleted
+    assert_empty completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_non_cas_rollback_fails_closed_without_changing_ttl

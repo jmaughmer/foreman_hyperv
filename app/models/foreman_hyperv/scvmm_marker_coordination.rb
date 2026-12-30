@@ -191,9 +191,17 @@ module ForemanHyperv
     end
 
     def release_write_lock(cache, key, token)
-      # Without compare-and-delete, a read/delete release can remove a
-      # replacement owner's lease. Leave that lease to expire instead.
-      cache.compare_and_delete(key, token) if cache.respond_to?(:compare_and_delete)
+      if cache.respond_to?(:compare_and_delete)
+        cache.compare_and_delete(key, token)
+      elsif cache.respond_to?(:synchronize)
+        # MemoryStore exposes a reentrant monitor, making ownership check and
+        # release atomic without leaving each lease to expire.
+        cache.synchronize do
+          cache.delete(key) if cache.read(key).to_s == token
+        end
+      end
+      # Other stores without compare-and-delete leave the lease to expire so
+      # a read/delete release cannot remove a replacement owner's lease.
     rescue NotImplementedError, StandardError
       nil
     end
@@ -258,27 +266,39 @@ module ForemanHyperv
     end
 
     # Restore the prior value without overwriting a concurrent replacement.
+    # Non-CAS stores serialize the read/delete with the write lease and fail
+    # closed if that lease is lost while the delete is in flight.
     def rollback_marker_write(key, marker, fence = nil)
       cache = Rails.cache
       return delete_marker_write(key, marker) unless fence
 
-      # Legacy callers without a snapshot retain the fail-closed behavior.
-      return unless fence.key?(:current) || marker_lock_owned?(fence[:lock_key], fence[:token])
-
       previous = fence[:current]
       expires_in = fence[:expires_in] || SCVMM_FINISH_READY_TTL
       if cache.respond_to?(:compare_and_delete)
+        return unless fence.key?(:current) || marker_lock_owned?(fence[:lock_key], fence[:token])
         return unless cache.compare_and_delete(key, marker)
 
         restore_marker(key, previous, expires_in) if previous.present?
         return
       end
       return unless cache.respond_to?(:delete)
+      # Legacy callers without a snapshot retain the fail-closed behavior.
+      return unless fence.key?(:current) || marker_lock_owned?(fence[:lock_key], fence[:token])
 
-      return unless (cache.read(key) || {}) == marker
-      return unless cache.delete(key)
+      lock_key = "#{key}/write"
+      token = SecureRandom.hex(16)
+      return unless acquire_marker_lock(lock_key, token)
 
-      restore_marker(key, previous, expires_in) if previous.present?
+      begin
+        return unless cache.read(lock_key).to_s == token
+        return unless (cache.read(key) || {}) == marker
+        return unless cache.delete(key)
+        return unless cache.read(lock_key).to_s == token
+
+        restore_marker(key, previous, expires_in) if previous.present?
+      ensure
+        release_write_lock(cache, lock_key, token)
+      end
     rescue NotImplementedError, StandardError
       nil
     end
