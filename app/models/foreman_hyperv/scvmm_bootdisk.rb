@@ -86,7 +86,7 @@ module ForemanHyperv
     # Stages the ISO and hands off immediately so HTTP requests never wait on SCVMM placement.
     def scvmm_iso_handoff(isofile, vm_id, storage_id, job_id: nil)
       ForemanHyperv::BootdiskTransfer.ensure_roots!
-      staged = ForemanHyperv::BootdiskTransfer.stage(isofile)
+      staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
       handed_off = false
       begin
         claimed = bootdisk_ride.claim(

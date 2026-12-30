@@ -35,7 +35,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   YOUNG_ISO = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
   DAY = 24 * 3600
   # The patience under test, read from the constant: boundary cases speak the
-  # real cutoff, so the patience can change (a day → four hours) without the
+  # real cutoff, so the patience can change (a day → five hours) without the
   # boundary tests silently pinning the retired value.
   CUTOFF = ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
 
@@ -254,7 +254,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
                     'Foreman ships /etc/cron.d/foreman running cron:hourly'
   end
 
-  test 'the shipped age constant is four hours (documented patience, not a magic local)' do
+  test 'the shipped age constant is five hours (documented patience, not a magic local)' do
     assert_equal 5 * 3600, ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
   end
 end

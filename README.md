@@ -330,7 +330,7 @@ Failure modes: a misconfigured or unreachable pull URL is refused before a
 byte is staged; an aborted pull leaves its `.part` file on the host, out of
 reach of the Foreman-side sweep until the next pull overwrites it; the hourly
 janitor `foreman_hyperv:bootdisk_janitor` removes served ISOs, staging
-sidecars and `staging-*.iso.part` files older than four hours and nothing
+sidecars and `staging-*.iso.part` files older than five hours and nothing
 else.
 
 ### Network boot (build) on Generation 1
