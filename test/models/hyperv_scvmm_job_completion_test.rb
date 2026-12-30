@@ -277,8 +277,8 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
     assert_equal VM_ID, finish(completion)
 
-    assert_equal %i[read_marker get_scvmm_vm finish_scvmm_vm ids nics read_marker finished start_scvmm_vm
-                    power_states_dropped read_marker ready], events
+    assert_equal %i[read_marker read_marker get_scvmm_vm finish_scvmm_vm ids nics read_marker read_marker finished
+                    start_scvmm_vm power_states_dropped read_marker ready], events
   end
 
   def test_a_ready_marker_makes_retry_idempotent
@@ -399,6 +399,21 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 0, fog.call_count(:finish_scvmm_vm)
     assert_equal 0, fog.call_count(:start_scvmm_vm)
     assert_equal 'job-new', cache.value['job_id']
+  end
+
+  def test_a_job_replaced_during_finish_is_fenced
+    completion, _fog, resource, = build_completion
+    worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
+    completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    completion.define_singleton_method(:finish_machine) do |*_args, **_kwargs|
+      worker.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 900)
+      VM_ID
+    end
+
+    error = assert_raises(Foreman::Exception) { finish(completion, job_id: 'job-old') }
+
+    assert_includes error.message, 'stale'
+    assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
   end
 
   def test_an_unscoped_finish_rejects_a_tagged_marker_from_another_job
@@ -867,6 +882,81 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-new', marker['job_id']
   end
 
+  def test_non_cas_delete_false_does_not_resurrect_expired_marker
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{key}/lock"
+    old_marker = { 'state' => 'pending', 'job_id' => 'job-old', 'write_token' => 'old' }
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, old_marker)
+    cache.write(lock_key, 'old-owner', unless_exist: true)
+    cache.before_delete = lambda do |deleted_key|
+      next unless deleted_key == key
+
+      cache.before_delete = nil
+      cache.expire(key)
+    end
+
+    written = completion.send(:replace_marker_without_compare_and_delete, key, old_marker, replacement,
+                              3600, { lock_key: lock_key, token: 'old-owner', revision: nil })
+
+    refute written
+    assert_empty completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_fenced_write_restores_prior_marker
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{key}/lock"
+    previous = { 'state' => 'pending', 'job_id' => 'job-old', 'write_token' => 'old' }
+    cache.write(key, previous)
+    cache.after_write = lambda do |written_key, value|
+      next unless written_key == key && value.is_a?(Hash) && value['state'] == 'ready'
+
+      cache.after_write = nil
+      cache.write(lock_key, 'replacement-owner')
+    end
+
+    refute completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
+
+    assert_equal previous, completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_fenced_write_without_prior_marker_leaves_no_stale_marker
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{key}/lock"
+    published = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'new' }
+    cache.write(key, published)
+    cache.write(lock_key, 'replacement-owner')
+
+    completion.send(:rollback_marker_write, key, published,
+                    { lock_key: lock_key, token: 'old-owner', current: {}, expires_in: 3600 })
+
+    assert_empty completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_fenced_rollback_preserves_concurrent_replacement
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    old_marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, replacement)
+
+    completion.send(:rollback_marker_write, key, old_marker,
+                    { lock_key: "#{key}/lock", token: 'old-owner', current: old_marker, expires_in: 3600 })
+
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
+  end
+
   def test_non_cas_rollback_preserves_replacement_before_delete
     completion, = build_completion
     cache = Rails.cache
@@ -898,7 +988,7 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal marker, completion.marker_snapshot(SCVMM_ID)
   end
 
-  def test_non_cas_replacement_restores_prior_marker_when_lease_is_lost
+  def test_non_cas_replacement_does_not_restore_after_lease_loss
     completion, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
@@ -920,7 +1010,32 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
                               3600, { lock_key: lock_key, token: 'old-owner', revision: nil })
 
     refute written
-    assert_equal old_marker, completion.marker_snapshot(SCVMM_ID)
+    assert_empty completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_non_cas_replacement_preserves_replacement_after_delete
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{key}/lock"
+    old_marker = { 'state' => 'pending', 'job_id' => 'job-old', 'write_token' => 'old' }
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, old_marker)
+    cache.write(lock_key, 'old-owner', unless_exist: true)
+    cache.after_delete = lambda do |deleted_key|
+      next unless deleted_key == key
+
+      cache.after_delete = nil
+      cache.write(lock_key, 'new-owner')
+      cache.write(key, replacement)
+    end
+
+    written = completion.send(:replace_marker_without_compare_and_delete, key, old_marker, replacement,
+                              3600, { lock_key: lock_key, token: 'old-owner', revision: nil })
+
+    refute written
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_non_cas_replacement_restores_prior_marker_after_delete_crash

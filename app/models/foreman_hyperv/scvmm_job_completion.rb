@@ -59,8 +59,10 @@ module ForemanHyperv
       return marker['vm_id'] if ready?(marker) && matching_marker
       return finish_interrupted(marker, scvmm_id, job_id: job_id) if finished?(marker) && matching_marker
 
-      vm_id = finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
-                                       job_id: job_id, settings: settings)
+      vm_id = with_job_fence(scvmm_id, marker) do
+        finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
+                                 job_id: job_id, settings: settings)
+      end
       write_terminal!('finished', scvmm_id, vm_id: vm_id, job_id: job_id) if start_after
       start(vm_id, scvmm_id) if start_after
       write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
@@ -172,6 +174,20 @@ module ForemanHyperv
 
     def client
       resource.client
+    end
+
+    # Keep the lifecycle operation in the job generation that authenticated it.
+    def with_job_fence(scvmm_id, marker)
+      refuse_stale_marker(scvmm_id, marker)
+      result = yield
+      refuse_stale_marker(scvmm_id, marker)
+      result
+    end
+
+    def refuse_stale_marker(scvmm_id, marker)
+      return if marker_snapshot(scvmm_id) == marker
+
+      raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'stale')
     end
 
     # Everything before the start. A boot disk transfer waits for the result, so it learns of

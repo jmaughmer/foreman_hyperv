@@ -98,7 +98,8 @@ module ForemanHyperv
 
         # The lease can expire while this writer is between its checks and
         # the write. The write helper checks both fences again.
-        fence = { lock_key: lock_key, token: token, revision: revision, expires_in: expires_in }
+        fence = { lock_key: lock_key, token: token, revision: revision, expires_in: expires_in,
+                  current: current }
         written = write_marker_value(key, current, marker, expires_in, fence)
         written && !fenced_marker_write?(key, marker, fence)
       ensure
@@ -141,7 +142,10 @@ module ForemanHyperv
       token = SecureRandom.hex(16)
       return false unless acquire_marker_lock(lock_key, token)
 
-      replacement_attempted = false
+      delete_attempted = false
+      delete_completed = false
+      deleted = false
+      lease_owned = false
       written = false
       begin
         return false unless cache.read(lock_key).to_s == token
@@ -154,17 +158,24 @@ module ForemanHyperv
         return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
         return false unless (cache.read(key) || {}) == current
 
-        replacement_attempted = true
-        return false unless cache.delete(key)
+        delete_attempted = true
+        deleted = cache.delete(key)
+        delete_completed = true
+        return false unless deleted
 
-        return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
+        lease_owned = marker_lock_owned?(fence[:lock_key], fence[:token])
+        return false unless lease_owned
 
         written = cache.write(key, marker, expires_in: expires_in, unless_exist: true)
       rescue NotImplementedError, StandardError
+        # An exception from delete can happen after the value was removed.
+        deleted = true if delete_attempted && !delete_completed
+        lease_owned = true if delete_attempted && !delete_completed
         written = false
       ensure
-        # Lease loss and exceptions after the delete must not lose the old marker.
-        restore_marker(key, current, expires_in) if replacement_attempted && !written
+        # A false delete commonly means the marker expired. Only a successful
+        # delete (or an interrupted delete) may restore the prior value.
+        restore_marker(key, current, expires_in) if deleted && lease_owned && !written
         release_write_lock(cache, lock_key, token)
       end
       written
@@ -246,9 +257,30 @@ module ForemanHyperv
       true
     end
 
-    # Without compare-and-delete, fail closed so replacement and TTL survive.
-    def rollback_marker_write(key, marker, _fence = nil)
-      delete_marker_write(key, marker)
+    # Restore the prior value without overwriting a concurrent replacement.
+    def rollback_marker_write(key, marker, fence = nil)
+      cache = Rails.cache
+      return delete_marker_write(key, marker) unless fence
+
+      # Legacy callers without a snapshot retain the fail-closed behavior.
+      return unless fence.key?(:current) || marker_lock_owned?(fence[:lock_key], fence[:token])
+
+      previous = fence[:current]
+      expires_in = fence[:expires_in] || SCVMM_FINISH_READY_TTL
+      if cache.respond_to?(:compare_and_delete)
+        return unless cache.compare_and_delete(key, marker)
+
+        restore_marker(key, previous, expires_in) if previous.present?
+        return
+      end
+      return unless cache.respond_to?(:delete)
+
+      return unless (cache.read(key) || {}) == marker
+      return unless cache.delete(key)
+
+      restore_marker(key, previous, expires_in) if previous.present?
+    rescue NotImplementedError, StandardError
+      nil
     end
 
     def replacement_lock?(fence)
