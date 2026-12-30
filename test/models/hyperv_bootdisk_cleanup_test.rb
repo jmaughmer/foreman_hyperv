@@ -77,7 +77,7 @@ class HypervBootdiskCleanupTest < ActiveSupport::TestCase
   def seed_transfer(vm_id = UUID)
     iso = File.join(@dirs[2], ISO_NAME)
     File.binwrite(iso, 'ISO-PAYLOAD')
-    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: vm_id)
+    staged = ForemanHyperv::BootdiskTransfer.stage(iso)
     seed_ride(vm_id, { scvmm_id: vm_id, iso_filename: ISO_NAME, url: staged.url, nonce: staged.nonce,
                        sha256: staged.sha256, bytes: staged.bytes })
   end

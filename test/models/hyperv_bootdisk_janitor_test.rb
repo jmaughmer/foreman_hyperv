@@ -15,28 +15,15 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
-# The janitor: an AGE-ONLY sweep of the two Foreman-local directories, names
-# restricted to the two contracts the store itself writes plus legacy JSON
-# receipts, the age decision from file mtime (an unparseable receipt must not
-# keep an ISO forever), symlinks never followed or removed, no ownership
-# questions asked. The store names the janitor in four of its own comments —
-# this file makes the promise real.
-#
-# Cadence is not invented either: shipped foreman 5.0.1 ships
-# /etc/cron.d/foreman running foreman-rake cron:hourly at :30 each
-# hour, and Foreman::Cron.register(cadence, task) is the documented plugin
-# hook (the comment above core's own registrations in cron.rake). The plugin's
-# rake file registers foreman_hyperv:bootdisk_janitor :hourly, and the last
-# test loads that very file and asserts the registration — same file, same
-# call, run in-process, so registration drift trips here.
+# The janitor removes only aged files matching the served ISO and staging
+# temporary/legacy-receipt names. File mtime is the sole age source; symlinks
+# and foreign names are left alone. The hourly registration is covered below.
 class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   # Two fixed nonces: real 32-hex, never a placeholder.
   OLD_ISO = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
   YOUNG_ISO = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
   DAY = 24 * 3600
-  # The patience under test, read from the constant: boundary cases speak the
-  # real cutoff, so the patience can change (a day → five hours) without the
-  # boundary tests silently pinning the retired value.
+  # Boundary cases use the shipped cutoff rather than duplicating its value.
   CUTOFF = ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
 
   # The plugin's rake file, resolved both ways the suite runs: repo tree in
@@ -142,7 +129,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     assert_equal({ served: 0, staging: 0 }, counts)
   end
 
-  test 'a symlink is never followed or removed, even wearing a nonce name (Decision 4)' do
+  test 'a symlink is never followed or removed, even wearing a nonce name' do
     target = File.join(@root, 'someone-elses-file')
     File.binwrite(target, 'NOT OURS')
     t = @now - (DAY * 30)
@@ -201,17 +188,8 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   test 'a per-file unlink race is swallowed, COUNTED, warned once, and the walk continues' do
     racing = aged(@served, "#{OLD_ISO}.iso", DAY + 60)
     survivor = aged(@served, "#{YOUNG_ISO}.iso", DAY + 60)
-    # The OLD version (one raise-for-everything stub,
-    # assert {0,0} + files alive) was also satisfied by an implementation that
-    # ABORTED inside its first rescue. Two arg-pinned expectations are the
-    # proof: each candidate must be attempted EXACTLY once (a walk that
-    # aborted after `racing` leaves the `survivor` expectation unsatisfied —
-    # mocha does NOT execute a block passed to stubs, so an attempts-list
-    # version silently returns nil and logs a false removal), while both
-    # files stay on disk.
-    # And swallowed must not be INVISIBLE: every unlink failing (a root
-    # chowned away) must reach Rails.logger.warn with the count and the first
-    # error, while info (the removals line) stays silent.
+    # Each candidate must be attempted exactly once. Failures must reach the
+    # warning without stopping the walk or being reported as removals.
     File.expects(:unlink).with(racing).once.raises(Errno::ENOENT.new)
     File.expects(:unlink).with(survivor).once.raises(Errno::ENOENT.new)
     logger = mock('sweep logger')

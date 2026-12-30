@@ -330,7 +330,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   # A staged ride exactly as bootdisk_ticket_async? mints it: the staged
   # bytes on the shelf and a ticket in the cache that names them.
   def stage_ticket(**ride)
-    staged = ForemanHyperv::BootdiskTransfer.stage(make_iso(Dir.mktmpdir('bd-iso')), machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(make_iso(Dir.mktmpdir('bd-iso')))
     @claim = seed_ride(UUID, { url: staged.url, nonce: staged.nonce, sha256: staged.sha256, bytes: staged.bytes,
                                target: 'C:\VMs\host.example.com.iso', root: 'C:\VMs', node: 'NODE1' }, **ride)
     staged
@@ -344,7 +344,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   test 'stage copies under an unguessable nonce, never renames the source away, and places atomically' do
     src = make_iso(@staging)
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(src)
 
     assert_match(/\A[0-9a-f]{32}\z/, staged.nonce)
     assert File.file?(src), 'stage COPIES: the worker still owns its ISO (EXDEV across PrivateTmp forbids the rename)'
@@ -359,7 +359,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     src = make_iso(@staging)
     File.chmod(0o600, src) # a PrivateTmp worker under a 077 umask generates exactly this
 
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(src)
     mode = File.stat(File.join(@served, "#{staged.nonce}.iso")).mode & 0o777
 
     assert_equal 0o644, mode,
@@ -372,7 +372,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_base_url).returns('')
     src = make_iso(Dir.mktmpdir('bd-src'))
 
-    assert_raises(ForemanHyperv::OperationRefused) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+    assert_raises(ForemanHyperv::OperationRefused) { ForemanHyperv::BootdiskTransfer.stage(src) }
     assert_empty Dir.children(@served), 'the URL is computed before the first write: a refused stage leaves no orphan'
     assert_empty Dir.children(@staging)
   end
@@ -381,7 +381,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     src = make_iso(Dir.mktmpdir('bd-src'))
     FileUtils.stubs(:mv).raises(Errno::EACCES)
 
-    assert_raises(Errno::EACCES) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+    assert_raises(Errno::EACCES) { ForemanHyperv::BootdiskTransfer.stage(src) }
     assert_empty Dir.children(@staging), 'no staging temporary file survives a failed flip'
     assert_empty Dir.children(@served), 'nothing reached the served root'
   end
@@ -398,7 +398,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
       raise Errno::EACCES
     end
 
-    assert_raises(Errno::EACCES) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+    assert_raises(Errno::EACCES) { ForemanHyperv::BootdiskTransfer.stage(src) }
     assert_empty Dir.children(@served),
                  'the served root holds ONLY complete files: a half-written flip target is swept too'
     assert_empty Dir.children(@staging)
@@ -413,7 +413,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
 
   test 'discard removes the served ISO and is an answer-free no-op when it is gone' do
     src = make_iso(Dir.mktmpdir('bd-src'))
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(src)
     ForemanHyperv::BootdiskTransfer.discard(staged.nonce)
     assert_empty Dir.children(@served)
     assert_empty Dir.children(@staging)
@@ -422,7 +422,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
   end
 
   test 'discard removes a legacy JSON receipt left by an earlier version' do
-    staged = ForemanHyperv::BootdiskTransfer.stage(make_iso(Dir.mktmpdir('bd-src')), machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(make_iso(Dir.mktmpdir('bd-src')))
     receipt = File.join(@staging, "staging-#{staged.nonce}.json")
     File.write(receipt, '{"nonce":"legacy"}')
 

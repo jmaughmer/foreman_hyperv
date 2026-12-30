@@ -167,7 +167,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     Setting.stubs(:[]).with(:hyperv_bootdisk_staging_root).returns(@staging)
     src = make_iso(@root)
 
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(src)
 
     assert File.file?(File.join(@served, "#{staged.nonce}.iso")), 'the setting-configured shelf is the shelf'
     assert_match %r{\Ahttp://foreman\.test/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url,
@@ -181,7 +181,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     src = make_iso(@root)
 
     assert_raises(ForemanHyperv::BootdiskTransfer::ConfiguredRootError) do
-      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+      ForemanHyperv::BootdiskTransfer.stage(src)
     end
     assert_equal ['host.example.com.iso'], Dir.children(@root),
                  'the dormant refusal wrote nothing anywhere — the shelf is not even created'
@@ -200,7 +200,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
                                    .returns(true)
     src = make_iso(@root)
 
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(src)
 
     assert_match %r{\Ahttps://pull\.example\.com:8443/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url
   end
@@ -210,7 +210,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     stub_urls(unattended: 'https://foreman.test/')
     src = make_iso(@root)
 
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(src)
 
     assert_match %r{\Ahttps://foreman\.test/bootdisk-pull/[0-9a-f]{32}\.iso\z}, staged.url,
                  'one pasted trailing slash is the common misconfiguration; joining it blind gives //'
@@ -222,7 +222,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     src = make_iso(@root)
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+      ForemanHyperv::BootdiskTransfer.stage(src)
     end
 
     assert_includes error.message, 'boot disk pull base URL'
@@ -240,7 +240,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     src = make_iso(@root)
 
     error = assert_raises(ForemanHyperv::OperationRefused) do
-      ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+      ForemanHyperv::BootdiskTransfer.stage(src)
     end
 
     assert_includes error.message, 'http://foreman.test/bootdisk-pull',
@@ -330,7 +330,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     src = make_iso(@root)
     FileUtils.stubs(:cp).raises(Errno::ENOENT)
 
-    assert_raises(Errno::ENOENT) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+    assert_raises(Errno::ENOENT) { ForemanHyperv::BootdiskTransfer.stage(src) }
 
     assert_empty Dir.children(@served)
     assert_empty Dir.children(@staging)
@@ -342,7 +342,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     src = make_iso(@root)
     File.stubs(:chmod).raises(Errno::EPERM)
 
-    assert_raises(Errno::EPERM) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+    assert_raises(Errno::EPERM) { ForemanHyperv::BootdiskTransfer.stage(src) }
 
     assert_empty Dir.children(@served)
     assert_empty Dir.children(@staging)
@@ -365,7 +365,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     end
 
     begin
-      assert_raises(IOError) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+      assert_raises(IOError) { ForemanHyperv::BootdiskTransfer.stage(src) }
 
       assert_empty Dir.children(@served)
       assert_empty Dir.children(@staging)
@@ -380,7 +380,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     src = make_iso(@root)
     FileUtils.stubs(:mv).raises(Errno::EXDEV)
 
-    assert_raises(Errno::EXDEV) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
+    assert_raises(Errno::EXDEV) { ForemanHyperv::BootdiskTransfer.stage(src) }
 
     assert_empty Dir.children(@served)
     assert_empty Dir.children(@staging)
@@ -392,7 +392,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     FileUtils.mkdir_p([@served, @staging])
     stub_urls
     src = make_iso(@root)
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
+    staged = ForemanHyperv::BootdiskTransfer.stage(src)
 
     found = ForemanHyperv::BootdiskTransfer.staged_file("#{staged.nonce}.iso")
 

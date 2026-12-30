@@ -69,7 +69,7 @@ module ForemanHyperv
       nonce = nil
       handed_off = false
       begin
-        staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
+        staged = ForemanHyperv::BootdiskTransfer.stage(isofile)
         nonce = staged.nonce
         target = bootdisk_host_path(root, File.basename(isofile))
         limit = Setting[:hyperv_bootdisk_async_pull_mb].to_i

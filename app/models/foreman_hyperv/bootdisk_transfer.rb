@@ -37,7 +37,7 @@ module ForemanHyperv
         ensure_root!(staging_root!, 0o700)
       end
 
-      def stage(src, **_options)
+      def stage(src)
         served = served_root!
         staging = staging_root!
         base = File.basename(src.to_s)
@@ -91,7 +91,7 @@ module ForemanHyperv
         File.file?(path) ? path : nil
       end
 
-      # questions and can run blindly. Dormant answers nil, absent roots zero counts.
+      # Age-only sweep: file MTIME decides. Dormant answers nil; absent roots answer zero counts.
       def sweep(now: Time.now.utc, max_age: JANITOR_MAX_AGE)
         cutoff = now - max_age
         begin
