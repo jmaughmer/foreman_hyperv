@@ -99,7 +99,7 @@ module ForemanHyperv
     def failure_state(read)
       details = [format(_('The SCVMM job ended %{status}.'), status: read[:status]),
                  completion.error_details(read[:job])].reject(&:blank?).join(' ')
-      completion.fail(input[:scvmm_id], error: details, job_id: input[:job_id])
+      fail_job!(details)
       { 'state' => 'failed', 'reason' => 'job_failed', 'error' => details }
     end
 
@@ -107,7 +107,7 @@ module ForemanHyperv
       details = format(_('The SCVMM job %{job} is no longer on the server; the create\'s outcome cannot ' \
                          'be tracked, and the task fails rather than poll a job that is gone.'),
                        job: safe_input(:job_id))
-      completion.fail(input[:scvmm_id], error: details, job_id: input[:job_id])
+      fail_job!(details)
       { 'state' => 'failed', 'reason' => 'job_missing', 'error' => details }
     end
 
@@ -116,7 +116,7 @@ module ForemanHyperv
                          '(SCVMM id %{scvmm_id}) committed after %{ticks} checks; the machine is not ' \
                          'powered on, and the task fails rather than reconcile an orphan.'),
                        name: safe_input(:vm_name), scvmm_id: safe_input(:scvmm_id), ticks: ticks)
-      completion.fail(input[:scvmm_id], error: details, job_id: input[:job_id])
+      fail_job!(details)
       { 'state' => 'failed', 'reason' => 'host_missing', 'error' => details }
     end
 
@@ -124,8 +124,16 @@ module ForemanHyperv
       details = format(_('The SCVMM job %{job} did not reach a terminal state within the resource\'s ' \
                          'job wait; the task fails rather than report an indeterminate success.'),
                        job: safe_input(:job_id))
-      completion.fail(input[:scvmm_id], error: details, job_id: input[:job_id])
+      fail_job!(details)
       { 'state' => 'timed_out', 'error' => details }
+    end
+
+    def fail_job!(details)
+      written = completion.fail(input[:scvmm_id], error: details, job_id: input[:job_id])
+      return if written
+
+      refusal = ForemanHyperv::ScvmmJobCompletion::SCVMM_TERMINAL_WRITE_REFUSAL
+      raise Foreman::Exception, format(_(refusal), state: 'failed')
     end
 
     def finish_scvmm_wait!

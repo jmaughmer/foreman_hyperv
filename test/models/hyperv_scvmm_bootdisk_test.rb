@@ -742,6 +742,18 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_equal machine, cr.bootdisk_ride_check!(UUID)
   end
 
+  def test_the_scvmm_ride_gate_refuses_an_off_machine_without_a_job_marker
+    cr, control = build_cr
+    machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: :Off)
+    cr.stubs(:find_real_vm_by_uuid).returns(machine)
+    cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.bootdisk_ride_check!(UUID, job_id: 'job-1')
+    end
+    assert_match(/SCVMM has not finished the machine/, error.message)
+  end
+
   def test_the_scvmm_ride_gate_aborts_at_once_on_a_failed_marker
     cr, = build_cr
     cr.stubs(:find_real_vm_by_uuid).returns(nil)
@@ -907,6 +919,26 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
       assert_equal first['deadline_at'], wait_state(cr, first)['deadline_at']
       travel_to Time.zone.at(first['deadline_at'] + ForemanHyperv::ScvmmBootdisk::SCVMM_FINISH_WAIT_SLACK)
       assert_equal 'ended', wait_state(cr, first)['state']
+    end
+  end
+
+  def test_the_wait_does_not_use_off_fallback_when_the_job_marker_is_absent
+    freeze_time do
+      cr = waiting_cr(nil, job_id: 'job-1')
+
+      assert_equal 'waiting', wait_state(cr)['state']
+    end
+  end
+
+  def test_a_finished_marker_is_terminal_without_accepting_the_off_fallback
+    freeze_time do
+      finished = { 'state' => 'finished', 'job_id' => 'job-1', 'vm_id' => UUID }
+      cr = waiting_cr(finished, job_id: 'job-1')
+
+      assert_equal 'ended', wait_state(cr)['state']
+      assert_raises(ForemanHyperv::OperationRefused) do
+        cr.bootdisk_ride_check!(UUID, job_id: 'job-1')
+      end
     end
   end
 

@@ -121,10 +121,11 @@ module ForemanHyperv
     end
 
     # MemoryStore, RedisCacheStore and MemCacheStore all provide atomic
-    # unless_exist writes, but not compare_and_delete. Hold a non-expiring
-    # lock across the compare/delete/write sequence so a lease expiring in
-    # the middle cannot admit a second writer. The lock is released only by
-    # its owner; if the store cannot provide these primitives, replacement
+    # unless_exist writes, but not compare_and_delete. Hold a bounded lease
+    # across the compare/delete/write sequence so a lease expiring in the
+    # middle cannot admit a second writer. A crashed writer therefore cannot
+    # leave the key locked forever; the next writer waits for the lease and
+    # acquires it. If the store cannot provide these primitives, replacement
     # fails closed rather than performing a racy delete/write.
     def replace_marker_without_compare_and_delete(key, current, marker, expires_in, fence)
       cache = Rails.cache
@@ -132,21 +133,49 @@ module ForemanHyperv
 
       lock_key = "#{key}/write"
       token = SecureRandom.hex(16)
-      return false unless cache.write(lock_key, token, unless_exist: true)
+      return false unless acquire_marker_lock(lock_key, token)
 
+      replacement_attempted = false
+      written = false
       begin
         return false unless cache.read(lock_key).to_s == token
         return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
         return false if stale_marker_revision?(key, fence[:revision])
         return false unless (cache.read(key) || {}) == current
+
+        replacement_attempted = true
         return false unless cache.delete(key)
 
-        cache.write(key, marker, expires_in: expires_in, unless_exist: true)
+        written = cache.write(key, marker, expires_in: expires_in, unless_exist: true)
+      rescue NotImplementedError, StandardError
+        written = false
       ensure
-        cache.delete(lock_key) if cache.read(lock_key).to_s == token
+        # A failed write must not turn the old pending marker into an absent
+        # marker. If another writer won the absent-key race, leave its marker
+        # alone; a job-scoped waiter also fails closed while it is absent.
+        restore_marker(key, current, expires_in) if replacement_attempted && !written
+        release_write_lock(cache, lock_key, token)
       end
+      written
+    end
+
+    def restore_marker(key, marker, expires_in)
+      cache = Rails.cache
+      return if cache.read(key)
+
+      cache.write(key, marker, expires_in: expires_in, unless_exist: true)
     rescue NotImplementedError, StandardError
       false
+    end
+
+    def release_write_lock(cache, key, token)
+      if cache.respond_to?(:compare_and_delete)
+        cache.compare_and_delete(key, token)
+      elsif cache.read(key).to_s == token
+        cache.delete(key)
+      end
+    rescue NotImplementedError, StandardError
+      nil
     end
 
     def next_marker_revision(key)

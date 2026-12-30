@@ -65,7 +65,7 @@ module ForemanHyperv
     end
 
     def fail(scvmm_id, error:, job_id: nil)
-      write_failed(scvmm_id, error: error, job_id: job_id)
+      write_failed!(scvmm_id, error: error, job_id: job_id)
     end
 
     def host_for_wait(scvmm_id)
@@ -183,7 +183,8 @@ module ForemanHyperv
       resource.scvmm_nics.reconcile(host, result)
       result.dig(:vm, :id).presence || row[:id].presence || scvmm_id
     rescue StandardError => e
-      write_failed(scvmm_id, error: ForemanHyperv::Text.sanitize(e.message.to_s.truncate(500)), job_id: job_id)
+      write_failed!(scvmm_id,
+                    error: ForemanHyperv::Text.sanitize(e.message.to_s.truncate(500)), job_id: job_id)
       raise
     end
 
@@ -192,6 +193,13 @@ module ForemanHyperv
       start(vm_id, scvmm_id)
       write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
       vm_id
+    end
+
+    def write_failed!(scvmm_id, error:, job_id:)
+      written = write_failed(scvmm_id, error: error, job_id: job_id)
+      return true if written
+
+      raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'failed')
     end
 
     def write_terminal!(state, scvmm_id, vm_id:, job_id:)

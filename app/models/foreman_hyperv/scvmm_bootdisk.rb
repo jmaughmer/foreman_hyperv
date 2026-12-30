@@ -41,7 +41,7 @@ module ForemanHyperv
 
     def scvmm_bootdisk_ride_check!(vm_id, job_id: nil)
       ready = scvmm_finish_state(vm_id, job_id: job_id)
-      raise ForemanHyperv::OperationRefused, _(SCVMM_NOT_READY_REFUSAL) unless ready
+      raise ForemanHyperv::OperationRefused, _(SCVMM_NOT_READY_REFUSAL) unless ready && ready['state'] == 'ready'
 
       server = ready['server'] || scvmm_bootdisk_probe_machine(vm_id)
       unless server
@@ -149,7 +149,8 @@ module ForemanHyperv
       { 'state' => 'ended' }
     end
 
-    # One check without waiting: the marker when the machine is ready, nil when it is not yet.
+    # One check without waiting: ready and finished are terminal marker results;
+    # failed raises, and a machine fallback answers only for an unscoped rebuild.
     # SCVMM reports a machine off before the job wait has finished it, so while the marker is
     # pending only the marker counts. A rebuild has none, and there a machine that is off is ready.
     def scvmm_finish_state(scvmm_id, probe: true, job_id: nil, marker: nil)
@@ -163,7 +164,7 @@ module ForemanHyperv
         return
       end
       return if marker.present? && job_id.present? && marker['job_id'].to_s != job_id.to_s
-      return marker if marker['state'] == 'ready'
+      return marker if %w[ready finished].include?(marker['state'])
 
       if marker['state'] == 'failed'
         raise ForemanHyperv::OperationRefused.new(SCVMM_FINISH_FAILED_REFUSAL,
@@ -174,7 +175,9 @@ module ForemanHyperv
       return unless server
 
       scvmm_refuse_unusable_machine!(scvmm_id, server)
-      { 'state' => 'ready', 'server' => server } if server.state == :Off && marker['state'] != 'pending'
+      return unless server.state == :Off && job_id.blank? && marker['state'] != 'pending'
+
+      { 'state' => 'ready', 'server' => server }
     end
 
     def scvmm_bootdisk_storage_choices

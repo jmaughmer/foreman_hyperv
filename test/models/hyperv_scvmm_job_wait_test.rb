@@ -201,6 +201,25 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     assert_equal [SCVMM_ID, VM_ID], write[1..2]
   end
 
+  def test_every_job_wait_failure_state_requires_failed_marker_persistence
+    failures = [
+      ->(action) { action.send(:failure_state, { status: 'Failed', job: {} }) },
+      ->(action) { action.send(:job_missing_state) },
+      ->(action) { action.send(:host_missing_state, 3) },
+      ->(action) { action.send(:timed_out_state) }
+    ]
+
+    failures.each do |failure|
+      action = build_action
+      compute = with_compute(ScvmmWaitComputeDouble.new(
+                               job_answer: { id: JOB_ID, status: 'Running' }
+                             ))
+      compute.stubs(:fail).returns(false)
+
+      assert_raises(Foreman::Exception) { failure.call(action) }
+    end
+  end
+
   def test_a_terminal_write_failure_fails_the_wait
     action = build_action
     compute = with_compute(ScvmmWaitComputeDouble.new(

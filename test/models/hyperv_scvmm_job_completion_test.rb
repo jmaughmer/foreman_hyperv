@@ -23,28 +23,37 @@ class ScvmmCompletionCacheFake
   def initialize(events)
     @events = events
     @values = {}
+    @expires_at = {}
     @mutex = Mutex.new
     @atomic_release = true
   end
 
   def read(key)
-    value = @mutex.synchronize { @values[key] }
+    value = @mutex.synchronize do
+      expire_key(key)
+      @values[key]
+    end
     events << :read_marker unless key.end_with?('/lock', '/revision')
     before_lock_read&.call(key) if key.end_with?('/lock')
     value
   end
 
   def write(key, value, expires_in: nil, unless_exist: false, **_opts)
-    _ = expires_in
     before_lock&.call(key, value) if key.end_with?('/lock')
     before_write&.call(key, value)
     before_marker_write&.call(key, value) if value.is_a?(Hash) && value['state']
     return false if value.is_a?(Hash) && value['state'] == failed_terminal_state
 
     written = @mutex.synchronize do
+      expire_key(key)
       next false if unless_exist && @values.key?(key)
 
       @values[key] = value
+      if expires_in
+        @expires_at[key] = Process.clock_gettime(Process::CLOCK_MONOTONIC) + expires_in
+      else
+        @expires_at.delete(key)
+      end
       true
     end
     events << value['state'].to_sym if !key.end_with?('/lock', '/revision') && value.is_a?(Hash)
@@ -53,11 +62,17 @@ class ScvmmCompletionCacheFake
   end
 
   def increment(key, amount = 1, **_opts)
-    @mutex.synchronize { @values[key] = @values.fetch(key, 0).to_i + amount }
+    @mutex.synchronize do
+      expire_key(key)
+      @values[key] = @values.fetch(key, 0).to_i + amount
+    end
   end
 
   def delete(key)
-    @mutex.synchronize { @values.delete(key) }
+    @mutex.synchronize do
+      @values.delete(key)
+      @expires_at.delete(key)
+    end
   end
 
   def compare_and_delete(key, token)
@@ -65,21 +80,35 @@ class ScvmmCompletionCacheFake
     return false unless atomic_release
 
     @mutex.synchronize do
+      expire_key(key)
       next false unless @values[key] == token
 
       @values.delete(key)
+      @expires_at.delete(key)
       true
     end
   end
 
   def expire(key)
-    @mutex.synchronize { @values.delete(key) }
+    @mutex.synchronize do
+      @values.delete(key)
+      @expires_at.delete(key)
+    end
   end
 
   def value
     @mutex.synchronize do
+      @values.each_key { |key| expire_key(key) }
       @values.values.find { |value| value.is_a?(Hash) && value['state'] }
     end
+  end
+
+  def expire_key(key)
+    expires_at = @expires_at[key]
+    return unless expires_at && Process.clock_gettime(Process::CLOCK_MONOTONIC) >= expires_at
+
+    @values.delete(key)
+    @expires_at.delete(key)
   end
 end
 
@@ -309,6 +338,17 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_nil completion.deadline_at(SCVMM_ID)
   end
 
+  def test_a_failed_marker_write_is_mandatory_in_completion_failures
+    completion, fog, = build_completion
+    Rails.cache.failed_terminal_state = 'failed'
+    fog.row_error = Fog::Hyperv::Errors::ServiceError.new('the read dropped')
+
+    error = assert_raises(Foreman::Exception) { finish(completion) }
+
+    assert_includes error.message, 'failed marker'
+    assert_equal 0, fog.call_count(:start_scvmm_vm)
+  end
+
   def test_terminal_failure_marks_the_completion_without_finishing_or_powering
     completion, fog, _resource, _events, cache = build_completion
 
@@ -520,6 +560,33 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'ready', marker['state']
     assert_equal 'job-1', marker['job_id']
     assert_equal VM_ID, marker['vm_id']
+  end
+
+  def test_a_failed_non_cas_replacement_restores_the_pending_marker
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
+    cache.failed_terminal_state = 'ready'
+
+    refute completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
+
+    assert_equal 'pending', completion.marker_snapshot(SCVMM_ID)['state']
+    assert_equal 'job-1', completion.marker_snapshot(SCVMM_ID)['job_id']
+  end
+
+  def test_a_crashed_non_cas_write_lease_expires_and_recovers
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    cache.stubs(:increment).returns(nil)
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
+    marker_key = completion.ready_key(SCVMM_ID)
+    cache.expire("#{marker_key}/lock")
+    cache.write("#{marker_key}/write", 'crashed-writer', unless_exist: true, expires_in: 0.01)
+
+    assert completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
+    assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
   end
 
   def test_a_non_cas_delete_does_not_restore_a_marker_written_by_another_writer
