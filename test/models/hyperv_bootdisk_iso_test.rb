@@ -421,6 +421,17 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_nothing_raised { ForemanHyperv::BootdiskTransfer.discard(staged.nonce) }
   end
 
+  test 'discard removes a legacy JSON receipt left by an earlier version' do
+    staged = ForemanHyperv::BootdiskTransfer.stage(make_iso(Dir.mktmpdir('bd-src')), machine: UUID)
+    receipt = File.join(@staging, "staging-#{staged.nonce}.json")
+    File.write(receipt, '{"nonce":"legacy"}')
+
+    ForemanHyperv::BootdiskTransfer.discard(staged.nonce)
+
+    assert_not File.exist?(receipt)
+    assert_empty Dir.children(@served)
+  end
+
   test 'discard refuses to touch anything a nonce-shaped name does not cover' do
     File.write(File.join(@served, '..iso'), 'x')
     ForemanHyperv::BootdiskTransfer.discard('..')

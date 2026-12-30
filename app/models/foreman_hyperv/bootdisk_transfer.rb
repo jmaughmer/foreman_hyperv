@@ -74,8 +74,10 @@ module ForemanHyperv
         return unless n.match?(/\A[0-9a-f]{32}\z/)
 
         served = served_root!
+        staging = staging_root!
         begin
           FileUtils.rm_f(File.join(served, "#{n}.iso"))
+          FileUtils.rm_f(File.join(staging, "staging-#{n}.json"))
         rescue StandardError
           nil
         end
