@@ -391,6 +391,19 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-new', cache.value['job_id']
   end
 
+  def test_an_unscoped_finish_rejects_a_tagged_marker_from_another_job
+    completion, fog, _resource, _events, cache = build_completion
+    completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-other')
+
+    error = assert_raises(Foreman::Exception) { finish(completion, job_id: nil) }
+
+    assert_includes error.message, 'stale'
+    assert_equal 0, fog.call_count(:get_scvmm_vm)
+    assert_equal 0, fog.call_count(:finish_scvmm_vm)
+    assert_equal 0, fog.call_count(:start_scvmm_vm)
+    assert_equal 'job-other', cache.value['job_id']
+  end
+
   def test_a_new_pending_marker_replaces_the_previous_job_marker
     completion, = build_completion
     completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)

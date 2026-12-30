@@ -53,7 +53,7 @@ module ForemanHyperv
     def finish(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, job_id: nil, settings: {})
       marker = marker_snapshot(scvmm_id)
       matching_marker = marker_matches_job?(marker, job_id)
-      if marker['job_id'].present? && !matching_marker
+      if marker['job_id'].present? && (job_id.blank? || !matching_marker)
         raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'stale')
       end
       return marker['vm_id'] if ready?(marker) && matching_marker
