@@ -94,7 +94,8 @@ module ForemanHyperv
         # The lease can expire while this writer is between its checks and
         # the write. The write helper checks both fences again.
         fence = { lock_key: lock_key, token: token, revision: revision }
-        write_marker_value(key, current, marker, expires_in, fence)
+        written = write_marker_value(key, current, marker, expires_in, fence)
+        written && !fenced_marker_write?(key, marker, fence)
       ensure
         release_marker_lock(lock_key, token)
       end
@@ -169,11 +170,9 @@ module ForemanHyperv
     end
 
     def release_write_lock(cache, key, token)
-      if cache.respond_to?(:compare_and_delete)
-        cache.compare_and_delete(key, token)
-      elsif cache.read(key).to_s == token
-        cache.delete(key)
-      end
+      # Without compare-and-delete, a read/delete release can remove a
+      # replacement owner's lease. Leave that lease to expire instead.
+      cache.compare_and_delete(key, token) if cache.respond_to?(:compare_and_delete)
     rescue NotImplementedError, StandardError
       nil
     end
@@ -224,12 +223,35 @@ module ForemanHyperv
     end
 
     def release_marker_lock(key, token)
+      release_write_lock(Rails.cache, key, token)
+    end
+
+    # A writer whose lease was replaced must not leave its marker behind.
+    # An expired lease with no replacement is still a successful write.
+    def fenced_marker_write?(key, marker, fence)
+      replaced = replacement_lock?(fence)
+      return false unless replaced || stale_marker_revision?(key, fence[:revision])
+
+      # Leave the key absent for a replacement writer instead of restoring
+      # the old marker underneath it. An absent marker fails closed.
+      delete_marker_write(key, marker)
+      true
+    end
+
+    def replacement_lock?(fence)
+      owner = Rails.cache.read(fence[:lock_key])
+      owner.present? && owner.to_s != fence[:token].to_s
+    rescue NotImplementedError, StandardError
+      true
+    end
+
+    def delete_marker_write(key, marker)
       cache = Rails.cache
-      # Rails.cache has no portable compare-and-delete. Stores without it
-      # retain the lease until expiry, so an old owner can never delete a
-      # replacement owner's lock. A cache with atomic compare-and-delete can
-      # release immediately without introducing a read/delete race.
-      cache.compare_and_delete(key, token) if cache.respond_to?(:compare_and_delete)
+      if cache.respond_to?(:compare_and_delete)
+        cache.compare_and_delete(key, marker)
+      elsif (cache.read(key) || {}) == marker
+        cache.delete(key)
+      end
     rescue NotImplementedError, StandardError
       nil
     end

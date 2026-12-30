@@ -376,6 +376,18 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
   end
 
+  def test_a_stale_job_is_refused_before_finish_machine
+    completion, fog, _resource, _events, cache = build_completion
+    completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 600)
+
+    assert_raises(Foreman::Exception) { finish(completion, job_id: 'job-old') }
+
+    assert_equal 0, fog.call_count(:get_scvmm_vm)
+    assert_equal 0, fog.call_count(:finish_scvmm_vm)
+    assert_equal 0, fog.call_count(:start_scvmm_vm)
+    assert_equal 'job-new', cache.value['job_id']
+  end
+
   def test_a_new_pending_marker_replaces_the_previous_job_marker
     completion, = build_completion
     completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
@@ -505,6 +517,26 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     completion.send(:release_marker_lock, lock_key, 'old-owner')
 
     assert_equal 'new-owner', cache.read(lock_key)
+  end
+
+  def test_non_cas_release_does_not_delete_a_replacement_lease
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    lock_key = "#{completion.ready_key(SCVMM_ID)}/write"
+    cache.write(lock_key, 'old-owner', unless_exist: true)
+    cache.before_lock_read = lambda do |key|
+      next unless key == lock_key
+
+      cache.before_lock_read = nil
+      cache.expire(lock_key)
+      cache.write(lock_key, 'replacement-owner', unless_exist: true)
+    end
+
+    completion.send(:release_write_lock, cache, lock_key, 'old-owner')
+    cache.before_lock_read = nil
+
+    assert cache.read(lock_key), 'the replacement lease was deleted'
   end
 
   def test_a_writer_is_fenced_when_its_lease_expires_before_the_write
@@ -694,6 +726,50 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
   ensure
     release_old_write << true if old_thread&.alive?
     [old_thread, new_thread].compact.each(&:join)
+  end
+
+  def test_reversed_interleaving_cannot_leave_an_older_final_marker
+    completion, _fog, resource, = build_completion
+    cache = Rails.cache
+    worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
+    completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    lock_key = "#{completion.ready_key(SCVMM_ID)}/lock"
+    old_write = Queue.new
+    new_write = Queue.new
+    old_done = Queue.new
+    release_old = Queue.new
+    release_new = Queue.new
+    new_thread = nil
+    cache.before_write = lambda do |_key, value|
+      next unless value.is_a?(Hash) && value['state'] == 'ready'
+
+      if value['job_id'] == 'job-old'
+        old_write << true
+        cache.expire(lock_key)
+        new_thread = Thread.new { worker.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new') }
+        release_old.pop
+      elsif value['job_id'] == 'job-new'
+        new_write << true
+        release_new.pop
+      end
+    end
+    old_thread = Thread.new { old_done << completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old') }
+
+    begin
+      Timeout.timeout(1) { old_write.pop }
+      Timeout.timeout(1) { new_write.pop }
+      release_old << true
+      Timeout.timeout(1) { old_done.pop }
+      release_new << true
+    ensure
+      release_old << true if old_thread&.alive?
+      release_new << true if new_thread&.alive?
+      [old_thread, new_thread].compact.each(&:join)
+    end
+
+    marker = completion.marker_snapshot(SCVMM_ID)
+    assert_equal 'ready', marker['state']
+    assert_equal 'job-new', marker['job_id']
   end
 
   def test_host_and_error_methods_keep_their_public_boundary
