@@ -1,4 +1,4 @@
-## v0.3.0
+## v0.3.0 2026-12-30
 
 ### Upgrade notes
 
@@ -33,7 +33,7 @@
 - API answers for the networks and clusters of a compute resource, the switches of each
   host, and the SCVMM fabric.
 - `hyperv_keep_session`, off by default, keeps a WinRM session open between requests.
-- Support for Foreman 5.0, and a template for translations.
+- Support for Foreman 5.0.
 
 ### Changed
 
@@ -46,17 +46,17 @@
 - Invalid machine settings are refused before the machine is changed. This covers
   identifiers, names, dynamic memory limits, VLAN IDs, and making a disk smaller.
 - The form offers only the switches that the chosen host has.
-- The Hosts page reads the power state of all machines on a node at once.
+- The Hosts page remains responsive when a cluster contains many machines.
 
 ### Fixed
 
-- Start a new machine when "Power ON this machine" is set. It always stayed off.
+- A new machine starts when "Power ON this machine" is set.
 - Choose the generation of a machine from its firmware, and do not offer UEFI for a
   BIOS machine.
 - Write a MAC address that is entered in Foreman to the network adapter.
 - Make reset, power cycle and forced power off work, and let a soft reboot shut down
   the operating system first.
-- Show Hyper-V compute resources in the API. The request failed.
+- Show Hyper-V compute resources in the API.
 - Report an error when a compute resource cannot be reached, instead of saving it
   without a word.
 - Show machines that have no network adapter.

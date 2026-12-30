@@ -5,8 +5,8 @@ require 'test_helper'
 # The gemspec is the deployment contract, and its bounds decide what a bare
 # Foreman can boot, what fog a deploy resolves, and what the gem ships:
 # BootdiskPull < ::Actions::Base is eager-loaded, so an undeclared
-# foreman-tasks is a NameError at boot; the fog bound must accept the lab's
-# SHA prereleases and refuse both the 0.2.x era and any future 1.x; and the
+# foreman-tasks is a NameError at boot; the fog bound must accept the 0.3 and
+# 0.4 lines and refuse both the 0.2.x era and any future 1.x; and the
 # addressing-boundary doc must ride spec.files for the README link to resolve
 # in a gem install. These pin what the constraints ACCEPT and REFUSE, not the
 # version numbers — the numbers move, the shapes are the contract.
@@ -38,20 +38,15 @@ class GemspecDependenciesTest < ActiveSupport::TestCase
                'the light boot-disk path renders through ForemanBootdisk::ISOGenerator'
   end
 
-  test 'the fog bound accepts the lab prereleases and refuses the eras before and after' do
+  test 'the fog bound accepts the 0.3 and 0.4 lines and refuses other releases' do
     requirement = dependency('fog-hyperv').requirement
 
-    assert requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a1b2c3d')),
-           'the lab serves SHA prereleases; a bound that refuses them unresolves every deploy'
-    assert requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a0d94d1c')),
-           'a sha led by 0 canonicalizes to a lone 0 segment; an over-tight floor refuses it ' \
-           'and foreman will not boot on the conflict'
-    assert requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a0a0b123')),
-           'the hex suffix splits at digit/letter boundaries; an over-tight floor loses to the ' \
-           'mixed-corner sha and foreman refuses to boot on the conflict'
+    refute requirement.satisfied_by?(Gem::Version.new('0.3.0.pre.a1b2c3d')),
+           'the published bound starts at the final 0.3.0 release'
     assert requirement.satisfied_by?(Gem::Version.new('0.3.0'))
+    assert requirement.satisfied_by?(Gem::Version.new('0.4.0'))
+    assert requirement.satisfied_by?(Gem::Version.new('0.4.9'))
     refute requirement.satisfied_by?(Gem::Version.new('0.2.2')), 'the 0.2.x era lacks the contract these fixes ride'
-    refute requirement.satisfied_by?(Gem::Version.new('0.4.0'))
     refute requirement.satisfied_by?(Gem::Version.new('1.0.0')), 'an unbounded fog would one day resolve a 1.x'
   end
 
