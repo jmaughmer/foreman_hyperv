@@ -27,6 +27,10 @@ module ForemanHyperv
          'before the failed step is already on the machine; the host\'s edit or the VMM ' \
          'console finishes the rest.')
 
+    SCVMM_TERMINAL_WRITE_REFUSAL =
+      N_('The SCVMM job completed, but its %{state} marker could not be written; ' \
+         'the job wait cannot report success.')
+
     def initialize(compute_resource)
       @resource = compute_resource
     end
@@ -53,9 +57,9 @@ module ForemanHyperv
 
       vm_id = finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
                                        job_id: job_id, settings: settings)
-      write_finished(scvmm_id, vm_id: vm_id, job_id: job_id) if start_after
+      write_terminal!('finished', scvmm_id, vm_id: vm_id, job_id: job_id) if start_after
       start(vm_id, scvmm_id) if start_after
-      write_ready(scvmm_id, vm_id: vm_id, job_id: job_id)
+      write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
       vm_id
     end
 
@@ -81,13 +85,6 @@ module ForemanHyperv
     def deadline_at(scvmm_id)
       marker = read_ready(scvmm_id)
       marker['deadline_at'] if marker.is_a?(Hash)
-    end
-
-    # One snapshot of the job a boot-disk pull is waiting for. Failed and ready
-    # markers do not describe a job that is still pending.
-    def pending_job(scvmm_id)
-      marker = read_ready(scvmm_id)
-      marker if marker.is_a?(Hash) && marker['state'] == 'pending'
     end
 
     # A new job replaces the previous marker so a transfer cannot keep waiting on it.
@@ -236,8 +233,19 @@ module ForemanHyperv
     def finish_interrupted(marker, scvmm_id, job_id:)
       vm_id = marker['vm_id']
       start(vm_id, scvmm_id)
-      write_ready(scvmm_id, vm_id: vm_id, job_id: job_id)
+      write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
       vm_id
+    end
+
+    def write_terminal!(state, scvmm_id, vm_id:, job_id:)
+      written = if state == 'finished'
+                  write_finished(scvmm_id, vm_id: vm_id, job_id: job_id)
+                else
+                  write_ready(scvmm_id, vm_id: vm_id, job_id: job_id)
+                end
+      return if written
+
+      raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: state)
     end
 
     def start(vm_id, scvmm_id)
@@ -295,7 +303,10 @@ module ForemanHyperv
       if cache.respond_to?(:compare_and_delete)
         return false unless current.empty? || cache.compare_and_delete(key, current)
       else
-        return false unless current.empty?
+        # Without compare-and-delete, remove the old value before the
+        # unless_exist write. A replacement writer that won the expired lease
+        # therefore remains in place instead of being overwritten by this one.
+        cache.delete(key) unless current.empty?
       end
 
       cache.write(key, marker, expires_in: expires_in, unless_exist: true)

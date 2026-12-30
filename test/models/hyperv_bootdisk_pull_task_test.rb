@@ -154,22 +154,6 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     action.plan(7, 'key', 'token')
   end
 
-  def test_plan_does_not_capture_the_handoffs_stale_terminal_identity
-    ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID,
-               handoff_terminal: { 'state' => 'failed', 'job_id' => 'job-old' } }
-    ride = stub
-    ride.stubs(:claimed).returns(ticket)
-    ride.stubs(:canonical_id).returns(SCVMM_ID)
-    completion = stub(marker_snapshot: { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'failed' })
-    resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
-    ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
-    action = ForemanHyperv::BootdiskPull.allocate
-
-    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token')
-
-    action.plan(7, 'key', 'token')
-  end
-
   def test_plan_keeps_the_explicit_create_job_identity
     ticket_deadline = Time.now.to_i + 600
     ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID, job_id: 'job-create', deadline_at: ticket_deadline }

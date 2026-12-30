@@ -201,6 +201,18 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     assert_equal [SCVMM_ID, VM_ID], write[1..2]
   end
 
+  def test_a_terminal_write_failure_fails_the_wait
+    action = build_action
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' }
+                           ))
+    compute.stubs(:finish).raises(Foreman::Exception, 'terminal marker write failed')
+
+    error = assert_raises(Foreman::Exception) { action.run }
+
+    assert_equal 'terminal marker write failed', error.message
+  end
+
   # The post-create settings ride the payload: the cloud the create rates with
   # but cannot assign, the HA ask, and the ordered preferred owners — the
   # finisher's Set- step carries them. The read is key-indifferent, so either

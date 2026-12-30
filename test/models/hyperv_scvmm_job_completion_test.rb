@@ -16,7 +16,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 class ScvmmCompletionCacheFake
   attr_reader :events
-  attr_accessor :before_write, :after_write, :before_lock, :before_marker_write, :atomic_release
+  attr_accessor :before_write, :after_write, :before_lock, :before_marker_write, :atomic_release,
+                :failed_terminal_state
 
   def initialize(events)
     @events = events
@@ -36,6 +37,8 @@ class ScvmmCompletionCacheFake
     before_lock&.call(key, value) if key.end_with?('/lock')
     before_write&.call(key, value)
     before_marker_write&.call(key, value) if value.is_a?(Hash) && value['state']
+    return false if value.is_a?(Hash) && value['state'] == failed_terminal_state
+
     written = @mutex.synchronize do
       next false if unless_exist && @values.key?(key)
 
@@ -56,6 +59,7 @@ class ScvmmCompletionCacheFake
   end
 
   def compare_and_delete(key, token)
+    return false if failed_terminal_state
     return false unless atomic_release
 
     @mutex.synchronize do
@@ -489,6 +493,30 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
     assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
     assert_equal 'pending', cache.value['state']
+  end
+
+  def test_a_cache_without_compare_and_delete_replaces_an_ordinary_pending_marker
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
+
+    assert completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
+    assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
+  end
+
+  def test_a_failed_terminal_write_does_not_return_success_with_a_pending_marker
+    { 'finished' => true, 'ready' => false }.each do |state, start_after|
+      completion, fog, = build_completion
+      completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
+      Rails.cache.failed_terminal_state = state
+
+      error = assert_raises(Foreman::Exception) { finish(completion, start_after: start_after) }
+
+      assert_includes error.message, "#{state} marker"
+      assert_equal 'pending', completion.marker_snapshot(SCVMM_ID)['state']
+      assert_equal 0, fog.call_count(:start_scvmm_vm)
+    end
   end
 
   def test_a_cache_without_compare_and_delete_fails_closed_when_the_lease_is_lost
