@@ -99,9 +99,11 @@ module ForemanHyperv
     end
 
     def bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id)
+      scvmm_id = bootdisk_ride.canonical_id(vm_id)
+      deadline_at = scvmm_job_completion.deadline_at(scvmm_id)
       { vm_id: vm_id, scvmm_id: vm_id, storage_id: storage_id.presence,
         iso_filename: File.basename(isofile), url: staged.url, nonce: staged.nonce,
-        sha256: staged.sha256, bytes: staged.bytes }
+        sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at }.compact
     end
 
     # One look for the waiting task, in plain values. The transfer makes the same check when it
@@ -116,7 +118,9 @@ module ForemanHyperv
       probe = now - last['probed_at'].to_i >= SCVMM_FALLBACK_PROBE_INTERVAL
       return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe)
 
-      deadline = scvmm_job_completion.deadline_at(scvmm_id) || last['deadline_at']
+      # The ticket keeps the original deadline after the pending marker expires.
+      # With no deadline at all, retain the rebuild fallback.
+      deadline = scvmm_job_completion.deadline_at(scvmm_id) || last['deadline_at'] || ticket[:deadline_at]
       deadline ||= now + effective_scvmm_job_timeout
       return { 'state' => 'ended' } if now >= deadline + SCVMM_FINISH_WAIT_SLACK
 

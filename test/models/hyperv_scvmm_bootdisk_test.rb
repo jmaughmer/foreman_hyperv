@@ -494,12 +494,13 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   # The handoff's frozen shape: the create-time identity, the staged bytes,
   # and NOTHING resolved — the pull derives the placement (root/target/node)
   # after the marker says the machine exists.
-  def stage_ticket(vm_id: UUID, **ride)
+  def stage_ticket(vm_id: UUID, deadline_at: nil, **ride)
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
     File.binwrite(iso, 'ISO-PAYLOAD')
     staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: vm_id)
-    @claim = seed_ride(vm_id, { scvmm_id: vm_id, iso_filename: ISO_NAME, url: staged.url, nonce: staged.nonce,
-                                sha256: staged.sha256, bytes: staged.bytes }, **ride)
+    attributes = { scvmm_id: vm_id, iso_filename: ISO_NAME, url: staged.url, nonce: staged.nonce,
+                   sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at }.compact
+    @claim = seed_ride(vm_id, attributes, **ride)
     staged
   end
 
@@ -810,15 +811,26 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   end
 
   # A resource with a staged transfer and one machine; the marker is what the job wait has written.
-  def waiting_cr(marker, state: :Off, status: 'PowerOff')
+  def waiting_cr(marker, state: :Off, status: 'PowerOff', **ride)
     cr, control = build_cr
     build_ride(cr)
     machine = TestSupport::ScvmmBootdiskMachineDouble.new(UUID, control: control, state: state, scvmm_status: status)
     cr.stubs(:find_real_vm_by_uuid).returns(machine)
     cr.scvmm_job_completion.stubs(:read_ready).returns(marker)
     cr.expects(:sleep).never
-    stage_ticket
+    stage_ticket(**ride)
     cr
+  end
+
+  def test_the_handoff_freezes_the_pending_job_deadline_in_the_ticket
+    cr, = build_cr
+    deadline = Time.now.to_i + 600
+    cr.scvmm_job_completion.stubs(:deadline_at).with(UUID).returns(deadline)
+    staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
+
+    payload = cr.bootdisk_scvmm_ticket_payload(ISO_NAME, UUID, staged, nil)
+
+    assert_equal deadline, payload[:deadline_at]
   end
 
   def test_the_wait_goes_on_while_the_marker_is_pending_though_the_machine_is_off
@@ -853,6 +865,26 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
       assert_equal first['deadline_at'], wait_state(cr, first)['deadline_at']
       travel_to Time.zone.at(first['deadline_at'] + ForemanHyperv::ScvmmBootdisk::SCVMM_FINISH_WAIT_SLACK)
       assert_equal 'ended', wait_state(cr, first)['state']
+    end
+  end
+
+  def test_the_wait_uses_the_ticket_deadline_after_the_marker_expires
+    freeze_time do
+      deadline = Time.now.to_i - ForemanHyperv::ScvmmBootdisk::SCVMM_FINISH_WAIT_SLACK
+      cr = waiting_cr(nil, state: :Running, status: 'Running', deadline_at: deadline)
+
+      assert_equal 'ended', wait_state(cr)['state'],
+                   'an expired marker cannot start a fresh full timeout'
+    end
+  end
+
+  def test_the_wait_keeps_the_original_deadline_after_the_marker_disappears
+    freeze_time do
+      cr = waiting_cr(pending_marker(600), state: :Running, status: 'Running')
+      first = wait_state(cr)
+      cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
+
+      assert_equal first['deadline_at'], wait_state(cr, first)['deadline_at']
     end
   end
 

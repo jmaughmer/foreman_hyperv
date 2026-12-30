@@ -12,7 +12,10 @@ module ForemanHyperv
       # plan_self is what puts a RUN step in the execution plan. An override
       # that only stores the input leaves the plan with meta steps alone: the
       # task "succeeds" in milliseconds having transferred nothing.
-      plan_self(cr_id: cr_id, ticket_key: ticket_key, claim_token: claim_token)
+      planned_input = { cr_id: cr_id, ticket_key: ticket_key, claim_token: claim_token }
+      deadline_at = planned_deadline_at(cr_id, ticket_key, claim_token)
+      planned_input[:deadline_at] = deadline_at if deadline_at
+      plan_self(planned_input)
     end
 
     def run(event = nil)
@@ -30,7 +33,7 @@ module ForemanHyperv
     end
 
     def invoke_external_task
-      compute_resource.bootdisk_wait_state(input[:ticket_key], input[:claim_token], external_task)
+      compute_resource.bootdisk_wait_state(input[:ticket_key], input[:claim_token], wait_state)
     end
     alias poll_external_task invoke_external_task
 
@@ -54,6 +57,26 @@ module ForemanHyperv
 
     def compute_resource
       @compute_resource ||= ::ComputeResource.unscoped.find(input[:cr_id])
+    end
+
+    # Keep the job's absolute deadline in the task, not in a marker that can expire.
+    def planned_deadline_at(cr_id, ticket_key, claim_token)
+      resource = ::ComputeResource.unscoped.find(cr_id)
+      return unless resource.respond_to?(:scvmm_management?) && resource.scvmm_management?
+
+      ticket = resource.bootdisk_ride.claimed(ticket_key, claim_token)
+      return unless ticket
+
+      scvmm_id = resource.bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
+      resource.scvmm_job_completion.deadline_at(scvmm_id) || ticket[:deadline_at]
+    rescue StandardError
+      nil
+    end
+
+    def wait_state
+      state = (external_task || {}).dup
+      state['deadline_at'] = input[:deadline_at] if input[:deadline_at]
+      state
     end
   end
 end

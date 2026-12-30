@@ -121,6 +121,37 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     end
   end
 
+  def test_plan_freezes_the_pending_job_deadline_in_the_task_input
+    deadline = Time.now.to_i + 600
+    ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID }
+    ride = stub
+    ride.stubs(:claimed).returns(ticket)
+    ride.stubs(:canonical_id).returns(SCVMM_ID)
+    completion = stub(deadline_at: deadline)
+    resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
+    ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
+    action = ForemanHyperv::BootdiskPull.allocate
+
+    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token',
+                                    deadline_at: deadline)
+
+    action.plan(7, 'key', 'token')
+  end
+
+  def test_the_poll_passes_the_planned_deadline_to_the_wait
+    deadline = Time.now.to_i + 600
+    action = ForemanHyperv::BootdiskPull.allocate
+    action.stubs(:input).returns(ticket_key: 'key', claim_token: 'token', deadline_at: deadline)
+    action.stubs(:external_task).returns({})
+    resource = mock
+    resource.expects(:bootdisk_wait_state).with do |key, token, state|
+      key == 'key' && token == 'token' && state['deadline_at'] == deadline
+    end.returns({ 'state' => 'waiting' })
+    action.stubs(:compute_resource).returns(resource)
+
+    action.invoke_external_task
+  end
+
   def assert_claim_is_live_in(task_state)
     Rails.stubs(:cache).returns(TestSupport::FakeCacheStore.new)
     seed_ride(SCVMM_ID, task_id: 'task-1')
