@@ -168,18 +168,27 @@ module ForemanHyperv
     end
 
     def finish_payload(row, scvmm_id, interfaces, settings)
-      pool = settings[:default_mac_pool]
-      {
+      adapter_rows = finish_adapter_rows(interfaces)
+      payload = {
         id: row[:id].presence || scvmm_id,
         scvmm_id: row[:scvmm_id].presence || scvmm_id,
-        network_adapters: finish_adapter_rows(interfaces),
-        avoid_macs: pool ? resource.scvmm_nics.macs_to_avoid([{ mac_address_pool: pool }]) : []
-      }.merge(settings.compact)
+        network_adapters: adapter_rows,
+        existing_adapter_ids: Array(settings[:existing_adapter_ids])
+      }.merge(settings.except(:avoid_macs, :existing_adapter_ids).compact)
+      payload[:avoid_macs] = finish_avoid_macs(adapter_rows, settings)
+      payload
     end
 
     private
 
     attr_reader :resource
+
+    def finish_avoid_macs(adapter_rows, settings)
+      pool_rows = adapter_rows.map { |row| { mac_address_pool: row[:mac_address_pool] } }
+      default_pool = settings[:default_mac_pool]
+      pool_rows << { mac_address_pool: default_pool } if default_pool
+      (Array(settings[:avoid_macs]) + resource.scvmm_nics.macs_to_avoid(pool_rows)).uniq
+    end
 
     def client
       resource.client

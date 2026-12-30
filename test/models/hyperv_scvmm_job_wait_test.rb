@@ -255,6 +255,25 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     assert_equal true, settings[:tpm_enabled]
   end
 
+  def test_placement_and_mac_payload_survive_serialization
+    payload = {
+      'host_group' => 'group-1', 'default_mac_pool' => 'pool-1',
+      'avoid_macs' => ['00:16:d3:cc:00:1a'], 'existing_adapter_ids' => ['template-adapter']
+    }
+    action = build_action(post_create_payload: payload)
+    compute = with_compute(ScvmmWaitComputeDouble.new(
+                             job_answer: { id: JOB_ID, status: 'Completed' }, finish: VM_ID
+                           ))
+
+    action.run
+
+    settings = compute.calls_for(:finish_job_wait).first[2][:settings]
+    assert_equal 'group-1', settings[:host_group]
+    assert_equal 'pool-1', settings[:default_mac_pool]
+    assert_equal ['00:16:d3:cc:00:1a'], settings[:avoid_macs]
+    assert_equal ['template-adapter'], settings[:existing_adapter_ids]
+  end
+
   def test_a_succeed_with_info_job_is_a_terminal_success
     action = build_action
     with_compute(ScvmmWaitComputeDouble.new(

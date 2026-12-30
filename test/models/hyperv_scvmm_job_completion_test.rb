@@ -46,7 +46,7 @@ end
 
 class ScvmmCompletionFogFake
   attr_accessor :finish_answer, :job_answer, :start_error, :row_error
-  attr_reader :events
+  attr_reader :events, :finish_kwargs
 
   def initialize(events, row)
     @events = events
@@ -72,7 +72,8 @@ class ScvmmCompletionFogFake
     answer
   end
 
-  def finish_scvmm_vm(**_kwargs)
+  def finish_scvmm_vm(**kwargs)
+    @finish_kwargs = kwargs
     record(:finish_scvmm_vm)
     raise finish_answer if finish_answer.is_a?(Exception)
 
@@ -99,7 +100,7 @@ class ScvmmCompletionFogFake
 end
 
 class ScvmmCompletionResourceFake
-  attr_reader :client, :events
+  attr_reader :client, :events, :avoid_rows
 
   def initialize(client, events)
     @client = client
@@ -135,7 +136,12 @@ class ScvmmCompletionResourceFake
   end
 
   def create_children(rows)
-    rows.map { |row| [row, 0] }
+    rows.map { |row| [{ mac_address_pool: row[:mac_address_pool_id] }, 0] }
+  end
+
+  def macs_to_avoid(rows)
+    @avoid_rows = rows
+    ['00:16:d3:cc:00:02']
   end
 
   def reconcile(_host, _result)
@@ -175,9 +181,10 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     [ForemanHyperv::ScvmmJobCompletion.new(resource), fog, resource, events, cache]
   end
 
-  def finish(completion, start_after: true)
+  def finish(completion, start_after: true, interfaces: [], settings: {})
     completion.finish(
-      SCVMM_ID, start_after: start_after, interfaces: [], host_expected: false, vm_name: 'vm-1.example.com'
+      SCVMM_ID, start_after: start_after, interfaces: interfaces, host_expected: false,
+                vm_name: 'vm-1.example.com', settings: settings
     )
   end
 
@@ -321,5 +328,33 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 1, events.count(:nics)
     assert_equal 1, events.count(:power_states_dropped)
     assert_equal 'ready', cache.value['state']
+  end
+
+  def test_the_finish_payload_combines_default_and_requested_pool_avoidance
+    completion, fog, resource, = build_completion
+
+    finish(completion,
+           interfaces: [{ vm_network_id: 'net-1', mac_address_pool_id: 'row-pool' }],
+           settings: { host_group: 'group-1', default_mac_pool: 'default-pool',
+                       avoid_macs: ['00:16:d3:cc:00:01'], existing_adapter_ids: ['template-adapter'] })
+
+    kwargs = fog.finish_kwargs
+    assert_equal 'group-1', kwargs[:host_group]
+    assert_equal 'default-pool', kwargs[:default_mac_pool]
+    assert_equal ['template-adapter'], kwargs[:existing_adapter_ids]
+    assert_equal [{ mac_address_pool: 'row-pool' }, { mac_address_pool: 'default-pool' }], resource.avoid_rows
+    assert_equal ['00:16:d3:cc:00:01', '00:16:d3:cc:00:02'], kwargs[:avoid_macs]
+  end
+
+  def test_the_finish_payload_avoids_a_requested_row_pool_without_a_default_pool
+    completion, fog, resource, = build_completion
+
+    finish(completion, interfaces: [{ vm_network_id: 'net-1', mac_address_pool_id: 'row-pool' }])
+
+    kwargs = fog.finish_kwargs
+    assert_not kwargs.key?(:default_mac_pool)
+    assert_empty kwargs[:existing_adapter_ids]
+    assert_equal [{ mac_address_pool: 'row-pool' }], resource.avoid_rows
+    assert_equal ['00:16:d3:cc:00:02'], kwargs[:avoid_macs]
   end
 end

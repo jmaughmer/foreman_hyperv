@@ -33,6 +33,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   VM_GUID = '6cc7ff7b-2d34-4b52-8f97-5f0fef77e04e'
   SCVMM_ID = '0f9e8d7c-6b5a-4938-2c1b-0a9f8e7d6c5b'
   CLOUD_ID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+  GROUP_ID = '8b9c0d1e-2f3a-4b4c-5d6e-7f8091a2b3c4'
   NETWORK_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
   OTHER_NETWORK_ID = '1b3c5d7e-9f0a-4c2b-1d3e-5f7a9b1c3d5e'
   SUBNET_ID = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
@@ -42,6 +43,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
   PORT_CLASS_ID = '4d5e6f7a-8b9c-4d0e-1f2a-3b4c5d6e7f80'
   OTHER_PORT_CLASS_ID = '4e6f8a0b-9c1d-4e2f-3a4b-5c6d7e8f9012'
   MAC_POOL_ID = '5e6f7a8b-9c0d-4e1f-2a3b-4c5d6e7f8091'
+  MAC_POOL_2_ID = '6e7f8091-a2b3-4c4d-5e6f-708192a3b4c5'
   TEMPLATE_ID = '4c5d6e7f-8091-4a2b-3c4d-5e6f708192a3'
   PROFILE_ID = '5d6e7f80-91a2-4b3c-4d5e-6f708192a3b4'
   IP_POOL_ID = '6f7a8b9c-0d1e-4f2a-3b4c-5d6e7f8091a2'
@@ -547,6 +549,42 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     assert_equal ['00:16:d3:cc:00:1a'], known_macs_sent({ mac_address_pool_id: MAC_POOL_ID }, range)
   end
 
+  def test_the_handoff_carries_host_group_default_pool_and_all_pool_avoidance
+    fabric = {
+      scvmm_host_groups: [{ id: GROUP_ID, name: 'Lab', path: 'Lab' }],
+      scvmm_hosts: [{ id: 'h-1', name: 'node1', host_group_id: GROUP_ID }],
+      scvmm_vm_templates: [{ id: TEMPLATE_ID }],
+      scvmm_mac_pools: [
+        { id: MAC_POOL_ID, name: 'default-pool', available_addresses: 100, host_group_ids: [GROUP_ID],
+          mac_address_range_start: '00:16:D3:CC:00:00', mac_address_range_end: '00:16:D3:CC:FF:FF' },
+        { id: MAC_POOL_2_ID, name: 'row-pool', available_addresses: 100,
+          mac_address_range_start: '00:16:D3:DD:00:00', mac_address_range_end: '00:16:D3:DD:FF:FF' }
+      ]
+    }
+    chosen = { index: 0, mac_address: '0016D3DD001A', mac_address_pool_id: MAC_POOL_2_ID }
+    cr = build_scvmm_cr({ new_scvmm_vm: completed_answer.merge(chosen_macs: [chosen]) }, fabric)
+    relation = stub('nic-relation')
+    relation.stubs(:not).returns(relation)
+    relation.stubs(:pluck).returns(['00:16:d3:cc:00:1a', '00:16:d3:dd:00:1a', '00:16:d3:ee:00:1a'])
+    Nic::Base.stubs(:where).returns(relation)
+    input = nil
+    ForemanTasks.expects(:async_task).with do |klass, wait_input|
+      input = wait_input
+      klass == ForemanHyperv::ScvmmJobWait
+    end
+
+    cr.create_vm(create_attrs({ vm_network_id: NETWORK_ID, mac_address_pool_id: MAC_POOL_2_ID },
+                              vm_template_id: TEMPLATE_ID, cloud_id: nil,
+                              host_group_id: GROUP_ID, vm_host: 'node1'))
+
+    expected = ['00:16:d3:cc:00:1a', '00:16:d3:dd:00:1a']
+    assert_equal expected, cr.client.last_kwargs(:new_scvmm_vm)[:avoid_macs]
+    assert_equal GROUP_ID, input[:post_create_payload][:host_group]
+    assert_equal MAC_POOL_ID, input[:post_create_payload][:default_mac_pool]
+    assert_equal expected, input[:post_create_payload][:avoid_macs]
+    assert_equal chosen[:mac_address], input[:interfaces].first[:chosen_mac]
+  end
+
   # The create's own MAC answers pin the wire row that composed each child:
   # the answer's index counts children, and the host-side write-back lands
   # the MACs on Foreman's NICs from the pinned positions.
@@ -858,12 +896,12 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
   end
 
-  def test_the_finisher_gets_no_default_pool_when_nothing_brings_an_adapter
+  def test_the_finisher_gets_row_pool_avoidance_without_a_default_pool
     kwargs = finish_kwargs_for({})
 
     assert_equal EXPLICIT_MAC, kwargs[:network_adapters].first[:mac_address]
     assert_not kwargs.key?(:default_mac_pool)
-    assert_empty kwargs[:avoid_macs]
+    assert_equal ['00:16:d3:cc:00:1a'], kwargs[:avoid_macs]
   end
 
   def test_a_template_create_works_without_a_usable_pool

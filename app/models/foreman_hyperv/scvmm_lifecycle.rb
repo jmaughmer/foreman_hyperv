@@ -63,9 +63,9 @@ module ForemanHyperv
       interfaces = scvmm_nics.create_rows(nested_attributes_for(:interfaces, attr[:interfaces_attributes]), attr)
       volumes = scvmm_validate_volumes(attr)
       # Read before the create, because a failed read must not lose track of a new machine.
-      post_create = scvmm_post_create_payload(attr)
+      post_create = scvmm_post_create_payload(attr, interfaces)
 
-      answer = scvmm_compound_create(attr, interfaces, volumes)
+      answer = scvmm_compound_create(attr, interfaces, volumes, post_create[:avoid_macs])
       scvmm_route_create_answer(answer, start, interfaces, host_expected, post_create)
     end
 
@@ -129,8 +129,8 @@ module ForemanHyperv
     end
 
     # Once the wire runs, a transport failure is indeterminate rather than a refusal.
-    def scvmm_compound_create(attr, interfaces, volumes)
-      client.new_scvmm_vm(**scvmm_create_intent(attr, scvmm_nics.create_children(interfaces), volumes))
+    def scvmm_compound_create(attr, interfaces, volumes, avoid_macs)
+      client.new_scvmm_vm(**scvmm_create_intent(attr, scvmm_nics.create_children(interfaces), volumes, avoid_macs))
     rescue ArgumentError, Fog::Hyperv::Errors::OperationRefused, Fog::Errors::NotFound
       raise
     rescue StandardError => e
@@ -140,7 +140,7 @@ module ForemanHyperv
       raise StrandIndeterminate, format(_(TRANSPORT_INDETERMINATE_REFUSAL), error: "#{e.class}: #{safe_msg}")
     end
 
-    def scvmm_create_intent(attr, pairs, volumes)
+    def scvmm_create_intent(attr, pairs, volumes, avoid_macs)
       {
         name: attr[:name],
         vm_host: attr[:vm_host].presence,
@@ -161,7 +161,7 @@ module ForemanHyperv
         cpu_count: scvmm_cpu_count(attr),
         network_adapters: pairs.map(&:first),
         hard_drives: scvmm_compose_disk_children(volumes, attr),
-        avoid_macs: scvmm_nics.macs_to_avoid(pairs.map(&:first))
+        avoid_macs: Array(avoid_macs)
       }
     end
 
@@ -230,13 +230,19 @@ module ForemanHyperv
       )
     end
 
-    def scvmm_post_create_payload(attr)
+    def scvmm_post_create_payload(attr, interfaces)
+      children = scvmm_nics.create_children(interfaces).map(&:first)
+      default_pool = scvmm_nics.default_mac_pool(attr)
+      pool_rows = children.map { |child| { mac_address_pool: child[:mac_address_pool] } }
+      pool_rows << { mac_address_pool: default_pool } if default_pool
       {
         cloud: attr[:cloud_id].presence,
+        host_group: attr[:host_group_id].presence,
         highly_available: scvmm_tri_state(attr[:highly_available]),
         preferred_owners: scvmm_owner_list(attr[:preferred_owners]).presence,
         tpm_enabled: scvmm_tpm_create_value(attr),
-        default_mac_pool: scvmm_nics.default_mac_pool(attr)
+        default_mac_pool: default_pool,
+        avoid_macs: scvmm_nics.macs_to_avoid(pool_rows).presence
       }.compact
     end
 

@@ -144,10 +144,13 @@ module ForemanHyperv
       payload = (input[:post_create_payload] || {}).with_indifferent_access
       {
         cloud: payload[:cloud],
+        host_group: payload[:host_group],
         highly_available: payload[:highly_available],
         preferred_owners: payload[:preferred_owners],
         tpm_enabled: payload[:tpm_enabled],
-        default_mac_pool: payload[:default_mac_pool]
+        default_mac_pool: payload[:default_mac_pool],
+        avoid_macs: payload[:avoid_macs],
+        existing_adapter_ids: payload[:existing_adapter_ids]
       }.compact
     end
 
