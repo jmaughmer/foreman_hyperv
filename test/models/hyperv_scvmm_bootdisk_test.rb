@@ -497,7 +497,7 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   def stage_ticket(vm_id: UUID, deadline_at: nil, job_id: nil, **ride)
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
     File.binwrite(iso, 'ISO-PAYLOAD')
-    staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: vm_id)
+    staged = ForemanHyperv::BootdiskTransfer.stage(iso)
     attributes = { scvmm_id: vm_id, iso_filename: ISO_NAME, url: staged.url, nonce: staged.nonce,
                    sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id }.compact
     @claim = seed_ride(vm_id, attributes, **ride)
@@ -840,8 +840,8 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     freeze_time do
       cr = waiting_cr(pending_marker(600))
 
-      assert_equal({ 'state' => 'waiting', 'deadline_at' => Time.now.to_i + 600, 'probed_at' => Time.now.to_i },
-                   wait_state(cr))
+      assert_equal({ 'state' => 'waiting', 'job_id' => 'job-1', 'deadline_at' => Time.now.to_i + 600,
+                     'probed_at' => Time.now.to_i }, wait_state(cr))
       cr.scvmm_job_completion.stubs(:read_ready).returns(READY_MARKER)
       assert_equal({ 'state' => 'ended' }, wait_state(cr))
     end
@@ -906,6 +906,45 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
       )
       assert_equal 'ended', wait_state(cr)['state'],
                    'the failure of the job being waited for still ends the pull'
+    end
+  end
+
+  def test_the_wait_ignores_a_ready_marker_from_an_older_job
+    freeze_time do
+      deadline = Time.now.to_i - 60
+      old_ready = { 'state' => 'ready', 'job_id' => 'job-old', 'vm_id' => UUID }
+      cr = waiting_cr(old_ready, state: :Running, status: 'Running', job_id: 'job-new', deadline_at: deadline)
+
+      state = wait_state(cr)
+      assert_equal 'waiting', state['state']
+      assert_equal 'job-new', state['job_id']
+      assert_equal deadline, state['deadline_at']
+
+      cr.scvmm_job_completion.stubs(:read_ready).returns(
+        { 'state' => 'ready', 'job_id' => 'job-new', 'vm_id' => UUID }
+      )
+      assert_equal 'ended', wait_state(cr, state)['state']
+    end
+  end
+
+  def test_the_wait_keeps_job_and_deadline_from_one_matching_snapshot_across_polls
+    freeze_time do
+      retained_deadline = Time.now.to_i - 60
+      old_marker = { 'state' => 'pending', 'job_id' => 'job-old', 'deadline_at' => Time.now.to_i + 900 }
+      cr = waiting_cr(old_marker, state: :Running, status: 'Running',
+                                  job_id: 'job-new', deadline_at: retained_deadline)
+      last = { 'job_id' => 'job-new', 'deadline_at' => retained_deadline, 'probed_at' => Time.now.to_i }
+
+      state = wait_state(cr, last)
+      assert_equal 'waiting', state['state']
+      assert_equal 'job-new', state['job_id']
+      assert_equal retained_deadline, state['deadline_at']
+
+      matching = { 'state' => 'pending', 'job_id' => 'job-new', 'deadline_at' => Time.now.to_i + 600 }
+      cr.scvmm_job_completion.stubs(:read_ready).returns(matching)
+      state = wait_state(cr, state)
+      assert_equal 'job-new', state['job_id']
+      assert_equal matching['deadline_at'], state['deadline_at']
     end
   end
 

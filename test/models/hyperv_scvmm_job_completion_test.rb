@@ -193,8 +193,8 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
     assert_equal VM_ID, finish(completion)
 
-    assert_equal %i[read_marker get_scvmm_vm finish_scvmm_vm ids nics finished start_scvmm_vm
-                    power_states_dropped ready], events
+    assert_equal %i[read_marker get_scvmm_vm finish_scvmm_vm ids nics read_marker finished start_scvmm_vm
+                    power_states_dropped read_marker ready], events
   end
 
   def test_a_ready_marker_makes_retry_idempotent
@@ -275,6 +275,22 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-1', cache.value['job_id']
     assert_equal 0, fog.call_count(:finish_scvmm_vm)
     assert_equal 0, fog.call_count(:start_scvmm_vm)
+  end
+
+  def test_a_late_job_cannot_overwrite_the_current_job_marker
+    completion, = build_completion
+    deadline = Time.now.to_i + 600
+
+    completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: deadline)
+    completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
+    completion.write_failed(SCVMM_ID, error: 'old job failed', job_id: 'job-old')
+
+    assert_equal 'pending', completion.marker_snapshot(SCVMM_ID)['state']
+    assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
+
+    completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new')
+    assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
+    assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
   end
 
   def test_host_and_error_methods_keep_their_public_boundary

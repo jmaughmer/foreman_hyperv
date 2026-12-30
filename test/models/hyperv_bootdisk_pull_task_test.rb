@@ -160,6 +160,25 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     action.plan(7, 'key', 'token')
   end
 
+  def test_plan_keeps_the_ticket_identity_and_deadline_when_the_marker_belongs_to_another_job
+    ticket_deadline = Time.now.to_i + 600
+    marker_deadline = Time.now.to_i + 900
+    ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID, job_id: 'job-ticket', deadline_at: ticket_deadline }
+    ride = stub
+    ride.stubs(:claimed).returns(ticket)
+    ride.stubs(:canonical_id).returns(SCVMM_ID)
+    marker = { 'state' => 'pending', 'job_id' => 'job-marker', 'deadline_at' => marker_deadline }
+    completion = stub(marker_snapshot: marker)
+    resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
+    ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
+    action = ForemanHyperv::BootdiskPull.allocate
+
+    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token',
+                                    deadline_at: ticket_deadline, job_id: 'job-ticket')
+
+    action.plan(7, 'key', 'token')
+  end
+
   def test_the_poll_passes_the_planned_deadline_to_the_wait
     deadline = Time.now.to_i + 600
     action = ForemanHyperv::BootdiskPull.allocate

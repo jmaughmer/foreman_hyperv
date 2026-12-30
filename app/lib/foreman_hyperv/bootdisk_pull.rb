@@ -69,9 +69,10 @@ module ForemanHyperv
 
       scvmm_id = resource.bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
       marker = resource.scvmm_job_completion.marker_snapshot(scvmm_id)
-      deadline_at = marker['deadline_at'] || ticket[:deadline_at]
       job_id = ticket[:job_id]
       job_id ||= marker['job_id'] if marker['state'] == 'pending'
+      matching_marker = job_id.present? && marker['job_id'].to_s == job_id.to_s
+      deadline_at = matching_marker ? marker['deadline_at'] : ticket[:deadline_at]
       { deadline_at: deadline_at, job_id: job_id }.compact
     rescue StandardError
       {}

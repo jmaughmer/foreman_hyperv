@@ -39,15 +39,16 @@ module ForemanHyperv
 
     # rubocop:disable-next Metrics/ParameterLists -- the Dynflow input names each completion field
     def finish(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, job_id: nil, settings: {})
-      marker = read_ready(scvmm_id)
-      return marker['vm_id'] if ready?(marker)
-      return finish_interrupted(marker, scvmm_id) if finished?(marker)
+      marker = marker_snapshot(scvmm_id)
+      matching_marker = marker_matches_job?(marker, job_id)
+      return marker['vm_id'] if ready?(marker) && matching_marker
+      return finish_interrupted(marker, scvmm_id, job_id: job_id) if finished?(marker) && matching_marker
 
       vm_id = finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
                                        job_id: job_id, settings: settings)
-      write_finished(scvmm_id, vm_id: vm_id) if start_after
+      write_finished(scvmm_id, vm_id: vm_id, job_id: job_id) if start_after
       start(vm_id, scvmm_id) if start_after
-      write_ready(scvmm_id, vm_id: vm_id)
+      write_ready(scvmm_id, vm_id: vm_id, job_id: job_id)
       vm_id
     end
 
@@ -84,24 +85,24 @@ module ForemanHyperv
 
     # Outlives the deadline, so a transfer that starts late still finds it.
     def write_pending(scvmm_id, job_id:, deadline_at:)
-      Rails.cache.write(ready_key(scvmm_id),
-                        { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
-                        expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL)
+      write_marker(scvmm_id,
+                   { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
+                   expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL)
     end
 
-    def write_ready(scvmm_id, vm_id:)
-      Rails.cache.write(ready_key(scvmm_id), { 'vm_id' => vm_id, 'state' => 'ready' },
-                        expires_in: SCVMM_FINISH_READY_TTL)
+    def write_ready(scvmm_id, vm_id:, job_id: nil)
+      write_marker(scvmm_id, { 'vm_id' => vm_id, 'state' => 'ready', 'job_id' => job_id }.compact,
+                   expires_in: SCVMM_FINISH_READY_TTL)
     end
 
-    def write_finished(scvmm_id, vm_id:)
-      Rails.cache.write(ready_key(scvmm_id), { 'vm_id' => vm_id, 'state' => 'finished' },
-                        expires_in: SCVMM_FINISH_READY_TTL)
+    def write_finished(scvmm_id, vm_id:, job_id: nil)
+      write_marker(scvmm_id, { 'vm_id' => vm_id, 'state' => 'finished', 'job_id' => job_id }.compact,
+                   expires_in: SCVMM_FINISH_READY_TTL)
     end
 
     def write_failed(scvmm_id, error:, job_id: nil)
-      marker = { 'state' => 'failed', 'job_id' => job_id, 'error' => error }.compact
-      Rails.cache.write(ready_key(scvmm_id), marker, expires_in: SCVMM_FINISH_READY_TTL)
+      write_marker(scvmm_id, { 'state' => 'failed', 'job_id' => job_id, 'error' => error }.compact,
+                   expires_in: SCVMM_FINISH_READY_TTL)
     end
 
     def host_for_wait(scvmm_id)
@@ -223,16 +224,34 @@ module ForemanHyperv
       raise
     end
 
-    def finish_interrupted(marker, scvmm_id)
+    def finish_interrupted(marker, scvmm_id, job_id:)
       vm_id = marker['vm_id']
       start(vm_id, scvmm_id)
-      write_ready(scvmm_id, vm_id: vm_id)
+      write_ready(scvmm_id, vm_id: vm_id, job_id: job_id)
       vm_id
     end
 
     def start(vm_id, scvmm_id)
       client.start_scvmm_vm(id: vm_id, scvmm_id: scvmm_id)
       resource.invalidate_power_window
+    end
+
+    # A late writer may not replace the marker owned by another job. An
+    # untagged legacy marker is replaced by the first identified writer.
+    def write_marker(scvmm_id, marker, expires_in:)
+      current = marker_snapshot(scvmm_id)
+      current_job = current['job_id']
+      new_job = marker['job_id']
+      if current.present? && current_job.present? &&
+         (new_job.blank? || current_job.to_s != new_job.to_s)
+        return false
+      end
+
+      Rails.cache.write(ready_key(scvmm_id), marker, expires_in: expires_in)
+    end
+
+    def marker_matches_job?(marker, job_id)
+      job_id.blank? || marker['job_id'].to_s == job_id.to_s
     end
 
     def ready?(marker)

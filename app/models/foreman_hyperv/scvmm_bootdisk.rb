@@ -38,8 +38,8 @@ module ForemanHyperv
          'discarded and nothing was asked of the Hyper-V host. Retry the build ' \
          '— the transfer runs as its own task.')
 
-    def scvmm_bootdisk_ride_check!(vm_id)
-      ready = scvmm_finish_state(vm_id)
+    def scvmm_bootdisk_ride_check!(vm_id, job_id: nil)
+      ready = scvmm_finish_state(vm_id, job_id: job_id)
       raise ForemanHyperv::OperationRefused, _(SCVMM_NOT_READY_REFUSAL) unless ready
 
       server = ready['server'] || scvmm_bootdisk_probe_machine(vm_id)
@@ -70,7 +70,7 @@ module ForemanHyperv
     # Resolves placement and identity alias inside the pull task once the machine exists.
     def scvmm_bootdisk_resolve_ticket(ticket)
       scvmm_id = bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
-      server = bootdisk_ride_check!(scvmm_id)
+      server = scvmm_bootdisk_ride_check!(scvmm_id, job_id: ticket[:job_id])
       bootdisk_ride.write_alias(server.id, scvmm_id)
       roots = storage_roots
       root = if ticket[:storage_id].blank?
@@ -85,7 +85,7 @@ module ForemanHyperv
     # Stages the ISO and hands off immediately so HTTP requests never wait on SCVMM placement.
     def scvmm_iso_handoff(isofile, vm_id, storage_id)
       ForemanHyperv::BootdiskTransfer.ensure_roots!
-      staged = ForemanHyperv::BootdiskTransfer.stage(isofile, machine: vm_id)
+      staged = ForemanHyperv::BootdiskTransfer.stage(isofile)
       handed_off = false
       begin
         claimed = bootdisk_ride.claim(vm_id, bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id))
@@ -120,15 +120,19 @@ module ForemanHyperv
       probe = now - last['probed_at'].to_i >= SCVMM_FALLBACK_PROBE_INTERVAL
       job_id = last['job_id'] || ticket[:job_id]
       marker = scvmm_job_completion.marker_snapshot(scvmm_id)
+      job_id ||= marker['job_id'] if marker['state'] == 'pending'
+      matching_marker = job_id.present? && marker['job_id'].to_s == job_id.to_s
       return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe, job_id: job_id, marker: marker)
 
-      # The ticket keeps the original deadline after the pending marker expires.
-      # With no deadline at all, retain the rebuild fallback.
-      deadline = marker['deadline_at'] || last['deadline_at'] || ticket[:deadline_at]
+      # Only a marker for this job can supply its deadline. The ticket and the
+      # previous poll retain the original deadline after a replacement/expiry.
+      deadline = matching_marker ? marker['deadline_at'] : nil
+      deadline ||= last['deadline_at'] || ticket[:deadline_at]
       deadline ||= now + effective_scvmm_job_timeout
       return { 'state' => 'ended' } if now >= deadline + SCVMM_FINISH_WAIT_SLACK
 
-      { 'state' => 'waiting', 'deadline_at' => deadline, 'probed_at' => probe ? now : last['probed_at'] }
+      { 'state' => 'waiting', 'job_id' => job_id, 'deadline_at' => deadline,
+        'probed_at' => probe ? now : last['probed_at'] }.compact
     rescue ForemanHyperv::OperationRefused
       { 'state' => 'ended' }
     end
@@ -139,15 +143,12 @@ module ForemanHyperv
     def scvmm_finish_state(scvmm_id, probe: true, job_id: nil, marker: nil)
       marker = scvmm_job_completion.marker_snapshot(scvmm_id) if marker.nil?
       marker = {} unless marker.is_a?(Hash)
+      # Every terminal state belongs to the job that wrote it. An absent
+      # marker still permits the machine fallback for an expired marker.
+      return if marker.present? && job_id.present? && marker['job_id'].to_s != job_id.to_s
       return marker if marker['state'] == 'ready'
 
       if marker['state'] == 'failed'
-        # A late failure from an older job must not end the pull waiting for
-        # this job. Only the job identity carried by the pull makes a failure
-        # terminal; an untagged legacy marker is stale for a known job.
-        stale = job_id.present? && marker['job_id'].to_s != job_id.to_s
-        return if stale
-
         raise ForemanHyperv::OperationRefused.new(SCVMM_FINISH_FAILED_REFUSAL,
                                                   error: sanitize_text(marker['error'].to_s))
       end
