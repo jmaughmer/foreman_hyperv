@@ -44,14 +44,14 @@ module ForemanHyperv
                    replace: :pending)
     end
 
-    def write_ready(scvmm_id, vm_id:, job_id: nil)
+    def write_ready(scvmm_id, vm_id:, job_id: nil, generation: nil)
       write_marker(scvmm_id, { 'vm_id' => vm_id, 'state' => 'ready', 'job_id' => job_id }.compact,
-                   expires_in: SCVMM_FINISH_READY_TTL)
+                   expires_in: SCVMM_FINISH_READY_TTL, generation: generation)
     end
 
-    def write_finished(scvmm_id, vm_id:, job_id: nil)
+    def write_finished(scvmm_id, vm_id:, job_id: nil, generation: nil)
       write_marker(scvmm_id, { 'vm_id' => vm_id, 'state' => 'finished', 'job_id' => job_id }.compact,
-                   expires_in: SCVMM_FINISH_READY_TTL)
+                   expires_in: SCVMM_FINISH_READY_TTL, generation: generation)
     end
 
     def write_failed(scvmm_id, error:, job_id: nil)
@@ -65,14 +65,16 @@ module ForemanHyperv
     # unless_exist lock is shared by every Puma worker using this cache.
     # A late writer may not replace the marker owned by another job. An
     # untagged legacy marker is replaced by the first identified writer.
-    def write_marker(scvmm_id, marker, expires_in:, replace: false)
+    def write_marker(scvmm_id, marker, expires_in:, replace: false, generation: nil)
       key = ready_key(scvmm_id)
       # Allocate before waiting for the lock: a delayed writer keeps its
       # invocation order even when a newer terminal marker wins the lock.
       revision = next_marker_revision(key)
       lock_key = "#{key}/lock"
       token = SecureRandom.hex(16)
+      generation = revision if replace == :pending
       marker = marker.merge('write_token' => token)
+      marker['generation'] = generation unless generation.nil?
       return false unless acquire_marker_lock(lock_key, token)
 
       begin
@@ -98,7 +100,8 @@ module ForemanHyperv
                         (new_job.blank? ||
                          (current_job.to_s != new_job.to_s &&
                           (current['state'] != 'pending' || revision.nil? ||
-                           marker['state'] == 'failed')))
+                           marker['state'] == 'failed' ||
+                           stale_terminal_generation?(generation, current))))
 
         # The lease can expire while this writer is between its checks and
         # the write. The write helper checks both fences again.
@@ -333,6 +336,13 @@ module ForemanHyperv
       return false if job_id.blank? && marker['job_id'].present?
 
       job_id.blank? || marker['job_id'].to_s == job_id.to_s
+    end
+
+    def stale_terminal_generation?(generation, current)
+      return false if generation.nil? || current['generation'].nil?
+      return false unless current['state'] == 'pending'
+
+      generation.to_i <= current['generation'].to_i
     end
 
     def ready?(marker)

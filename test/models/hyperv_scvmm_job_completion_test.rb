@@ -340,16 +340,18 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
       marker = cache.value
       assert_equal({ 'state' => 'pending', 'job_id' => 'job-1', 'deadline_at' => deadline },
-                   marker.except('write_token'))
+                   marker.except('write_token', 'generation'))
       assert marker['write_token'].present?
+      assert marker['generation'].present?
     end
   end
 
   def test_the_finish_runs_under_a_pending_marker
     completion, _fog, _resource, _events, cache = build_completion
-    completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: 42)
+    deadline = Time.now.to_i + 600
+    completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: deadline)
 
-    assert_equal 42, completion.deadline_at(SCVMM_ID)
+    assert_equal deadline, completion.deadline_at(SCVMM_ID)
     assert_equal VM_ID, finish(completion)
     assert_equal 'ready', cache.value['state']
     assert_nil completion.deadline_at(SCVMM_ID)
@@ -391,7 +393,8 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     completion, = build_completion
 
     assert completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
-    assert completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new')
+    generation = completion.marker_snapshot(SCVMM_ID)['generation']
+    assert completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new', generation: generation + 1)
 
     marker = completion.marker_snapshot(SCVMM_ID)
     assert_equal 'ready', marker['state']
@@ -408,6 +411,27 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     marker = completion.marker_snapshot(SCVMM_ID)
     assert_equal 'pending', marker['state']
     assert_equal 'job-new', marker['job_id']
+  end
+
+  def test_stale_ready_and_finished_markers_cannot_replace_a_newer_pending_marker
+    %i[ready finished].each do |state|
+      completion, = build_completion
+      assert completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 600)
+      generation = completion.marker_snapshot(SCVMM_ID)['generation']
+
+      written = if state == :ready
+                  completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old',
+                                                   generation: generation - 1)
+                else
+                  completion.write_finished(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old',
+                                                      generation: generation - 1)
+                end
+
+      refute written
+      marker = completion.marker_snapshot(SCVMM_ID)
+      assert_equal 'pending', marker['state']
+      assert_equal 'job-new', marker['job_id']
+    end
   end
 
   def test_a_stale_job_is_refused_before_finish_machine
@@ -435,6 +459,26 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
     assert_includes error.message, 'stale'
     assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
+  end
+
+  def test_a_replacement_during_finish_fences_stale_terminal_writes
+    { 'finished' => true, 'ready' => false }.each do |state, start_after|
+      completion, _fog, resource, = build_completion
+      worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
+      assert completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+      original = completion.method(:write_terminal!)
+      completion.define_singleton_method(:write_terminal!) do |terminal, scvmm_id, vm_id:, job_id:, **kwargs|
+        worker.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 900) if terminal == state
+        original.call(terminal, scvmm_id, vm_id: vm_id, job_id: job_id, **kwargs)
+      end
+
+      assert_raises(Foreman::Exception) do
+        finish(completion, start_after: start_after, job_id: 'job-old')
+      end
+      marker = completion.marker_snapshot(SCVMM_ID)
+      assert_equal 'pending', marker['state']
+      assert_equal 'job-new', marker['job_id']
+    end
   end
 
   def test_a_replacement_during_ready_publication_does_not_return_the_old_vm

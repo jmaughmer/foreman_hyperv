@@ -63,9 +63,13 @@ module ForemanHyperv
         finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
                                  job_id: job_id, settings: settings)
       end
-      write_terminal!('finished', scvmm_id, vm_id: vm_id, job_id: job_id) if start_after
+      if start_after
+        write_terminal!('finished', scvmm_id, vm_id: vm_id, job_id: job_id,
+                                              generation: marker['generation'])
+      end
       start_fenced(vm_id, scvmm_id, job_id: job_id) if start_after
-      write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
+      write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id,
+                                         generation: marker['generation'])
       ready_result(vm_id, scvmm_id, job_id: job_id)
     end
 
@@ -227,7 +231,8 @@ module ForemanHyperv
     def finish_interrupted(marker, scvmm_id, job_id:)
       vm_id = marker['vm_id']
       start_fenced(vm_id, scvmm_id, job_id: job_id)
-      write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
+      write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id,
+                                         generation: marker['generation'])
       ready_result(vm_id, scvmm_id, job_id: job_id)
     end
 
@@ -248,11 +253,11 @@ module ForemanHyperv
       raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'stale')
     end
 
-    def write_terminal!(state, scvmm_id, vm_id:, job_id:)
+    def write_terminal!(state, scvmm_id, vm_id:, job_id:, generation: nil)
       written = if state == 'finished'
-                  write_finished(scvmm_id, vm_id: vm_id, job_id: job_id)
+                  write_finished(scvmm_id, vm_id: vm_id, job_id: job_id, generation: generation)
                 else
-                  write_ready(scvmm_id, vm_id: vm_id, job_id: job_id)
+                  write_ready(scvmm_id, vm_id: vm_id, job_id: job_id, generation: generation)
                 end
       return if written
 
