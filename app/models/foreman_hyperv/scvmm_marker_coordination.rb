@@ -72,6 +72,7 @@ module ForemanHyperv
       revision = next_marker_revision(key)
       lock_key = "#{key}/lock"
       token = SecureRandom.hex(16)
+      marker = marker.merge('write_token' => token)
       return false unless acquire_marker_lock(lock_key, token)
 
       begin
@@ -232,8 +233,6 @@ module ForemanHyperv
       replaced = replacement_lock?(fence)
       return false unless replaced || stale_marker_revision?(key, fence[:revision])
 
-      # Leave the key absent for a replacement writer instead of restoring
-      # the old marker underneath it. An absent marker fails closed.
       delete_marker_write(key, marker)
       true
     end
@@ -247,11 +246,7 @@ module ForemanHyperv
 
     def delete_marker_write(key, marker)
       cache = Rails.cache
-      if cache.respond_to?(:compare_and_delete)
-        cache.compare_and_delete(key, marker)
-      elsif (cache.read(key) || {}) == marker
-        cache.delete(key)
-      end
+      cache.compare_and_delete(key, marker) if cache.respond_to?(:compare_and_delete)
     rescue NotImplementedError, StandardError
       nil
     end

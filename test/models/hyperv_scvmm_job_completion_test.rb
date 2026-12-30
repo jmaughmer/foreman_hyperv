@@ -324,7 +324,10 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
       deadline = Time.now.to_i + 7200
       completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: deadline)
 
-      assert_equal({ 'state' => 'pending', 'job_id' => 'job-1', 'deadline_at' => deadline }, cache.value)
+      marker = cache.value
+      assert_equal({ 'state' => 'pending', 'job_id' => 'job-1', 'deadline_at' => deadline },
+                   marker.except('write_token'))
+      assert marker['write_token'].present?
     end
   end
 
@@ -770,6 +773,40 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     marker = completion.marker_snapshot(SCVMM_ID)
     assert_equal 'ready', marker['state']
     assert_equal 'job-new', marker['job_id']
+  end
+
+  def test_non_cas_read_delete_interleaving_preserves_replacement
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    old_marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, replacement)
+    # Simulate a replacement written between the read and delete.
+    cache.stubs(:read).with(key).returns(old_marker)
+
+    completion.send(:delete_marker_write, key, old_marker)
+
+    assert_equal replacement, cache.value
+  end
+
+  def test_identical_payload_reversed_interleaving_preserves_replacement
+    completion, _fog, resource, = build_completion
+    cache = Rails.cache
+    worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
+    key = completion.ready_key(SCVMM_ID)
+    deadline = Time.now.to_i + 600
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: deadline)
+    first = cache.value
+    assert worker.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: deadline)
+    second = cache.value
+
+    refute_equal first['write_token'], second['write_token']
+    # The second writer won; deleting the first value must not remove it.
+    completion.send(:delete_marker_write, key, first)
+
+    assert_equal second, cache.value
   end
 
   def test_host_and_error_methods_keep_their_public_boundary
