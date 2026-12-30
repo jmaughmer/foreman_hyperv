@@ -105,11 +105,14 @@ module ForemanHyperv
       scvmm_id = bootdisk_ride.canonical_id(vm_id)
       # One snapshot keeps the job identity and deadline from the same state.
       marker = scvmm_job_completion.marker_snapshot(scvmm_id)
-      # The create's explicit identity is authoritative. The pending marker
-      # is only the legacy fallback.
+      # The create's explicit identity is authoritative. Pending and terminal
+      # markers are fallbacks for older handoffs; capturing a terminal identity
+      # lets a fast result release the unscoped transfer immediately.
       pending = marker if marker['state'] == 'pending'
+      terminal = marker if SCVMM_FINISH_TERMINAL_STATES.include?(marker['state'])
       create_job_id = job_id.presence || @scvmm_create_job_id
       job_id = create_job_id || (pending['job_id'] if pending && pending['job_id'].present?)
+      job_id ||= terminal['job_id'] if terminal && terminal['job_id'].present?
       matching_pending = pending && job_id.to_s == pending['job_id'].to_s
       deadline_at = matching_pending ? pending['deadline_at'] : nil
       { vm_id: vm_id, scvmm_id: vm_id, storage_id: storage_id.presence,

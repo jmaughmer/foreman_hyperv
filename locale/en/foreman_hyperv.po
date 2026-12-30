@@ -2,8 +2,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: foreman_hyperv 0.3.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ananace/foreman_hyperv/issues\n"
-"POT-Creation-Date: 2026-12-29 00:00+0000\n"
-"PO-Revision-Date: 2026-12-29 00:00+0000\n"
+"POT-Creation-Date: 2026-12-30 00:00+0000\n"
+"PO-Revision-Date: 2026-12-30 00:00+0000\n"
 "Last-Translator: Foreman Hyper-V maintainers\n"
 "Language-Team: Foreman Hyper-V maintainers\n"
 "Language: en\n"
@@ -856,27 +856,27 @@ msgid ""
 "having no media. The build tries again."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_bootdisk.rb:21
+#: app/models/foreman_hyperv/scvmm_bootdisk.rb:22
 msgid ""
 "The boot disk transfer stopped: the SCVMM create it waits for ended without "
 "a finished machine (%{error})."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_bootdisk.rb:25
+#: app/models/foreman_hyperv/scvmm_bootdisk.rb:26
 msgid ""
 "The boot disk cannot be attached: SCVMM has not finished the machine, or the "
 "machine is not off. The create job may still be running or may have failed; "
 "check it in SCVMM. Nothing was attached or changed."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_bootdisk.rb:32
+#: app/models/foreman_hyperv/scvmm_bootdisk.rb:33
 msgid ""
 "The boot disk transfer refused the machine: the SCVMM server reports the "
 "machine %{vm_id} status as %{status} — a machine in that state cannot carry "
 "a build. Nothing was attached or changed."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_bootdisk.rb:37
+#: app/models/foreman_hyperv/scvmm_bootdisk.rb:38
 msgid ""
 "The boot disk transfer task could not start; the staged image was discarded "
 "and nothing was asked of the Hyper-V host. Retry the build — the transfer "
@@ -940,7 +940,7 @@ msgstr ""
 msgid "%{url} did not answer as an SCVMM management server."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_job_completion.rb:13
+#: app/models/foreman_hyperv/scvmm_job_completion.rb:21
 msgid ""
 "The SCVMM create job finished, but no Foreman host for the machine %{name} "
 "(SCVMM id %{scvmm_id}) could be found to reconcile its identity and network. "
@@ -948,11 +948,17 @@ msgid ""
 "the operator's to check."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_job_completion.rb:19
+#: app/models/foreman_hyperv/scvmm_job_completion.rb:27
 msgid ""
 "The SCVMM post-create finish did not complete: %{details}. Whatever "
 "succeeded before the failed step is already on the machine; the host's edit "
 "or the VMM console finishes the rest."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_job_completion.rb:32
+msgid ""
+"The SCVMM job completed, but its %{state} marker could not be written; the "
+"job wait cannot report success."
 msgstr ""
 
 #: app/models/foreman_hyperv/scvmm_lifecycle.rb:9
@@ -978,12 +984,18 @@ msgstr ""
 
 #: app/models/foreman_hyperv/scvmm_lifecycle.rb:28
 msgid ""
+"The SCVMM job wait could not record its pending marker for job %{job}; the "
+"wait was not scheduled."
+msgstr ""
+
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:31
+msgid ""
 "The SCVMM create ended indeterminate: the job %{job} is tracked but no "
 "virtual machine has materialized. Nothing was torn down — the job's outcome "
 "is the operator's to check."
 msgstr ""
 
-#: app/models/foreman_hyperv/scvmm_lifecycle.rb:31
+#: app/models/foreman_hyperv/scvmm_lifecycle.rb:34
 msgid ""
 "The SCVMM create ended indeterminate: the create answered neither a virtual "
 "machine nor a job to track. Nothing was torn down — the SCVMM server's state "

@@ -1,0 +1,188 @@
+# frozen_string_literal: true
+
+require 'securerandom'
+
+module ForemanHyperv
+  # Coordinates the cache markers shared by the SCVMM job wait and boot-disk
+  # transfer. The completion object owns the machine lifecycle; this concern
+  # owns marker snapshots, fencing, leases, and revision ordering.
+  module ScvmmMarkerCoordination
+    SCVMM_FINISH_READY_PREFIX = 'foreman_hyperv/scvmm-finish-ready/'
+    SCVMM_FINISH_READY_TTL = 1.hour
+    TERMINAL_MARKER_STATES = %w[ready failed finished].freeze
+    SCVMM_MARKER_LOCK_TTL = 1
+    SCVMM_MARKER_LOCK_WAIT = 2
+    SCVMM_MARKER_LOCK_RETRY = 0.01
+    SCVMM_MARKER_REVISION_TTL = 7 * 24 * 60 * 60
+
+    def ready_key(scvmm_id)
+      "#{SCVMM_FINISH_READY_PREFIX}#{resource.id}/#{scvmm_id.to_s.downcase}"
+    end
+
+    def read_ready(scvmm_id)
+      Rails.cache.read(ready_key(scvmm_id))
+    end
+
+    # One cache read supplies every job field to a boot-disk waiter.
+    def marker_snapshot(scvmm_id)
+      marker = read_ready(scvmm_id)
+      marker.is_a?(Hash) ? marker : {}
+    end
+
+    # The deadline of the job wait, while the machine is not finished.
+    def deadline_at(scvmm_id)
+      marker = read_ready(scvmm_id)
+      marker['deadline_at'] if marker.is_a?(Hash)
+    end
+
+    # A new job replaces the previous marker so a transfer cannot keep waiting on it.
+    # Outlives the deadline, so a transfer that starts late still finds it.
+    def write_pending(scvmm_id, job_id:, deadline_at:)
+      write_marker(scvmm_id,
+                   { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
+                   expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL,
+                   replace: :pending)
+    end
+
+    def write_ready(scvmm_id, vm_id:, job_id: nil)
+      write_marker(scvmm_id, { 'vm_id' => vm_id, 'state' => 'ready', 'job_id' => job_id }.compact,
+                   expires_in: SCVMM_FINISH_READY_TTL)
+    end
+
+    def write_finished(scvmm_id, vm_id:, job_id: nil)
+      write_marker(scvmm_id, { 'vm_id' => vm_id, 'state' => 'finished', 'job_id' => job_id }.compact,
+                   expires_in: SCVMM_FINISH_READY_TTL)
+    end
+
+    def write_failed(scvmm_id, error:, job_id: nil)
+      write_marker(scvmm_id, { 'state' => 'failed', 'job_id' => job_id, 'error' => error }.compact,
+                   expires_in: SCVMM_FINISH_READY_TTL)
+    end
+
+    private
+
+    # Rails.cache has no portable compare-and-swap. The short-lived
+    # unless_exist lock is shared by every Puma worker using this cache.
+    # A late writer may not replace the marker owned by another job. An
+    # untagged legacy marker is replaced by the first identified writer.
+    def write_marker(scvmm_id, marker, expires_in:, replace: false)
+      key = ready_key(scvmm_id)
+      # Allocate before waiting for the lock: a delayed writer keeps its
+      # invocation order even when a newer terminal marker wins the lock.
+      revision = next_marker_revision(key)
+      lock_key = "#{key}/lock"
+      token = SecureRandom.hex(16)
+      return false unless acquire_marker_lock(lock_key, token)
+
+      begin
+        current = marker_snapshot(scvmm_id)
+        return false if stale_marker_revision?(key, revision)
+
+        current_job = current['job_id']
+        new_job = marker['job_id']
+        if replace == :pending && TERMINAL_MARKER_STATES.include?(current['state'])
+          # An identified pending write may replace a legacy terminal marker
+          # that has no job identity. A tagged terminal marker needs revision
+          # ordering, except that the same job can never resurrect it.
+          return false if new_job.blank?
+          return false if current_job.present? && current_job.to_s == new_job.to_s
+          return false if revision.nil? && current_job.present?
+        end
+        return false if !replace && current.present? && current_job.present? &&
+                        (new_job.blank? || current_job.to_s != new_job.to_s)
+
+        # The lease can expire while this writer is between its checks and
+        # the write. The write helper checks both fences again.
+        fence = { lock_key: lock_key, token: token, revision: revision }
+        write_marker_value(key, current, marker, expires_in, fence)
+      ensure
+        release_marker_lock(lock_key, token)
+      end
+    end
+
+    # Where the store offers compare-and-delete, pair it with an
+    # unless_exist write. The second writer therefore loses the write even
+    # when the lease expires between the fence check and the cache write.
+    def write_marker_value(key, current, marker, expires_in, fence)
+      cache = Rails.cache
+      return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
+      return false if stale_marker_revision?(key, fence[:revision])
+
+      if cache.respond_to?(:compare_and_delete)
+        return false unless current.empty? || cache.compare_and_delete(key, current)
+      else
+        return false unless current.empty?
+      end
+
+      cache.write(key, marker, expires_in: expires_in, unless_exist: true)
+    end
+
+    def next_marker_revision(key)
+      revision_key = "#{key}/revision"
+      Rails.cache.write(
+        revision_key,
+        0,
+        unless_exist: true,
+        raw: true,
+        expires_in: SCVMM_MARKER_REVISION_TTL
+      )
+      revision = Rails.cache.increment(revision_key, 1)
+      revision if revision
+    rescue NotImplementedError, StandardError
+      nil
+    end
+
+    def stale_marker_revision?(key, revision)
+      return false unless revision
+
+      current = Rails.cache.read("#{key}/revision")
+      current.present? && revision.to_i < current.to_i
+    rescue NotImplementedError, StandardError
+      true
+    end
+
+    def acquire_marker_lock(key, token)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + SCVMM_MARKER_LOCK_WAIT
+      loop do
+        if Rails.cache.write(key, token, unless_exist: true, expires_in: SCVMM_MARKER_LOCK_TTL) &&
+           marker_lock_owned?(key, token)
+          return true
+        end
+        return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+        sleep SCVMM_MARKER_LOCK_RETRY
+      end
+    rescue NotImplementedError, StandardError
+      false
+    end
+
+    def marker_lock_owned?(key, token)
+      Rails.cache.read(key).to_s == token
+    rescue NotImplementedError, StandardError
+      false
+    end
+
+    def release_marker_lock(key, token)
+      cache = Rails.cache
+      # Rails.cache has no portable compare-and-delete. Stores without it
+      # retain the lease until expiry, so an old owner can never delete a
+      # replacement owner's lock. A cache with atomic compare-and-delete can
+      # release immediately without introducing a read/delete race.
+      cache.compare_and_delete(key, token) if cache.respond_to?(:compare_and_delete)
+    rescue NotImplementedError, StandardError
+      nil
+    end
+
+    def marker_matches_job?(marker, job_id)
+      job_id.blank? || marker['job_id'].to_s == job_id.to_s
+    end
+
+    def ready?(marker)
+      marker.is_a?(Hash) && marker['state'] == 'ready'
+    end
+
+    def finished?(marker)
+      marker.is_a?(Hash) && marker['state'] == 'finished'
+    end
+  end
+end

@@ -862,18 +862,17 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_nil payload[:deadline_at], 'another job cannot supply this create\'s deadline'
   end
 
-  def test_the_handoff_does_not_capture_a_terminal_job_identity
+  def test_the_handoff_captures_a_terminal_identity_for_a_fast_result
     cr, = build_cr
     cr.scvmm_job_completion.stubs(:marker_snapshot).with(UUID).returns(
-      { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'failed' }
+      { 'state' => 'failed', 'job_id' => 'job-fast', 'error' => 'failed' }
     )
     staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
 
     payload = cr.bootdisk_scvmm_ticket_payload(ISO_NAME, UUID, staged, nil)
 
-    assert_nil payload[:job_id]
+    assert_equal 'job-fast', payload[:job_id]
     assert_nil payload[:deadline_at]
-    refute payload.key?(:handoff_terminal)
   end
 
   def test_the_wait_goes_on_while_the_marker_is_pending_though_the_machine_is_off
@@ -981,6 +980,15 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
                      'an unscoped ticket cannot accept another job\'s terminal marker'
         assert_nil state['job_id']
       end
+    end
+  end
+
+  def test_a_captured_terminal_result_releases_the_handoff
+    freeze_time do
+      terminal = { 'state' => 'failed', 'job_id' => 'job-fast', 'error' => 'failed' }
+      cr = waiting_cr(terminal, state: :Running, status: 'Running', job_id: 'job-fast')
+
+      assert_equal 'ended', wait_state(cr)['state']
     end
   end
 

@@ -146,10 +146,13 @@ and `foreman_hyperv`.
 
 * Foreman 3.14 or later (verified against 5.0) with the `foreman_hyperv`
   plugin installed.
-* `fog-hyperv ~> 0.3`. Clustered creates, disk removals and VM destroys depend
-  on behaviours a matching build answers; an older fog answers fewer and
-  refuses those operations, naming what is missing. The remedy is the gem
-  version the gemspec declares plus a Foreman service restart.
+* `fog-hyperv >= 0.3.0.a, < 0.4`, as declared by the current gemspec. The
+  prerelease-aware floor excludes published 0.2.x builds while allowing the
+  0.3.x line; the release step changes this to `~> 0.3` only after fog 0.3.0
+  is published. Clustered creates, disk removals and VM destroys depend on
+  behaviours a matching build answers; an older fog answers fewer and refuses
+  those operations, naming what is missing. The remedy is the gem version the
+  gemspec declares plus a Foreman service restart.
 * WinRM on every managed node: HTTPS on TCP 5986 (preferred), or HTTP on TCP
   5985 with Negotiate or Kerberos.
 * The service-account and firewall rules of *Hyper-V host prerequisites*.
