@@ -95,6 +95,10 @@ class ScvmmCompletionCacheFake
     end
   end
 
+  def expires_at(key)
+    @mutex.synchronize { @expires_at[key] }
+  end
+
   def expire(key)
     @mutex.synchronize do
       @values.delete(key)
@@ -863,24 +867,20 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-new', marker['job_id']
   end
 
-  def test_non_cas_rollback_preserves_replacement
+  def test_non_cas_rollback_preserves_replacement_before_delete
     completion, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
     key = completion.ready_key(SCVMM_ID)
     old_marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
     replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
-    cache.write(key, old_marker)
-    cache.after_delete = lambda do |deleted_key|
-      next unless deleted_key == key
-
-      cache.after_delete = nil
-      cache.write(key, replacement)
-    end
+    cache.write(key, replacement, expires_in: 30)
+    expires_at = cache.expires_at(key)
 
     completion.send(:rollback_marker_write, key, old_marker)
 
     assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
+    assert_equal expires_at, cache.expires_at(key)
   end
 
   def test_non_cas_rollback_rechecks_the_outer_lease
@@ -923,24 +923,19 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_empty completion.marker_snapshot(SCVMM_ID)
   end
 
-  def test_non_cas_read_delete_interleaving_preserves_replacement
+  def test_non_cas_rollback_fails_closed_without_changing_ttl
     completion, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
     key = completion.ready_key(SCVMM_ID)
-    old_marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
-    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
-    cache.write(key, old_marker)
-    cache.after_delete = lambda do |deleted_key|
-      next unless deleted_key == key
+    marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
+    cache.write(key, marker, expires_in: 30)
+    expires_at = cache.expires_at(key)
 
-      cache.after_delete = nil
-      cache.write(key, replacement)
-    end
+    completion.send(:rollback_marker_write, key, marker)
 
-    completion.send(:rollback_marker_write, key, old_marker)
-
-    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
+    assert_equal marker, completion.marker_snapshot(SCVMM_ID)
+    assert_equal expires_at, cache.expires_at(key)
   end
 
   def test_identical_payload_reversed_interleaving_preserves_replacement

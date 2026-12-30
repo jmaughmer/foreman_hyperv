@@ -247,34 +247,9 @@ module ForemanHyperv
       true
     end
 
-    # Without CAS, serialize the conditional delete with replacement writes.
-    # If the lease cannot be acquired, leave the marker and fail closed.
-    def rollback_marker_write(key, marker, fence = nil)
-      cache = Rails.cache
-      return delete_marker_write(key, marker) if cache.respond_to?(:compare_and_delete)
-      return unless cache.respond_to?(:delete)
-
-      lock_key = "#{key}/write"
-      token = SecureRandom.hex(16)
-      return unless acquire_marker_lock(lock_key, token)
-
-      begin
-        return unless cache.read(lock_key).to_s == token
-        return unless fence.nil? || marker_lock_owned?(fence[:lock_key], fence[:token])
-        return unless (cache.read(key) || {}) == marker
-
-        cache.delete(key)
-        replacement = cache.read(key)
-        if replacement && replacement != marker
-          restore_marker(key, replacement, fence&.dig(:expires_in) || SCVMM_FINISH_READY_TTL)
-        end
-        # The outer lease may have been replaced while the delete was in flight.
-        fence.nil? || marker_lock_owned?(fence[:lock_key], fence[:token])
-      ensure
-        release_write_lock(cache, lock_key, token)
-      end
-    rescue NotImplementedError, StandardError
-      nil
+    # Without compare-and-delete, fail closed so replacement and TTL survive.
+    def rollback_marker_write(key, marker, _fence = nil)
+      delete_marker_write(key, marker)
     end
 
     def replacement_lock?(fence)
