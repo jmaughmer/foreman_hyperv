@@ -522,6 +522,19 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
   end
 
+  def test_a_nil_revision_rejects_a_stale_pending_write
+    completion, = build_completion
+    cache = Rails.cache
+    key = completion.ready_key(SCVMM_ID)
+    replacement = { 'state' => 'pending', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, replacement)
+    Rails.cache.stubs(:increment).returns(nil)
+
+    refute completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
+  end
+
   def test_release_does_not_delete_a_replacement_lease_without_atomic_delete
     completion, = build_completion
     cache = Rails.cache
@@ -843,25 +856,39 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-new', marker['job_id']
   end
 
-  def test_non_cas_rollback_interleaving_fails_closed
+  def test_non_cas_rollback_preserves_replacement
     completion, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
     key = completion.ready_key(SCVMM_ID)
     old_marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
     replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
-    cache.write(key, replacement)
-    cache.stubs(:read).with(key).returns(old_marker)
-    cache.before_delete = lambda do |deleted_key|
+    cache.write(key, old_marker)
+    cache.after_delete = lambda do |deleted_key|
       next unless deleted_key == key
 
-      cache.before_delete = nil
+      cache.after_delete = nil
       cache.write(key, replacement)
     end
 
     completion.send(:rollback_marker_write, key, old_marker)
 
-    assert_empty completion.marker_snapshot(SCVMM_ID)
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_non_cas_rollback_rechecks_the_outer_lease
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{key}/lock"
+    marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
+    cache.write(key, marker)
+    cache.write(lock_key, 'new-owner')
+
+    completion.send(:rollback_marker_write, key, marker, { lock_key: lock_key, token: 'old' })
+
+    assert_equal marker, completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_non_cas_replacement_fails_closed_when_replacement_is_published_before_delete

@@ -81,20 +81,24 @@ module ForemanHyperv
 
         current_job = current['job_id']
         new_job = marker['job_id']
+        # Without a revision, no writer can prove that a pending write is
+        # newer than an existing identified or pending marker.
+        return false if replace == :pending && revision.nil? &&
+                        (current_job.present? || current['state'] == 'pending')
+
         if replace == :pending && TERMINAL_MARKER_STATES.include?(current['state'])
           # An identified pending write may replace a legacy terminal marker
           # that has no job identity. A tagged terminal marker needs revision
           # ordering, except that the same job can never resurrect it.
           return false if new_job.blank?
           return false if current_job.present? && current_job.to_s == new_job.to_s
-          return false if revision.nil? && current_job.present?
         end
         return false if !replace && current.present? && current_job.present? &&
                         (new_job.blank? || current_job.to_s != new_job.to_s)
 
         # The lease can expire while this writer is between its checks and
         # the write. The write helper checks both fences again.
-        fence = { lock_key: lock_key, token: token, revision: revision }
+        fence = { lock_key: lock_key, token: token, revision: revision, expires_in: expires_in }
         written = write_marker_value(key, current, marker, expires_in, fence)
         written && !fenced_marker_write?(key, marker, fence)
       ensure
@@ -239,13 +243,13 @@ module ForemanHyperv
       replaced = replacement_lock?(fence)
       return false unless replaced || stale_marker_revision?(key, fence[:revision])
 
-      rollback_marker_write(key, marker)
+      rollback_marker_write(key, marker, fence)
       true
     end
 
     # Without CAS, serialize the conditional delete with replacement writes.
     # If the lease cannot be acquired, leave the marker and fail closed.
-    def rollback_marker_write(key, marker)
+    def rollback_marker_write(key, marker, fence = nil)
       cache = Rails.cache
       return delete_marker_write(key, marker) if cache.respond_to?(:compare_and_delete)
       return unless cache.respond_to?(:delete)
@@ -256,9 +260,16 @@ module ForemanHyperv
 
       begin
         return unless cache.read(lock_key).to_s == token
+        return unless fence.nil? || marker_lock_owned?(fence[:lock_key], fence[:token])
         return unless (cache.read(key) || {}) == marker
 
         cache.delete(key)
+        replacement = cache.read(key)
+        if replacement && replacement != marker
+          restore_marker(key, replacement, fence&.dig(:expires_in) || SCVMM_FINISH_READY_TTL)
+        end
+        # The outer lease may have been replaced while the delete was in flight.
+        fence.nil? || marker_lock_owned?(fence[:lock_key], fence[:token])
       ensure
         release_write_lock(cache, lock_key, token)
       end
