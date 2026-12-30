@@ -251,6 +251,9 @@ module ForemanHyperv
         highly_available: scvmm_tri_state(attr[:highly_available]),
         preferred_owners: scvmm_owner_list(attr[:preferred_owners]).presence,
         tpm_enabled: scvmm_tpm_create_value(attr),
+        dynamic_memory_enabled: scvmm_tri_state(attr[:dynamic_memory_enabled]),
+        memory_minimum: scvmm_bound_mb(attr[:memory_minimum]),
+        memory_maximum: scvmm_bound_mb(attr[:memory_maximum]),
         default_mac_pool: default_pool,
         avoid_macs: scvmm_nics.macs_to_avoid(pool_rows).presence
       }.compact

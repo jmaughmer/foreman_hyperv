@@ -149,6 +149,9 @@ module ForemanHyperv
         highly_available: payload[:highly_available],
         preferred_owners: payload[:preferred_owners],
         tpm_enabled: payload[:tpm_enabled],
+        dynamic_memory_enabled: payload[:dynamic_memory_enabled],
+        memory_minimum: payload[:memory_minimum],
+        memory_maximum: payload[:memory_maximum],
         default_mac_pool: payload[:default_mac_pool],
         avoid_macs: payload[:avoid_macs],
         existing_adapter_ids: payload[:existing_adapter_ids]

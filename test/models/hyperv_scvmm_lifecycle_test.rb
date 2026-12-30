@@ -1315,6 +1315,46 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr.create_vm(create_attrs(highly_available: 'true', preferred_owners: ['node-a']))
   end
 
+  def test_dynamic_memory_rides_the_job_wait_and_finish_payload
+    cr = build_scvmm_cr(
+      new_scvmm_vm: completed_answer,
+      get_scvmm_job: { id: JOB_ID, status: 'Completed' },
+      get_scvmm_vm: { SCVMM_ID => { scvmm_id: SCVMM_ID, name: 'vm-1' } },
+      finish_scvmm_vm: { vm: { id: VM_GUID }, network_adapters: [], steps: [], completed: true }
+    )
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    wait_input = nil
+    ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait) do |_klass, input|
+      wait_input = input
+      true
+    end
+
+    cr.create_vm(create_attrs(dynamic_memory_enabled: 'true',
+                              memory_minimum: GIB, memory_maximum: 4 * GIB))
+
+    payload = wait_input[:post_create_payload]
+    assert_equal true, payload[:dynamic_memory_enabled]
+    assert_equal 1024, payload[:memory_minimum]
+    assert_equal 4096, payload[:memory_maximum]
+
+    scope = stub('compute-resource-scope')
+    scope.stubs(:find).returns(cr)
+    ComputeResource.stubs(:unscoped).returns(scope)
+    action = ForemanHyperv::ScvmmJobWait.allocate
+    action.stubs(:input).returns(wait_input)
+    action.stubs(:output).returns({})
+    logger = stub('logger')
+    logger.stubs(:warn)
+    action.stubs(:action_logger).returns(logger)
+
+    action.run
+
+    kwargs = cr.client.last_kwargs(:finish_scvmm_vm)
+    assert_equal true, kwargs[:dynamic_memory_enabled]
+    assert_equal 1024, kwargs[:memory_minimum]
+    assert_equal 4096, kwargs[:memory_maximum]
+  end
+
   def test_the_create_refuses_duplicate_preferred_owners
     cr = build_scvmm_cr
     cr.stubs(:scvmm_clouds).returns([cloud_row])
