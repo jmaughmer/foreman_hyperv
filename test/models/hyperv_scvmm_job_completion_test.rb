@@ -18,7 +18,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 class ScvmmCompletionCacheFake
   attr_reader :events
   attr_accessor :before_write, :after_write, :before_lock, :before_marker_write, :atomic_release,
-                :failed_terminal_state, :before_lock_read, :before_delete, :after_delete, :after_read
+                :failed_terminal_state, :failed_write_state, :before_lock_read, :before_delete, :after_delete,
+                :after_read
 
   def initialize(events)
     @events = events
@@ -44,6 +45,7 @@ class ScvmmCompletionCacheFake
     before_write&.call(key, value)
     before_marker_write&.call(key, value) if value.is_a?(Hash) && value['state']
     return false if value.is_a?(Hash) && value['state'] == failed_terminal_state
+    return false if value.is_a?(Hash) && value['state'] == failed_write_state
 
     written = @mutex.synchronize do
       expire_key(key)
@@ -734,6 +736,18 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     key = completion.ready_key(SCVMM_ID)
     assert_nil Rails.cache.read("#{key}/lock")
     assert_nil Rails.cache.read("#{key}/write")
+  end
+
+  def test_a_failed_cas_replacement_restores_the_pending_marker
+    completion, = build_completion
+    cache = Rails.cache
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    previous = completion.marker_snapshot(SCVMM_ID)
+    cache.failed_write_state = 'ready'
+
+    refute completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
+
+    assert_equal previous, completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_a_failed_non_cas_replacement_restores_the_pending_marker

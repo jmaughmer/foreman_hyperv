@@ -120,7 +120,15 @@ module ForemanHyperv
       if cache.respond_to?(:compare_and_delete)
         return false unless current.empty? || cache.compare_and_delete(key, current)
 
-        return cache.write(key, marker, expires_in: expires_in, unless_exist: true)
+        written = false
+        begin
+          written = cache.write(key, marker, expires_in: expires_in, unless_exist: true)
+        rescue NotImplementedError, StandardError
+          written = false
+        ensure
+          restore_marker(key, current, expires_in) if !current.empty? && !written
+        end
+        return written
       end
 
       # An absent key needs no delete; unless_exist alone is the atomic claim.
