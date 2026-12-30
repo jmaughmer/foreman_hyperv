@@ -91,7 +91,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
 
   def completed_answer
     { vm: { id: VM_GUID, scvmm_id: SCVMM_ID, name: 'vm-1', state: :Running },
-      job: { id: JOB_ID, name: 'create', status: 'Completed' }, completed: true }
+      job: { id: JOB_ID, name: 'create', status: 'Completed' }, completed: true,
+      existing_adapter_ids: [] }
   end
 
   # ---- the compound create: no synchronous path ---------------------------------
@@ -108,7 +109,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr.stubs(:effective_scvmm_job_timeout).returns(1800)
     wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
                    deadline_at: t0.to_i + 1800, host_expected: false, start_after: true, interfaces: [],
-                   post_create_payload: { cloud: CLOUD_ID } }
+                   post_create_payload: { cloud: CLOUD_ID, existing_adapter_ids: [] } }
     ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     server = cr.create_vm(create_attrs(start: true))
@@ -196,7 +197,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr.stubs(:effective_scvmm_job_timeout).returns(1800)
     wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
                    deadline_at: t0.to_i + 1800, host_expected: false, start_after: false, interfaces: [],
-                   post_create_payload: { cloud: CLOUD_ID } }
+                   post_create_payload: { cloud: CLOUD_ID, existing_adapter_ids: [] } }
     ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     server = cr.create_vm(create_attrs)
@@ -218,7 +219,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     # host's committed row; the deferred power rides the handoff.
     wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
                    deadline_at: t0.to_i + 1800, host_expected: true, start_after: true, interfaces: [],
-                   post_create_payload: { cloud: CLOUD_ID } }
+                   post_create_payload: { cloud: CLOUD_ID, existing_adapter_ids: [] } }
     ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     cr.create_vm(create_attrs(start: true, provision_method: 'pxe'))
@@ -1285,7 +1286,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     wait_input = { compute_resource_id: cr.id, job_id: JOB_ID, scvmm_id: SCVMM_ID, vm_name: 'vm-1',
                    deadline_at: t0.to_i + 1800, host_expected: false, start_after: false, interfaces: [],
                    post_create_payload: { cloud: CLOUD_ID, highly_available: true,
-                                          preferred_owners: ['node-a'] } }
+                                          preferred_owners: ['node-a'], existing_adapter_ids: [] } }
     ForemanTasks.expects(:async_task).with(ForemanHyperv::ScvmmJobWait, wait_input)
 
     cr.create_vm(create_attrs(highly_available: 'true', preferred_owners: ['node-a']))
