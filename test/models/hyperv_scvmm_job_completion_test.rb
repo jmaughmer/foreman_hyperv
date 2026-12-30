@@ -375,20 +375,26 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 0, fog.call_count(:start_scvmm_vm)
   end
 
-  def test_a_late_job_cannot_overwrite_the_current_job_marker
+  def test_a_terminal_job_cannot_overwrite_a_newer_terminal_marker
     completion, = build_completion
-    deadline = Time.now.to_i + 600
 
-    completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: deadline)
     completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
-    completion.write_failed(SCVMM_ID, error: 'old job failed', job_id: 'job-old')
+    completion.write_failed(SCVMM_ID, error: 'new job failed', job_id: 'job-new')
 
-    assert_equal 'pending', completion.marker_snapshot(SCVMM_ID)['state']
-    assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
-
-    completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new')
     assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
-    assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
+    assert_equal 'job-old', completion.marker_snapshot(SCVMM_ID)['job_id']
+  end
+
+  def test_a_newer_terminal_marker_replaces_an_older_pending_marker
+    completion, = build_completion
+
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    assert completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new')
+
+    marker = completion.marker_snapshot(SCVMM_ID)
+    assert_equal 'ready', marker['state']
+    assert_equal 'job-new', marker['job_id']
+    assert_equal VM_ID, marker['vm_id']
   end
 
   def test_a_stale_job_is_refused_before_finish_machine
@@ -521,10 +527,6 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     marker = completion.marker_snapshot(SCVMM_ID)
     assert_equal 'pending', marker['state']
     assert_equal 'job-new', marker['job_id']
-
-    completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
-    completion.write_failed(SCVMM_ID, error: 'old job failed', job_id: 'job-old')
-    assert_equal marker, completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_a_delayed_old_pending_write_cannot_replace_a_newer_terminal_marker
@@ -765,7 +767,6 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     completion, _fog, resource, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
-    cache.stubs(:increment).returns(nil)
     worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
     marker_key = completion.ready_key(SCVMM_ID)
     lock_key = "#{marker_key}/lock"

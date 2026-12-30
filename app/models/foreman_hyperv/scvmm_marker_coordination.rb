@@ -94,7 +94,9 @@ module ForemanHyperv
           return false if current_job.present? && current_job.to_s == new_job.to_s
         end
         return false if !replace && current.present? && current_job.present? &&
-                        (new_job.blank? || current_job.to_s != new_job.to_s)
+                        (new_job.blank? ||
+                         (current_job.to_s != new_job.to_s &&
+                          (current['state'] != 'pending' || revision.nil?)))
 
         # The lease can expire while this writer is between its checks and
         # the write. The write helper checks both fences again.
