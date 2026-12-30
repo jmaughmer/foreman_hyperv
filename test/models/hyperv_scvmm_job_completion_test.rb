@@ -17,7 +17,7 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 class ScvmmCompletionCacheFake
   attr_reader :events
   attr_accessor :before_write, :after_write, :before_lock, :before_marker_write, :atomic_release,
-                :failed_terminal_state
+                :failed_terminal_state, :before_lock_read
 
   def initialize(events)
     @events = events
@@ -29,6 +29,7 @@ class ScvmmCompletionCacheFake
   def read(key)
     value = @mutex.synchronize { @values[key] }
     events << :read_marker unless key.end_with?('/lock', '/revision')
+    before_lock_read&.call(key) if key.end_with?('/lock')
     value
   end
 
@@ -495,14 +496,46 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'pending', cache.value['state']
   end
 
-  def test_a_cache_without_compare_and_delete_replaces_an_ordinary_pending_marker
+  def test_a_cache_without_compare_and_delete_fails_closed_for_a_replacement
     completion, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
-    completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
 
-    assert completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
+    refute completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
+    assert_equal 'pending', completion.marker_snapshot(SCVMM_ID)['state']
+    assert_equal 'job-1', completion.marker_snapshot(SCVMM_ID)['job_id']
+  end
+
+  def test_a_non_cas_delete_does_not_restore_a_marker_written_by_another_writer
+    completion, _fog, resource, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    cache.stubs(:increment).returns(nil)
+    worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
+    marker_key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{marker_key}/lock"
+    assert completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    cache.expire(lock_key)
+
+    lock_reads = 0
+    other_writer_written = false
+    cache.before_lock_read = lambda do |key|
+      next unless key == lock_key
+
+      lock_reads += 1
+      next unless lock_reads == 2
+
+      cache.before_lock_read = nil
+      cache.expire(lock_key)
+      cache.expire(marker_key)
+      other_writer_written = worker.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new')
+    end
+
+    refute completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
+    assert other_writer_written
     assert_equal 'ready', completion.marker_snapshot(SCVMM_ID)['state']
+    assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
   end
 
   def test_a_failed_terminal_write_does_not_return_success_with_a_pending_marker

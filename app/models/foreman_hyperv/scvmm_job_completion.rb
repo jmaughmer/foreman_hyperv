@@ -303,10 +303,7 @@ module ForemanHyperv
       if cache.respond_to?(:compare_and_delete)
         return false unless current.empty? || cache.compare_and_delete(key, current)
       else
-        # Without compare-and-delete, remove the old value before the
-        # unless_exist write. A replacement writer that won the expired lease
-        # therefore remains in place instead of being overwritten by this one.
-        cache.delete(key) unless current.empty?
+        return false unless current.empty?
       end
 
       cache.write(key, marker, expires_in: expires_in, unless_exist: true)
