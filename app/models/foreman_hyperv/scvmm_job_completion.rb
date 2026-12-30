@@ -83,11 +83,12 @@ module ForemanHyperv
       marker if marker.is_a?(Hash) && marker['state'] == 'pending'
     end
 
+    # A new job replaces the previous marker so a transfer cannot keep waiting on it.
     # Outlives the deadline, so a transfer that starts late still finds it.
     def write_pending(scvmm_id, job_id:, deadline_at:)
-      write_marker(scvmm_id,
-                   { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
-                   expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL)
+      Rails.cache.write(ready_key(scvmm_id),
+                        { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
+                        expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL)
     end
 
     def write_ready(scvmm_id, vm_id:, job_id: nil)

@@ -293,6 +293,21 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
   end
 
+  def test_a_new_pending_marker_replaces_the_previous_job_marker
+    completion, = build_completion
+    completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+
+    completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 900)
+
+    marker = completion.marker_snapshot(SCVMM_ID)
+    assert_equal 'pending', marker['state']
+    assert_equal 'job-new', marker['job_id']
+
+    completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
+    completion.write_failed(SCVMM_ID, error: 'old job failed', job_id: 'job-old')
+    assert_equal marker, completion.marker_snapshot(SCVMM_ID)
+  end
+
   def test_host_and_error_methods_keep_their_public_boundary
     completion, = build_completion(host: :host)
 
