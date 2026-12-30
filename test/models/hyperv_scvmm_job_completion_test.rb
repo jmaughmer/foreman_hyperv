@@ -18,7 +18,7 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 class ScvmmCompletionCacheFake
   attr_reader :events
   attr_accessor :before_write, :after_write, :before_lock, :before_marker_write, :atomic_release,
-                :failed_terminal_state, :before_lock_read
+                :failed_terminal_state, :before_lock_read, :before_delete
 
   def initialize(events)
     @events = events
@@ -69,6 +69,7 @@ class ScvmmCompletionCacheFake
   end
 
   def delete(key)
+    before_delete&.call(key)
     @mutex.synchronize do
       @values.delete(key)
       @expires_at.delete(key)
@@ -840,6 +841,52 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     marker = completion.marker_snapshot(SCVMM_ID)
     assert_equal 'ready', marker['state']
     assert_equal 'job-new', marker['job_id']
+  end
+
+  def test_non_cas_rollback_interleaving_fails_closed
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    old_marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, replacement)
+    cache.stubs(:read).with(key).returns(old_marker)
+    cache.before_delete = lambda do |deleted_key|
+      next unless deleted_key == key
+
+      cache.before_delete = nil
+      cache.write(key, replacement)
+    end
+
+    completion.send(:rollback_marker_write, key, old_marker)
+
+    assert_empty completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_non_cas_replacement_fails_closed_when_replacement_is_published_before_delete
+    completion, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    key = completion.ready_key(SCVMM_ID)
+    lock_key = "#{key}/lock"
+    old_marker = { 'state' => 'pending', 'job_id' => 'job-old', 'write_token' => 'old' }
+    replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.write(key, old_marker)
+    cache.write(lock_key, 'old-owner', unless_exist: true)
+    cache.before_delete = lambda do |deleted_key|
+      next unless deleted_key == key
+
+      cache.before_delete = nil
+      cache.write(lock_key, 'new-owner')
+      cache.write(key, replacement)
+    end
+
+    written = completion.send(:replace_marker_without_compare_and_delete, key, old_marker, replacement,
+                              3600, { lock_key: lock_key, token: 'old-owner', revision: nil })
+
+    refute written
+    assert_empty completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_non_cas_read_delete_interleaving_preserves_replacement

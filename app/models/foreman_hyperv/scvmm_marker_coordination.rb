@@ -139,26 +139,29 @@ module ForemanHyperv
 
       replacement_attempted = false
       written = false
+      lease_owned = false
       begin
         return false unless cache.read(lock_key).to_s == token
         return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
         return false if stale_marker_revision?(key, fence[:revision])
         return false unless (cache.read(key) || {}) == current
 
+        # Recheck both leases and the value before the non-atomic delete.
+        return false unless cache.read(lock_key).to_s == token
+        return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
+        return false unless (cache.read(key) || {}) == current
+
         replacement_attempted = true
         return false unless cache.delete(key)
-        # A replacement writer may have acquired the outer lease while this
-        # writer was deleting the old value. Do not publish the stale value.
-        return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
+
+        lease_owned = marker_lock_owned?(fence[:lock_key], fence[:token])
+        return false unless lease_owned
 
         written = cache.write(key, marker, expires_in: expires_in, unless_exist: true)
       rescue NotImplementedError, StandardError
         written = false
       ensure
-        # A failed write must not turn the old pending marker into an absent
-        # marker. If another writer won the absent-key race, leave its marker
-        # alone; a job-scoped waiter also fails closed while it is absent.
-        restore_marker(key, current, expires_in) if replacement_attempted && !written
+        restore_marker(key, current, expires_in) if replacement_attempted && !written && lease_owned
         release_write_lock(cache, lock_key, token)
       end
       written
@@ -240,15 +243,24 @@ module ForemanHyperv
       true
     end
 
-    # Without compare-and-delete, remove only the value this writer published.
-    # Leaving the key absent fails closed and lets a replacement writer publish.
+    # Without CAS, serialize the conditional delete with replacement writes.
+    # If the lease cannot be acquired, leave the marker and fail closed.
     def rollback_marker_write(key, marker)
       cache = Rails.cache
-      if cache.respond_to?(:compare_and_delete)
-        cache.compare_and_delete(key, marker)
-      elsif (cache.read(key) || {}) == marker
+      return delete_marker_write(key, marker) if cache.respond_to?(:compare_and_delete)
+      return unless cache.respond_to?(:delete)
+
+      lock_key = "#{key}/write"
+      token = SecureRandom.hex(16)
+      return unless acquire_marker_lock(lock_key, token)
+
+      begin
+        return unless cache.read(lock_key).to_s == token
+        return unless (cache.read(key) || {}) == marker
+
         cache.delete(key)
-        cache.write(key, current, expires_in: expires_in, unless_exist: true) if current.present?
+      ensure
+        release_write_lock(cache, lock_key, token)
       end
     rescue NotImplementedError, StandardError
       nil
