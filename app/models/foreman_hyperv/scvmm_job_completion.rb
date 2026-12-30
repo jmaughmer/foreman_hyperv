@@ -38,21 +38,21 @@ module ForemanHyperv
     end
 
     # rubocop:disable-next Metrics/ParameterLists -- the Dynflow input names each completion field
-    def finish(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, settings: {})
+    def finish(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, job_id: nil, settings: {})
       marker = read_ready(scvmm_id)
       return marker['vm_id'] if ready?(marker)
       return finish_interrupted(marker, scvmm_id) if finished?(marker)
 
       vm_id = finish_machine(scvmm_id, interfaces: interfaces, host_expected: host_expected, vm_name: vm_name,
-                                       settings: settings)
+                                       job_id: job_id, settings: settings)
       write_finished(scvmm_id, vm_id: vm_id) if start_after
       start(vm_id, scvmm_id) if start_after
       write_ready(scvmm_id, vm_id: vm_id)
       vm_id
     end
 
-    def fail(scvmm_id, error:)
-      write_failed(scvmm_id, error: error)
+    def fail(scvmm_id, error:, job_id: nil)
+      write_failed(scvmm_id, error: error, job_id: job_id)
     end
 
     def ready_key(scvmm_id)
@@ -67,6 +67,13 @@ module ForemanHyperv
     def deadline_at(scvmm_id)
       marker = read_ready(scvmm_id)
       marker['deadline_at'] if marker.is_a?(Hash)
+    end
+
+    # The job a boot-disk pull is waiting for. Failed and ready markers do not
+    # describe a job that is still pending.
+    def pending_job_id(scvmm_id)
+      marker = read_ready(scvmm_id)
+      marker['job_id'] if marker.is_a?(Hash) && marker['state'] == 'pending'
     end
 
     # Outlives the deadline, so a transfer that starts late still finds it.
@@ -86,9 +93,9 @@ module ForemanHyperv
                         expires_in: SCVMM_FINISH_READY_TTL)
     end
 
-    def write_failed(scvmm_id, error:)
-      Rails.cache.write(ready_key(scvmm_id), { 'state' => 'failed', 'error' => error },
-                        expires_in: SCVMM_FINISH_READY_TTL)
+    def write_failed(scvmm_id, error:, job_id: nil)
+      marker = { 'state' => 'failed', 'job_id' => job_id, 'error' => error }.compact
+      Rails.cache.write(ready_key(scvmm_id), marker, expires_in: SCVMM_FINISH_READY_TTL)
     end
 
     def host_for_wait(scvmm_id)
@@ -196,7 +203,8 @@ module ForemanHyperv
 
     # Everything before the start. A boot disk transfer waits for the result, so it learns of
     # every error here. An error of the start is not one: its marker lets a retry only start.
-    def finish_machine(scvmm_id, interfaces:, host_expected:, vm_name:, settings:)
+    # rubocop:disable-next Metrics/ParameterLists -- the job identity belongs to this completion
+    def finish_machine(scvmm_id, interfaces:, host_expected:, vm_name:, job_id:, settings:)
       row = client.get_scvmm_vm(id: scvmm_id)
       host = reconcile_host_uuid(row, host_expected: host_expected, vm_name: vm_name)
       result = client.finish_scvmm_vm(**finish_payload(row, scvmm_id, interfaces, settings))
@@ -205,7 +213,7 @@ module ForemanHyperv
       resource.scvmm_nics.reconcile(host, result)
       result.dig(:vm, :id).presence || row[:id].presence || scvmm_id
     rescue StandardError => e
-      write_failed(scvmm_id, error: ForemanHyperv::Text.sanitize(e.message.to_s.truncate(500)))
+      write_failed(scvmm_id, error: ForemanHyperv::Text.sanitize(e.message.to_s.truncate(500)), job_id: job_id)
       raise
     end
 

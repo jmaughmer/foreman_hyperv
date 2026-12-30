@@ -15,6 +15,8 @@ module ForemanHyperv
       planned_input = { cr_id: cr_id, ticket_key: ticket_key, claim_token: claim_token }
       deadline_at = planned_deadline_at(cr_id, ticket_key, claim_token)
       planned_input[:deadline_at] = deadline_at if deadline_at
+      job_id = planned_job_id(cr_id, ticket_key, claim_token)
+      planned_input[:job_id] = job_id if job_id
       plan_self(planned_input)
     end
 
@@ -73,9 +75,26 @@ module ForemanHyperv
       nil
     end
 
+    # Keep the job identity with the deadline so a late failed marker cannot
+    # be mistaken for the job this transfer is waiting for.
+    def planned_job_id(cr_id, ticket_key, claim_token)
+      resource = ::ComputeResource.unscoped.find(cr_id)
+      return unless resource.respond_to?(:scvmm_management?) && resource.scvmm_management?
+
+      ticket = resource.bootdisk_ride.claimed(ticket_key, claim_token)
+      return ticket[:job_id] if ticket && ticket[:job_id]
+      return unless ticket
+
+      scvmm_id = resource.bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
+      resource.scvmm_job_completion.pending_job_id(scvmm_id)
+    rescue StandardError
+      nil
+    end
+
     def wait_state
       state = (external_task || {}).dup
       state['deadline_at'] = input[:deadline_at] if input[:deadline_at]
+      state['job_id'] = input[:job_id] if input[:job_id]
       state
     end
   end

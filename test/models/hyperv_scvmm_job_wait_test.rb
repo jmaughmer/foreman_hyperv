@@ -54,16 +54,16 @@ class ScvmmWaitComputeDouble
     @error_details
   end
 
-  def fail(scvmm_id, error:)
-    @calls << [:write_failed, scvmm_id, error]
+  def fail(scvmm_id, error:, job_id: nil)
+    @calls << [:write_failed, scvmm_id, error, job_id]
   end
 
-  def finish(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, settings: {})
+  def finish(scvmm_id, start_after:, interfaces:, host_expected:, vm_name:, job_id: nil, settings: {})
     return @read_ready['vm_id'] if @read_ready.is_a?(Hash) && @read_ready['state'] == 'ready'
 
     @calls << [:finish_job_wait, scvmm_id, { start_after: start_after, interfaces: interfaces,
                                              host_expected: host_expected, vm_name: vm_name,
-                                             settings: settings }]
+                                             job_id: job_id, settings: settings }]
     @calls << [:write_ready, scvmm_id, @finish] if @finish
     @finish
   end
@@ -192,6 +192,7 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     finish = compute.calls_for(:finish_job_wait).first
     assert_equal SCVMM_ID, finish[1]
     assert_equal true, finish[2][:start_after]
+    assert_equal JOB_ID, finish[2][:job_id]
     assert_equal [], finish[2][:interfaces]
     assert_equal false, finish[2][:host_expected]
     assert_equal VM_NAME, finish[2][:vm_name]
@@ -316,6 +317,7 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
     write = compute.calls_for(:write_failed).first
     assert_equal SCVMM_ID, write[1]
     assert_includes write[2], '0x80004005'
+    assert_equal JOB_ID, write[3]
   end
 
   def test_a_canceled_job_is_terminal_and_fails_the_wait

@@ -181,10 +181,10 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     [ForemanHyperv::ScvmmJobCompletion.new(resource), fog, resource, events, cache]
   end
 
-  def finish(completion, start_after: true, interfaces: [], settings: {})
+  def finish(completion, start_after: true, interfaces: [], settings: {}, job_id: 'job-1')
     completion.finish(
       SCVMM_ID, start_after: start_after, interfaces: interfaces, host_expected: false,
-                vm_name: 'vm-1.example.com', settings: settings
+                vm_name: 'vm-1.example.com', job_id: job_id, settings: settings
     )
   end
 
@@ -233,6 +233,7 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
       assert_raises(Fog::Hyperv::Errors::ServiceError) { finish(completion) }
       assert_equal 'failed', cache.value['state']
+      assert_equal 'job-1', cache.value['job_id']
       assert_includes cache.value['error'], text
       assert_equal 0, fog.call_count(:start_scvmm_vm)
     end
@@ -268,9 +269,10 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
   def test_terminal_failure_marks_the_completion_without_finishing_or_powering
     completion, fog, _resource, _events, cache = build_completion
 
-    completion.fail(SCVMM_ID, error: 'The operation was canceled')
+    completion.fail(SCVMM_ID, error: 'The operation was canceled', job_id: 'job-1')
 
     assert_equal 'failed', cache.value['state']
+    assert_equal 'job-1', cache.value['job_id']
     assert_equal 0, fog.call_count(:finish_scvmm_vm)
     assert_equal 0, fog.call_count(:start_scvmm_vm)
   end

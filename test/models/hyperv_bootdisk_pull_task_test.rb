@@ -121,19 +121,19 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     end
   end
 
-  def test_plan_freezes_the_pending_job_deadline_in_the_task_input
+  def test_plan_freezes_the_pending_job_identity_and_deadline_in_the_task_input
     deadline = Time.now.to_i + 600
     ticket = { scvmm_id: SCVMM_ID, vm_id: SCVMM_ID }
     ride = stub
     ride.stubs(:claimed).returns(ticket)
     ride.stubs(:canonical_id).returns(SCVMM_ID)
-    completion = stub(deadline_at: deadline)
+    completion = stub(deadline_at: deadline, pending_job_id: 'job-new')
     resource = stub(scvmm_management?: true, bootdisk_ride: ride, scvmm_job_completion: completion)
     ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
     action = ForemanHyperv::BootdiskPull.allocate
 
     action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token',
-                                    deadline_at: deadline)
+                                    deadline_at: deadline, job_id: 'job-new')
 
     action.plan(7, 'key', 'token')
   end
@@ -141,11 +141,13 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
   def test_the_poll_passes_the_planned_deadline_to_the_wait
     deadline = Time.now.to_i + 600
     action = ForemanHyperv::BootdiskPull.allocate
-    action.stubs(:input).returns(ticket_key: 'key', claim_token: 'token', deadline_at: deadline)
+    action.stubs(:input).returns(ticket_key: 'key', claim_token: 'token', deadline_at: deadline,
+                                 job_id: 'job-new')
     action.stubs(:external_task).returns({})
     resource = mock
     resource.expects(:bootdisk_wait_state).with do |key, token, state|
-      key == 'key' && token == 'token' && state['deadline_at'] == deadline
+      key == 'key' && token == 'token' && state['deadline_at'] == deadline &&
+        state['job_id'] == 'job-new'
     end.returns({ 'state' => 'waiting' })
     action.stubs(:compute_resource).returns(resource)
 

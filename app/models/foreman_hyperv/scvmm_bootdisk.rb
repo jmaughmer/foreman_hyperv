@@ -101,9 +101,10 @@ module ForemanHyperv
     def bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id)
       scvmm_id = bootdisk_ride.canonical_id(vm_id)
       deadline_at = scvmm_job_completion.deadline_at(scvmm_id)
+      job_id = scvmm_job_completion.pending_job_id(scvmm_id)
       { vm_id: vm_id, scvmm_id: vm_id, storage_id: storage_id.presence,
         iso_filename: File.basename(isofile), url: staged.url, nonce: staged.nonce,
-        sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at }.compact
+        sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id }.compact
     end
 
     # One look for the waiting task, in plain values. The transfer makes the same check when it
@@ -116,7 +117,8 @@ module ForemanHyperv
       scvmm_id = bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
       now = Time.now.to_i
       probe = now - last['probed_at'].to_i >= SCVMM_FALLBACK_PROBE_INTERVAL
-      return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe)
+      job_id = last['job_id'] || ticket[:job_id]
+      return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe, job_id: job_id)
 
       # The ticket keeps the original deadline after the pending marker expires.
       # With no deadline at all, retain the rebuild fallback.
@@ -132,11 +134,18 @@ module ForemanHyperv
     # One check without waiting: the marker when the machine is ready, nil when it is not yet.
     # SCVMM reports a machine off before the job wait has finished it, so while the marker is
     # pending only the marker counts. A rebuild has none, and there a machine that is off is ready.
-    def scvmm_finish_state(scvmm_id, probe: true)
+    def scvmm_finish_state(scvmm_id, probe: true, job_id: nil)
       marker = scvmm_job_completion.read_ready(scvmm_id)
       marker = {} unless marker.is_a?(Hash)
       return marker if marker['state'] == 'ready'
+
       if marker['state'] == 'failed'
+        # A late failure from an older job must not end the pull waiting for
+        # this job. Only the job identity carried by the pull makes a failure
+        # terminal; an untagged legacy marker is stale for a known job.
+        stale = job_id.present? && marker['job_id'].to_s != job_id.to_s
+        return if stale
+
         raise ForemanHyperv::OperationRefused.new(SCVMM_FINISH_FAILED_REFUSAL,
                                                   error: sanitize_text(marker['error'].to_s))
       end

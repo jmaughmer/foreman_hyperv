@@ -494,12 +494,12 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   # The handoff's frozen shape: the create-time identity, the staged bytes,
   # and NOTHING resolved — the pull derives the placement (root/target/node)
   # after the marker says the machine exists.
-  def stage_ticket(vm_id: UUID, deadline_at: nil, **ride)
+  def stage_ticket(vm_id: UUID, deadline_at: nil, job_id: nil, **ride)
     iso = File.join(Dir.mktmpdir('bd-scvmm-iso'), ISO_NAME)
     File.binwrite(iso, 'ISO-PAYLOAD')
     staged = ForemanHyperv::BootdiskTransfer.stage(iso, machine: vm_id)
     attributes = { scvmm_id: vm_id, iso_filename: ISO_NAME, url: staged.url, nonce: staged.nonce,
-                   sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at }.compact
+                   sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id }.compact
     @claim = seed_ride(vm_id, attributes, **ride)
     staged
   end
@@ -822,15 +822,17 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     cr
   end
 
-  def test_the_handoff_freezes_the_pending_job_deadline_in_the_ticket
+  def test_the_handoff_freezes_the_pending_job_identity_and_deadline_in_the_ticket
     cr, = build_cr
     deadline = Time.now.to_i + 600
     cr.scvmm_job_completion.stubs(:deadline_at).with(UUID).returns(deadline)
+    cr.scvmm_job_completion.stubs(:pending_job_id).with(UUID).returns('job-new')
     staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
 
     payload = cr.bootdisk_scvmm_ticket_payload(ISO_NAME, UUID, staged, nil)
 
     assert_equal deadline, payload[:deadline_at]
+    assert_equal 'job-new', payload[:job_id]
   end
 
   def test_the_wait_goes_on_while_the_marker_is_pending_though_the_machine_is_off
@@ -885,6 +887,24 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
       cr.scvmm_job_completion.stubs(:read_ready).returns(nil)
 
       assert_equal first['deadline_at'], wait_state(cr, first)['deadline_at']
+    end
+  end
+
+  def test_the_wait_ignores_a_failed_marker_from_an_older_job
+    freeze_time do
+      old_failure = { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'old job failed' }
+      deadline = Time.now.to_i - 60
+      cr = waiting_cr(old_failure, state: :Running, status: 'Running', job_id: 'job-new', deadline_at: deadline)
+
+      state = wait_state(cr)
+      assert_equal 'waiting', state['state'], 'the new job still owns the pull'
+      assert_equal deadline, state['deadline_at'], 'the new job keeps its original deadline'
+
+      cr.scvmm_job_completion.stubs(:read_ready).returns(
+        { 'state' => 'failed', 'job_id' => 'job-new', 'error' => 'new job failed' }
+      )
+      assert_equal 'ended', wait_state(cr)['state'],
+                   'the failure of the job being waited for still ends the pull'
     end
   end
 
