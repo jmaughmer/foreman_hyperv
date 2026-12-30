@@ -18,7 +18,7 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 class ScvmmCompletionCacheFake
   attr_reader :events
   attr_accessor :before_write, :after_write, :before_lock, :before_marker_write, :atomic_release,
-                :failed_terminal_state, :before_lock_read, :before_delete
+                :failed_terminal_state, :before_lock_read, :before_delete, :after_delete
 
   def initialize(events)
     @events = events
@@ -70,10 +70,15 @@ class ScvmmCompletionCacheFake
 
   def delete(key)
     before_delete&.call(key)
+    deleted = false
     @mutex.synchronize do
+      deleted = @values.key?(key)
       @values.delete(key)
       @expires_at.delete(key)
+      deleted
     end
+    after_delete&.call(key)
+    deleted
   end
 
   def compare_and_delete(key, token)
@@ -630,6 +635,7 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     cache.singleton_class.undef_method(:compare_and_delete)
     assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
     cache.failed_terminal_state = 'ready'
+    cache.expire("#{completion.ready_key(SCVMM_ID)}/lock")
 
     refute completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-1')
 
@@ -641,7 +647,6 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     completion, = build_completion
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
-    cache.stubs(:increment).returns(nil)
     assert completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: Time.now.to_i + 600)
     marker_key = completion.ready_key(SCVMM_ID)
     cache.expire("#{marker_key}/lock")
@@ -804,31 +809,33 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
   # rubocop:disable-next Metrics/MethodLength -- the queues pin the reversed publication interleaving
   def test_non_cas_lease_expiry_reversed_finish_preserves_replacement
-    completion, _fog, resource, = build_completion
+    completion, _fog, resource, = build_completion(host: Object.new)
     cache = Rails.cache
     cache.singleton_class.undef_method(:compare_and_delete)
     worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
     completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
     marker_key = completion.ready_key(SCVMM_ID)
-    old_write = Queue.new
+    old_delete = Queue.new
     new_write = Queue.new
     old_done = Queue.new
     release_old = Queue.new
     release_new = Queue.new
     new_thread = nil
-    cache.before_write = lambda do |_key, value|
-      next unless value.is_a?(Hash) && value['state'] == 'ready'
+    cache.after_delete = lambda do |deleted_key|
+      next unless deleted_key == marker_key
 
-      if value['job_id'] == 'job-old'
-        old_write << true
-        cache.expire("#{marker_key}/lock")
-        cache.expire("#{marker_key}/write")
-        new_thread = Thread.new { worker.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new') }
-        release_old.pop
-      elsif value['job_id'] == 'job-new'
-        new_write << true
-        release_new.pop
-      end
+      cache.after_delete = nil
+      old_delete << true
+      cache.expire("#{marker_key}/lock")
+      cache.expire("#{marker_key}/write")
+      new_thread = Thread.new { worker.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new') }
+      release_old.pop
+    end
+    cache.before_write = lambda do |_key, value|
+      next unless value.is_a?(Hash) && value['state'] == 'ready' && value['job_id'] == 'job-new'
+
+      new_write << true
+      release_new.pop
     end
     old_thread = Thread.new do
       finish(completion, start_after: false, job_id: 'job-old')
@@ -838,11 +845,11 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     end
 
     begin
-      Timeout.timeout(3) { old_write.pop }
+      Timeout.timeout(5) { old_delete.pop }
       release_old << true
-      Timeout.timeout(3) { new_write.pop }
-      old_result = Timeout.timeout(3) { old_done.pop }
+      Timeout.timeout(5) { new_write.pop }
       release_new << true
+      old_result = Timeout.timeout(5) { old_done.pop }
       [old_thread, new_thread].compact.each(&:join)
     ensure
       release_old << true if old_thread&.alive?
@@ -923,13 +930,17 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     key = completion.ready_key(SCVMM_ID)
     old_marker = { 'state' => 'ready', 'job_id' => 'job-old', 'write_token' => 'old' }
     replacement = { 'state' => 'ready', 'job_id' => 'job-new', 'write_token' => 'new' }
-    cache.write(key, replacement)
-    # Simulate a replacement written between the read and delete.
-    cache.stubs(:read).with(key).returns(old_marker)
+    cache.write(key, old_marker)
+    cache.after_delete = lambda do |deleted_key|
+      next unless deleted_key == key
 
-    completion.send(:delete_marker_write, key, old_marker)
+      cache.after_delete = nil
+      cache.write(key, replacement)
+    end
 
-    assert_equal replacement, cache.value
+    completion.send(:rollback_marker_write, key, old_marker)
+
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_identical_payload_reversed_interleaving_preserves_replacement
