@@ -319,12 +319,12 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
   end
 
   # ---- the stage walk's failure legs: a refusal leaves nothing behind ---------------
-  # stage() copies under a one-shot nonce, fsyncs, writes the sidecar, then
-  # renames into the served shelf — and ANY failure on the way removes the
-  # temp, the sidecar and any partial final file before re-raising. rm_f
-  # swallows ENOENT, so the sweep runs whether or not each piece was written.
+  # stage() copies under a one-shot nonce, fsyncs, then renames into the
+  # served shelf — and ANY failure on the way removes the temp and any
+  # partial final file before re-raising. rm_f swallows ENOENT, so the sweep
+  # runs whether or not each piece was written.
 
-  test 'a copy failure leaves neither temp, sidecar nor final behind' do
+  test 'a copy failure leaves neither temp nor final behind' do
     FileUtils.mkdir_p([@served, @staging])
     stub_urls
     src = make_iso(@root)
@@ -336,7 +336,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     assert_empty Dir.children(@staging)
   end
 
-  test 'a chmod failure leaves neither temp, sidecar nor final behind' do
+  test 'a chmod failure leaves neither temp nor final behind' do
     FileUtils.mkdir_p([@served, @staging])
     stub_urls
     src = make_iso(@root)
@@ -348,7 +348,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     assert_empty Dir.children(@staging)
   end
 
-  test 'an fsync failure leaves neither temp, sidecar nor final behind' do
+  test 'an fsync failure leaves neither temp nor final behind' do
     FileUtils.mkdir_p([@served, @staging])
     stub_urls
     src = make_iso(@root)
@@ -374,19 +374,7 @@ class HypervBootdiskEndpointTest < ActiveSupport::TestCase
     end
   end
 
-  test 'a sidecar failure leaves neither temp, sidecar nor final behind' do
-    FileUtils.mkdir_p([@served, @staging])
-    stub_urls
-    src = make_iso(@root)
-    File.stubs(:write).raises(Errno::ENOSPC)
-
-    assert_raises(Errno::ENOSPC) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
-
-    assert_empty Dir.children(@served)
-    assert_empty Dir.children(@staging)
-  end
-
-  test 'a rename failure leaves neither temp, sidecar nor final behind' do
+  test 'a rename failure leaves neither temp nor final behind' do
     FileUtils.mkdir_p([@served, @staging])
     stub_urls
     src = make_iso(@root)

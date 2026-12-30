@@ -3,7 +3,6 @@
 require 'securerandom'
 require 'digest'
 require 'fileutils'
-require 'json'
 require 'socket'
 require 'uri'
 
@@ -27,7 +26,6 @@ module ForemanHyperv
     # is written before the ticket.
     JANITOR_MAX_AGE = 5 * 3600
 
-    # A file either matches what stage() writes or it is not the janitor's to delete.
     JANITOR_SERVED_NAME = /\A[0-9a-f]{32}\.iso\z/
     JANITOR_STAGING_NAME = /\Astaging-[0-9a-f]{32}\.(?:iso\.part|json)\z/
 
@@ -39,7 +37,7 @@ module ForemanHyperv
         ensure_root!(staging_root!, 0o700)
       end
 
-      def stage(src, machine: nil)
+      def stage(src, **_options)
         served = served_root!
         staging = staging_root!
         base = File.basename(src.to_s)
@@ -52,7 +50,6 @@ module ForemanHyperv
         nonce = SecureRandom.hex(16)
         url = "#{base_url}/#{nonce}.iso"
         tmp = File.join(staging, "staging-#{nonce}.iso.part")
-        sidecar = File.join(staging, "staging-#{nonce}.json")
         final = File.join(served, "#{nonce}.iso")
 
         begin
@@ -60,12 +57,9 @@ module ForemanHyperv
           File.chmod(0o644, tmp)
           # Durability BEFORE visibility: fsync before the rename publishes.
           File.open(tmp, 'rb', &:fsync)
-          write_sidecar(sidecar, nonce: nonce, machine: machine, source: base, bytes: bytes, sha256: sha256)
           FileUtils.mv(tmp, final)
         rescue StandardError
           FileUtils.rm_f(tmp)
-          # rm_f swallows ENOENT: the sidecar goes whether or not it was written.
-          FileUtils.rm_f(sidecar)
           # A cross-filesystem mv can leave a partial file under the final name.
           FileUtils.rm_f(final)
           raise
@@ -80,10 +74,8 @@ module ForemanHyperv
         return unless n.match?(/\A[0-9a-f]{32}\z/)
 
         served = served_root!
-        staging = staging_root!
         begin
           FileUtils.rm_f(File.join(served, "#{n}.iso"))
-          FileUtils.rm_f(File.join(staging, "staging-#{n}.json"))
         rescue StandardError
           nil
         end
@@ -97,7 +89,6 @@ module ForemanHyperv
         File.file?(path) ? path : nil
       end
 
-      # The janitor: age-only (file MTIME, never the sidecar), so it has no ownership
       # questions and can run blindly. Dormant answers nil, absent roots zero counts.
       def sweep(now: Time.now.utc, max_age: JANITOR_MAX_AGE)
         cutoff = now - max_age
@@ -260,20 +251,6 @@ module ForemanHyperv
         Rails.logger.warn("The boot disk is fetched from #{uri.host} over HTTP, which is not encrypted")
       rescue URI::InvalidURIError
         raise ForemanHyperv::OperationRefused, _('The boot disk pull URL is not a valid URL.')
-      end
-
-      # Every keyword is a field of the sidecar receipt; an options hash would hide the on-disk shape.
-      # rubocop:disable-next Metrics/ParameterLists
-      def write_sidecar(path, nonce:, machine:, source:, bytes:, sha256:)
-        meta = {
-          nonce: nonce,
-          machine: machine,
-          source: source,
-          bytes: bytes,
-          sha256: sha256,
-          staged_at: Time.now.utc.strftime('%Y-%m-%dT%H:%M:%SZ')
-        }
-        File.write(path, JSON.generate(meta))
       end
     end
   end

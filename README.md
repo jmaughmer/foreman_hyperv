@@ -329,9 +329,10 @@ look for `<host name>.iso` in the storage root or in the machine's folder.
 Failure modes: a misconfigured or unreachable pull URL is refused before a
 byte is staged; an aborted pull leaves its `.part` file on the host, out of
 reach of the Foreman-side sweep until the next pull overwrites it; the hourly
-janitor `foreman_hyperv:bootdisk_janitor` removes served ISOs, staging
-sidecars and `staging-*.iso.part` files older than four hours and nothing
-else.
+janitor `foreman_hyperv:bootdisk_janitor` removes served ISOs, legacy JSON
+receipts and `staging-*.iso.part` files older than five hours and nothing
+else. New transfers no longer write the unused `staging-<nonce>.json`
+receipt; the janitor still removes receipt files left by earlier versions.
 
 ### Network boot (build) on Generation 1
 

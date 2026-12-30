@@ -16,8 +16,8 @@ end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 # The janitor: an AGE-ONLY sweep of the two Foreman-local directories, names
-# restricted to the two contracts the store itself writes, the age decision
-# from file mtime and NEVER from the sidecar (an unparseable sidecar must not
+# restricted to the two contracts the store itself writes plus legacy JSON
+# receipts, the age decision from file mtime (an unparseable receipt must not
 # keep an ISO forever), symlinks never followed or removed, no ownership
 # questions asked. The store names the janitor in four of its own comments —
 # this file makes the promise real.
@@ -35,7 +35,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   YOUNG_ISO = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
   DAY = 24 * 3600
   # The patience under test, read from the constant: boundary cases speak the
-  # real cutoff, so the patience can change (a day → four hours) without the
+  # real cutoff, so the patience can change (a day → five hours) without the
   # boundary tests silently pinning the retired value.
   CUTOFF = ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
 
@@ -101,20 +101,20 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     assert_equal({ served: 0, staging: 0 }, counts)
   end
 
-  test 'age-exceeded sidecars AND interrupted staging temps go out of the staging root' do
-    sidecar = aged(@staging, "staging-#{OLD_ISO}.json", DAY + 60, content: "{\"nonce\":\"#{OLD_ISO}\"}")
+  test 'age-exceeded legacy JSON receipts AND interrupted staging temps go out of the staging root' do
+    legacy_receipt = aged(@staging, "staging-#{OLD_ISO}.json", DAY + 60, content: "{\"nonce\":\"#{OLD_ISO}\"}")
     part = aged(@staging, "staging-#{OLD_ISO}.iso.part", DAY + 60)
     counts = ForemanHyperv::BootdiskTransfer.sweep(now: @now)
-    assert_not alive?(sidecar)
+    assert_not alive?(legacy_receipt)
     assert_not alive?(part)
     assert_equal({ served: 0, staging: 2 }, counts)
   end
 
   test 'young staging files stay for the same reason young ISOs stay' do
-    sidecar = aged(@staging, "staging-#{YOUNG_ISO}.json", 60)
+    legacy_receipt = aged(@staging, "staging-#{YOUNG_ISO}.json", 60)
     part = aged(@staging, "staging-#{YOUNG_ISO}.iso.part", 60)
     ForemanHyperv::BootdiskTransfer.sweep(now: @now)
-    assert alive?(sidecar)
+    assert alive?(legacy_receipt)
     assert alive?(part)
   end
 
@@ -161,16 +161,16 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     assert_equal({ served: 0, staging: 0 }, counts)
   end
 
-  test 'F10: age is mtime and NEVER the sidecar — a fresh-looking or unparseable sidecar cannot save an ISO' do
+  test 'age is mtime and NEVER legacy JSON receipts — a fresh-looking or unparseable receipt cannot save an ISO' do
     iso = aged(@served, "#{OLD_ISO}.iso", DAY + 60)
-    # A sidecar whose staged_at says seconds ago (clock wrong, hand-edited, or
-    # rewritten by anything) and a sidecar that is not even JSON: neither may
+    # A receipt whose staged_at says seconds ago (clock wrong, hand-edited, or
+    # rewritten by anything) and a receipt that is not even JSON: neither may
     # keep the ISO, because the janitor reads neither.
     fresh = aged(@staging, "staging-#{OLD_ISO}.json", DAY + 60,
                  content: "{\"staged_at\":\"#{@now.utc.strftime('%Y-%m-%dT%H:%M:%SZ')}\"}")
     junk = aged(@staging, "staging-#{YOUNG_ISO}.json", DAY + 60, content: '{not json')
     counts = ForemanHyperv::BootdiskTransfer.sweep(now: @now)
-    assert_not alive?(iso), 'the sidecar never vouches for the ISO'
+    assert_not alive?(iso), 'the legacy receipt never vouches for the ISO'
     assert_not alive?(fresh)
     assert_not alive?(junk)
     assert_equal({ served: 1, staging: 2 }, counts)
@@ -254,7 +254,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
                     'Foreman ships /etc/cron.d/foreman running cron:hourly'
   end
 
-  test 'the shipped age constant is four hours (documented patience, not a magic local)' do
+  test 'the shipped age constant is five hours (documented patience, not a magic local)' do
     assert_equal 5 * 3600, ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
   end
 end

@@ -352,28 +352,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert File.file?(final), 'the served placement is <nonce>.iso under the served root'
     assert_equal File.binread(src), File.binread(final)
     assert Dir.children(@staging).none? { |f| f.end_with?('.part') }, 'no temp survivor in the staging root'
-  end
-
-  test 'the sidecar follows the janitor contract: staging- name in the unserved root, host and verifiers inside' do
-    src = make_iso(@staging)
-    staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
-
-    sidecar = File.join(@staging, "staging-#{staged.nonce}.json")
-    assert File.file?(sidecar),
-           'sidecars match the staging-* pattern the janitor sweeps, in the root that is never served'
-    meta = JSON.parse(File.read(sidecar))
-    assert_equal staged.nonce, meta['nonce']
-    assert_equal UUID, meta['machine'], 'the sidecar names the machine the ride is for (plan v10 Decision 4)'
-    assert_equal staged.sha256, meta['sha256']
-    assert_equal staged.bytes, meta['bytes']
-    assert_equal File.basename(src), meta['source']
-    # The janitor's age decision reads MTIME, never this field — but it is
-    # recorded, and an unparseable value here must not be a timestamp at all.
-    assert_kind_of String, meta['staged_at']
-    # The digest describes the bytes that were SERVED, not the worker's file:
-    # equal here because the copy is byte-identical, pinned because the
-    # verifier fog checks is THIS value.
-    assert_equal Digest::SHA256.file(File.join(@served, "#{staged.nonce}.iso")).hexdigest, staged.sha256
+    assert Dir.children(@staging).none? { |f| f.end_with?('.json') }, 'stage does not write the removed JSON receipt'
   end
 
   test 'the served copy is world-readable 0644 and fsynced before the flip, whatever the source mode was' do
@@ -398,12 +377,12 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_empty Dir.children(@staging)
   end
 
-  test 'a failed flip cleans the temp AND the sidecar, not just the temp' do
+  test 'a failed flip cleans the temp and any partial final file' do
     src = make_iso(Dir.mktmpdir('bd-src'))
     FileUtils.stubs(:mv).raises(Errno::EACCES)
 
     assert_raises(Errno::EACCES) { ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID) }
-    assert_empty Dir.children(@staging), 'a sidecar whose ISO never landed is a sidecar the janitor would chase forever'
+    assert_empty Dir.children(@staging), 'no staging temporary file survives a failed flip'
     assert_empty Dir.children(@served), 'nothing reached the served root'
   end
 
@@ -432,7 +411,7 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_equal "http://foreman.test/bootdisk-pull/#{staged.nonce}.iso", staged.url
   end
 
-  test 'discard removes the served ISO and its sidecar, and is an answer-free no-op when they are gone' do
+  test 'discard removes the served ISO and is an answer-free no-op when it is gone' do
     src = make_iso(Dir.mktmpdir('bd-src'))
     staged = ForemanHyperv::BootdiskTransfer.stage(src, machine: UUID)
     ForemanHyperv::BootdiskTransfer.discard(staged.nonce)
