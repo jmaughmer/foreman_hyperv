@@ -43,7 +43,7 @@ module ForemanHyperv
                       default: '',
                       full_name: N_('Hyper-V boot disk staging root'),
                       description: N_('Private directory beside the pull root holding in-flight ' \
-                                      'copies and legacy receipts (created 0700, owner foreman, when ' \
+                                      'copies and sidecars (created 0700, owner foreman, when ' \
                                       'missing; never served). Blank keeps boot disk transfers ' \
                                       'dormant: iso_upload refuses before staging.'))
               setting(:hyperv_bootdisk_pull_base_url,

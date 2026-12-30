@@ -15,15 +15,28 @@ unless defined?(FOREMAN_BOOT)
 end
 require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
-# The janitor removes only aged files matching the served ISO and staging
-# temporary/legacy-receipt names. File mtime is the sole age source; symlinks
-# and foreign names are left alone. The hourly registration is covered below.
+# The janitor: an AGE-ONLY sweep of the two Foreman-local directories, names
+# restricted to the two contracts the store itself writes, the age decision
+# from file mtime and NEVER from the sidecar (an unparseable sidecar must not
+# keep an ISO forever), symlinks never followed or removed, no ownership
+# questions asked. The store names the janitor in four of its own comments —
+# this file makes the promise real.
+#
+# Cadence is not invented either: shipped foreman 5.0.1 ships
+# /etc/cron.d/foreman running foreman-rake cron:hourly at :30 each
+# hour, and Foreman::Cron.register(cadence, task) is the documented plugin
+# hook (the comment above core's own registrations in cron.rake). The plugin's
+# rake file registers foreman_hyperv:bootdisk_janitor :hourly, and the last
+# test loads that very file and asserts the registration — same file, same
+# call, run in-process, so registration drift trips here.
 class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   # Two fixed nonces: real 32-hex, never a placeholder.
   OLD_ISO = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
   YOUNG_ISO = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
   DAY = 24 * 3600
-  # Boundary cases use the shipped cutoff rather than duplicating its value.
+  # The patience under test, read from the constant: boundary cases speak the
+  # real cutoff, so the patience can change (a day → four hours) without the
+  # boundary tests silently pinning the retired value.
   CUTOFF = ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
 
   # The plugin's rake file, resolved both ways the suite runs: repo tree in
@@ -88,20 +101,20 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     assert_equal({ served: 0, staging: 0 }, counts)
   end
 
-  test 'age-exceeded legacy JSON receipts AND interrupted staging temps go out of the staging root' do
-    legacy_receipt = aged(@staging, "staging-#{OLD_ISO}.json", DAY + 60, content: "{\"nonce\":\"#{OLD_ISO}\"}")
+  test 'age-exceeded sidecars AND interrupted staging temps go out of the staging root' do
+    sidecar = aged(@staging, "staging-#{OLD_ISO}.json", DAY + 60, content: "{\"nonce\":\"#{OLD_ISO}\"}")
     part = aged(@staging, "staging-#{OLD_ISO}.iso.part", DAY + 60)
     counts = ForemanHyperv::BootdiskTransfer.sweep(now: @now)
-    assert_not alive?(legacy_receipt)
+    assert_not alive?(sidecar)
     assert_not alive?(part)
     assert_equal({ served: 0, staging: 2 }, counts)
   end
 
   test 'young staging files stay for the same reason young ISOs stay' do
-    legacy_receipt = aged(@staging, "staging-#{YOUNG_ISO}.json", 60)
+    sidecar = aged(@staging, "staging-#{YOUNG_ISO}.json", 60)
     part = aged(@staging, "staging-#{YOUNG_ISO}.iso.part", 60)
     ForemanHyperv::BootdiskTransfer.sweep(now: @now)
-    assert alive?(legacy_receipt)
+    assert alive?(sidecar)
     assert alive?(part)
   end
 
@@ -129,7 +142,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     assert_equal({ served: 0, staging: 0 }, counts)
   end
 
-  test 'a symlink is never followed or removed, even wearing a nonce name' do
+  test 'a symlink is never followed or removed, even wearing a nonce name (Decision 4)' do
     target = File.join(@root, 'someone-elses-file')
     File.binwrite(target, 'NOT OURS')
     t = @now - (DAY * 30)
@@ -148,16 +161,16 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
     assert_equal({ served: 0, staging: 0 }, counts)
   end
 
-  test 'age is mtime and NEVER legacy JSON receipts — a fresh-looking or unparseable receipt cannot save an ISO' do
+  test 'F10: age is mtime and NEVER the sidecar — a fresh-looking or unparseable sidecar cannot save an ISO' do
     iso = aged(@served, "#{OLD_ISO}.iso", DAY + 60)
-    # A receipt whose staged_at says seconds ago (clock wrong, hand-edited, or
-    # rewritten by anything) and a receipt that is not even JSON: neither may
+    # A sidecar whose staged_at says seconds ago (clock wrong, hand-edited, or
+    # rewritten by anything) and a sidecar that is not even JSON: neither may
     # keep the ISO, because the janitor reads neither.
     fresh = aged(@staging, "staging-#{OLD_ISO}.json", DAY + 60,
                  content: "{\"staged_at\":\"#{@now.utc.strftime('%Y-%m-%dT%H:%M:%SZ')}\"}")
     junk = aged(@staging, "staging-#{YOUNG_ISO}.json", DAY + 60, content: '{not json')
     counts = ForemanHyperv::BootdiskTransfer.sweep(now: @now)
-    assert_not alive?(iso), 'the legacy receipt never vouches for the ISO'
+    assert_not alive?(iso), 'the sidecar never vouches for the ISO'
     assert_not alive?(fresh)
     assert_not alive?(junk)
     assert_equal({ served: 1, staging: 2 }, counts)
@@ -188,8 +201,17 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
   test 'a per-file unlink race is swallowed, COUNTED, warned once, and the walk continues' do
     racing = aged(@served, "#{OLD_ISO}.iso", DAY + 60)
     survivor = aged(@served, "#{YOUNG_ISO}.iso", DAY + 60)
-    # Each candidate must be attempted exactly once. Failures must reach the
-    # warning without stopping the walk or being reported as removals.
+    # The OLD version (one raise-for-everything stub,
+    # assert {0,0} + files alive) was also satisfied by an implementation that
+    # ABORTED inside its first rescue. Two arg-pinned expectations are the
+    # proof: each candidate must be attempted EXACTLY once (a walk that
+    # aborted after `racing` leaves the `survivor` expectation unsatisfied —
+    # mocha does NOT execute a block passed to stubs, so an attempts-list
+    # version silently returns nil and logs a false removal), while both
+    # files stay on disk.
+    # And swallowed must not be INVISIBLE: every unlink failing (a root
+    # chowned away) must reach Rails.logger.warn with the count and the first
+    # error, while info (the removals line) stays silent.
     File.expects(:unlink).with(racing).once.raises(Errno::ENOENT.new)
     File.expects(:unlink).with(survivor).once.raises(Errno::ENOENT.new)
     logger = mock('sweep logger')
@@ -232,7 +254,7 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
                     'Foreman ships /etc/cron.d/foreman running cron:hourly'
   end
 
-  test 'the shipped age constant is five hours (documented patience, not a magic local)' do
+  test 'the shipped age constant is four hours (documented patience, not a magic local)' do
     assert_equal 5 * 3600, ForemanHyperv::BootdiskTransfer::JANITOR_MAX_AGE
   end
 end

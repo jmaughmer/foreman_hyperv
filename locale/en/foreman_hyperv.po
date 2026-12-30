@@ -2326,9 +2326,9 @@ msgstr ""
 
 #: lib/foreman_hyperv/engine.rb:45
 msgid ""
-"Private directory beside the pull root holding in-flight copies and legacy "
-"receipts (created 0700, owner foreman, when missing; never served). Blank keeps "
-"boot disk transfers dormant: iso_upload refuses before staging."
+"Private directory beside the pull root holding in-flight copies and sidecars "
+"(created 0700, owner foreman, when missing; never served). Blank keeps boot "
+"disk transfers dormant: iso_upload refuses before staging."
 msgstr ""
 
 #: lib/foreman_hyperv/engine.rb:52
