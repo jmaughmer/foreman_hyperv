@@ -33,7 +33,7 @@
 - API answers for the networks and clusters of a compute resource, the switches of each
   host, and the SCVMM fabric.
 - `hyperv_keep_session`, off by default, keeps a WinRM session open between requests.
-- Support for Foreman 5.0.
+- Support for Foreman 5.0, and a template for translations.
 
 ### Changed
 
