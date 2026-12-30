@@ -9,6 +9,15 @@ module ForemanHyperv
     SCVMM_HOST_COMMIT_ATTEMPTS = 5
     SCVMM_HOST_COMMIT_INTERVAL = 1
 
+    # Every completion object in the process uses the lock for the shared
+    # marker key, making the ownership check and write one critical section.
+    @marker_locks = {}
+    @marker_locks_guard = Mutex.new
+
+    def self.marker_lock(key)
+      @marker_locks_guard.synchronize { @marker_locks[key] ||= Mutex.new }
+    end
+
     HOST_MISSING_REFUSAL =
       N_('The SCVMM create job finished, but no Foreman host for the machine %{name} ' \
          '(SCVMM id %{scvmm_id}) could be found to reconcile its identity and network. ' \
@@ -86,9 +95,10 @@ module ForemanHyperv
     # A new job replaces the previous marker so a transfer cannot keep waiting on it.
     # Outlives the deadline, so a transfer that starts late still finds it.
     def write_pending(scvmm_id, job_id:, deadline_at:)
-      Rails.cache.write(ready_key(scvmm_id),
-                        { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
-                        expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL)
+      write_marker(scvmm_id,
+                   { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
+                   expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL,
+                   replace: true)
     end
 
     def write_ready(scvmm_id, vm_id:, job_id: nil)
@@ -239,16 +249,18 @@ module ForemanHyperv
 
     # A late writer may not replace the marker owned by another job. An
     # untagged legacy marker is replaced by the first identified writer.
-    def write_marker(scvmm_id, marker, expires_in:)
-      current = marker_snapshot(scvmm_id)
-      current_job = current['job_id']
-      new_job = marker['job_id']
-      if current.present? && current_job.present? &&
-         (new_job.blank? || current_job.to_s != new_job.to_s)
-        return false
-      end
+    def write_marker(scvmm_id, marker, expires_in:, replace: false)
+      self.class.marker_lock(ready_key(scvmm_id)).synchronize do
+        current = marker_snapshot(scvmm_id)
+        current_job = current['job_id']
+        new_job = marker['job_id']
+        if !replace && current.present? && current_job.present? &&
+           (new_job.blank? || current_job.to_s != new_job.to_s)
+          return false
+        end
 
-      Rails.cache.write(ready_key(scvmm_id), marker, expires_in: expires_in)
+        Rails.cache.write(ready_key(scvmm_id), marker, expires_in: expires_in)
+      end
     end
 
     def marker_matches_job?(marker, job_id)

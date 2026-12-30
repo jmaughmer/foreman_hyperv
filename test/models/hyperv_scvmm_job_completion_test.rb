@@ -2,6 +2,7 @@
 
 require 'test_helper'
 require 'active_support/test_case'
+require 'timeout'
 
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
@@ -15,6 +16,7 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 class ScvmmCompletionCacheFake
   attr_reader :events
+  attr_accessor :before_write, :after_write
 
   def initialize(events)
     @events = events
@@ -28,8 +30,10 @@ class ScvmmCompletionCacheFake
 
   def write(key, value, expires_in: nil)
     _ = expires_in
+    before_write&.call(key, value)
     events << value['state'].to_sym
     @values[key] = value
+    after_write&.call(key, value)
     true
   end
 
@@ -306,6 +310,46 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old')
     completion.write_failed(SCVMM_ID, error: 'old job failed', job_id: 'job-old')
     assert_equal marker, completion.marker_snapshot(SCVMM_ID)
+  end
+
+  def test_an_old_writer_cannot_overwrite_a_new_marker_after_its_read
+    completion, = build_completion
+    cache = Rails.cache
+    completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+
+    old_write_started = Queue.new
+    release_old_write = Queue.new
+    new_write_finished = Queue.new
+    cache.before_write = lambda do |_key, value|
+      next unless value.is_a?(Hash) && value['state'] == 'ready' && value['job_id'] == 'job-old'
+
+      old_write_started << true
+      release_old_write.pop
+    end
+    cache.after_write = lambda do |_key, value|
+      new_write_finished << true if value.is_a?(Hash) && value['job_id'] == 'job-new'
+    end
+
+    old_thread = Thread.new { completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old') }
+    Timeout.timeout(1) { old_write_started.pop }
+    new_thread = Thread.new do
+      completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 900)
+    end
+
+    begin
+      Timeout.timeout(0.2) { new_write_finished.pop }
+    rescue Timeout::Error
+      # The per-key lock makes the new writer wait for the old critical section.
+    end
+    release_old_write << true
+    [old_thread, new_thread].each(&:join)
+
+    marker = completion.marker_snapshot(SCVMM_ID)
+    assert_equal 'job-new', marker['job_id']
+    assert_equal 'pending', marker['state']
+  ensure
+    release_old_write << true if old_thread&.alive?
+    [old_thread, new_thread].compact.each(&:join)
   end
 
   def test_host_and_error_methods_keep_their_public_boundary
