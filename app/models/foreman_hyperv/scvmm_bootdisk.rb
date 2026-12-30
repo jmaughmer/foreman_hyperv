@@ -119,11 +119,12 @@ module ForemanHyperv
       now = Time.now.to_i
       probe = now - last['probed_at'].to_i >= SCVMM_FALLBACK_PROBE_INTERVAL
       job_id = last['job_id'] || ticket[:job_id]
-      return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe, job_id: job_id)
+      marker = scvmm_job_completion.marker_snapshot(scvmm_id)
+      return { 'state' => 'ended' } if scvmm_finish_state(scvmm_id, probe: probe, job_id: job_id, marker: marker)
 
       # The ticket keeps the original deadline after the pending marker expires.
       # With no deadline at all, retain the rebuild fallback.
-      deadline = scvmm_job_completion.deadline_at(scvmm_id) || last['deadline_at'] || ticket[:deadline_at]
+      deadline = marker['deadline_at'] || last['deadline_at'] || ticket[:deadline_at]
       deadline ||= now + effective_scvmm_job_timeout
       return { 'state' => 'ended' } if now >= deadline + SCVMM_FINISH_WAIT_SLACK
 
@@ -135,8 +136,8 @@ module ForemanHyperv
     # One check without waiting: the marker when the machine is ready, nil when it is not yet.
     # SCVMM reports a machine off before the job wait has finished it, so while the marker is
     # pending only the marker counts. A rebuild has none, and there a machine that is off is ready.
-    def scvmm_finish_state(scvmm_id, probe: true, job_id: nil)
-      marker = scvmm_job_completion.read_ready(scvmm_id)
+    def scvmm_finish_state(scvmm_id, probe: true, job_id: nil, marker: nil)
+      marker = scvmm_job_completion.marker_snapshot(scvmm_id) if marker.nil?
       marker = {} unless marker.is_a?(Hash)
       return marker if marker['state'] == 'ready'
 

@@ -909,6 +909,23 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     end
   end
 
+  def test_the_wait_uses_one_marker_snapshot_when_the_marker_is_replaced
+    freeze_time do
+      retained_deadline = Time.now.to_i - 60
+      replacement_deadline = Time.now.to_i + 600
+      old_failure = { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'old job failed' }
+      replacement = { 'state' => 'pending', 'job_id' => 'job-new', 'deadline_at' => replacement_deadline }
+      cr = waiting_cr(old_failure, state: :Running, status: 'Running',
+                                   job_id: 'job-new', deadline_at: retained_deadline)
+      cr.scvmm_job_completion.stubs(:read_ready).returns(old_failure, replacement)
+
+      state = wait_state(cr)
+
+      assert_equal 'waiting', state['state'], 'the old job failure remains stale'
+      assert_equal retained_deadline, state['deadline_at'], 'the replacement marker cannot change the deadline'
+    end
+  end
+
   def test_the_wait_reads_the_machine_at_most_every_thirty_seconds
     freeze_time do
       cr = waiting_cr(pending_marker(600))

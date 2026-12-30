@@ -63,6 +63,12 @@ module ForemanHyperv
       Rails.cache.read(ready_key(scvmm_id))
     end
 
+    # One cache read supplies every job field to a boot-disk waiter.
+    def marker_snapshot(scvmm_id)
+      marker = read_ready(scvmm_id)
+      marker.is_a?(Hash) ? marker : {}
+    end
+
     # The deadline of the job wait, while the machine is not finished.
     def deadline_at(scvmm_id)
       marker = read_ready(scvmm_id)

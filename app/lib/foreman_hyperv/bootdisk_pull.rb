@@ -13,10 +13,7 @@ module ForemanHyperv
       # that only stores the input leaves the plan with meta steps alone: the
       # task "succeeds" in milliseconds having transferred nothing.
       planned_input = { cr_id: cr_id, ticket_key: ticket_key, claim_token: claim_token }
-      deadline_at = planned_deadline_at(cr_id, ticket_key, claim_token)
-      planned_input[:deadline_at] = deadline_at if deadline_at
-      job_id = planned_job_id(cr_id, ticket_key, claim_token)
-      planned_input[:job_id] = job_id if job_id
+      planned_input.merge!(planned_job_snapshot(cr_id, ticket_key, claim_token))
       plan_self(planned_input)
     end
 
@@ -61,35 +58,23 @@ module ForemanHyperv
       @compute_resource ||= ::ComputeResource.unscoped.find(input[:cr_id])
     end
 
-    # Keep the job's absolute deadline in the task, not in a marker that can expire.
-    def planned_deadline_at(cr_id, ticket_key, claim_token)
+    # Freeze one marker's job identity and absolute deadline in the task. The
+    # ticket retains both when the marker has expired or describes a terminal state.
+    def planned_job_snapshot(cr_id, ticket_key, claim_token)
       resource = ::ComputeResource.unscoped.find(cr_id)
-      return unless resource.respond_to?(:scvmm_management?) && resource.scvmm_management?
+      return {} unless resource.respond_to?(:scvmm_management?) && resource.scvmm_management?
 
       ticket = resource.bootdisk_ride.claimed(ticket_key, claim_token)
-      return unless ticket
+      return {} unless ticket
 
       scvmm_id = resource.bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
-      resource.scvmm_job_completion.deadline_at(scvmm_id) || ticket[:deadline_at]
+      marker = resource.scvmm_job_completion.marker_snapshot(scvmm_id)
+      deadline_at = marker['deadline_at'] || ticket[:deadline_at]
+      job_id = ticket[:job_id]
+      job_id ||= marker['job_id'] if marker['state'] == 'pending'
+      { deadline_at: deadline_at, job_id: job_id }.compact
     rescue StandardError
-      nil
-    end
-
-    # Keep the job identity with the deadline so a late failed marker cannot
-    # be mistaken for the job this transfer is waiting for.
-    def planned_job_id(cr_id, ticket_key, claim_token)
-      resource = ::ComputeResource.unscoped.find(cr_id)
-      return unless resource.respond_to?(:scvmm_management?) && resource.scvmm_management?
-
-      ticket = resource.bootdisk_ride.claimed(ticket_key, claim_token)
-      return ticket[:job_id] if ticket && ticket[:job_id]
-      return unless ticket
-
-      scvmm_id = resource.bootdisk_ride.canonical_id(ticket[:scvmm_id].presence || ticket[:vm_id])
-      pending = resource.scvmm_job_completion.pending_job(scvmm_id)
-      pending ? pending['job_id'] : nil
-    rescue StandardError
-      nil
+      {}
     end
 
     def wait_state
