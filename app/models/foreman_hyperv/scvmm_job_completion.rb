@@ -56,7 +56,7 @@ module ForemanHyperv
       if marker['job_id'].present? && (job_id.blank? || !matching_marker)
         raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'stale')
       end
-      return marker['vm_id'] if ready?(marker) && matching_marker
+      return ready_result(marker['vm_id'], scvmm_id, job_id: job_id) if ready?(marker) && matching_marker
       return finish_interrupted(marker, scvmm_id, job_id: job_id) if finished?(marker) && matching_marker
 
       vm_id = with_job_fence(scvmm_id, marker, job_id: job_id) do
@@ -66,7 +66,7 @@ module ForemanHyperv
       write_terminal!('finished', scvmm_id, vm_id: vm_id, job_id: job_id) if start_after
       start_fenced(vm_id, scvmm_id, job_id: job_id) if start_after
       write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
-      vm_id
+      ready_result(vm_id, scvmm_id, job_id: job_id)
     end
 
     def fail(scvmm_id, error:, job_id: nil)
@@ -228,7 +228,7 @@ module ForemanHyperv
       vm_id = marker['vm_id']
       start_fenced(vm_id, scvmm_id, job_id: job_id)
       write_terminal!('ready', scvmm_id, vm_id: vm_id, job_id: job_id)
-      vm_id
+      ready_result(vm_id, scvmm_id, job_id: job_id)
     end
 
     def write_failed!(scvmm_id, error:, job_id:)
@@ -236,6 +236,16 @@ module ForemanHyperv
       return true if written
 
       raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'failed')
+    end
+
+    # A replacement may win after the ready write. Never return the old
+    # machine as a successful result unless the published marker still owns it.
+    def ready_result(vm_id, scvmm_id, job_id:)
+      marker = marker_snapshot(scvmm_id)
+      return vm_id if ready?(marker) && marker['vm_id'].to_s == vm_id.to_s &&
+                      marker_matches_job?(marker, job_id)
+
+      raise Foreman::Exception, format(_(SCVMM_TERMINAL_WRITE_REFUSAL), state: 'stale')
     end
 
     def write_terminal!(state, scvmm_id, vm_id:, job_id:)

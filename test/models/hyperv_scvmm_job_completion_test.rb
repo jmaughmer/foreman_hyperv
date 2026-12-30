@@ -279,7 +279,8 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal VM_ID, finish(completion)
 
     assert_equal %i[read_marker read_marker get_scvmm_vm finish_scvmm_vm ids nics read_marker read_marker finished
-                    read_marker read_marker start_scvmm_vm power_states_dropped read_marker read_marker ready], events
+                    read_marker read_marker start_scvmm_vm power_states_dropped read_marker read_marker ready
+                    read_marker], events
   end
 
   def test_a_ready_marker_makes_retry_idempotent
@@ -415,6 +416,25 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
 
     assert_includes error.message, 'stale'
     assert_equal 'job-new', completion.marker_snapshot(SCVMM_ID)['job_id']
+  end
+
+  def test_a_replacement_during_ready_publication_does_not_return_the_old_vm
+    completion, = build_completion
+    cache = Rails.cache
+    replacement = { 'state' => 'pending', 'job_id' => 'job-new', 'write_token' => 'new' }
+    cache.after_write = lambda do |_key, value|
+      next unless value.is_a?(Hash) && value['state'] == 'ready' && value['job_id'] == 'job-old'
+
+      cache.after_write = nil
+      cache.write(completion.ready_key(SCVMM_ID), replacement)
+    end
+
+    error = assert_raises(Foreman::Exception) do
+      finish(completion, start_after: false, job_id: 'job-old')
+    end
+
+    assert_includes error.message, 'stale'
+    assert_equal replacement, completion.marker_snapshot(SCVMM_ID)
   end
 
   def test_a_replacement_before_start_prevents_power_on
