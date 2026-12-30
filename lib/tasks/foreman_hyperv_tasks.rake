@@ -29,7 +29,7 @@ namespace :foreman_hyperv do
   end
 
   # Age-only sweep of the bootdisk transfer roots; exit 0 for any result.
-  desc 'Remove age-exceeded bootdisk transfer files (served ISOs, staging sidecars and .iso.part temps)'
+  desc 'Remove age-exceeded bootdisk transfer files (served ISOs, legacy JSON receipts and .iso.part temps)'
   task bootdisk_janitor: :environment do
     counts = ForemanHyperv::BootdiskTransfer.sweep
     if counts.nil?

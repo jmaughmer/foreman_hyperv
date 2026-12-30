@@ -656,8 +656,8 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     assert_nil ticket[:target]
     assert_nil ticket[:node]
     assert_equal 'ep-1', ride_record(:task, UUID), 'the task id rides the claim'
-    receipt = JSON.parse(File.read(File.join(@staging, "staging-#{ticket[:nonce]}.json")))
-    assert_equal UUID, receipt['machine'], 'the receipt preserves the SCVMM machine identity'
+    assert Dir.children(@staging).none? { |name| name.end_with?('.json') },
+           'the handoff does not write the removed JSON receipt'
     assert_empty node.calls, 'no data-plane call rides the handoff'
     assert_empty control.calls, 'no control-plane call rides the handoff either'
   end
