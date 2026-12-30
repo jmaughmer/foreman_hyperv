@@ -788,6 +788,60 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal 'job-new', marker['job_id']
   end
 
+  # rubocop:disable-next Metrics/MethodLength -- the queues pin the reversed publication interleaving
+  def test_non_cas_lease_expiry_reversed_finish_preserves_replacement
+    completion, _fog, resource, = build_completion
+    cache = Rails.cache
+    cache.singleton_class.undef_method(:compare_and_delete)
+    worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
+    completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    marker_key = completion.ready_key(SCVMM_ID)
+    old_write = Queue.new
+    new_write = Queue.new
+    old_done = Queue.new
+    release_old = Queue.new
+    release_new = Queue.new
+    new_thread = nil
+    cache.before_write = lambda do |_key, value|
+      next unless value.is_a?(Hash) && value['state'] == 'ready'
+
+      if value['job_id'] == 'job-old'
+        old_write << true
+        cache.expire("#{marker_key}/lock")
+        cache.expire("#{marker_key}/write")
+        new_thread = Thread.new { worker.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new') }
+        release_old.pop
+      elsif value['job_id'] == 'job-new'
+        new_write << true
+        release_new.pop
+      end
+    end
+    old_thread = Thread.new do
+      finish(completion, start_after: false, job_id: 'job-old')
+      old_done << :written
+    rescue Foreman::Exception => e
+      old_done << e
+    end
+
+    begin
+      Timeout.timeout(3) { old_write.pop }
+      release_old << true
+      Timeout.timeout(3) { new_write.pop }
+      old_result = Timeout.timeout(3) { old_done.pop }
+      release_new << true
+      [old_thread, new_thread].compact.each(&:join)
+    ensure
+      release_old << true if old_thread&.alive?
+      release_new << true if new_thread&.alive?
+      [old_thread, new_thread].compact.each(&:join)
+    end
+
+    assert_instance_of Foreman::Exception, old_result
+    marker = completion.marker_snapshot(SCVMM_ID)
+    assert_equal 'ready', marker['state']
+    assert_equal 'job-new', marker['job_id']
+  end
+
   def test_non_cas_read_delete_interleaving_preserves_replacement
     completion, = build_completion
     cache = Rails.cache

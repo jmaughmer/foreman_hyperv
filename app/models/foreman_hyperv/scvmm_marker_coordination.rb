@@ -147,6 +147,9 @@ module ForemanHyperv
 
         replacement_attempted = true
         return false unless cache.delete(key)
+        # A replacement writer may have acquired the outer lease while this
+        # writer was deleting the old value. Do not publish the stale value.
+        return false unless marker_lock_owned?(fence[:lock_key], fence[:token])
 
         written = cache.write(key, marker, expires_in: expires_in, unless_exist: true)
       rescue NotImplementedError, StandardError
@@ -233,8 +236,22 @@ module ForemanHyperv
       replaced = replacement_lock?(fence)
       return false unless replaced || stale_marker_revision?(key, fence[:revision])
 
-      delete_marker_write(key, marker)
+      rollback_marker_write(key, marker)
       true
+    end
+
+    # Without compare-and-delete, remove only the value this writer published.
+    # Leaving the key absent fails closed and lets a replacement writer publish.
+    def rollback_marker_write(key, marker)
+      cache = Rails.cache
+      if cache.respond_to?(:compare_and_delete)
+        cache.compare_and_delete(key, marker)
+      elsif (cache.read(key) || {}) == marker
+        cache.delete(key)
+        cache.write(key, current, expires_in: expires_in, unless_exist: true) if current.present?
+      end
+    rescue NotImplementedError, StandardError
+      nil
     end
 
     def replacement_lock?(fence)
