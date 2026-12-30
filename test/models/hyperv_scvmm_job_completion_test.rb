@@ -16,29 +16,47 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 
 class ScvmmCompletionCacheFake
   attr_reader :events
-  attr_accessor :before_write, :after_write
+  attr_accessor :before_write, :after_write, :before_lock
 
   def initialize(events)
     @events = events
     @values = {}
+    @mutex = Mutex.new
   end
 
   def read(key)
-    events << :read_marker
-    @values[key]
+    value = @mutex.synchronize { @values[key] }
+    events << :read_marker unless key.end_with?('/lock', '/revision')
+    value
   end
 
-  def write(key, value, expires_in: nil)
+  def write(key, value, expires_in: nil, unless_exist: false, **_opts)
     _ = expires_in
+    before_lock&.call(key, value) if key.end_with?('/lock')
     before_write&.call(key, value)
-    events << value['state'].to_sym
-    @values[key] = value
+    written = @mutex.synchronize do
+      next false if unless_exist && @values.key?(key)
+
+      @values[key] = value
+      true
+    end
+    events << value['state'].to_sym if !key.end_with?('/lock', '/revision') && value.is_a?(Hash)
     after_write&.call(key, value)
-    true
+    written
+  end
+
+  def increment(key, amount = 1, **_opts)
+    @mutex.synchronize { @values[key] = @values.fetch(key, 0).to_i + amount }
+  end
+
+  def delete(key)
+    @mutex.synchronize { @values.delete(key) }
   end
 
   def value
-    @values.values.last
+    @mutex.synchronize do
+      @values.values.find { |value| value.is_a?(Hash) && value['state'] }
+    end
   end
 end
 
@@ -252,11 +270,9 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     completion, _fog, _resource, _events, cache = build_completion
     freeze_time do
       deadline = Time.now.to_i + 7200
-      cache.expects(:write).with(completion.ready_key(SCVMM_ID),
-                                 { 'state' => 'pending', 'job_id' => 'job-1', 'deadline_at' => deadline },
-                                 has_entry(expires_in: 7200 + 1.hour))
-
       completion.write_pending(SCVMM_ID, job_id: 'job-1', deadline_at: deadline)
+
+      assert_equal({ 'state' => 'pending', 'job_id' => 'job-1', 'deadline_at' => deadline }, cache.value)
     end
   end
 
@@ -312,16 +328,62 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     assert_equal marker, completion.marker_snapshot(SCVMM_ID)
   end
 
+  def test_a_delayed_old_pending_write_cannot_replace_a_newer_terminal_marker
+    %w[ready failed].each do |terminal|
+      completion, _fog, resource, = build_completion
+      cache = Rails.cache
+      worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
+      old_lock_started = Queue.new
+      release_old_lock = Queue.new
+      block_lock = true
+      cache.before_lock = lambda do |key, _value|
+        next unless key.end_with?('/lock') && block_lock
+
+        block_lock = false
+        old_lock_started << true
+        release_old_lock.pop
+      end
+
+      begin
+        old_thread = Thread.new do
+          completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+        end
+        Timeout.timeout(1) { old_lock_started.pop }
+        if terminal == 'ready'
+          worker.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-new')
+        else
+          worker.write_failed(SCVMM_ID, error: 'new job failed', job_id: 'job-new')
+        end
+        release_old_lock << true
+        old_thread.join
+
+        marker = completion.marker_snapshot(SCVMM_ID)
+        assert_equal terminal, marker['state'],
+                     "a delayed old pending write replaced the #{terminal} marker"
+        assert_equal 'job-new', marker['job_id']
+
+        worker.write_pending(SCVMM_ID, job_id: 'job-next', deadline_at: Time.now.to_i + 900)
+        assert_equal 'pending', completion.marker_snapshot(SCVMM_ID)['state'],
+                     'a genuinely newer pending job can replace the terminal marker'
+      ensure
+        release_old_lock << true if old_thread&.alive?
+        old_thread&.join
+      end
+    end
+  end
+
   def test_an_old_writer_cannot_overwrite_a_new_marker_after_its_read
-    completion, = build_completion
+    completion, _fog, resource, = build_completion
     cache = Rails.cache
     completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    # A separate completion represents another Puma worker sharing this cache.
+    worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
 
     old_write_started = Queue.new
     release_old_write = Queue.new
     new_write_finished = Queue.new
     cache.before_write = lambda do |_key, value|
-      next unless value.is_a?(Hash) && value['state'] == 'ready' && value['job_id'] == 'job-old'
+      next unless value.is_a?(Hash) && value['state'] == 'pending' && value['job_id'] == 'job-old'
 
       old_write_started << true
       release_old_write.pop
@@ -330,10 +392,12 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
       new_write_finished << true if value.is_a?(Hash) && value['job_id'] == 'job-new'
     end
 
-    old_thread = Thread.new { completion.write_ready(SCVMM_ID, vm_id: VM_ID, job_id: 'job-old') }
+    old_thread = Thread.new do
+      completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
+    end
     Timeout.timeout(1) { old_write_started.pop }
     new_thread = Thread.new do
-      completion.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 900)
+      worker.write_pending(SCVMM_ID, job_id: 'job-new', deadline_at: Time.now.to_i + 900)
     end
 
     begin

@@ -16,6 +16,7 @@ module ForemanHyperv
 
     SCVMM_FINISH_WAIT_SLACK = 300
     SCVMM_FALLBACK_PROBE_INTERVAL = 30
+    SCVMM_FINISH_TERMINAL_STATES = %w[ready failed finished].freeze
 
     SCVMM_FINISH_FAILED_REFUSAL =
       N_('The boot disk transfer stopped: the SCVMM create it waits for ended ' \
@@ -100,9 +101,12 @@ module ForemanHyperv
 
     def bootdisk_scvmm_ticket_payload(isofile, vm_id, staged, storage_id)
       scvmm_id = bootdisk_ride.canonical_id(vm_id)
-      pending = scvmm_job_completion.pending_job(scvmm_id)
+      # One snapshot keeps the job identity and deadline from the same state.
+      # A fast job can finish before the handoff, so retain terminal identity too.
+      marker = scvmm_job_completion.marker_snapshot(scvmm_id)
+      pending = marker if marker['state'] == 'pending'
       deadline_at = pending ? pending['deadline_at'] : nil
-      job_id = pending ? pending['job_id'] : nil
+      job_id = marker['job_id'] if marker['job_id'].present?
       { vm_id: vm_id, scvmm_id: vm_id, storage_id: storage_id.presence,
         iso_filename: File.basename(isofile), url: staged.url, nonce: staged.nonce,
         sha256: staged.sha256, bytes: staged.bytes, deadline_at: deadline_at, job_id: job_id }.compact
@@ -143,8 +147,13 @@ module ForemanHyperv
     def scvmm_finish_state(scvmm_id, probe: true, job_id: nil, marker: nil)
       marker = scvmm_job_completion.marker_snapshot(scvmm_id) if marker.nil?
       marker = {} unless marker.is_a?(Hash)
-      # Every terminal state belongs to the job that wrote it. An absent
-      # marker still permits the machine fallback for an expired marker.
+      # Every terminal state belongs to the job that wrote it. An unscoped
+      # ticket cannot authenticate a tagged terminal marker, so ignore it;
+      # an absent or legacy untagged marker still permits the machine fallback.
+      if job_id.blank? && marker['job_id'].present? &&
+         SCVMM_FINISH_TERMINAL_STATES.include?(marker['state'])
+        return
+      end
       return if marker.present? && job_id.present? && marker['job_id'].to_s != job_id.to_s
       return marker if marker['state'] == 'ready'
 

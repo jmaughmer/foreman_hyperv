@@ -1,22 +1,20 @@
 # frozen_string_literal: true
 
+require 'securerandom'
+
 module ForemanHyperv
   # Owns the SCVMM job finish, its cache markers, and host reconciliation.
   class ScvmmJobCompletion
     SCVMM_FINISH_READY_PREFIX = 'foreman_hyperv/scvmm-finish-ready/'
     SCVMM_FINISH_READY_TTL = 1.hour
+    TERMINAL_MARKER_STATES = %w[ready failed finished].freeze
+    SCVMM_MARKER_LOCK_TTL = 10
+    SCVMM_MARKER_LOCK_WAIT = 1
+    SCVMM_MARKER_LOCK_RETRY = 0.01
+    SCVMM_MARKER_REVISION_TTL = 7 * 24 * 60 * 60
 
     SCVMM_HOST_COMMIT_ATTEMPTS = 5
     SCVMM_HOST_COMMIT_INTERVAL = 1
-
-    # Every completion object in the process uses the lock for the shared
-    # marker key, making the ownership check and write one critical section.
-    @marker_locks = {}
-    @marker_locks_guard = Mutex.new
-
-    def self.marker_lock(key)
-      @marker_locks_guard.synchronize { @marker_locks[key] ||= Mutex.new }
-    end
 
     HOST_MISSING_REFUSAL =
       N_('The SCVMM create job finished, but no Foreman host for the machine %{name} ' \
@@ -98,7 +96,7 @@ module ForemanHyperv
       write_marker(scvmm_id,
                    { 'state' => 'pending', 'job_id' => job_id, 'deadline_at' => deadline_at },
                    expires_in: deadline_at - Time.now.to_i + SCVMM_FINISH_READY_TTL,
-                   replace: true)
+                   replace: :pending)
     end
 
     def write_ready(scvmm_id, vm_id:, job_id: nil)
@@ -247,20 +245,79 @@ module ForemanHyperv
       resource.invalidate_power_window
     end
 
+    # Rails.cache has no portable compare-and-swap. The short-lived
+    # unless_exist lock is shared by every Puma worker using this cache.
     # A late writer may not replace the marker owned by another job. An
     # untagged legacy marker is replaced by the first identified writer.
     def write_marker(scvmm_id, marker, expires_in:, replace: false)
-      self.class.marker_lock(ready_key(scvmm_id)).synchronize do
+      key = ready_key(scvmm_id)
+      # Allocate before waiting for the lock: a delayed writer keeps its
+      # invocation order even when a newer terminal marker wins the lock.
+      revision = next_marker_revision(key)
+      lock_key = "#{key}/lock"
+      token = SecureRandom.hex(16)
+      return false unless acquire_marker_lock(lock_key, token)
+
+      begin
         current = marker_snapshot(scvmm_id)
+        return false if stale_marker_revision?(key, revision)
+
         current_job = current['job_id']
         new_job = marker['job_id']
-        if !replace && current.present? && current_job.present? &&
-           (new_job.blank? || current_job.to_s != new_job.to_s)
-          return false
-        end
+        return false if replace == :pending && revision.nil? &&
+                        TERMINAL_MARKER_STATES.include?(current['state'])
+        return false if !replace && current.present? && current_job.present? &&
+                        (new_job.blank? || current_job.to_s != new_job.to_s)
 
-        Rails.cache.write(ready_key(scvmm_id), marker, expires_in: expires_in)
+        Rails.cache.write(key, marker, expires_in: expires_in)
+      ensure
+        release_marker_lock(lock_key, token)
       end
+    end
+
+    def next_marker_revision(key)
+      revision_key = "#{key}/revision"
+      Rails.cache.write(
+        revision_key,
+        0,
+        unless_exist: true,
+        raw: true,
+        expires_in: SCVMM_MARKER_REVISION_TTL
+      )
+      revision = Rails.cache.increment(revision_key, 1)
+      revision if revision
+    rescue StandardError
+      nil
+    end
+
+    def stale_marker_revision?(key, revision)
+      return false unless revision
+
+      current = Rails.cache.read("#{key}/revision")
+      current.present? && revision.to_i < current.to_i
+    rescue StandardError
+      true
+    end
+
+    def acquire_marker_lock(key, token)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + SCVMM_MARKER_LOCK_WAIT
+      loop do
+        if Rails.cache.write(key, token, unless_exist: true, expires_in: SCVMM_MARKER_LOCK_TTL) &&
+           Rails.cache.read(key).to_s == token
+          return true
+        end
+        return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+        sleep SCVMM_MARKER_LOCK_RETRY
+      end
+    rescue StandardError
+      false
+    end
+
+    def release_marker_lock(key, token)
+      Rails.cache.delete(key) if Rails.cache.read(key).to_s == token
+    rescue StandardError
+      nil
     end
 
     def marker_matches_job?(marker, job_id)

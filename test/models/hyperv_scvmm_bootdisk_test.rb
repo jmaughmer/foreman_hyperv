@@ -825,8 +825,8 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
   def test_the_handoff_freezes_the_pending_job_identity_and_deadline_in_the_ticket
     cr, = build_cr
     deadline = Time.now.to_i + 600
-    cr.scvmm_job_completion.stubs(:pending_job).with(UUID).returns(
-      { 'job_id' => 'job-new', 'deadline_at' => deadline }
+    cr.scvmm_job_completion.stubs(:marker_snapshot).with(UUID).returns(
+      { 'state' => 'pending', 'job_id' => 'job-new', 'deadline_at' => deadline }
     )
     staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
 
@@ -834,6 +834,19 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
 
     assert_equal deadline, payload[:deadline_at]
     assert_equal 'job-new', payload[:job_id]
+  end
+
+  def test_the_handoff_captures_terminal_job_identity_when_the_ticket_has_none
+    cr, = build_cr
+    cr.scvmm_job_completion.stubs(:marker_snapshot).with(UUID).returns(
+      { 'state' => 'failed', 'job_id' => 'job-fast', 'error' => 'failed' }
+    )
+    staged = stub(url: 'https://foreman.test/iso', nonce: 'nonce', sha256: 'sha', bytes: 1)
+
+    payload = cr.bootdisk_scvmm_ticket_payload(ISO_NAME, UUID, staged, nil)
+
+    assert_equal 'job-fast', payload[:job_id]
+    assert_nil payload[:deadline_at]
   end
 
   def test_the_wait_goes_on_while_the_marker_is_pending_though_the_machine_is_off
@@ -924,6 +937,20 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
         { 'state' => 'ready', 'job_id' => 'job-new', 'vm_id' => UUID }
       )
       assert_equal 'ended', wait_state(cr, state)['state']
+    end
+  end
+
+  def test_the_wait_rejects_tagged_terminal_markers_without_ticket_job_identity
+    freeze_time do
+      [
+        { 'state' => 'failed', 'job_id' => 'job-old', 'error' => 'old job failed' },
+        { 'state' => 'ready', 'job_id' => 'job-old', 'vm_id' => UUID }
+      ].each do |marker|
+        cr = waiting_cr(marker, state: :Running, status: 'Running')
+
+        assert_equal 'waiting', wait_state(cr)['state'],
+                     'an unscoped ticket cannot accept another job\'s terminal marker'
+      end
     end
   end
 
