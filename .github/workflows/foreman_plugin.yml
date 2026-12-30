@@ -71,15 +71,18 @@ jobs:
       command: bundle exec rubocop --parallel
 
   # theforeman's reusable workflow resolves the plugin's dependencies from
-  # rubygems, so `fog-hyperv ~> 0.3` selects a published gem allowed by that
-  # requirement — never automatically the fork under test — and a load-time
-  # require the fork provides but no published gem does (e.g.
-  # fog/hyperv/utils/ps_quote) could not be caught.
+  # rubygems, so `fog-hyperv ~> 0.2` silently tests the published 0.2.0 — never
+  # the fork under test — and a load-time require the fork provides but no
+  # published gem does (e.g. fog/hyperv/utils/ps_quote) could not be caught.
   # This job checks the PLUGIN's own fog requires against two fog-hyperv builds:
   #   paired-fork — the fork at FOG_HYPERV_REF (falls back to its default branch
   #                 when no same-named ref exists), built and installed as a gem
   #                 so its runtime dependencies come with it;
   #   min-gemspec — the LOWEST published fog-hyperv the plugin gemspec allows.
+  # min-gemspec is expected RED while the gemspec floor names a pre-release no
+  # published fog-hyperv reaches (the lowest published, 0.2.0, sits below the
+  # floor); it goes green when the 0.3 line publishes — that red is the point of
+  # the job.
   fog-pairing:
     name: fog-hyperv pairing (${{ matrix.fog }})
     runs-on: ubuntu-latest
