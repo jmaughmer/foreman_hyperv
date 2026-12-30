@@ -442,6 +442,17 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert_nothing_raised { ForemanHyperv::BootdiskTransfer.discard(staged.nonce) }
   end
 
+  test 'discard contains root resolution failures and still removes the served ISO' do
+    nonce = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+    served_iso = File.join(@served, "#{nonce}.iso")
+    File.write(served_iso, 'x')
+    ForemanHyperv::BootdiskTransfer.staging_root = nil
+    Setting.stubs(:[]).with(:hyperv_bootdisk_staging_root).returns('')
+
+    assert_nothing_raised { ForemanHyperv::BootdiskTransfer.discard(nonce) }
+    assert_not File.exist?(served_iso)
+  end
+
   test 'discard refuses to touch anything a nonce-shaped name does not cover' do
     File.write(File.join(@served, '..iso'), 'x')
     ForemanHyperv::BootdiskTransfer.discard('..')
