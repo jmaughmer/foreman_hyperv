@@ -1015,6 +1015,21 @@ class HypervScvmmBootdiskTest < ActiveSupport::TestCase
     end
   end
 
+  def test_the_wait_does_not_use_off_fallback_for_tagged_terminal_markers
+    freeze_time do
+      [
+        { 'state' => 'failed', 'job_id' => 'job-other', 'error' => 'other job failed' },
+        { 'state' => 'ready', 'job_id' => 'job-other', 'vm_id' => UUID },
+        { 'state' => 'finished', 'job_id' => 'job-other', 'vm_id' => UUID }
+      ].each do |marker|
+        cr = waiting_cr(marker)
+
+        assert_equal 'waiting', wait_state(cr)['state'],
+                     "an off machine cannot satisfy the #{marker['state']} marker"
+      end
+    end
+  end
+
   def test_a_captured_terminal_result_releases_the_handoff
     freeze_time do
       terminal = { 'state' => 'failed', 'job_id' => 'job-fast', 'error' => 'failed' }

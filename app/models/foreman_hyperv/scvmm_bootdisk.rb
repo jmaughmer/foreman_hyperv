@@ -175,7 +175,8 @@ module ForemanHyperv
       return unless server
 
       scvmm_refuse_unusable_machine!(scvmm_id, server)
-      return unless server.state == :Off && job_id.blank? && marker['state'] != 'pending'
+      return unless server.state == :Off && job_id.blank? &&
+                    marker['job_id'].blank? && marker['state'] != 'pending'
 
       { 'state' => 'ready', 'server' => server }
     end
