@@ -106,50 +106,52 @@
   <%# The number of checkpoints comes with the display read, so a machine without any needs no
       extra call. When it is unknown the list is read; an error there shows a message. %>
   <% checkpoint_count = @vm.checkpoint_count -%>
+  <% checkpoint_rows = if checkpoint_count.nil? || checkpoint_count.positive?
+       begin
+         @compute_resource.vm_checkpoints(@vm)
+       rescue StandardError
+         nil
+       end
+     else
+       []
+     end -%>
+  <% if checkpoint_rows.present? -%>
+    <div class="alert alert-warning">
+      <%= _('This virtual machine has checkpoints. Delete all checkpoints below before deleting the host or virtual machine.') %>
+    </div>
+  <% end -%>
   <table class="<%= table_css_classes %>">
     <thead>
       <tr><th colspan="2"><%=_('Checkpoints') %></th></tr>
     </thead>
     <tbody>
-      <% if checkpoint_count.nil? || checkpoint_count.positive? -%>
-        <% checkpoint_rows = begin
-             @compute_resource.vm_checkpoints(@vm)
-           rescue StandardError
-             nil
-           end -%>
-        <% if checkpoint_rows.nil? -%>
-          <tr>
-            <td><%=_('Checkpoint list') %></td>
-            <td><%=_('The checkpoint list could not be read.') %></td>
-          </tr>
-        <% elsif checkpoint_rows.empty? -%>
-          <tr>
-            <td><%=_('Checkpoints') %></td>
-            <td><%=_('None') %></td>
-          </tr>
-        <% else -%>
-          <% checkpoint_rows.each do |checkpoint| -%>
-            <tr>
-              <td><%= checkpoint[:name] %></td>
-              <td>
-                <%= checkpoint[:creation_time] || checkpoint[:added_time] %>
-                <% if authorized_for(controller: 'compute_resources_vms', action: 'destroy', auth_object: @compute_resource) -%>
-                  <%= link_to _('Delete'),
-                              remove_vm_checkpoint_path(compute_resource_id: @compute_resource,
-                                                        id: @vm.identity,
-                                                        checkpoint_id: checkpoint[:id]),
-                              method: :delete,
-                              data: { confirm: _('Delete checkpoint %{name}?') % { name: checkpoint[:name] } } %>
-                <% end -%>
-              </td>
-            </tr>
-          <% end -%>
-        <% end -%>
-      <% else -%>
+      <% if checkpoint_rows.nil? -%>
+        <tr>
+          <td><%=_('Checkpoint list') %></td>
+          <td><%=_('The checkpoint list could not be read.') %></td>
+        </tr>
+      <% elsif checkpoint_rows.empty? -%>
         <tr>
           <td><%=_('Checkpoints') %></td>
           <td><%=_('None') %></td>
         </tr>
+      <% else -%>
+        <% checkpoint_rows.each do |checkpoint| -%>
+          <tr>
+            <td><%= checkpoint[:name] %></td>
+            <td>
+              <%= checkpoint[:creation_time] || checkpoint[:added_time] %>
+              <% if authorized_for(controller: 'compute_resources_vms', action: 'destroy', auth_object: @compute_resource) -%>
+                <%= link_to _('Delete'),
+                            remove_vm_checkpoint_path(compute_resource_id: @compute_resource,
+                                                      id: @vm.identity,
+                                                      checkpoint_id: checkpoint[:id]),
+                            method: :delete,
+                            data: { confirm: _('Delete checkpoint %{name}?') % { name: checkpoint[:name] } } %>
+              <% end -%>
+            </td>
+          </tr>
+        <% end -%>
       <% end -%>
     </tbody>
   </table>

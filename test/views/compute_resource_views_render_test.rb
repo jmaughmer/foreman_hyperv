@@ -254,6 +254,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     html = render_partial('compute_resources_vms/show/hyperv', assigns: { vm: vm, compute_resource: @cr })
 
     assert_includes html, 'None', 'the card answers from the count alone'
+    assert_not_includes html, 'Delete all checkpoints below'
   end
 
   test 'a user who may not destroy a machine sees the checkpoints without a delete link' do
@@ -268,6 +269,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     end
 
     assert_includes html, 'before-upgrade'
+    assert_includes html, 'Delete all checkpoints below'
     assert_no_match(/data-confirm="Delete checkpoint/, html)
   end
 
