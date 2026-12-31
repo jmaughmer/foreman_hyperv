@@ -31,7 +31,7 @@ The first two are *direct mode*. The third is *SCVMM mode*. You choose the mode 
 * **Interface API**: adding, changing or removing an interface changes the machine too.
 * **Disks**: grow a disk while the machine runs, and see the free space of a volume.
 * **Kerberos and client certificate logon**, and certificate checks for HTTPS.
-* **Foreman 5.0** support.
+* **Foreman 3.14 – 3.19 / 5.0** and **Katello 4.21** support.
 
 ### Features by mode
 
@@ -140,11 +140,15 @@ Follow the Foreman manual for
 [advanced installation from gems](https://theforeman.org/plugins/#2.3AdvancedInstallationfromGems) for `fog-hyperv`
 and `foreman_hyperv`.
 
+On STIG-hardened EL9 hosts where `root` uses a restrictive `umask` (such as `0027` or `0077`), run
+`umask 0022` before installing gems so `/usr/share/gems`, `/usr/local/share/gems`, `/usr/lib64/gems`,
+and `/usr/local/lib64/gems` remain readable by the `foreman` and `foreman-proxy` service accounts.
+
 ## Operator Guide
 
 ### Prerequisites
 
-* Foreman 3.14 or later (verified against 5.0) with the `foreman_hyperv`
+* Foreman 3.14 or later (verified against Foreman 3.19 / Katello 4.21 and Foreman 5.0) with the `foreman_hyperv`
   plugin installed.
 * `fog-hyperv >= 0.3.0.a, < 0.4`, as declared by the current gemspec. The
   prerelease-aware floor excludes published 0.2.x builds while allowing the

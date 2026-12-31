@@ -30,6 +30,14 @@ jobs:
       foreman_version: 3.14-stable
       additional_packages: libkrb5-dev
 
+  foreman-3-19:
+    name: Foreman 3.19
+    uses: theforeman/actions/.github/workflows/foreman_plugin.yml@v1
+    with:
+      plugin: foreman_hyperv
+      foreman_version: 3.19-stable
+      additional_packages: libkrb5-dev
+
   # The plugin's own JavaScript answers no lint step in the shared workflow:
   # a standalone job keeps the form JS honest on every push. eslint pins 8 —
   # 9 reads only the flat config and refuses the plugin's .eslintrc.json.
