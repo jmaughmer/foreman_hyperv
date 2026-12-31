@@ -131,7 +131,7 @@ module ForemanHyperv
 
     def scvmm_expansion_size_bytes(volume)
       bytes = volume[:size].to_i
-      return bytes if volume[:size_mb].blank? || !bytes.positive?
+      return bytes if (volume[:size_mb].blank? && volume[:size_value].blank?) || !bytes.positive?
 
       ((bytes + BYTES_PER_GIB - 1) / BYTES_PER_GIB) * BYTES_PER_GIB
     end

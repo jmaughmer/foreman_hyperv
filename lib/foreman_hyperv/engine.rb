@@ -27,6 +27,22 @@ module ForemanHyperv
 
           settings do
             category(:hyperv, N_('Hyper-V')) do
+              # New-disk defaults shared by the direct and SCVMM forms.
+              setting(:hyperv_default_volume_size,
+                      type: :integer,
+                      default: 32,
+                      full_name: N_('Hyper-V default volume size'),
+                      description: N_('Default size for new disks in both direct and SCVMM modes. ' \
+                                      'Pairs with the default volume size unit; non-positive values ' \
+                                      'fall back to 32.'))
+              setting(:hyperv_default_volume_size_unit,
+                      type: :string,
+                      default: 'GB',
+                      collection: proc { { 'MB' => 'MB', 'GB' => 'GB', 'TB' => 'TB' } },
+                      full_name: N_('Hyper-V default volume size unit'),
+                      description: N_('Unit for the default volume size. MB, GB, or TB is converted ' \
+                                      'to binary bytes on the backend.'))
+
               # Boot-disk transfer settings. Blank defaults keep transfers dormant.
               setting(:hyperv_bootdisk_pull_root,
                       type: :string,

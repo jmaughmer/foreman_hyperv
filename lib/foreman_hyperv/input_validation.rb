@@ -53,7 +53,7 @@ module ForemanHyperv
     # The disk keys: fog HardDrive attributes, plugin accessors, the form's structural keys, datastore.
     # The SCVMM disk shape (bus, lun) and its storage classification join.
     HDD_KEYS = %i[
-      _destroy _delete id identity name basename size size_bytes size_mb path datastore
+      _destroy _delete id identity name basename size size_bytes size_mb size_value size_unit path datastore
       controller_number controller_type maximum_iops minimum_iops disk_type
       bus lun storage_classification_id
     ].freeze

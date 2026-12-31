@@ -533,6 +533,20 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 16_000 * 1_048_576, drives.first[:size]
   end
 
+  def test_a_unit_form_disk_create_converts_gb_and_tb_to_bytes
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    volumes = {
+      '0' => { bus: '0', lun: '0', name: 'osdisk', size_value: '32', size_unit: 'GB' },
+      '1' => { bus: '0', lun: '2', name: 'datadisk', size_value: '1', size_unit: 'TB' }
+    }
+
+    cr.create_vm(create_attrs(volumes_attributes: volumes))
+
+    drives = cr.client.last_kwargs(:new_scvmm_vm)[:hard_drives]
+    assert_equal [32 * GIB, 1024 * GIB], drives.pluck(:size)
+  end
+
   def test_a_create_reads_a_disk_size_that_an_api_client_names_size_bytes
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])

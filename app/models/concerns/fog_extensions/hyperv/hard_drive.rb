@@ -7,9 +7,50 @@ module FogExtensions
       # not a declared fog attribute, so it stays out of the composed request.
       attr_accessor :datastore
 
+      SIZE_UNITS = %w[MB GB TB].freeze
+      SIZE_UNIT_MULTIPLIERS = {
+        'MB' => 1_048_576,
+        'GB' => 1_073_741_824,
+        'TB' => 1_099_511_627_776
+      }.freeze
+
+      attr_writer :size_unit
+
       # The SCVMM form keeps MB input; expansion rounds up at the provider boundary.
       def size_mb
         size.to_f / 1.megabyte if size
+      end
+
+      # The unit of the form value, inferred from a persisted size when needed.
+      def size_unit
+        unit = @size_unit.to_s.strip.upcase
+        return unit if SIZE_UNITS.include?(unit)
+
+        bytes = effective_size_bytes.to_i
+        return 'GB' unless bytes.positive?
+
+        if (bytes % 1.terabyte).zero?
+          'TB'
+        elsif (bytes % 1.gigabyte).zero?
+          'GB'
+        else
+          'MB'
+        end
+      end
+
+      # The size in the selected unit, rounded only when the bytes are fractional.
+      def size_value
+        bytes = effective_size_bytes
+        return nil unless bytes
+
+        multiplier = SIZE_UNIT_MULTIPLIERS.fetch(size_unit)
+        return bytes.to_i / multiplier if (bytes.to_i % multiplier).zero?
+
+        (bytes.to_f / multiplier).round(2)
+      end
+
+      def effective_size_bytes
+        size || size_bytes
       end
 
       def size_bytes=(new_size)

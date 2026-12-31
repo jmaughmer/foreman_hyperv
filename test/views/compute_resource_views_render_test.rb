@@ -91,6 +91,13 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     # The dead-handler class: <select> never fires onload, so dimming never runs on
     # first load. Checked on the RENDERED html and on the ERB source (`onload:` option).
     assert_no_match(/<select[^>]*\bonload=/, html['base'], 'rendered _base still carries <select onload=...>')
+    assert_includes html['volume'], 'host_compute_attributes_size_value',
+                    'the direct disk row submits a size value'
+    direct_unit_select = select_for(html['volume'], 'host_compute_attributes_size_unit')
+    refute_nil direct_unit_select, 'the direct disk row renders a size unit select'
+    %w[MB GB TB].each do |unit|
+      assert_includes direct_unit_select, ">#{unit}<", "the direct disk unit select offers #{unit}"
+    end
     base_src = File.read(ForemanHyperv::Engine.root.join('app/views/compute_resources_vms/form/hyperv/_base.html.erb'))
     assert_no_match(/\bonload:/, base_src, 'dead onload: select option back in _base.html.erb')
   end
@@ -520,8 +527,13 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     %w[name bus lun path size].each do |key|
       assert_includes volume, "host_compute_attributes_#{key}", "the SCVMM disk row renders #{key}"
     end
-    assert_includes volume, 'host_compute_attributes_size_mb',
-                    'the SCVMM disk row submits an explicit MB value'
+    assert_includes volume, 'host_compute_attributes_size_value',
+                    'the SCVMM disk row submits a size value'
+    size_unit_select = select_for(volume, 'host_compute_attributes_size_unit')
+    refute_nil size_unit_select, 'the SCVMM disk row renders a size unit select'
+    %w[MB GB TB].each do |unit|
+      assert_includes size_unit_select, ">#{unit}<", "the SCVMM disk unit select offers #{unit}"
+    end
     assert_includes base, 'host_compute_attributes_tpm_enabled',
                     'the SCVMM form renders the TPM checkbox'
     assert_includes base, 'Virtual TPM', 'the TPM checkbox carries the direct mode label'

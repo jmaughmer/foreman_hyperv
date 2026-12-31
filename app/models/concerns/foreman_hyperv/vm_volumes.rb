@@ -190,17 +190,38 @@ module ForemanHyperv
       end
     end
 
-    # SCVMM reads size and direct mode reads size_bytes, so a row gets both. size_mb wins.
+    # SCVMM reads size and direct mode reads size_bytes, so a row gets both.
+    # size_value + size_unit wins over legacy size_mb, which wins over raw bytes.
     def normalize_volume_size_unit!(row, remove_unit:)
-      key = row.key?(:size_mb) ? :size_mb : 'size_mb'
-      megabytes = remove_unit ? row.delete(key) : row[key]
-      if megabytes.present?
+      value = extract_volume_key(row, :size_value, remove_unit: remove_unit)
+      unit = extract_volume_key(row, :size_unit, remove_unit: remove_unit)
+      megabytes = extract_volume_key(row, :size_mb, remove_unit: remove_unit)
+
+      if value.present?
+        row[:size] = row[:size_bytes] = volume_size_to_bytes(value, unit)
+      elsif megabytes.present?
         row[:size] = row[:size_bytes] = megabytes_to_bytes(megabytes)
       elsif row[:size].blank? && row[:size_bytes].present?
         row[:size] = row[:size_bytes]
       elsif row[:size_bytes].blank? && row[:size].present?
         row[:size_bytes] = row[:size]
       end
+    end
+
+    def extract_volume_key(row, sym_key, remove_unit:)
+      key = row.key?(sym_key) ? sym_key : sym_key.to_s
+      remove_unit ? row.delete(key) : row[key]
+    end
+
+    def volume_size_to_bytes(value, unit)
+      normalized_unit = unit.to_s.strip.upcase
+      normalized_unit = 'GB' if normalized_unit.empty?
+      multiplier = FogExtensions::Hyperv::HardDrive::SIZE_UNIT_MULTIPLIERS[normalized_unit]
+      return 0 unless multiplier
+
+      (BigDecimal(value.to_s) * multiplier).to_i
+    rescue ArgumentError
+      0
     end
 
     def megabytes_to_bytes(value)

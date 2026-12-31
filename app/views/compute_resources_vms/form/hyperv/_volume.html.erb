@@ -19,9 +19,12 @@
              help_block: _('The VHD path the disk lands on. Blank inherits the machine\'s placement — ' \
                            'SCVMM puts it on the volume the machine landed on.') %>
   <%= f.hidden_field :size %>
-  <%= counter_f f, :size_mb, label: _('Size'), unit: 'MB', step: 1, min: 1,
-           help_inline: _('Enter a size larger than the current disk to expand. ' \
-                          'SCVMM rounds the request up to a whole GiB.') %>
+  <%= number_f f, :size_value, label: _('Size'), step: 'any', min: 1,
+               help_inline: _('Enter a size larger than the current disk to expand. ' \
+                              'SCVMM rounds the request up to a whole GiB.') %>
+  <%= select_f f, :size_unit, [['MB', _('MB')], ['GB', _('GB')], ['TB', _('TB')]], :first, :last,
+               { include_blank: false, selected: f.object.size_unit || 'GB' },
+               label: _('Size unit') %>
 <% else -%>
 <% if f.object.persisted? -%>
 <%= f.hidden_field :id %>
@@ -32,7 +35,11 @@
              { include_blank: false },
              label: _('Disk type'), disabled: f.object.persisted?,
              help_inline: _('Fixed disks allocate their full size at once; Dynamic disks grow as written.') %>
-<%= byte_size_f f, :size_bytes, label: _('Size') %>
+<%= f.hidden_field :size_bytes %>
+<%= number_f f, :size_value, label: _('Size'), step: 'any', min: 1 %>
+<%= select_f f, :size_unit, [['MB', _('MB')], ['GB', _('GB')], ['TB', _('TB')]], :first, :last,
+             { include_blank: false, selected: f.object.size_unit || 'GB' },
+             label: _('Size unit') %>
 <%
   # The cluster shared volume a disk lands on; placement reads volumes_attributes[*][:datastore]
   # and refuses a volume the cluster does not report. hypervClusterChange refills the options per cluster.

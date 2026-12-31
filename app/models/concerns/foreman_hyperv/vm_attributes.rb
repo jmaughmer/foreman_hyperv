@@ -7,6 +7,9 @@ module ForemanHyperv
       N_('Dynamic memory needs the startup memory between its minimum and maximum (%{minimum} MB .. ' \
          '%{maximum} MB); the machine\'s startup memory is %{startup} MB. Nothing was changed.')
 
+    DEFAULT_VOLUME_SIZE = 32
+    DEFAULT_VOLUME_SIZE_UNIT = 'GB'
+
     def new_interface(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :nic)
       Fog::Hyperv::Compute::NetworkAdapter.new attr
@@ -18,6 +21,9 @@ module ForemanHyperv
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       basename = attr.delete(:basename) { 'Disk' }
       size = attr.delete(:size)
+      size = default_volume_size_bytes if size.blank?
+      size_unit = attr.delete(:size_unit)
+      size_unit = default_volume_size_unit if size_unit.blank?
       attr[:disk_type] = 'Dynamic' if attr[:disk_type].blank?
 
       # SCVMM disk rows pre-fill first-disk shape (bus 0, lun 0, name from file); explicit values win.
@@ -25,10 +31,29 @@ module ForemanHyperv
         attr[:name] = basename if attr[:name].blank?
         attr[:bus] = 0 if attr[:bus].blank?
         attr[:lun] = 0 if attr[:lun].blank?
+        attr[:size] = size
       end
 
       vhd = client.vhds.new({ basename: basename, size: size }.compact)
-      Fog::Hyperv::Compute::HardDrive.new vhd: vhd, **attr
+      drive = Fog::Hyperv::Compute::HardDrive.new vhd: vhd, **attr
+      drive.size_unit = size_unit if size_unit.present?
+      drive
+    end
+
+    def default_volume_size_unit
+      raw = defined?(Setting) ? Setting[:hyperv_default_volume_size_unit] : nil
+      unit = raw.to_s.strip.upcase
+      FogExtensions::Hyperv::HardDrive::SIZE_UNITS.include?(unit) ? unit : DEFAULT_VOLUME_SIZE_UNIT
+    rescue StandardError
+      DEFAULT_VOLUME_SIZE_UNIT
+    end
+
+    def default_volume_size_bytes
+      raw = defined?(Setting) ? Setting[:hyperv_default_volume_size].to_i : 0
+      value = raw.positive? ? raw : DEFAULT_VOLUME_SIZE
+      value * FogExtensions::Hyperv::HardDrive::SIZE_UNIT_MULTIPLIERS.fetch(default_volume_size_unit)
+    rescue StandardError
+      DEFAULT_VOLUME_SIZE * FogExtensions::Hyperv::HardDrive::SIZE_UNIT_MULTIPLIERS.fetch(DEFAULT_VOLUME_SIZE_UNIT)
     end
 
     def vm_instance_defaults

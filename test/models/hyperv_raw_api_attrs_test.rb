@@ -786,6 +786,62 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal [nil, nil], sizes.call({ size_mb: '' })
   end
 
+  def test_a_disk_row_converts_size_value_and_size_unit_to_bytes
+    cr, = build_cr
+    sizes = ->(row) { cr.send(:nested_attributes_for, :volumes, { '0' => row }).first.values_at(:size, :size_bytes) }
+
+    assert_equal [524_288_000, 524_288_000], sizes.call({ size_value: '500', size_unit: 'MB' })
+    assert_equal [34_359_738_368, 34_359_738_368], sizes.call({ size_value: '32', size_unit: 'GB' })
+    assert_equal [1_099_511_627_776, 1_099_511_627_776], sizes.call({ size_value: '1', size_unit: 'TB' })
+    assert_equal [1_610_612_736, 1_610_612_736], sizes.call({ size_value: '1.5', size_unit: 'GB' })
+    assert_equal [34_359_738_368, 34_359_738_368], sizes.call({ size_value: '32', size_unit: '' })
+    assert_equal [0, 0], sizes.call({ size_value: '32', size_unit: 'PB' })
+    assert_equal [0, 0], sizes.call({ size_value: 'abc', size_unit: 'GB' })
+  end
+
+  def test_new_volume_uses_hyperv_default_volume_size_setting_in_direct_and_scvmm_modes
+    Setting[:hyperv_default_volume_size] = 50
+    Setting[:hyperv_default_volume_size_unit] = 'GB'
+    vhds = Object.new
+    vhds.define_singleton_method(:new) { |attrs = {}| Fog::Hyperv::Compute::Vhd.new(attrs) }
+
+    direct_cr, = build_cr
+    direct_cr.client.stubs(:vhds).returns(vhds)
+    direct_drive = direct_cr.new_volume
+    assert_equal 50 * 1.gigabyte, direct_drive.size_bytes
+    assert_equal 50, direct_drive.size_value
+    assert_equal 'GB', direct_drive.size_unit
+    assert_not_includes direct_drive.attributes.keys, :size_unit
+
+    scvmm_cr, = build_cr
+    scvmm_cr.client.stubs(:vhds).returns(vhds)
+    scvmm_cr.stubs(:scvmm_management?).returns(true)
+    scvmm_drive = scvmm_cr.new_volume
+    assert_equal 50 * 1.gigabyte, scvmm_drive.size
+    assert_equal 50, scvmm_drive.size_value
+    assert_equal 'GB', scvmm_drive.size_unit
+    assert_not_includes scvmm_drive.attributes.keys, :size_unit
+  end
+
+  def test_hard_drive_infers_size_unit_and_value_for_persisted_disks
+    tb_drive = Fog::Hyperv::Compute::HardDrive.new(size: 2 * 1.terabyte)
+    assert_equal 'TB', tb_drive.size_unit
+    assert_equal 2, tb_drive.size_value
+
+    gb_drive = Fog::Hyperv::Compute::HardDrive.new(size: 40 * 1.gigabyte)
+    assert_equal 'GB', gb_drive.size_unit
+    assert_equal 40, gb_drive.size_value
+
+    mb_drive = Fog::Hyperv::Compute::HardDrive.new(size: 1500 * 1.megabyte)
+    assert_equal 'MB', mb_drive.size_unit
+    assert_equal 1500, mb_drive.size_value
+
+    direct_vhd = Fog::Hyperv::Compute::Vhd.new(size: 64 * 1.gigabyte)
+    direct_drive = Fog::Hyperv::Compute::HardDrive.new(vhd: direct_vhd)
+    assert_equal 'GB', direct_drive.size_unit
+    assert_equal 64, direct_drive.size_value
+  end
+
   # ---- 7b. the batch size read: one unreadable header must not cost the rest --
 
   # The batch read is one round trip for every kept disk: each path fails on
