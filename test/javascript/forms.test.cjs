@@ -207,3 +207,24 @@ test('changing VLAN mode on one NIC row never hides or disables another NIC row'
   assert.equal(find('#nic1 .access-vlan').disabled, false, 'NIC 1 stays enabled when NIC 2 changes');
   assert.equal(find('#nic2 .access-vlan').disabled, true);
 });
+
+test('choosing a VM template clears storage classification and moves a default 0/0 disk off LUN 0', () => {
+  const { window, find } = open(`
+    <select name="vm[vm_template_id]"><option value=""></option><option value="t1" selected>t1</option></select>
+    <select name="vm[storage_classification_id]"><option value=""></option><option value="sc1" selected>sc1</option></select>
+    <div id="storage_volumes">
+      <div class="removable-item">
+        <input name="vm[volumes_attributes][0][bus]" value="0">
+        <input name="vm[volumes_attributes][0][lun]" value="0">
+      </div>
+    </div>`);
+
+  window.hypervScvmmTemplateChange(find('[name="vm[vm_template_id]"]'));
+  assert.equal(find('[name="vm[storage_classification_id]"]').value, '');
+  assert.equal(find('[name="vm[storage_classification_id]"]').disabled, true);
+  assert.equal(find('[name="vm[volumes_attributes][0][lun]"]').value, '2');
+
+  find('[name="vm[vm_template_id]"]').value = '';
+  window.hypervScvmmTemplateChange(find('[name="vm[vm_template_id]"]'));
+  assert.equal(find('[name="vm[storage_classification_id]"]').disabled, false);
+});

@@ -73,6 +73,7 @@
     hardware profile. Create-only, like the placement scope. -%>
 <%= select_f f, :vm_template_id, template_choices, :first, :last, { include_blank: true },
              label: _('VM template'), disabled: !new_host,
+             onchange: 'hypervScvmmTemplateChange(this)',
              data: { 'scvmm-locked': !new_host },
              help_inline: _('Clone the machine from a library template; a clone\'s generation comes from its ' \
                             'template.') %>

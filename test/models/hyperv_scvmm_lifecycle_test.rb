@@ -671,6 +671,15 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
                                                               name: 'd', size: 1 * GIB } }))
     drives = cr2.client.last_kwargs(:new_scvmm_vm)[:hard_drives]
     assert_equal STORAGE_ID, drives.first[:storage_classification]
+
+    # A template clone already carries its own OS disk, so a leftover
+    # classification with no extra volume rows is accepted.
+    cr3 = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr3.stubs(:scvmm_clouds).returns([cloud_row])
+    cr3.stubs(:scvmm_vm_templates).returns([{ id: TEMPLATE_ID, name: 'tmpl-1' }])
+    cr3.stubs(:scvmm_storage_classifications).returns([{ id: STORAGE_ID, name: 'sc-1' }])
+    cr3.create_vm(create_attrs(vm_template_id: TEMPLATE_ID, storage_classification_id: STORAGE_ID))
+    assert_equal 1, cr3.client.call_count(:new_scvmm_vm)
   end
 
   def test_the_save_time_disk_add_carries_the_wires_full_composition

@@ -97,6 +97,35 @@ function hypervScvmmPlacementScopeChange(item, kind) {
   }
 }
 
+// A template clone already owns SCSI bus 0 LUN 0, and SCVMM rejects
+// -StorageClassification on new blank disks during a template create.
+function hypervScvmmTemplateChange(item) {
+  if ($(item).data('scvmm-locked') === true) { return; }
+
+  var form = $(item).closest('form');
+  var hasTemplate = String($(item).val() || '') !== '';
+  var $classification = form.find('select[name$="[storage_classification_id]"]');
+  if ($classification.length && $classification.data('scvmm-locked') !== true) {
+    if (hasTemplate) {
+      $classification.val('');
+      $classification.prop('disabled', true);
+    } else {
+      $classification.prop('disabled', false);
+    }
+  }
+  if (!hasTemplate) { return; }
+
+  form.find('#storage_volumes .removable-item').each(function () {
+    if ($(this).closest('.volumes_fields_template').length) { return; }
+    var $bus = $(this).find('input[name$="[bus]"]');
+    var $lun = $(this).find('input[name$="[lun]"]');
+    if ($bus.length && $lun.length && !$lun.prop('disabled') &&
+        String($bus.val() || '') === '0' && String($lun.val() || '') === '0') {
+      $lun.val('2');
+    }
+  });
+}
+
 // VM Network → the network's subnets, the isolation badge, and the manual
 // VLAN's visibility: the gate allows a manual 802.1Q only where nothing is
 // isolated, and a VLAN-backed network takes its VLAN from the chosen subnet.
@@ -172,6 +201,9 @@ $(document).ready(function () {
   $('select[name$="[cloud_id]"], select[name$="[host_group_id]"]').each(function () {
     var kind = String($(this).attr('name')).indexOf('host_group_id') !== -1 ? 'host_group' : 'cloud';
     hypervScvmmPlacementScopeChange(this, kind);
+  });
+  $('select[name$="[vm_template_id]"]').each(function () {
+    if (String($(this).val() || '') !== '') { hypervScvmmTemplateChange(this); }
   });
   $('select[name$="[vm_network_id]"]').each(function () {
     if (String($(this).val() || '') !== '') { hypervScvmmNetworkChange(this); }

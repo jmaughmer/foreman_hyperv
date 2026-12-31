@@ -39,7 +39,7 @@ module ForemanHyperv
     def scvmm_validate_volumes(attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       volumes.reject! { |volume| volume[:_destroy] == '1' || volume[:_delete] == '1' }
-      if attr[:storage_classification_id].present? && volumes.empty?
+      if attr[:storage_classification_id].present? && volumes.empty? && attr[:vm_template_id].blank?
         raise ForemanHyperv::OperationRefused, format(_(STORAGE_CLASSIFICATION_NO_DISK_REFUSAL))
       end
 

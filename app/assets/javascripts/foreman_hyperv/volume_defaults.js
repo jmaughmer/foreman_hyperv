@@ -6,16 +6,17 @@
 
 // The nth disk's slot, counting every row in DOM order (persisted rows
 // keep their own bus/lun; a new row takes the slot its position names).
-function hypervDiskSlot(index) {
+function hypervDiskSlot(index, skipZero) {
   var slot = 0;
   for (var bus = 0; bus <= 3; ++bus) {
     for (var lun = 0; lun <= 63; ++lun) {
       if (bus === 0 && lun === 1) { continue; }
+      if (skipZero && bus === 0 && lun === 0) { continue; }
       if (slot === index) { return { bus: bus, lun: lun }; }
       slot += 1;
     }
   }
-  return { bus: 0, lun: 0 };
+  return { bus: 0, lun: skipZero ? 2 : 0 };
 }
 
 // The host's short name: the first label of the name field, whatever form
@@ -52,7 +53,9 @@ function hypervNumberDiskRow(row) {
     }
   }
 
-  var slot = hypervDiskSlot(index);
+  var tmpl = document.querySelector('select[name$="[vm_template_id]"]');
+  var skipZero = Boolean(tmpl && String(tmpl.value || '').trim() !== '');
+  var slot = hypervDiskSlot(index, skipZero);
   var busField = row.querySelector('input[name$="[bus]"]');
   var lunField = row.querySelector('input[name$="[lun]"]');
   if (busField && !busField.disabled) { busField.value = String(slot.bus); }
