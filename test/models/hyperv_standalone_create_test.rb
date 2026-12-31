@@ -922,4 +922,17 @@ class HypervStandaloneCreateTest < ActiveSupport::TestCase
     assert_equal 1, rows.size, 'the removed row never joins the machine'
     assert_equal 'vSwitch0', rows.first[:switch_name], 'the surviving row rides the Add'
   end
+
+  def test_a_create_drops_memory_bounds_when_dynamic_memory_is_disabled
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, _vm = build_cr(fog: fog)
+
+    cr.create_vm(create_attrs(dynamic_memory_enabled: '0', memory_minimum: '536870912',
+                              memory_maximum: '17179869184'))
+
+    call = fog.compound_calls.last
+    assert_equal false, call[:dynamic_memory_enabled]
+    assert_nil call[:memory_minimum]
+    assert_nil call[:memory_maximum]
+  end
 end

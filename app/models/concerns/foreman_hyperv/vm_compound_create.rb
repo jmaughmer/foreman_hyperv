@@ -24,6 +24,7 @@ module ForemanHyperv
       macs = preassign_static_macs(interfaces, build_client, attr[:name])
       # An adapter without an address in advance gets one while the machine is off.
       start_later = start && macs.any?(&:nil?)
+      dynamic_memory = Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
       reply = build_client.new_vm_compound(
         name: attr[:name],
         path: config_root,
@@ -33,9 +34,9 @@ module ForemanHyperv
         notes: attr[:notes],
         processor_count: attr[:processor_count].to_i,
         memory_startup: attr[:memory_startup].to_i,
-        memory_minimum: compound_memory_bound(attr[:memory_minimum]),
-        memory_maximum: compound_memory_bound(attr[:memory_maximum]),
-        dynamic_memory_enabled: Foreman::Cast.to_bool(attr[:dynamic_memory_enabled]),
+        memory_minimum: dynamic_memory ? compound_memory_bound(attr[:memory_minimum]) : nil,
+        memory_maximum: dynamic_memory ? compound_memory_bound(attr[:memory_maximum]) : nil,
+        dynamic_memory_enabled: dynamic_memory,
         firmware_secure_boot:
           attr[:secure_boot_enabled].nil? ? nil : Foreman::Cast.to_bool(attr[:secure_boot_enabled]),
         secure_boot_template: attr[:secure_boot_template],
