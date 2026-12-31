@@ -120,6 +120,17 @@
       <%= _('This virtual machine has checkpoints. Delete all checkpoints below before deleting the host or virtual machine.') %>
     </div>
   <% end -%>
+  <% if authorized_for(controller: 'compute_resources_vms', action: 'create', auth_object: @compute_resource) -%>
+    <%= form_tag create_vm_checkpoint_path(compute_resource_id: @compute_resource, id: @vm.identity),
+                 method: :post, class: 'form-inline', style: 'margin-bottom: 10px;' do %>
+      <div class="form-group">
+        <%= text_field_tag :checkpoint_name, nil,
+                           placeholder: _('Checkpoint name (optional)'),
+                           class: 'form-control input-sm' %>
+      </div>
+      <%= submit_tag _('Create checkpoint'), class: 'btn btn-default btn-sm' %>
+    <% end %>
+  <% end -%>
   <table class="<%= table_css_classes %>">
     <thead>
       <tr><th colspan="2"><%=_('Checkpoints') %></th></tr>
@@ -141,6 +152,14 @@
             <td><%= checkpoint[:name] %></td>
             <td>
               <%= checkpoint[:creation_time] || checkpoint[:added_time] %>
+              <% if authorized_for(controller: 'compute_resources_vms', action: 'power', auth_object: @compute_resource) -%>
+                <%= link_to _('Revert'),
+                            revert_vm_checkpoint_path(compute_resource_id: @compute_resource,
+                                                      id: @vm.identity,
+                                                      checkpoint_id: checkpoint[:id]),
+                            method: :post,
+                            data: { confirm: _('Revert %{vm} to checkpoint %{name}? Current unsaved state will be lost.') % { vm: @vm.name, name: checkpoint[:name] } } %>
+              <% end -%>
               <% if authorized_for(controller: 'compute_resources_vms', action: 'destroy', auth_object: @compute_resource) -%>
                 <%= link_to _('Delete'),
                             remove_vm_checkpoint_path(compute_resource_id: @compute_resource,

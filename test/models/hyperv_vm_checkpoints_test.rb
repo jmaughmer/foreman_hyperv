@@ -29,6 +29,16 @@ class HypervVMCheckpointsTest < ActiveSupport::TestCase
       [{ id: CP_ID, name: 'before-upgrade', creation_time: '2026-01-01T00:00:00.0000000Z' }]
     end
 
+    def new_vm_checkpoint(**kwargs)
+      @calls << [:new_vm_checkpoint, kwargs]
+      { id: CP_ID, name: kwargs[:name] || 'auto' }
+    end
+
+    def restore_vm_checkpoint(**kwargs)
+      @calls << [:restore_vm_checkpoint, kwargs]
+      true
+    end
+
     def remove_vm_checkpoint(**kwargs)
       @calls << [:remove_vm_checkpoint, kwargs]
       { removed: true }
@@ -46,6 +56,16 @@ class HypervVMCheckpointsTest < ActiveSupport::TestCase
     def get_scvmm_vm_checkpoints(**kwargs)
       @calls << [:get_scvmm_vm_checkpoints, kwargs]
       [{ id: CP_ID, name: 'before-upgrade', added_time: '2026-01-01T00:00:00Z' }]
+    end
+
+    def new_scvmm_vm_checkpoint(**kwargs)
+      @calls << [:new_scvmm_vm_checkpoint, kwargs]
+      { id: CP_ID, name: kwargs[:name] || 'auto' }
+    end
+
+    def restore_scvmm_vm_checkpoint(**kwargs)
+      @calls << [:restore_scvmm_vm_checkpoint, kwargs]
+      { restored: true }
     end
 
     def remove_scvmm_vm_checkpoint(**kwargs)
@@ -123,5 +143,39 @@ class HypervVMCheckpointsTest < ActiveSupport::TestCase
     assert_raises(ForemanHyperv::UnsafeIdentifier) { cr.remove_vm_checkpoint('not-a-guid', CP_ID) }
 
     assert_empty service.calls, 'nothing was asked of the host with an identifier the door refused'
+  end
+
+  # ---- create and revert -------------------------------------------------------
+
+  def test_direct_create_and_revert_checkpoint
+    service = ServiceDouble.new
+    cr = build_cr
+    vm = direct_vm(service)
+    cr.expects(:find_vm_for_change).twice.returns(vm)
+    cr.expects(:invalidate_power_window).once
+
+    assert_same vm, cr.create_vm_checkpoint(VM_ID, name: ' pre-patch ')
+    assert_same vm, cr.revert_vm_checkpoint(VM_ID, CP_ID)
+
+    assert_equal [
+      [:new_vm_checkpoint, { vm_id: VM_ID, name: 'pre-patch', computer_name: NODE }],
+      [:restore_vm_checkpoint, { vm_id: VM_ID, id: CP_ID, computer_name: NODE }]
+    ], service.calls
+  end
+
+  def test_scvmm_create_and_revert_checkpoint
+    client = ClientDouble.new
+    cr = build_cr(mode: 'scvmm')
+    cr.stubs(:client).returns(client)
+    cr.stubs(:find_vm_for_change).returns(stub('vm', id: VM_ID, scvmm_id: SCVMM_ID))
+    cr.expects(:invalidate_power_window).once
+
+    cr.create_vm_checkpoint(VM_ID, name: 'pre-patch')
+    cr.revert_vm_checkpoint(VM_ID, CP_ID)
+
+    assert_equal [
+      [:new_scvmm_vm_checkpoint, { id: VM_ID, name: 'pre-patch', scvmm_id: SCVMM_ID }],
+      [:restore_scvmm_vm_checkpoint, { id: VM_ID, checkpoint_id: CP_ID, scvmm_id: SCVMM_ID }]
+    ], client.calls
   end
 end

@@ -73,7 +73,8 @@ module ContractHelper
     edit_scvmm_vm_devices refresh_scvmm_vm
     get_scvmm_vm_states finish_scvmm_vm get_scvmm_vm_network_adapters
     get_vm_states new_vm_compound
-    get_vm_checkpoints remove_vm_checkpoint get_scvmm_vm_checkpoints
+    get_vm_checkpoints new_vm_checkpoint restore_vm_checkpoint remove_vm_checkpoint
+    get_scvmm_vm_checkpoints new_scvmm_vm_checkpoint restore_scvmm_vm_checkpoint
     remove_scvmm_vm_checkpoint reusable?
   ].freeze
 

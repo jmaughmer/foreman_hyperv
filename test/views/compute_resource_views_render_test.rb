@@ -288,6 +288,8 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
 
     assert_includes html, 'before-upgrade'
     assert_includes html, '2026-01-01T00:00:00.0000000Z'
+    assert_includes html, 'Create checkpoint'
+    assert_match(/data-confirm="Revert .* to checkpoint before-upgrade\?/, html)
     assert_match(/data-confirm="Delete checkpoint before-upgrade\?"/, html,
                  'the delete button carries the confirmation the run names the checkpoint')
 

@@ -22,10 +22,11 @@ Rails.application.routes.draw do
       format: false,
       as: :bootdisk_pull
 
-  # The checkpoint delete button on the VM show page: one checkpoint of one
-  # machine, behind the compute-resources-VMs destroy permission (the route
-  # lives here, the permission there — no new permission is registered).
+  # Checkpoint create, revert, and delete borrow compute-resources-VMs permissions.
+  post 'compute_resources/:compute_resource_id/vms/:id/checkpoints',
+       to: 'foreman_hyperv/checkpoints#create', as: :create_vm_checkpoint
+  post 'compute_resources/:compute_resource_id/vms/:id/checkpoints/:checkpoint_id/revert',
+       to: 'foreman_hyperv/checkpoints#revert', as: :revert_vm_checkpoint
   delete 'compute_resources/:compute_resource_id/vms/:id/checkpoints/:checkpoint_id',
-         to: 'foreman_hyperv/checkpoints#destroy',
-         as: :remove_vm_checkpoint
+         to: 'foreman_hyperv/checkpoints#destroy', as: :remove_vm_checkpoint
 end

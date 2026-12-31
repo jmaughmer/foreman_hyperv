@@ -119,4 +119,33 @@ class CheckpointsControllerTest < ActiveSupport::TestCase
 
     controller.destroy
   end
+
+  def test_create_borrows_create_permission_and_redirects
+    controller = controller_for(action: 'create')
+    controller.params[:checkpoint_name] = 'before-patch'
+    assert_equal 'create_compute_resources_vms', controller.current_permission
+
+    cr = stub('cr', name: 'hv-cr')
+    cr.expects(:create_vm_checkpoint).with(VM_UUID, name: 'before-patch').returns(stub('vm', name: 'web1'))
+    controller.instance_variable_set(:@compute_resource, cr)
+    controller.expects(:success).with { |msg| msg.include?('web1') && msg.include?('created') }
+    controller.expects(:redirect_to).with(SHOW_PATH)
+
+    controller.create
+  end
+
+  def test_revert_borrows_power_permission_and_redirects
+    controller = controller_for(action: 'revert')
+    assert_equal 'power_compute_resources_vms', controller.current_permission
+    assert_equal({ controller: 'compute_resources_vms', action: 'power' },
+                 controller.send(:path_to_authenticate))
+
+    cr = stub('cr', name: 'hv-cr')
+    cr.expects(:revert_vm_checkpoint).with(VM_UUID, CP_ID).returns(stub('vm', name: 'web1'))
+    controller.instance_variable_set(:@compute_resource, cr)
+    controller.expects(:success).with { |msg| msg.include?('web1') && msg.include?('reverted') }
+    controller.expects(:redirect_to).with(SHOW_PATH)
+
+    controller.revert
+  end
 end
