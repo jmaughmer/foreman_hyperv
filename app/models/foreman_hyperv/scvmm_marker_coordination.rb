@@ -80,38 +80,56 @@ module ForemanHyperv
       begin
         current = marker_snapshot(scvmm_id)
         return false if stale_marker_revision?(key, revision)
-
-        current_job = current['job_id']
-        new_job = marker['job_id']
-        # Without a revision, no writer can prove that a pending write is
-        # newer than an existing identified or pending marker.
-        return false if replace == :pending && revision.nil? &&
-                        (current_job.present? || current['state'] == 'pending')
-
-        if replace == :pending && TERMINAL_MARKER_STATES.include?(current['state'])
-          # An identified pending write may replace a legacy terminal marker
-          # that has no job identity. A tagged terminal marker needs revision
-          # ordering, except that the same job can never resurrect it.
-          return false if new_job.blank?
-          return false if current_job.present? && current_job.to_s == new_job.to_s
-        end
-        # Revisions order writes, not the jobs which produced them.
-        return false if !replace && current.present? && current_job.present? &&
-                        (new_job.blank? ||
-                         (current_job.to_s != new_job.to_s &&
-                          (current['state'] != 'pending' || revision.nil? ||
-                           marker['state'] == 'failed' ||
-                           stale_terminal_generation?(generation, current))))
+        return false unless marker_transition_allowed?(current, marker, replace: replace,
+                                                                        revision: revision,
+                                                                        generation: generation)
 
         # The lease can expire while this writer is between its checks and
         # the write. The write helper checks both fences again.
         fence = { lock_key: lock_key, token: token, revision: revision, expires_in: expires_in,
                   current: current }
         written = write_marker_value(key, current, marker, expires_in, fence)
+        if !written && current.empty? &&
+           marker_lock_owned?(lock_key, token) && !stale_marker_revision?(key, revision)
+          observed = marker_snapshot(scvmm_id)
+          if observed.present? &&
+             marker_transition_allowed?(observed, marker, replace: replace,
+                                                          revision: revision,
+                                                          generation: generation)
+            fence = fence.merge(current: observed)
+            written = write_marker_value(key, observed, marker, expires_in, fence)
+          end
+        end
         written && !fenced_marker_write?(key, marker, fence)
       ensure
         release_marker_lock(lock_key, token)
       end
+    end
+
+    def marker_transition_allowed?(current, marker, replace:, revision:, generation:)
+      current_job = current['job_id']
+      new_job = marker['job_id']
+      # Without a revision, no writer can prove that a pending write is
+      # newer than an existing identified or pending marker.
+      return false if replace == :pending && revision.nil? &&
+                      (current_job.present? || current['state'] == 'pending')
+
+      if replace == :pending && TERMINAL_MARKER_STATES.include?(current['state'])
+        # An identified pending write may replace a legacy terminal marker
+        # that has no job identity. A tagged terminal marker needs revision
+        # ordering, except that the same job can never resurrect it.
+        return false if new_job.blank?
+        return false if current_job.present? && current_job.to_s == new_job.to_s
+      end
+      # Revisions order writes, not the jobs which produced them.
+      return false if !replace && current.present? && current_job.present? &&
+                      (new_job.blank? ||
+                       (current_job.to_s != new_job.to_s &&
+                        (current['state'] != 'pending' || revision.nil? ||
+                         marker['state'] == 'failed' ||
+                         stale_terminal_generation?(generation, current))))
+
+      true
     end
 
     # Native compare-and-delete and an unless_exist write make replacement

@@ -60,6 +60,12 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     rescue LoadError
       skip 'mocha is not available outside the Foreman bundle.'
     end
+    @previous_cache = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+  end
+
+  def teardown
+    Rails.cache = @previous_cache if defined?(@previous_cache) && @previous_cache
   end
 
   def build_scvmm_cr(answers = {}, fabric = {})
@@ -861,6 +867,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
 
   # What the finisher gets for a machine whose template or hardware profile may bring an adapter.
   def finish_kwargs_for(overrides, fabric = {}, create_answer: {})
+    Rails.cache.clear
     chosen = { index: 0, mac_address: EXPLICIT_MAC, mac_address_pool_id: MAC_POOL_ID }
     answer = completed_answer.merge(chosen_macs: [chosen]).merge(create_answer)
     cr = build_scvmm_cr({ new_scvmm_vm: answer, **finisher_answers },

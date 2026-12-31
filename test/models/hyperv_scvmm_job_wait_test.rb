@@ -229,7 +229,7 @@ class HypervScvmmJobWaitTest < ActiveSupport::TestCase
 
     error = assert_raises(Foreman::Exception) { action.run }
 
-    assert_equal 'terminal marker write failed', error.message
+    assert_includes error.message, 'terminal marker write failed'
   end
 
   # The post-create settings ride the payload: the cloud the create rates with

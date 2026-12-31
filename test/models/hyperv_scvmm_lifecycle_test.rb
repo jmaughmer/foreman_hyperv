@@ -50,6 +50,12 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     rescue LoadError
       skip 'mocha is not available outside the Foreman bundle.'
     end
+    @previous_cache = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+  end
+
+  def teardown
+    Rails.cache = @previous_cache if defined?(@previous_cache) && @previous_cache
   end
 
   def build_scvmm_cr(answers = {})
@@ -133,7 +139,10 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     cr.create_vm(create_attrs)
 
     marker, canonical, deadline_at = seen
-    assert_equal({ 'state' => 'pending', 'job_id' => JOB_ID, 'deadline_at' => deadline_at }, marker)
+    assert_equal({ 'state' => 'pending', 'job_id' => JOB_ID, 'deadline_at' => deadline_at },
+                 marker.except('write_token', 'generation'))
+    assert marker['write_token'].present?
+    assert marker['generation'].present?
     assert_equal SCVMM_ID, canonical
   end
 

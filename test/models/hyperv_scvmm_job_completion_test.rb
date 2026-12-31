@@ -907,6 +907,7 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     cache.before_write = lambda do |_key, value|
       next unless value.is_a?(Hash) && value['state'] == 'pending' && value['job_id'] == 'job-old'
 
+      cache.before_write = nil
       old_write_started << true
       release_old_write.pop
     end
@@ -944,15 +945,13 @@ class HypervScvmmJobCompletionTest < ActiveSupport::TestCase
     worker = ForemanHyperv::ScvmmJobCompletion.new(resource)
     completion.write_pending(SCVMM_ID, job_id: 'job-old', deadline_at: Time.now.to_i + 600)
     lock_key = "#{completion.ready_key(SCVMM_ID)}/lock"
-    old_write = Queue.new
-    new_write = Queue.new
-    old_done = Queue.new
-    release_old = Queue.new
-    release_new = Queue.new
+    old_write, new_write, old_done, release_old, release_new = Array.new(5) { Queue.new }
     new_thread = nil
+    stalled = {}
     cache.before_write = lambda do |_key, value|
-      next unless value.is_a?(Hash) && value['state'] == 'ready'
+      next unless value.is_a?(Hash) && value['state'] == 'ready' && !stalled[value['job_id']]
 
+      stalled[value['job_id']] = true
       if value['job_id'] == 'job-old'
         old_write << true
         cache.expire(lock_key)
