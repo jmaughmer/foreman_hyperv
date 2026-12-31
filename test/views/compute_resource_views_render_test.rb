@@ -384,6 +384,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     assert_includes html, 'NODE2'
     assert_includes html, 'read failure'
     assert_includes html, 'alert-warning'
+    assert_not_includes html, 'colspan="7"'
 
     @cr.unreachable_cluster_computers = :unreadable
     assert_includes render_index.call, 'did not answer'
