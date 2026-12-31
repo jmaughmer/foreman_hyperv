@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What the page says a clustered machine is, and who may own it. Besides the
-  # page's answers the module holds the preferred-owners write path
-  # (set_cluster_vm_preferred_owners / apply_preferred_owners, the save path's
-  # owners key). No destroy or disk path reads any of it, because "no role" is
-  # the answer that licenses removing disks.
+  # What the page shows about a clustered machine, and the write of its preferred owners. No
+  # destroy or disk path may read this: there, "no role" is what allows disks to be removed.
   module ClusterRegistration
     # The registration verdict for one listed machine, joined against one cluster role read.
     Registration = Struct.new(:state, :owner_node, :cluster_name, :auto_failback, keyword_init: true) do
@@ -32,25 +29,51 @@ module ForemanHyperv
       N_('Preferred owners were not changed: no readable cluster role was found for this virtual machine, ' \
          'and the edit is refused rather than silently dropped')
 
+    # Failback is a property of the cluster role: an edit naming it for a
+    # machine the cluster reports no role for refuses — there is nothing to
+    # set it on, and the ask must not vanish.
+    FAILBACK_EDIT_REFUSAL =
+      N_('Automatic failback was asked for a machine that carries no cluster ' \
+         'role the cluster reports: failback is a property of the role, so ' \
+         'there is nothing to set it on. The machine must be clustered with a ' \
+         'role of its own. Nothing was changed.')
+
     # No id, a raising cluster, or an unaskable fog answer :unknown — never a stand-alone verdict.
-    def vm_registration(vm)
+    # with_owners: true reads this one machine's role; the VM list uses the bulk index.
+    def vm_registration(vm, with_owners: false)
+      return scvmm_registration(vm) if scvmm_management?
+
       return Registration.new(state: :unknown) if vm.id.blank?
 
-      roles = cluster_role_index
-      return Registration.new(state: :unknown) if roles.nil?
-      return Registration.new(state: :standalone_no_cluster, owner_node: reading_node(vm)) if roles == :not_a_cluster
+      role = with_owners ? cluster_role_with_owners(vm) : indexed_cluster_role(vm)
+      return Registration.new(state: :unknown) if role.nil?
+      return Registration.new(state: :standalone_no_cluster, owner_node: reading_node(vm)) if role == :not_a_cluster
 
-      role = roles[vm.id.to_s.downcase] || roles["#{ClusterRoles::ROLE_NAME_PREFIX}#{vm.name}"]
-      if role
-        failback = role.auto_failback
+      unless role == :no_role
         return Registration.new(state: :clustered, owner_node: role.owner_node,
-                                cluster_name: endpoint_cluster&.name, auto_failback: failback)
+                                cluster_name: endpoint_cluster&.name, auto_failback: role.auto_failback)
       end
 
       if vm.path.to_s.include?('\\ClusterStorage\\')
         Registration.new(state: :clustered_storage_without_role, owner_node: reading_node(vm))
       else
         Registration.new(state: :standalone, owner_node: reading_node(vm))
+      end
+    end
+
+    # In SCVMM mode the machine itself says whether it is clustered, and the cached fabric names the
+    # cluster and the node. A machine on an unknown host is reported as stand-alone.
+    def scvmm_registration(vm)
+      return Registration.new(state: :unknown) if vm.id.blank?
+
+      host = scvmm_host_row_for_vm(vm)
+      node = host&.fetch(:computer_name, nil).presence
+      if vm.is_clustered
+        Registration.new(state: :clustered, owner_node: node, cluster_name: scvmm_cluster_name_for_host(host))
+      elsif node
+        Registration.new(state: :standalone, owner_node: node)
+      else
+        Registration.new(state: :standalone_no_cluster)
       end
     end
 
@@ -120,11 +143,8 @@ module ForemanHyperv
       # pause entirely. A cold verdict still probes once, memoised.
       return HASettings.new(state: :not_found) if cached_cluster_verdict == false
 
-      roles = cluster_role_index
-      return HASettings.new(state: :not_found) if roles.nil? || roles == :not_a_cluster
-
-      role = roles[vm.id.to_s.downcase] || roles["#{ClusterRoles::ROLE_NAME_PREFIX}#{vm.name}"]
-      return HASettings.new(state: :not_found) unless role
+      role = cluster_role_with_owners(vm)
+      return HASettings.new(state: :not_found) if role.nil? || role.is_a?(Symbol)
 
       attrs = role.attributes
       HASettings.new(state: :found,
@@ -163,25 +183,27 @@ module ForemanHyperv
             next known if known
 
             raise ForemanHyperv::OperationRefused.new(
-              _('the cluster has no node named %<node>s: preferred owners must be nodes this ' \
+              _('the cluster has no node named %{node}: preferred owners must be nodes this ' \
                 'compute resource reports'),
               node: sanitize_text(node)
             )
           end
         end
 
-      client.set_cluster_virtual_machine_role_owner_nodes(id: vm.id, owner_nodes: canonical, computer_name: nil)
+      with_role_refusals(vm) do
+        client.set_cluster_virtual_machine_role_owner_nodes(id: vm.id, owner_nodes: canonical, computer_name: nil)
+      end
+    end
+
+    # Runs one role write. fog's refusal text is shown as it is, sanitized.
+    def with_role_refusals(vm)
+      yield.tap { forget_cluster_role_with_owners(vm) }
     rescue Fog::Hyperv::Errors::RolePropertyWriteRefused, Fog::Hyperv::Errors::ClusterRoleNotFound => e
-      # fog's own refusal text rides as-is: it is not a template this plugin
-      # owns, so it is sanitized (no % left to crash the message read) rather
-      # than wrapped in a refusal template of our own.
       raise ForemanHyperv::OperationRefused, sanitize_text(e.message.to_s)
     end
 
     # nil is the refuse: stand-alone endpoint, closed gate, no role, or failed owner read.
-    # The list rides the cluster's stored order — the first entry is the highest
-    # failover priority — so the form and the change-detect both compare against
-    # the cluster's own answer.
+    # The order is the failover priority, highest first.
     def cluster_preferred_owners_for(vm)
       return nil unless cluster_endpoint?
 
@@ -191,12 +213,8 @@ module ForemanHyperv
       ha.preferred_node_names if ha.preferred_node_names.is_a?(Array)
     end
 
-    # The owners control's option list, ordered so the cluster's current
-    # priority reads top-down: the owned nodes first in their stored order,
-    # then the cluster's remaining nodes as the node list gives them. The
-    # control is a multi-select and a browser submits it in DOM order, so this
-    # order is also the order an untouched save submits — the write path
-    # compares against that order, and the two lists must not drift.
+    # The current owners first, in their order, then the other nodes. A browser submits a
+    # multi-select in this order, so an untouched form changes nothing.
     def cluster_owner_choices(preferred, node_names)
       return nil if node_names.nil?
 
@@ -204,29 +222,42 @@ module ForemanHyperv
       (owned + (node_names - owned)).uniq
     end
 
-    # A selection equal to the cluster's answer spends no write (case-
-    # insensitive). The list is an ORDERED priority — the cluster fails owners
-    # over in the order it stores them — so a reordering is a change even when
-    # it names the same nodes; the form's option list rides the same order
-    # (cluster_owner_choices), so an untouched save submits equal.
+    # The order is the priority, so a new order is a change. Case does not matter.
     def apply_preferred_owners(vm, submitted)
       names = Array(submitted).map { |node| node.to_s.strip }.reject(&:empty?)
-      ha = cluster_ha_settings(vm)
-      unless ha.found?
-        # A submission that names owners must not vanish: a failed role read
-        # refuses, and a confident stand-alone endpoint has no role to own.
-        roles = cluster_role_index
-        if names.any? && (roles.nil? || roles == :not_a_cluster)
-          raise ForemanHyperv::OperationRefused, OWNERS_ROLE_UNKNOWN_REFUSAL
-        end
+      role = cluster_role_with_owners(vm)
+      # Without a readable role (including a stand-alone machine on a cluster node),
+      # an edit that names owners must refuse instead of silently vanishing.
+      if role.nil? || role.is_a?(Symbol)
+        raise ForemanHyperv::OperationRefused, OWNERS_ROLE_UNKNOWN_REFUSAL if names.any?
 
         return
       end
 
-      current = ha.preferred_node_names
+      current = role.attributes[:preferred_node_names]
       return if current.is_a?(Array) && names.map(&:downcase) == current.map { |node| node.to_s.downcase }
 
       set_cluster_vm_preferred_owners(vm, names)
+    end
+
+    # The edit-time failback ask, after the save so a refusal never half-writes
+    # a machine setting. Failback is a direct-cluster property: the SCVMM fabric
+    # carries its own HA ask, and a machine the cluster reports no role for has
+    # no failback setting to change — the ask refuses there.
+    def apply_auto_failback(vm, value)
+      registration = scvmm_management? ? nil : vm_registration(vm, with_owners: true)
+      raise ForemanHyperv::OperationRefused, FAILBACK_EDIT_REFUSAL unless registration&.state == :clustered
+
+      asked = Foreman::Cast.to_bool(value)
+      return if registration.auto_failback == asked
+
+      set_cluster_vm_auto_failback(vm, asked)
+    end
+
+    def set_cluster_vm_auto_failback(vm, asked)
+      with_role_refusals(vm) do
+        client.set_cluster_virtual_machine_role_auto_failback(id: vm.id, auto_failback: asked, computer_name: nil)
+      end
     end
   end
 end

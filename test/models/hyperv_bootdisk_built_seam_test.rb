@@ -237,11 +237,13 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
 
     calls = []
     compute = Object.new
-    compute.define_singleton_method(:live_bootdisk_ticket) do |vm_id|
+    ride = Object.new
+    ride.define_singleton_method(:active?) do |vm_id|
       calls << [:live, vm_id]
       { vm_id: vm_id }
     end
-    compute.define_singleton_method(:abandon_bootdisk_ride!) { |vm_id| calls << [:abandon, vm_id] }
+    ride.define_singleton_method(:abandon) { |vm_id| calls << [:abandon, vm_id] }
+    compute.define_singleton_method(:bootdisk_ride) { ride }
     compute.define_singleton_method(:stop_vm) { |vm_id| calls << [:stop, vm_id] }
     host.stubs(:compute_resource).returns(compute)
 
@@ -257,7 +259,8 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     host = rebuild_host
     compute = Object.new
     running = stub('vm', state: :Running)
-    compute.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    idle_ride = stub('ride', active?: nil)
+    compute.define_singleton_method(:bootdisk_ride) { idle_ride }
     compute.define_singleton_method(:find_vm_for_change) { |_vm_id| running }
     compute.define_singleton_method(:stop_vm) { |vm_id| stopped << vm_id }
     host.stubs(:compute_resource).returns(compute)
@@ -269,7 +272,8 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     off_host = rebuild_host
     off = Object.new
     parked = stub('vm', state: :Off)
-    off.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    idle_ride = stub('ride', active?: nil)
+    off.define_singleton_method(:bootdisk_ride) { idle_ride }
     off.define_singleton_method(:find_vm_for_change) { |_vm_id| parked }
     off.define_singleton_method(:stop_vm) { |vm_id| stopped << vm_id }
     off_host.stubs(:compute_resource).returns(off)
@@ -283,7 +287,8 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     boom = Fog::Hyperv::Errors::ServiceError.new('Stop-VM: access denied')
     running = stub('vm', state: :Running)
     compute = Object.new
-    compute.define_singleton_method(:live_bootdisk_ticket) { |_vm_id| nil }
+    idle_ride = stub('ride', active?: nil)
+    compute.define_singleton_method(:bootdisk_ride) { idle_ride }
     compute.define_singleton_method(:find_vm_for_change) { |_vm_id| running }
     compute.define_singleton_method(:stop_vm) { |_vm_id| raise boom }
     host.stubs(:compute_resource).returns(compute)

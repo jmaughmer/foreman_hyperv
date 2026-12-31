@@ -48,7 +48,15 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
   # association rows also carry the node that owns the machine (the memo's
   # key), the fog its batch read rides, and the live adapters the fallback
   # read answers.
-  VmDouble = Struct.new(:id, :name, :computer_name, :service, :network_adapters, keyword_init: true)
+  VmDouble = Struct.new(:id, :name, :computer_name, :service, :network_adapters, keyword_init: true) do
+    # The wire shape: the rows hop serializes inside itself, and the consumer
+    # rehydrates from plain attributes — the members the registration column
+    # and the adapter fallback read, carried through the round trip.
+    def attributes
+      { id: id, name: name, computer_name: computer_name,
+        service: service, network_adapters: network_adapters }
+    end
+  end
 
   # An adapter of the per-machine fallback read: the reader answers nil for
   # an unassigned MAC, exactly like the batch normalization does.
@@ -91,6 +99,15 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
     def each(&block)
       all.each(&block)
+    end
+
+    # The consumer's rehydrate: the hop's plain attributes become the
+    # listing's rows, bound to the request's own client — no remote read.
+    def load(rows)
+      Array(rows).map do |row|
+        VmDouble.new(id: row[:id], name: row[:name], computer_name: row[:computer_name],
+                     service: row[:service], network_adapters: row[:network_adapters])
+      end
     end
 
     def get(identifier = nil, **_filters)

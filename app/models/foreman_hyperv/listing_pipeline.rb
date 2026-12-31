@@ -1,248 +1,193 @@
 # frozen_string_literal: true
 
+require 'delegate'
+
 module ForemanHyperv
-  # The listing's endpoint-side reads, started together. A first load after an
-  # idle gap otherwise pays the SUM of the cold WinRM hops; starting them at the
-  # top of the request makes the page wait for its SLOWEST hop instead. What
-  # starts when: a verdict the caller already holds true starts the reads at
-  # t=0 with no probe to wait for; a cold start runs the probe first and chains
-  # the reads behind its CLUSTER answer — a stand-alone endpoint pays the gate
-  # alone, never a discarded full listing. Each hop composes its own fresh
-  # client on its own thread and closes it in an ensure — one client answers
-  # exactly one thread at a time. Every read is consumed, not discarded, by the
-  # page that started it; a future is taken at most once, so a later listing
-  # re-reads live. Fail-soft: a client that cannot compose means no pipeline
-  # and the page runs the sequential path verbatim.
+  # Synchronous listing facade with explicit, separate probe and role lanes.
   class ListingPipeline
-    # One hop's answer or error, delivered to whichever consumer takes it. The
-    # error is re-raised on the CONSUMER's thread: every consumption site
-    # already rescues, warns and degrades exactly as the sequential path does.
-    class Future
-      def initialize
-        @queue = Queue.new
-        @answered = false
+    Result = Struct.new(:rows, :dropped_nodes, keyword_init: true)
+
+    # ClusterMachineListing composes node clients before it starts its workers.
+    # These references defer that composition to the worker which actually
+    # reads the node, while the mutex keeps the resource's node-client cache
+    # safe when several workers compose at once.
+    class ListingResource < SimpleDelegator
+      def initialize(compute_resource)
+        super
+        @node_clients_mutex = Mutex.new
       end
 
-      def complete(value)
-        @answered = true
-        @queue << [:ok, value]
+      def client_for_node(node_name)
+        NodeClientReference.new(self, node_name)
       end
 
-      def fail_with(error)
-        @answered = true
-        @queue << [:error, error]
-      end
-
-      # The flag, not the queue, is the answer: a consumer may have popped the
-      # hop's answer before the hop thread reaches its own exit check, and an
-      # emptied queue is not a dead hop.
-      def completed?
-        @answered == true
-      end
-
-      # Blocks until the hop answers, with NO timeout of its own: every composed
-      # client carries the WinRM waits from Hyperv#fog_client_options, so each
-      # hop's fog call ends on its own and the queue is always written.
-      def value
-        kind, payload = @queue.pop
-        raise payload if kind == :error
-
-        payload
+      def real_client_for_node(node_name)
+        @node_clients_mutex.synchronize { __getobj__.client_for_node(node_name) }
       end
     end
 
-    # Returns nil when the pipeline cannot exist at all (a client will not
-    # compose). +verdict+ is the membership answer the caller already holds:
-    # +true+ starts the reads at t=0 with no probe to wait for; +nil+ (cold)
-    # starts the probe and chains the reads behind its CLUSTER answer. The
-    # block answers the roles from the fourth fresh client.
+    class NodeClientReference
+      def initialize(resource, node_name)
+        @resource = resource
+        @node_name = node_name
+      end
+
+      def servers
+        ServersReference.new(@resource, @node_name)
+      end
+    end
+
+    class ServersReference
+      def initialize(resource, node_name)
+        @resource = resource
+        @node_name = node_name
+      end
+
+      def all(filters = {})
+        @resource.real_client_for_node(@node_name).servers.all(filters)
+      end
+    end
+
     def self.start(compute_resource, verdict: nil, &role_reader)
       new(compute_resource, verdict: verdict, &role_reader)
     rescue StandardError => e
-      Rails.logger.warn "Hyper-V listing pipeline for #{compute_resource.name} could not start: " \
-                        "#{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
+      Rails.logger.warn 'Hyper-V listing pipeline could not start for ' \
+                        "#{compute_resource.name}: #{e.class}: #{e.message.to_s.lines.first.to_s.strip}"
       nil
+    end
+
+    # The public seam: ClusterNodeServers builds its fan-out through here, so
+    # the adapter never references ClusterMachineListing directly.
+    def self.build_machine_listing(compute_resource)
+      ClusterMachineListing.new(compute_resource)
     end
 
     def initialize(compute_resource, verdict: nil, &role_reader)
       @compute_resource = compute_resource
+      @verdict = verdict
+      @verdict_state = verdict.nil? ? :pending : :answered
       @role_reader = role_reader
-      @role_mutex = Mutex.new
-      @role_slot = nil
-      @probe = take_slot(Future.new)
-      @nodes = take_slot(Future.new)
-      @rows = take_slot(Future.new)
+      @probe_taken = !verdict.nil?
+      @roles_taken = false
+    end
 
-      case verdict
-      when true
-        # The verdict is already known: no probe to wait for. The probe slot
-        # settles so a taker — the verdict cache expiring mid-request —
-        # degrades to asking the endpoint directly.
-        settle_unstarted(@probe)
-        start_nodes_and_rows_hops
-        start_role_lane
-      when false
-        # A confident stand-alone pays nothing: nothing starts, and every slot
-        # settles so a stray taker degrades instead of blocking.
-        settle_unstarted(@probe)
-        settle_unstarted(@nodes)
-        settle_unstarted(@rows)
-      else
-        start_cold_probe_hop
+    # Keep the builder/yield protocol: ClusterNodeServers memoizes the object
+    # returned by the builder across per-request filter keys.
+    def machines(filters = {})
+      build = lambda do
+        ClusterMachineListing.new(
+          listing_resource,
+          nodes: -> { read_nodes },
+          rows: -> { read_rows }
+        )
       end
+      listing = block_given? ? yield(build) : build.call
+      listing.call(filters)
     end
 
-    def take_probe
-      take(@probe)
+    # The endpoint lane is a separate one-shot contract, not part of #machines.
+    def endpoint_probe
+      return nil if @probe_taken
+
+      @probe_taken = true
+      read_verdict
+      @verdict
     end
 
-    def take_nodes
-      take(@nodes)
-    end
+    # The role lane has its own one-shot contract and verdict gate.
+    def role_read
+      return nil if @roles_taken
 
-    def take_rows
-      take(@rows)
-    end
+      @roles_taken = true
+      read_verdict
+      return nil unless @verdict && @role_reader
 
-    # Idempotent: a re-evaluated gate cannot double-dial, and with no role
-    # reader there is nothing to allocate — the slot never exists and taking
-    # the lane answers nil, the consumer's cue to read the roles synchronously.
-    def start_role_lane
-      fresh = @role_mutex.synchronize do
-        next false if @role_reader.nil? || @role_slot
-
-        @role_slot = take_slot(Future.new)
-        true
-      end
-      return nil unless fresh
-
-      runner = @role_reader
-      start_hop(@role_slot) do
-        hop_client = @compute_resource.fresh_endpoint_client
-        begin
-          runner.call(hop_client)
-        ensure
-          close_hop_client(hop_client)
-        end
-      end
-      nil
-    end
-
-    # The lane's roles raw, or nil when no lane was started (or was taken).
-    def take_role_lane
-      slot = @role_mutex.synchronize { @role_slot }
-      return nil unless slot
-
-      take(slot)
+      @role_reader.call(request_client)
     end
 
     private
 
-    # The cold ladder: the probe answers first; its CLUSTER answer chains the
-    # reads the cluster page needs, so the page waits for the gate plus its
-    # slowest read instead of the SUM of three cold hops. A probe that cannot
-    # answer (a raise, a killed thread) leaves the reads unstarted — the
-    # ensure settles them so any taker degrades to the sequential path instead
-    # of blocking on a hop that will never run.
-    def start_cold_probe_hop
-      start_hop(@probe) do
-        answer =
-          begin
+    def listing_resource
+      @listing_resource ||= ListingResource.new(@compute_resource)
+    end
+
+    def read_nodes
+      prepare_verdict
+      return nil unless @verdict
+
+      request_client.cluster_nodes.all.map { |node| node.name.to_s.strip }
+    end
+
+    def read_rows
+      prepare_verdict
+      return nil unless @verdict
+
+      # The unreadable-node fallback can call this reader directly on the
+      # request thread. Dispatch that case through the bounded pool; an
+      # existing fan-out worker stays on its current worker. The row client
+      # closes on that worker, while the request client remains tracked by the
+      # existing ClientRegistry until executor completion.
+      read = lambda do
+        hop_client = nil
+        begin
+          # Object (not Exception) masks Thread#kill. Keep only client
+          # acquisition/registration in the critical section; the network read
+          # stays immediately interruptible and the outer ensure owns cleanup.
+          Thread.handle_interrupt(Object => :never) do
             hop_client = @compute_resource.fresh_endpoint_client
-            begin
-              hop_client.supports_clusters?
-            ensure
-              close_hop_client(hop_client)
-            end
+            ForemanHyperv::ClientRegistry.track(hop_client)
           end
-        if answer
-          start_nodes_and_rows_hops
-          start_role_lane
-        end
-        answer
-      ensure
-        settle_unstarted(@nodes)
-        settle_unstarted(@rows)
-      end
-    end
-
-    # The two reads a cluster's page needs, started together. Each hop keeps
-    # its own fresh client and ensure close — one client answers exactly one
-    # thread at a time.
-    def start_nodes_and_rows_hops
-      start_hop(@nodes) do
-        hop_client = @compute_resource.fresh_endpoint_client
-        begin
-          # Plain data crosses the future: a fog collection loads lazily on
-          # whoever walks it — through a client this hop already closed — and
-          # opens a WinRM shell nothing ever closes.
-          hop_client.cluster_nodes.all.map { |node| node.name.to_s.strip }
+          hop_client.servers.all({}).map(&:attributes)
         ensure
           close_hop_client(hop_client)
         end
       end
-      start_hop(@rows) do
-        hop_client = @compute_resource.fresh_endpoint_client
-        begin
-          # The rows ride as data: their models are bound to a client that
-          # closes when this hop ends. Consumers read loaded attributes; a
-          # consumer that needs to dial re-reads through the request client.
-          hop_client.servers.all({})
-        ensure
-          close_hop_client(hop_client)
-        end
-      end
+      return read.call if ForemanHyperv::BoundedFanOut.worker?
+
+      ForemanHyperv::BoundedFanOut.map([nil], limit: 1) { read.call }.first
     end
 
-    # An unstarted slot settles with nil — the lane's "no answer" shape: a
-    # taker degrades to the sequential path verbatim instead of blocking on a
-    # hop that will never run. A started or already-answered slot is left
-    # alone; its hop owns the future.
-    def settle_unstarted(slot)
-      return if slot[:started] || slot[:future].completed?
-
-      slot[:future].complete(nil)
-    end
-
-    def take_slot(future)
-      { future: future, pending: true, started: false, mutex: Mutex.new }
-    end
-
-    def start_hop(slot)
-      slot[:started] = true
-      Thread.new do
-        Rails.application.executor.wrap do
-          slot[:future].complete(yield)
-        rescue Exception => e # rubocop:disable Lint/RescueException
-          slot[:future].fail_with(e)
-        ensure
-          # The future is answered on every exit (including a killed thread) so
-          # no consumer can block on a hop thread that has already ended.
-          unless slot[:future].completed?
-            slot[:future].fail_with(RuntimeError.new('the listing hop thread died before it answered'))
-          end
-        end
-      end
-    end
-
-    # Claim-once: the first consumer waits and receives the answer; later
-    # consumers get nil and re-read live. The wait happens outside the mutex.
-    def take(slot)
-      claimed = slot[:mutex].synchronize do
-        if slot[:pending]
-          slot[:pending] = false
-          true
-        end
-      end
-      return nil unless claimed
-
-      slot[:future].value
-    end
-
-    def close_hop_client(client)
-      client.close
+    def prepare_verdict
+      read_verdict
     rescue StandardError
+      # The established live listing path is the degradation for an
+      # indeterminate or failed gate.
       nil
+    end
+
+    def read_verdict
+      return @verdict if @verdict_state == :answered
+      raise @probe_error if @verdict_state == :failed
+
+      answer = request_client.supports_clusters?
+      @verdict = answer
+      @verdict_state = :answered
+      answer
+    rescue Exception => e # rubocop:disable Lint/RescueException
+      @probe_error = e
+      @verdict_state = :failed
+      raise
+    end
+
+    def request_client
+      @request_client ||= begin
+        client = @compute_resource.fresh_endpoint_client
+        ForemanHyperv::ClientRegistry.track(client)
+        client
+      end
+    end
+
+    # Never under an interrupt mask: the timer thread of Timeout inherits it, and every HTTP call
+    # then lasts its whole timeout. After a kill the executor closes the client.
+    def close_hop_client(client)
+      return unless client
+
+      begin
+        client.close
+      rescue StandardError
+        nil
+      end
+      ForemanHyperv::ClientRegistry.untrack(client)
     end
   end
 end

@@ -68,6 +68,26 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
   end
 
   FakeHost = Struct.new(:name, :attributes)
+  FakeSwitch = Struct.new(:attributes)
+  FakeSwitchRead = Struct.new(:name, :id)
+
+  # A node's Get-VMHost that also answers its switches — the piggyback's read
+  # rides the node's own client, counting every walk.
+  class FakeSwitchHost
+    attr_reader :name, :attributes, :switch_calls
+
+    def initialize(name, attributes, switch_models)
+      @name = name
+      @attributes = attributes
+      @switch_models = switch_models
+      @switch_calls = 0
+    end
+
+    def switches
+      @switch_calls += 1
+      Struct.new(:models) { def all = models }.new(@switch_models)
+    end
+  end
 
   # The per-node fog client: its endpoint IS the node, so hosts.first is that
   # node's Get-VMHost and the set check passes by construction. new is the
@@ -105,8 +125,24 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       self
     end
 
+    def local_host_names
+      []
+    end
+
     def new(attrs = {})
       FakeHost.new(attrs[:name], attrs)
+    end
+
+    # The warm switch path: switches.load rebuilds plain readable models from
+    # the cached attributes, dialling nothing.
+    def switches
+      @switches ||= LoadDouble.new
+    end
+
+    class LoadDouble
+      def load(models)
+        models.map { |m| FakeSwitchRead.new(m['name'], m['id']) }
+      end
     end
   end
 
@@ -264,6 +300,43 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     end
   end
 
+  # The switch piggyback: the cold node pass already rides each node's own
+  # client, so it fills the switch cache on the way out — the later switch
+  # listing finds the answers warm and walks no nodes again.
+  def test_the_cold_node_pass_warms_the_switches_so_a_warm_render_walks_no_nodes
+    with_memory_cache do
+      resource = caching_cr
+      nodes = %w[NODE1 NODE2].map { |name| FakeNode.new(name) }
+      clients = {}
+      hosts_by_node = {}
+      nodes.each do |node|
+        models = [FakeSwitch.new('name' => 'LAN', 'id' => "guid-#{node.name.downcase}"),
+                  FakeSwitch.new('name' => 'SRV-1', 'id' => "guid-#{node.name.downcase}")]
+        host = FakeSwitchHost.new(node.name.downcase, { 'name' => node.name.downcase }, models)
+        hosts_by_node[node.name] = host
+        clients[node.name] = FakeNodeClient.new(host)
+        resource.stubs(:client_for_node).with(node.name).returns(clients[node.name])
+      end
+      resource.stubs(:cluster_named).with('cluster-a').returns(FakeCluster.new('cluster-a', nodes))
+
+      names = resource.available_networks('cluster-a').map(&:name)
+
+      assert_equal %w[LAN SRV-1], names.sort
+      assert_equal({ 'NODE1' => 1, 'NODE2' => 1 }, clients.transform_values(&:first_calls),
+                   'the node pass ran once per node')
+      assert_equal({ 'NODE1' => 1, 'NODE2' => 1 }, hosts_by_node.transform_values(&:switch_calls),
+                   'the switch read rode the node pass — one walk, the listing itself')
+
+      again = resource.available_networks('cluster-a').map(&:name)
+
+      assert_equal names.sort, again.sort
+      assert_equal({ 'NODE1' => 1, 'NODE2' => 1 }, clients.transform_values(&:first_calls),
+                   'the warm render dialled no node again')
+      assert_equal({ 'NODE1' => 1, 'NODE2' => 1 }, hosts_by_node.transform_values(&:switch_calls),
+                   'and walked no switch read again: the cache answered')
+    end
+  end
+
   # A node the resource cannot even address is a dial-time failure, logged
   # once with the refusal, and never retried from a worker: client_for_node
   # is written only by the request thread, which is what keeps the client
@@ -315,6 +388,10 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
     refute_equal cr.send(:node_hosts_cache_key, 'NODE2', plain),
                  cr.send(:node_hosts_cache_key, 'NODE2', edited)
     assert_match(/\Anode-hosts-node2-/, cr.send(:node_hosts_cache_key, 'NODE2', plain).to_s)
+  end
+
+  def test_names_that_differ_in_punctuation_have_their_own_key
+    refute_equal cr.send(:node_hosts_cache_key, 'NODE-1', 'x'), cr.send(:node_hosts_cache_key, 'NODE_1', 'x')
   end
 
   # The form's entry point: the named cluster gets the resilient listing, no

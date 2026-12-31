@@ -53,7 +53,10 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
   end
 
   def vm_model
-    Fog::Hyperv::Compute::Server.new(service: stub('service'))
+    # The service answers the mode question the narrowing asks (the SCVMM
+    # branch checks it first); this is the direct resource — the direct rung
+    # rides, byte-unchanged.
+    Fog::Hyperv::Compute::Server.new(service: stub('service', scvmm?: false))
   end
 
   # ---- the cross-node rung: the endpoint GUID names the shared switch ----
@@ -74,6 +77,20 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
     assert_equal ADAPTER_ID, n.compute_attributes['identity'],
                  'the identity recorded on the NIC stays the adapter id — the edit path reads ' \
                  'the machine back through it and must not re-derive it from any GUID'
+  end
+
+  def test_an_adapter_without_a_switch_is_not_taken_for_a_named_switch
+    loose = adapter(id: 'loose', switch_id: nil, switch_name: nil)
+    wanted = adapter(switch_id: ENDPOINT_GUID)
+
+    assert_equal ADAPTER_ID, vm_model.select_nic([loose, wanted], nic).id
+  end
+
+  def test_an_interface_without_a_switch_takes_the_adapter_without_one
+    loose = adapter(id: 'loose', switch_id: nil, switch_name: nil)
+    unplugged = NicDouble.new(mac: nil, compute_attributes: { 'switch_id' => '', 'vlan_operation_mode' => 'Untagged' })
+
+    assert_equal 'loose', vm_model.select_nic([adapter(switch_id: ENDPOINT_GUID), loose], unplugged).id
   end
 
   def test_the_resolved_name_still_has_to_answer_the_adapter_s_switch
@@ -116,8 +133,8 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
   NODE_IP = '192.0.2.67'
 
   class AttachVm
-    attr_accessor :switch_name_resolver
-    attr_reader :new_attributes, :id, :name, :computer_name
+    attr_accessor :switch_name_resolver, :computer_name, :path
+    attr_reader :new_attributes, :id, :name
 
     def initialize(attributes)
       @new_attributes = (attributes || {}).dup
@@ -126,19 +143,17 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
       @name = @new_attributes[:name]
     end
 
-    def create(**_attrs); end
-
-    def placement_path=(_value); end
-
-    def generation
-      :BIOS
+    # The compound-era machine: the answer's rows plus the identity the create
+    # asked for; the follow-ups only write onto it.
+    def network_adapters
+      @network_adapters ||= Struct.new(:rows) { def all(_opts = {}) = rows }.new([])
     end
+
+    def teardown(**_kwargs); end
 
     def persisted?
       true
     end
-
-    def start; end
   end
 
   class AttachServers
@@ -146,14 +161,27 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
       @built = AttachVm.new(attributes)
     end
 
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(rows)
+      Array(rows).map { |row| AttachVm.new(row) }
+    end
+
     attr_reader :built
   end
 
   class AttachFog
-    attr_reader :servers
+    attr_reader :servers, :compound_calls
 
     def initialize
       @servers = AttachServers.new
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: VM_ID, name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
 
     def add_cluster_virtual_machine_role(**_kwargs)
@@ -170,8 +198,6 @@ class HypervSwitchNameMatchingTest < ActiveSupport::TestCase
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)

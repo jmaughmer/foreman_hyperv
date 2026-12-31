@@ -3,38 +3,48 @@
 module FogExtensions
   module Hyperv
     module NetworkAdapter
-      extend ActiveSupport::Concern
-
       # 802.1Q's bounds: a token past them refuses instead of expanding into
       # a billion-element range, and a malformed token refuses instead of
       # converting to a silent VLAN 0.
       VLAN_TOKEN = /\A\d+(?:-\d+)?\z/
       VLAN_RANGE = 1..4094
       VLAN_TOKEN_REFUSAL =
-        N_('Refusing the VLAN list: %<token>s is not a range of one or two numbers between 1 and 4094')
+        N_('Refusing the VLAN list: %{token} is not a range of one or two numbers between 1 and 4094')
 
-      # One MAC reading for every path that needs one — the model's reader
-      # and the association's batch rows answer identically: nil for an
-      # unassigned (all-zero) MAC, else the lower-case colon form.
-      def self.normalize_mac(raw)
-        return unless raw
-        return if raw.to_i(16).zero?
+      # What an adapter is connected to in SCVMM; core compares these to find an edit.
+      SCVMM_KEYS = %i[
+        vm_network_id vm_network_name vm_subnet_id vm_subnet_name logical_switch_id logical_switch_name
+        port_classification_id port_classification_name mac_address_type mac_address_pool_id
+        ipv4_address_type ipv4_address_pool_id ipv6_address_type ipv6_address_pool_id vlan_enabled vlan_id
+      ].freeze
 
-        raw.downcase.scan(/.{2}/).join(':')
+      # The one way to read a MAC address: lower case with colons, or nil when it is all zeros
+      # or malformed. Every separator is accepted.
+      def self.normalize_mac(value)
+        raw = value.to_s.strip
+        return nil if raw.empty?
+
+        hex = raw.gsub(/[:\-.]/, '').downcase
+        return nil unless hex.match?(/\A[0-9a-f]{12}\z/)
+        return nil if hex == '000000000000'
+
+        hex.scan(/../).join(':')
       end
+
+      # The same address as Hyper-V writes it: twelve upper-case digits.
+      def self.bare_mac(value) = normalize_mac(value)&.delete(':')&.upcase
 
       def mac
         FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac_address)
       end
 
-      # An operator-spoken MAC becomes a static write: fog puts a MAC on the
-      # wire only when the dynamic flag is off, so the flag rides the write —
-      # and an all-zero MAC means "unset": it never flips the flag.
+      # A MAC address makes the adapter static, because fog sends one only then. An all-zero address
+      # means that there is none.
       def mac=(m)
-        text = m.to_s.strip.delete(':').upcase
-        self.mac_address = text.presence || Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC
-        self.dynamic_mac_address_enabled = false if text.present? && !text.to_i(16).zero?
-        text.presence
+        text = FogExtensions::Hyperv::NetworkAdapter.bare_mac(m)
+        self.mac_address = text || Fog::Hyperv::Compute::NetworkAdapter::NIC_FALLBACK_MAC
+        self.dynamic_mac_address_enabled = false if text
+        text
       end
 
       def vlan_operation_mode
@@ -110,26 +120,11 @@ module FogExtensions
       end
 
       def compute_attributes
+        return scvmm_compute_attributes if service&.scvmm?
+
         attributes
-          .slice(
-            :id,
-            :switch_id,
-            # The SCVMM fabric identity: an SCVMM adapter is attached through
-            # VM Network / VM Subnet / Logical Switch / Port Classification
-            # and its addresses come from the MAC / Static IP pools. In direct
-            # mode the model answers none of these, the slice drops them, and
-            # the compact below keeps the answer byte-identical — but core's
-            # change-detect compares these rows against the submission, so an
-            # SCVMM NIC edit is the update that schedules it.
-            :vm_network_id, :vm_network_name,
-            :vm_subnet_id, :vm_subnet_name,
-            :logical_switch_id, :logical_switch_name,
-            :port_classification_id, :port_classification_name,
-            :mac_address_type, :mac_address_pool_id,
-            :ipv4_address_type, :ipv4_address_pool_id,
-            :ipv6_address_type, :ipv6_address_pool_id,
-            :vlan_enabled, :vlan_id
-          )
+          # A row of the form has no service, so an SCVMM row comes through here as well.
+          .slice(:id, :switch_id, *SCVMM_KEYS)
           .merge(
             # The form addresses the row by identity; the VLAN readers are the
             # nil-normalised truth — fog's own keys are operation_mode and
@@ -175,6 +170,12 @@ module FogExtensions
       end
 
       private
+
+      # The SCVMM settings to compare with a submission. A nil stays, because it is a change when a
+      # value is submitted for it.
+      def scvmm_compute_attributes
+        SCVMM_KEYS.index_with { |key| attributes[key] }.merge(id: id, identity: id)
+      end
 
       def parse_vlan_list(list)
         FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(list)

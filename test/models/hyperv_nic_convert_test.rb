@@ -11,18 +11,15 @@ require 'active_support/test_case'
 # proved it: the guest sat silent while the DVD, boot order, media bytes,
 # and shaping all proved correct.
 #
-# The create path's contract is INTENT: unless the interface explicitly asks
-# for a legacy adapter, create_interfaces asks the pre-created NIC to become
-# synthetic (is_legacy = false), and the fog model's save composes the convert
-# compound, retires the dead adapter identity, and lands every remaining write
-# on the adapter the compound answered — the contract doc pins that split, and
-# fog's own suite pins the mechanism. What this file pins is the plugin side:
-# the intent set before the save, and never a merge of fog identities across
-# the repo boundary (fog-core keeps merge_attributes protected — a caller that
-# reaches for it dies with NoMethodError, which an acceptance ride proved).
-# The edit half is pinned too, through the public save_vm: a spoken legacy
-# intent moves the shape only when the machine and the adapter allow it, and
-# silence about the shape (absent, nil, blank) never moves it.
+# The create path's contract is INTENT, and the compound create made it
+# structural: the pre-created legacy NIC is REPLACED — the requested adapters
+# ride the one script's Add, synthetic unless the row itself speaks legacy.
+# What this file pins is the plugin side: the intent mapping (the boolean,
+# never the form string; silence never moves the shape) and the switch
+# translation that rides ahead of the Add. The edit half is pinned too, through
+# the public save_vm: a spoken legacy intent moves the shape only when the
+# machine and the adapter allow it, and silence about the shape (absent, nil,
+# blank) never moves it.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -81,18 +78,6 @@ class HypervNicConvertTest < ActiveSupport::TestCase
     cr
   end
 
-  def build_vm(nic)
-    nics = mock('network adapters')
-    nics.stubs(:first).returns(nic)
-    nics.stubs(:new).returns(nic)
-    nics.stubs(:all).returns([])
-    vm = mock('vm')
-    vm.stubs(:network_adapters).returns(nics)
-    vm.stubs(:id).returns(VM_ID)
-    vm.stubs(:computer_name).returns('node2.lab.example.com')
-    vm
-  end
-
   def iface_attrs(extra = {})
     # The conversion contract: the pre-created NIC reshapes only for media that
     # must see the network, so the create attrs carry the boot disk method.
@@ -102,60 +87,72 @@ class HypervNicConvertTest < ActiveSupport::TestCase
     }
   end
 
-  test 'the pre-created legacy NIC is asked to become synthetic before the save' do
+  # The compound create's adapter rows: the intent mapping and the switch
+  # translation, exactly as the one script's Add receives them.
+  def compound_rows(iface_attrs)
     cr = build_cr
-    nic = FakeNic.new(is_legacy: true)
-
-    cr.send(:create_interfaces, build_vm(nic), iface_attrs)
-
-    assert_equal false, nic.is_legacy,
-                 'the intent must be set BEFORE the save: fog converts on this change'
-    assert_equal 'External', nic.switch_name, 'the interface still gets its switch translation'
-    assert nic.saved, 'the save is what carries the intent into the fog compound'
+    interfaces = cr.send(:compound_interface_rows, iface_attrs)
+    cr.send(:compound_adapter_rows, interfaces, Array.new(interfaces.size), cr.client)
   end
 
-  test 'an interface that explicitly asks for legacy is not asked to convert' do
-    cr = build_cr
-    nic = FakeNic.new(is_legacy: true)
+  test 'a create that never spoke legacy rides the Add synthetic' do
+    rows = compound_rows(iface_attrs)
 
-    cr.send(:create_interfaces, build_vm(nic), iface_attrs(is_legacy: '1'))
-
-    assert_equal true, nic.is_legacy, 'the explicitly legacy pre-created NIC keeps its shape'
-    assert_equal 'External', nic.switch_name
-    assert nic.saved
+    assert_equal 1, rows.size
+    refute rows.first.key?(:is_legacy),
+           'the pre-created legacy NIC is replaced, not converted: a row that never spoke ' \
+           'legacy rides the Add with no legacy flag — synthetic'
   end
 
-  test 'a pre-created NIC that is already synthetic is never touched on the shape' do
-    cr = build_cr
-    nic = FakeNic.new(is_legacy: false)
+  test 'an interface that explicitly asks for legacy rides the Add legacy' do
+    rows = compound_rows(iface_attrs(is_legacy: '1'))
 
-    cr.send(:create_interfaces, build_vm(nic), iface_attrs)
-
-    assert_equal false, nic.is_legacy
-    assert_equal 'External', nic.switch_name
-    assert nic.saved
+    assert_equal true, rows.first[:is_legacy],
+                 'the form string becomes fog terms: the boolean, not the string, rides the Add'
   end
 
-  test 'a freshly built (not pre-created) adapter carries its explicit legacy request to fog' do
-    cr = build_cr
-    nic = FakeNic.new(is_legacy: nil, persisted: false, id: nil)
+  test 'an explicit "0" from a form rides synthetic, never the string' do
+    rows = compound_rows(iface_attrs(is_legacy: '0'))
 
-    cr.send(:create_interfaces, build_vm(nic), iface_attrs(is_legacy: '1'))
-
-    assert_equal true, nic.is_legacy,
-                 'a new adapter is created legacy — the boolean, not the form string, rides the Add'
-    assert nic.saved
+    assert_equal false, rows.first[:is_legacy],
+                 'an explicit "0" means synthetic in fog terms: false, not "0"'
   end
 
-  test 'the legacy intent is a boolean, never the form string' do
-    cr = build_cr
-    nic = FakeNic.new(is_legacy: true)
+  test 'a blank or absent intent never moves the shape' do
+    refute compound_rows(iface_attrs(is_legacy: nil)).first.key?(:is_legacy)
+    refute compound_rows(iface_attrs(is_legacy: '  ')).first.key?(:is_legacy),
+           'silence about the shape is not an intent: the row carries no legacy flag'
+  end
 
-    cr.send(:create_interfaces, build_vm(nic), iface_attrs(is_legacy: '0'))
+  test 'a create skips a row with any removal flag' do
+    ['1', true, 'true', 1].each do |flag|
+      assert_empty compound_rows(iface_attrs(_destroy: flag)), flag.inspect
+    end
+  end
 
-    assert_equal false, nic.is_legacy,
-                 'an explicit "0" from a form means synthetic in fog terms: false, not "0"'
-    assert nic.saved
+  test 'a create sends the allowed VLANs of a trunk as single numbers' do
+    trunk = { vlan_operation_mode: 'Trunk', native_vlan_id: '1', allowed_vlan_ids: '10,20-22,50' }
+
+    row = compound_rows(iface_attrs(trunk)).first
+
+    assert_equal [10, 20, 21, 22, 50], row[:allowed_vlan_ids]
+    sent = Fog::Hyperv::Utils::VmCompound.normalize!(name: 'vm1', path: 'C:\\VMs', network_adapters: [row])
+    assert_includes Fog::Hyperv::Utils::VmCompound.build_create_script(sent), "-AllowedVlanIdList '10,20,21,22,50'"
+  end
+
+  test 'a create ignores a VLAN list that the mode does not use' do
+    row = compound_rows(iface_attrs(vlan_operation_mode: 'Access', access_vlan_id: '7', allowed_vlan_ids: 'x')).first
+
+    assert_equal '7', row[:vlan_id]
+    refute row.key?(:allowed_vlan_ids)
+  end
+
+  test 'the switch translation rides the row ahead of the Add' do
+    rows = compound_rows(iface_attrs)
+
+    assert_equal 'External', rows.first[:switch_name],
+                 'the GUID names one node switch; the row carries the shared name the Add dials'
+    refute rows.first.key?(:switch_id), 'the GUID does not ride: the name replaces it'
   end
 
   # ---- the edit path: public save_vm over every legacy-shape intent ----------
@@ -244,6 +241,10 @@ class HypervNicConvertTest < ActiveSupport::TestCase
   class EditVm
     attr_reader :network_adapters, :state, :generation
 
+    def name
+      'web01'
+    end
+
     def initialize(nic, state: :Off, generation: :BIOS)
       @network_adapters = EditAdapters.new(nic)
       @state = state
@@ -311,6 +312,7 @@ class HypervNicConvertTest < ActiveSupport::TestCase
     cr.stubs(:find_vm_for_change).returns(vm)
     cr.stubs(:validate_placement!)
     cr.stubs(:update_volumes)
+    cr.stubs(:preassign_static_macs).returns(['00155D1FD201'])
     [cr, vm]
   end
 
@@ -326,6 +328,59 @@ class HypervNicConvertTest < ActiveSupport::TestCase
 
     assert nic.destroyed?, 'the identified adapter is the one removed'
     refute nic.saved, 'a destroyed adapter carries no writes'
+  end
+
+  test 'every removal flag of an API row destroys the adapter' do
+    [{ _destroy: true }, { _destroy: 'true' }, { _destroy: 1 }, { _delete: true }].each do |flag|
+      nic = EditNic.new(is_legacy: false)
+      cr, = edit_cr(nic)
+
+      cr.save_vm(VM_ID, interfaces_attributes: edit_attrs({ identity: NIC_ID }, flag))
+
+      assert nic.destroyed?, flag.inspect
+      refute nic.saved, flag.inspect
+    end
+  end
+
+  test 'a row that is kept is never read as a removal' do
+    [false, 'false', 0, '0', '', nil].each do |flag|
+      nic = EditNic.new(is_legacy: false)
+      cr, = edit_cr(nic)
+
+      cr.save_vm(VM_ID, interfaces_attributes: edit_attrs({ identity: NIC_ID }, _destroy: flag))
+
+      refute nic.destroyed?, flag.inspect
+      assert nic.saved, flag.inspect
+    end
+  end
+
+  test 'a bad VLAN list in a later row stops the edit before the first adapter is saved' do
+    [{ vlan_operation_mode: 'Trunk', native_vlan_id: '1', allowed_vlan_ids: '10,20-5000' },
+     { vlan_operation_mode: 'Private', vlan_private_mode: 'Promiscuous', primary_vlan_id: '1',
+       secondary_vlan_ids: '30-20' },
+     { vlan_operation_mode: 'Access', access_vlan_id: '7', allowed_vlan_ids: 'x' },
+     { secondary_vlan_ids: '4095' }].each do |bad|
+      [{ compute_attributes: bad }, bad].each do |row|
+        nic = EditNic.new(is_legacy: false)
+        cr, vm = edit_cr(nic)
+        rows = edit_attrs({ identity: NIC_ID }).merge('1' => row)
+
+        assert_raises(ForemanHyperv::OperationRefused, row.inspect) { cr.save_vm(VM_ID, interfaces_attributes: rows) }
+        refute nic.saved, row.inspect
+        assert_nil vm.network_adapters.built, row.inspect
+      end
+    end
+  end
+
+  test 'an edit accepts good VLAN lists and never reads those of a removed row' do
+    nic = EditNic.new(is_legacy: false)
+    cr, = edit_cr(nic)
+    good = { identity: NIC_ID, vlan_operation_mode: 'Trunk', native_vlan_id: '1', allowed_vlan_ids: '10,20-22' }
+    removed = { _destroy: true, compute_attributes: { allowed_vlan_ids: 'x' } }
+
+    cr.save_vm(VM_ID, interfaces_attributes: edit_attrs(good).merge('1' => removed))
+
+    assert nic.saved
   end
 
   test 'an edit that destroys an unidentified adapter builds nothing to destroy' do

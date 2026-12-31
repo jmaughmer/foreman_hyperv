@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'fog/hyperv/compute/models/network_adapter_vlan'
 
 # preferred owners get their WRITE surface. The write is real on the wire:
 # Set-ClusterOwnerNode -Owners sticks; the clear is -Owners '' because @()
@@ -38,7 +39,8 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
 
   # A role exactly as the installed fog's model answers it, carrying the
   # the contract preferred_node_names field the write's change-detect reads.
-  OwnersRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :attributes, keyword_init: true) do
+  OwnersRoleDouble = Struct.new(:name, :virtual_machine_id, :owner_node, :auto_failback, :attributes,
+                                keyword_init: true) do
     def auto_failback_type
       attributes[:auto_failback_type]
     end
@@ -56,9 +58,14 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
       @calls = 0
     end
 
-    def all(_filters = nil)
+    # Like fog: a read that did not ask for owners answers none.
+    def all(filters = nil)
       @calls += 1
-      @roles
+      return @roles unless filters.is_a?(Hash) && filters[:include_owners] == false
+
+      @roles.map do |role|
+        role.dup.tap { |copy| copy.attributes = role.attributes.merge(preferred_node_names: nil) }
+      end
     end
   end
 
@@ -112,7 +119,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   end
 
   def owners_role(preferred: [], id: VM_ID)
-    OwnersRoleDouble.new(name: VM_NAME, virtual_machine_id: id, owner_node: 'NODE1',
+    OwnersRoleDouble.new(name: VM_NAME, virtual_machine_id: id, owner_node: 'NODE1', auto_failback: false,
                          attributes: { name: VM_NAME, owner_node: 'NODE1', priority: 2000,
                                        auto_failback_type: 1, failback_window_start: nil,
                                        failback_window_end: nil, preferred_node_names: preferred })
@@ -232,7 +239,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     cr.stubs(:validate_placement!)
     cr.stubs(:update_interfaces)
     cr.stubs(:update_volumes)
-    cr.stubs(:cluster_role_index).returns(roles.index_by { |role| role.virtual_machine_id.to_s.downcase })
+    cr.stubs(:cluster_role_with_owners).returns(roles.first || :no_role)
     [cr, vm]
   end
 
@@ -255,6 +262,16 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     cr.save_vm(VM_ID, edit_attr(%w[NODE1 node2]))
 
     assert_empty fog.writes
+  end
+
+  def test_clearing_the_selection_writes_the_empty_list
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr, = edit_cr(fog, roles: [owners_role(preferred: ['node1'])])
+
+    cr.save_vm(VM_ID, edit_attr(['']))
+
+    assert_equal 1, fog.writes.size
+    assert_empty fog.writes.first[:owner_nodes]
   end
 
   def test_a_form_without_the_control_changes_no_owners
@@ -298,10 +315,19 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     assert_equal %w[node2 node1], fog.writes.first[:owner_nodes]
   end
 
+  def test_an_owners_edit_on_a_machine_without_a_role_refuses
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr, = edit_cr(fog, roles: [])
+
+    assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(%w[node2])) }
+
+    assert_empty fog.writes, 'a stand-alone machine on a cluster host has no role to own'
+  end
+
   def test_an_owners_edit_on_an_unreadable_role_refuses_instead_of_vanishing
     fog = OwnersFog.new(RolesDouble.new([]))
     cr, = edit_cr(fog, roles: [])
-    cr.stubs(:cluster_role_index).returns(nil)
+    cr.stubs(:cluster_role_with_owners).returns(nil)
 
     error = assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(%w[node2])) }
 
@@ -312,7 +338,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   def test_an_owners_edit_on_a_confident_stand_alone_refuses
     fog = OwnersFog.new(RolesDouble.new([]))
     cr, = edit_cr(fog, roles: [])
-    cr.stubs(:cluster_role_index).returns(:not_a_cluster)
+    cr.stubs(:cluster_role_with_owners).returns(:not_a_cluster)
 
     assert_raises(ForemanHyperv::OperationRefused) { cr.save_vm(VM_ID, edit_attr(%w[node2])) }
 
@@ -322,7 +348,7 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   def test_an_empty_stale_owners_key_never_bricks_a_save_on_an_unreadable_index
     fog = OwnersFog.new(RolesDouble.new([]))
     cr, = edit_cr(fog, roles: [])
-    cr.stubs(:cluster_role_index).returns(nil)
+    cr.stubs(:cluster_role_with_owners).returns(nil)
 
     cr.save_vm(VM_ID, edit_attr(['']))
 
@@ -399,16 +425,19 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
   def server_vm
     # A machine as core hands it to vm_compute_attributes: the attributes
     # hash the form is sliced from, plus the readers core's volume/interface
-    # joins make. A real fog Server cannot be built bare — its hard_drives
-    # key builds a service-backed collection — so the shape is stubbed, the
-    # way every other suite here stubs a listed machine.
-    stub('vm', id: VM_ID, name: VM_NAME, computer_name: 'node1',
-               attributes: { id: VM_ID, name: VM_NAME, computer_name: 'node1',
-                             generation: 2, dynamic_memory_enabled: false,
-                             memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,
-                             memory_startup: 536_870_912, notes: 'owners', processor_count: 1 },
-               hard_drives: [], interfaces: [],
-               foreman_firmware_type: 'uefi', tpm_enabled: false)
+    # joins make — and the path the registration fallback reads when the
+    # cluster reports no role. A real fog Server cannot be built bare — its
+    # hard_drives key builds a service-backed collection — so the shape is
+    # stubbed, the way every other suite here stubs a listed machine.
+    vm = stub('vm', id: VM_ID, name: VM_NAME, computer_name: 'node1', path: '',
+                    attributes: { id: VM_ID, name: VM_NAME, computer_name: 'node1',
+                                  generation: 2, dynamic_memory_enabled: false,
+                                  memory_maximum: 1_073_741_824, memory_minimum: 536_870_912,
+                                  memory_startup: 536_870_912, notes: 'owners', processor_count: 1 },
+                    hard_drives: [], interfaces: [],
+                    foreman_firmware_type: 'uefi', tpm_enabled: false)
+    vm.stubs(:load_display_summary!)
+    vm
   end
 
   # The unbatched TPM read's accepted cost, pinned per call: the attribute
@@ -424,6 +453,42 @@ class HypervPreferredOwnersWriteTest < ActiveSupport::TestCase
     vm.expects(:tpm_enabled).once.returns(false)
 
     cr.vm_compute_attributes(vm)
+  end
+
+  # A real fog adapter with its VLAN row already hydrated — the shape the
+  # display summary leaves behind — and NO service: a projection read that
+  # ever slipped to the wire would raise here (nil service) instead of paying
+  # a shell on the page.
+  def hydrated_adapter(index, access_vlan)
+    nic = Fog::Hyperv::Compute::NetworkAdapter.new(id: "nic-#{index}", switch_name: 'LAN')
+    nic.vlan_setting = Fog::Hyperv::Compute::NetworkAdapterVlan.new(
+      operation_mode: :Access, private_vlan_mode: :Unknown, access_vlan_id: access_vlan
+    )
+    nic
+  end
+
+  # The 1-RTT Edit Host doctrine, pinned per call: the projection's ONE
+  # display-summary read hydrates the rows it compares against — the per-NIC
+  # VLAN rows ride the hydrated associations and the TPM seam rides the same
+  # answer — so direct Edit Host pays the summary shell and nothing else. The
+  # summary seam is read exactly once (never per row or per section).
+  def test_compute_attributes_hydrate_the_projection_rows_in_one_display_read
+    fog = OwnersFog.new(RolesDouble.new([]))
+    cr = build_cr(fog)
+    vm = server_vm
+    vm.stubs(:interfaces).returns([hydrated_adapter(1, 5), hydrated_adapter(2, 0), hydrated_adapter(3, 12)])
+    vm.expects(:load_display_summary!).once
+    vm.expects(:tpm_enabled).once.returns(false)
+
+    attrs = cr.vm_compute_attributes(vm)
+
+    rows = attrs[:interfaces_attributes].values
+    assert_equal 3, rows.size, 'every adapter projects'
+    assert_equal 5, rows[0][:compute_attributes][:access_vlan_id],
+                 'the VLAN row the display summary hydrated answers the projection'
+    assert_not_includes rows[1][:compute_attributes], :access_vlan_id,
+                        'a zero access VLAN projects as no row, like the wire answer'
+    assert_equal 12, rows[2][:compute_attributes][:access_vlan_id]
   end
 
   def test_compute_attributes_carry_the_current_list_for_change_detect

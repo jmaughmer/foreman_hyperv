@@ -1,28 +1,37 @@
-<%= javascript_tag("tfm.numFields.initByte()") %>
-
 <% if compute_resource.scvmm_management? -%>
-  <%# The SCVMM mode's disk row: the create's disk children ride bus/lun/path/
-      size (the gate refuses a row missing bus, lun, or path); a persisted row
-      rides its row id for the save surface's removal, disabled — editing a
-      disk never moves or resizes one. The storage placement is the path the
-      operator names; the storage classification governs the machine above
-      the row. %>
+  <%# A disk of an SCVMM machine. A new one needs bus, lun, name and size; the path may be
+      blank. An existing one can only grow or be removed. Bus 0, LUN 1 is reserved for
+      the boot-disk DVD drive (Add-VMDvdDrive names no controller), so new disks
+      number around it. %>
   <% if f.object.persisted? -%>
   <%= f.hidden_field :id %>
   <% end -%>
-  <%= text_f f, :name, label: _('Name'), disabled: f.object.persisted?,
-             help_block: _('The disk\'s name; it rides a disk added to an existing machine.') %>
-  <%= number_f f, :bus, label: _('Bus'), required: true, disabled: f.object.persisted? %>
+  <%= text_f f, :name, label: _('Name'), required: true, disabled: f.object.persisted?,
+             help_block: _('The name of the disk. Defaults to the host short name plus _disk_1, _disk_2, …') %>
+  <%= number_f f, :bus, label: _('Bus'), required: true, disabled: f.object.persisted?,
+               help_inline: _('Bus 0, LUN 1 is reserved for the boot-disk DVD drive; new disks number around it.') %>
   <%= number_f f, :lun, label: _('LUN'), required: true, disabled: f.object.persisted? %>
-  <%= text_f f, :path, label: _('Path'), required: true, disabled: f.object.persisted?,
-             help_block: _('The VHD path the disk lands on — the storage placement the create carries.') %>
-  <%= byte_size_f f, :size, label: _('Size'), disabled: f.object.persisted? %>
+  <%= select_f f, :disk_type, [['Dynamic', _('Dynamic')], ['Fixed', _('Fixed')]], :first, :last,
+               { include_blank: false },
+               label: _('Disk type'), disabled: f.object.persisted?,
+               help_inline: _('Fixed disks allocate their full size at once; Dynamic disks grow as written.') %>
+  <%= text_f f, :path, label: _('Path'), disabled: f.object.persisted?,
+             help_block: _('The VHD path the disk lands on. Blank inherits the machine\'s placement — ' \
+                           'SCVMM puts it on the volume the machine landed on.') %>
+  <%= f.hidden_field :size %>
+  <%= counter_f f, :size_mb, label: _('Size'), unit: 'MB', step: 1, min: 1,
+           help_inline: _('Enter a size larger than the current disk to expand. ' \
+                          'SCVMM rounds the request up to a whole GiB.') %>
 <% else -%>
 <% if f.object.persisted? -%>
 <%= f.hidden_field :id %>
 <%= f.hidden_field :basename %>
 <% end -%>
 <%= text_f f, :basename, label: _('Name'), label_help: _('This is the VHD filename on disk, without extension'), required: true, disabled: f.object.persisted? %>
+<%= select_f f, :disk_type, [['Dynamic', _('Dynamic')], ['Fixed', _('Fixed')]], :first, :last,
+             { include_blank: false },
+             label: _('Disk type'), disabled: f.object.persisted?,
+             help_inline: _('Fixed disks allocate their full size at once; Dynamic disks grow as written.') %>
 <%= byte_size_f f, :size_bytes, label: _('Size') %>
 <%
   # The cluster shared volume a disk lands on; placement reads volumes_attributes[*][:datastore]
@@ -31,7 +40,7 @@
   placement_volumes = placement_cluster ? compute_resource.form_storage_domains(placement_cluster) : []
 -%>
 <% if placement_cluster -%>
-<%= select_f f, :datastore, placement_volumes, :name, :name,
+<%= select_f f, :datastore, placement_volumes.map { |vol| [vol.name, hyperv_storage_domain_label(vol)] }, :first, :last,
       { include_blank: true, selected: f.object.datastore },
       label: _('Shared volume'), label_size: 'col-md-3', size: 'col-md-8', disabled: f.object.persisted?,
       label_help: _('Cluster shared volume to place this disk on. Blank lets placement pick the cluster\'s first offered volume. Decided at create: editing a disk never moves its files.') %>

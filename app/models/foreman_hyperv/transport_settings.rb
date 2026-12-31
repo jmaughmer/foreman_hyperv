@@ -10,7 +10,9 @@ module ForemanHyperv
     WINRM_RECEIVE_TIMEOUT = 120
 
     # One `NODE = host[:port]` override line: bare host names, never a scheme, path or whitespace.
-    NODE_OVERRIDE_HOST = /\A[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\z/
+    # A name is one DNS label; the override host is a dotted name OR a bracketed IPv6 literal.
+    NODE_OVERRIDE_LABEL = /[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?/
+    NODE_OVERRIDE_HOST = /\A(?:#{NODE_OVERRIDE_LABEL}(?:\.#{NODE_OVERRIDE_LABEL})*|\[[0-9A-Fa-f:]+\])\z/
     NODE_OVERRIDE_PORT = /\A[1-9][0-9]{0,4}\z/
     # The CA file (and a certificate transport's pair) read on the Foreman host: an absolute POSIX path.
     CA_TRUST_PATH_SHAPE = %r{\A/[A-Za-z0-9._\-/]+\z}
@@ -97,7 +99,17 @@ module ForemanHyperv
 
     def hyperv_key_pass
       stored = attrs[:hyperv_key_pass]
-      stored.present? ? decrypt_field(stored.to_s) : nil
+      return nil if stored.blank?
+
+      plain = decrypt_field(stored.to_s)
+      return plain unless matches_prefix?(plain)
+
+      # Foreman answers the encrypted text itself when the encryption key does not fit.
+      logger&.warn("Hyperv #{name}: stored client key passphrase could not be decrypted, check ENCRYPTION_KEY")
+      nil
+    rescue StandardError => e
+      logger&.warn("Hyperv #{name}: stored client key passphrase could not be decrypted (#{e.class})")
+      nil
     end
 
     # A blank submission never wipes a stored passphrase: the edit form renders
@@ -152,16 +164,36 @@ module ForemanHyperv
       attrs[:hyperv_cache_ttl_seconds] = whole_seconds(value)
     end
 
-    # Composition only: building the client never dials for the endpoint's self-reported names.
-    def client
-      @client ||= ForemanHyperv::ClientRegistry.track(Fog::Compute.new(fog_client_options(url, primary: true)))
+    # fog chooses Kerberos by itself when only a realm is given.
+    def kerberos_transport?
+      hyperv_transport == 'kerberos' || (hyperv_transport.blank? && hyperv_realm.present?)
     end
 
-    # The one option bag every client is composed from. `primary: true` is the
-    # resource's own endpoint client — the one the SCVMM control plane rides —
-    # so only it carries the management-mode options; the per-node clients
-    # (client_for_node) and the fan-out endpoint clients stay direct-mode, and
-    # the data plane never changes shape.
+    # Composition only: building the client never dials for the endpoint's self-reported names.
+    # With hyperv_keep_session on, the client is checked out of (and checked
+    # back into, at request end) the warm-session pool under the connection's
+    # own key; the pool is inert while the setting is off.
+    def client
+      @client ||= begin
+        key = session_pool_key
+        pooled = ForemanHyperv::ClientPool.checkout(key) do
+          Fog::Compute.new(fog_client_options(url, primary: true))
+        end
+        ForemanHyperv::ClientRegistry.track(pooled, pool_key: key)
+      end
+    end
+
+    # The pool key: the resource's id and the connection fingerprint — an
+    # edit to the connection changes the fingerprint, so the pool never hands
+    # one endpoint's warm client to another's request. A node client appends
+    # its own endpoint URL.
+    def session_pool_key(node_url = nil)
+      key = "#{id}:#{connection_fingerprint}"
+      node_url.present? ? "#{key}:#{node_url}" : key
+    end
+
+    # The options of every fog client. Only the main client (`primary: true`) gets the SCVMM
+    # options; the client of a node always talks to Hyper-V directly.
     def fog_client_options(endpoint, primary: false)
       options = {
         provider: :HyperV,
@@ -185,9 +217,7 @@ module ForemanHyperv
 
     private
 
-    # A wait or a lifetime rides as a whole-seconds Integer; anything that is
-    # not one is stored VERBATIM, so the validators refuse what the operator
-    # actually typed — "90s" is not 90 and "abc" is not 0.
+    # Whole seconds. Anything else stays as it was typed, so that the validation names it.
     def whole_seconds(value)
       text = value.to_s.strip
       return nil if text.empty?
@@ -224,25 +254,31 @@ module ForemanHyperv
       attrs.delete(:hyperv_key_pass)
     end
 
-    # Every non-blank line must read NODE = host[:port]; the error names the node verbatim.
     def hyperv_node_overrides_shape
-      hyperv_node_overrides.to_s.each_line do |line|
+      validate_node_map_shape(:hyperv_node_overrides)
+    end
+
+    # Every non-blank line must read NODE = host[:port]; the error names the node verbatim.
+    # The host is the one parser's answer: a bracketed IPv6 literal keeps its
+    # brackets and its colons are address, never separator.
+    def validate_node_map_shape(attr_name)
+      public_send(attr_name).to_s.each_line do |line|
         next if line.strip.empty?
 
         node, value = line.split('=', 2)
         if node.nil? || value.nil? || node.strip.empty? || value.strip.empty?
-          errors.add(:hyperv_node_overrides, format(_('line %{line} is not NODE = host[:port]'), line: line.inspect))
+          errors.add(attr_name, format(_('line %{line} is not NODE = host[:port]'), line: line.inspect))
           next
         end
 
-        host, port = value.strip.split(':', 2)
+        host, port = Fog::Hyperv::Utils::HostInput.split_host_port(value)
         next if NODE_OVERRIDE_HOST.match?(node.strip) &&
                 NODE_OVERRIDE_HOST.match?(host) &&
                 (port.nil? || (NODE_OVERRIDE_PORT.match?(port) && port.to_i <= 65_535))
 
-        errors.add(:hyperv_node_overrides,
-                   format(_('for node %{node}: %{value} is not a bare host or host:port ' \
-                            '(no scheme, no path, port 1-65535) — refused, not repaired'),
+        errors.add(attr_name,
+                   format(_('for node %{node}: %{value} is not a bare host, host:port, or bracketed ' \
+                            'IPv6 host:port (no scheme, no path, port 1-65535) — refused, not repaired'),
                           node: node.strip, value: value.strip.inspect))
       end
     end
@@ -276,6 +312,9 @@ module ForemanHyperv
 
         refuse_unless_absolute_path(field, value)
       end
+      return if hyperv_client_cert.nil? || !url.to_s.downcase.start_with?('http://')
+
+      errors.add(:hyperv_client_cert, _('needs an https URL: over http the client certificate is not sent'))
     end
 
     # Waits are seconds in range; absent sides stand in with their defaults for the comparison.

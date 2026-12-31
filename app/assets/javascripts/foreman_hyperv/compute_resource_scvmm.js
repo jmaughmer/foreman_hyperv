@@ -1,10 +1,5 @@
-// The SCVMM form's cascades: ONE fabric fetch per form render — the server's
-// fingerprint-keyed cache answers it (cold 1 shell, warm 0), the page's
-// server-side render and the endpoint riding the same read — and every cascade
-// reads off that one answer, never fanning out per field. A failed fetch fails
-// open: the server-rendered choices stand, and the save-time model gates are
-// the enforcement. ES5 on purpose — the lint gate runs the repo's eslintrc,
-// whose default ecmaVersion is 5.
+// The SCVMM form. One fabric fetch serves every select; when it fails, the server-rendered
+// options stay and the save checks them. ES5, because eslint runs with ecmaVersion 5.
 
 // The fabric answer, fetched once per URL: in-flight callers queue behind the
 // one request, a generation number makes the newest request own the form (the
@@ -54,32 +49,18 @@ function hypervScvmmRow(item) {
   return row.length ? row : $(item).closest('form');
 }
 
-// Rebuild a select's options from fabric rows, keeping the current selection
-// only while the new list still offers it (the storage-domains sweep's shape).
+// Fill a select with the id and name of each fabric row.
 function hypervScvmmFillOptions(select, rows) {
-  if (select.length === 0) { return; }
-  var current = select.val() || '';
-  var html = '<option value=""></option>';
-  var offered = [];
-  rows.forEach(function (row) {
+  var pairs = rows.map(function (row) {
     var value = row.id === undefined || row.id === null ? '' : String(row.id);
-    var text = row.name === undefined || row.name === null ? '' : String(row.name);
-    offered.push(value);
-    html += '<option value="' + hypervScvmmEscape(value) + '">' + hypervScvmmEscape(text) + '</option>';
+    var name = row.name === undefined || row.name === null ? '' : String(row.name);
+    return [value, name];
   });
-  select.html(html);
-  select.val(offered.indexOf(current) !== -1 ? current : '');
+  hypervRebuildOptions(select, pairs);
 }
 
-function hypervScvmmEscape(text) {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-// Show/hide + enable/disable a gated field group. Bootstrap's .hide is
-// display:none !important, so the class rides with the inline style in both
-// directions, and only the visible group's fields stay enabled (a hidden
-// enabled field still submits its value).
+// Show or hide a group of fields. Hidden fields are disabled, or the browser would submit them.
+// Bootstrap's .hide is !important, so show() alone is not enough.
 function hypervScvmmToggle(group, on) {
   if (group.length === 0) { return; }
   if (on) {
@@ -93,47 +74,55 @@ function hypervScvmmToggle(group, on) {
 
 function hypervScvmmFindFabric(rows, id) {
   var wanted = String(id || '').toLowerCase();
-  var found = null;
-  rows.forEach(function (row) {
-    if (String(row.id).toLowerCase() === wanted) { found = row; }
-  });
-  return found;
+  for (var i = 0; i < rows.length; ++i) {
+    if (String(rows[i].id).toLowerCase() === wanted) { return rows[i]; }
+  }
+  return null;
 }
 
-// The placement scope is one-or-the-other: naming one clears and dims the
-// other (the create gate refuses both — the UI never submits the pair). A
-// cloud also sweeps the networks and storage classifications it names.
+// A machine is placed in a cloud or in a host group: choosing one clears and disables the other.
+// Networks and classifications are not filtered, because SCVMM has no relation to filter by. A
+// locked select (Edit Host) is never changed.
 function hypervScvmmPlacementScopeChange(item, kind) {
+  if ($(item).data('scvmm-locked') === true) { return; }
+
   var form = $(item).closest('form');
   var otherName = kind === 'cloud' ? 'host_group_id' : 'cloud_id';
   var $other = form.find('select[name$="[' + otherName + ']"]');
 
   if (String($(item).val() || '') !== '') {
     if ($other.length) { $other.val(''); $other.prop('disabled', true); }
-  } else if ($other.length) {
+  } else if ($other.length && $other.data('scvmm-locked') !== true) {
     $other.prop('disabled', false);
   }
+}
 
-  if (kind !== 'cloud') { return; }
-  var url = $(item).data('hyperv-scvmm-fabric-url');
-  hypervScvmmFabric(url, function (fabric) {
-    if (!fabric) { return; } // fail open: the server-rendered choices stand
-    var cloud = hypervScvmmFindFabric(fabric.clouds || [], $(item).val());
-    var networks = form.find('select[name$="[vm_network_id]"]');
-    var classifications = form.find('select[name$="[storage_classification_id]"]');
-    if (!cloud) {
-      hypervScvmmFillOptions(networks, fabric.vm_networks || []);
-      hypervScvmmFillOptions(classifications, fabric.storage_classifications || []);
-      return;
+// A template clone already owns SCSI bus 0 LUN 0, and SCVMM rejects
+// -StorageClassification on new blank disks during a template create.
+function hypervScvmmTemplateChange(item) {
+  if ($(item).data('scvmm-locked') === true) { return; }
+
+  var form = $(item).closest('form');
+  var hasTemplate = String($(item).val() || '') !== '';
+  var $classification = form.find('select[name$="[storage_classification_id]"]');
+  if ($classification.length && $classification.data('scvmm-locked') !== true) {
+    if (hasTemplate) {
+      $classification.val('');
+      $classification.prop('disabled', true);
+    } else {
+      $classification.prop('disabled', false);
     }
-    var networkIds = (cloud.vm_network_ids || []).map(String);
-    var storageIds = (cloud.storage_classification_ids || []).map(String);
-    hypervScvmmFillOptions(networks, (fabric.vm_networks || []).filter(function (row) {
-      return networkIds.indexOf(String(row.id)) !== -1;
-    }));
-    hypervScvmmFillOptions(classifications, (fabric.storage_classifications || []).filter(function (row) {
-      return storageIds.indexOf(String(row.id)) !== -1;
-    }));
+  }
+  if (!hasTemplate) { return; }
+
+  form.find('#storage_volumes .removable-item').each(function () {
+    if ($(this).closest('.volumes_fields_template').length) { return; }
+    var $bus = $(this).find('input[name$="[bus]"]');
+    var $lun = $(this).find('input[name$="[lun]"]');
+    if ($bus.length && $lun.length && !$lun.prop('disabled') &&
+        String($bus.val() || '') === '0' && String($lun.val() || '') === '0') {
+      $lun.val('2');
+    }
   });
 }
 
@@ -167,11 +156,16 @@ function hypervScvmmNetworkChange(item) {
         vlan.prop('disabled', true).val('');
       }
     }
+
+    // The subnet list just changed under the row: refresh the IP pools for
+    // the selection the new list offers, so the pools never lag the subnet.
+    var subnetSelect = row.find('select[name$="[vm_subnet_id]"]');
+    if (subnetSelect.length) { hypervScvmmSubnetChange(subnetSelect[0]); }
   });
 }
 
-// VM Subnet → the Static IP pools of that subnet, per family (a pool whose
-// family the fabric did not answer degrades to allowed — the gate's posture).
+// VM Subnet → the Static IP pools of that subnet, per family. A pool of an unknown family is in
+// both lists; the save refuses a wrong one.
 function hypervScvmmSubnetChange(item) {
   var row = hypervScvmmRow(item);
   var url = $(item).data('hyperv-scvmm-fabric-url');
@@ -188,57 +182,35 @@ function hypervScvmmSubnetChange(item) {
     );
     hypervScvmmFillOptions(
       row.find('select[name$="[ipv6_address_pool_id]"]'),
-      pools.filter(function (pool) { return pool.is_ipv6 === true; })
+      pools.filter(function (pool) { return pool.is_ipv6 !== false; })
     );
   });
 }
 
-// Logical Switch → the port classifications attached to it. With no switch
-// named every classification stands (the gate checks attachment only against
-// a named switch).
-function hypervScvmmSwitchChange(item) {
-  var row = hypervScvmmRow(item);
-  var url = $(item).data('hyperv-scvmm-fabric-url');
-  hypervScvmmFabric(url, function (fabric) {
-    if (!fabric) { return; }
-    var switchRow = hypervScvmmFindFabric(fabric.logical_switches || [], $(item).val());
-    var classifications = fabric.port_classifications || [];
-    if (switchRow) {
-      var attached = (switchRow.port_classification_ids || []).map(String);
-      classifications = classifications.filter(function (row) {
-        return attached.indexOf(String(row.id)) !== -1;
-      });
-    }
-    hypervScvmmFillOptions(row.find('select[name$="[port_classification_id]"]'), classifications);
-  });
-}
-
-// MAC allocation and the address families: the type select drives its group —
-// dynamic disables the static answers, so the payload never contradicts the
-// type (an explicit MAC and a MAC pool are mutually exclusive at the gate).
-function hypervScvmmMacTypeChange(item) {
-  var row = hypervScvmmRow(item);
-  hypervScvmmToggle(row.find('[data-hyperv-scvmm-mac-static]'), $(item).val() === 'Static');
-}
-
+// The address families: the type select drives its group — dynamic disables
+// the static answers, so the payload never contradicts the type. Every SCVMM
+// MAC is static, so the MAC group carries no type select at all.
 function hypervScvmmAddressTypeChange(item, family) {
   var row = hypervScvmmRow(item);
   hypervScvmmToggle(row.find('[data-hyperv-scvmm-' + family + '-static]'), $(item).val() === 'Static');
 }
 
-// The selects never fire onload: the first-load pass runs every cascade from
-// the server-rendered selections, so an edit form renders consistently before
-// anyone touches it. The one fabric fetch serves them all — in-flight callers
-// queue behind it.
+// Selects do not fire onload: update every select that depends on a preselected value. An empty
+// select changes nothing.
 $(document).ready(function () {
   $('select[name$="[cloud_id]"], select[name$="[host_group_id]"]').each(function () {
     var kind = String($(this).attr('name')).indexOf('host_group_id') !== -1 ? 'host_group' : 'cloud';
     hypervScvmmPlacementScopeChange(this, kind);
   });
-  $('select[name$="[vm_network_id]"]').each(function () { hypervScvmmNetworkChange(this); });
-  $('select[name$="[vm_subnet_id]"]').each(function () { hypervScvmmSubnetChange(this); });
-  $('select[name$="[logical_switch_id]"]').each(function () { hypervScvmmSwitchChange(this); });
-  $('select[name$="[mac_address_type]"]').each(function () { hypervScvmmMacTypeChange(this); });
+  $('select[name$="[vm_template_id]"]').each(function () {
+    if (String($(this).val() || '') !== '') { hypervScvmmTemplateChange(this); }
+  });
+  $('select[name$="[vm_network_id]"]').each(function () {
+    if (String($(this).val() || '') !== '') { hypervScvmmNetworkChange(this); }
+  });
+  $('select[name$="[vm_subnet_id]"]').each(function () {
+    if (String($(this).val() || '') !== '') { hypervScvmmSubnetChange(this); }
+  });
   $('select[name$="[ipv4_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv4'); });
   $('select[name$="[ipv6_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv6'); });
 });

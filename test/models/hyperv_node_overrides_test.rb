@@ -158,6 +158,10 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     ForemanHyperv::Hyperv.any_instance.stubs(:flap_pause)
   end
 
+  def node_url(cr, node)
+    cr.node_routing.resolve(node, order: %i[override discovery]).endpoint
+  end
+
   def build_cr(overrides: nil, url: CR_URL, fog: CrFog.new(roles: nil))
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.hyperv_node_overrides = overrides
@@ -167,19 +171,24 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
 
   # ---- the attribute's shape: parsed, case-insensitive, refused at save ----
 
+  def override_of(cr, node)
+    route = cr.node_routing.resolve(node, order: %i[override])
+    [route.identity_host, route.port]
+  end
+
   def test_override_lines_parse_case_insensitively_on_node_names
     cr, = build_cr(overrides: "  node2 = #{OVERRIDE_HOST}\nNODE3.lab.example.com = 192.0.2.68:5985\n")
     assert cr.valid?, "clean overrides must validate: #{cr.errors.full_messages}"
-    assert_equal OVERRIDE_HOST, cr.send(:node_override, 'NODE2')
-    assert_equal '192.0.2.68:5985', cr.send(:node_override, 'node3.lab.example.com')
-    assert_nil cr.send(:node_override, 'NODE9')
+    assert_equal [OVERRIDE_HOST, nil], override_of(cr, 'NODE2')
+    assert_equal ['192.0.2.68', '5985'], override_of(cr, 'node3.lab.example.com')
+    assert_nil cr.node_routing.resolve('NODE9', order: %i[override])
   end
 
   def test_blank_overrides_are_valid_and_answer_no_override
     [nil, '', "  \n\n"].each do |value|
       cr, = build_cr(overrides: value)
       assert cr.valid?, "blank overrides must validate (#{value.inspect}): #{cr.errors.full_messages}"
-      assert_nil cr.send(:node_override, 'NODE2')
+      assert_nil cr.node_routing.resolve('NODE2', order: %i[override])
     end
   end
 
@@ -196,6 +205,9 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
       'node2 = two hosts',
       'node2 = ho`st',
       'node2 = 192.0.2.67\\trailing',
+      'node2 = 2001:db8::1',
+      'node2 = [2001:db8::1',
+      'node2 = [2001:db8::1]extra',
       'node2 =',
       'node2',
       '= 192.0.2.67'
@@ -212,12 +224,26 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
 
   def test_the_composed_endpoint_splices_the_override_identity_into_the_cr_scheme_and_port
     cr, = build_cr(overrides: "node2 = #{OVERRIDE_HOST}")
-    assert_equal "http://#{OVERRIDE_HOST}:5985/wsman", cr.send(:node_endpoint, OWNER_NODE)
+    assert_equal "http://#{OVERRIDE_HOST}:5985/wsman", node_url(cr, OWNER_NODE)
   end
 
   def test_the_override_port_wins_over_the_cr_port
     cr, = build_cr(overrides: "node2 = #{OVERRIDE_HOST}:5986")
-    assert_equal "http://#{OVERRIDE_HOST}:5986/wsman", cr.send(:node_endpoint, OWNER_NODE)
+    assert_equal "http://#{OVERRIDE_HOST}:5986/wsman", node_url(cr, OWNER_NODE)
+  end
+
+  # Bracketed IPv6 is the one address shape a URI's host carries WITH its
+  # brackets: the parser keeps them, and the colons are address, never
+  # separator. Bare IPv6 (above) is refused — unbracketed, its first colon
+  # is ambiguous, and the door refuses rather than repairs.
+  def test_bracketed_ipv6_overrides_parse_and_compose
+    cr, = build_cr(overrides: "node2 = [2001:db8::1]:5986\nnode3 = [2001:db8::2]")
+
+    assert cr.valid?, "bracketed IPv6 overrides must validate: #{cr.errors.full_messages}"
+    assert_equal ['[2001:db8::1]', '5986'], override_of(cr, 'NODE2')
+    assert_equal ['[2001:db8::2]', nil], override_of(cr, 'NODE3')
+    assert_equal 'http://[2001:db8::1]:5986/wsman', node_url(cr, OWNER_NODE),
+                 'the override port wins, the CR\'s scheme stands, the brackets ride'
   end
 
   # the contract changed this rung: an unoverridden node is now ASKED OF THE CLUSTER
@@ -226,7 +252,7 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
   # is unchanged, the silence is not.
   def test_an_unoverridden_node_is_asked_of_the_cluster_and_refused_when_it_cannot_answer
     cr, fog = build_cr(overrides: 'node9 = 192.0.2.9')
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
     assert_includes error.message.downcase, 'node2', 'the refusal must name the node it could not address'
     # The address read IS asked of the cluster (the membership reads and the
     # Get-ClusterNetworkInterface sweep); what must stay unanswered is anything
@@ -243,7 +269,7 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
       overrides: "node2 = #{OVERRIDE_HOST}",
       url: 'https://node1.example.com:5986/wsman'
     )
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
     assert_includes error.message, OVERRIDE_HOST, 'the refusal must name the endpoint it refused to compose'
     assert_includes error.message.downcase, 'hostname', 'the reason is certificate hostname verification'
     assert_empty fog.fog_calls, 'the refusal happens before anything reaches fog'
@@ -264,10 +290,27 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
     assert_same sentinel, cr.send(:client_for_node, OWNER_NODE)
   end
 
+  def test_an_override_with_a_short_name_is_used_for_the_full_name
+    cr, = build_cr(overrides: "node2 = #{OVERRIDE_HOST}")
+    Fog::Compute.expects(:new).once.returns(stub(reusable?: true))
+
+    short = cr.client_for_node('node2')
+
+    assert_same short, cr.client_for_node('NODE2.example.com'), 'both names have one address and one client'
+  end
+
+  def test_the_same_short_name_in_two_domains_stays_two_nodes
+    cr, = build_cr(overrides: "node2.a.example = 192.0.2.67\nnode2.b.example = 192.0.2.68")
+    Fog::Compute.stubs(:new).returns(stub(reusable?: true), stub(reusable?: true))
+
+    refute_same cr.client_for_node('node2.a.example'), cr.client_for_node('node2.b.example')
+    assert_nil cr.node_routing.resolve('node2', order: %i[override])
+  end
+
   def test_per_node_clients_are_cached_per_node_and_never_touch_the_cr_client
     cr, fog = build_cr(overrides: "node2 = #{OVERRIDE_HOST}\nnode3 = 192.0.2.68")
-    first = Object.new
-    second = Object.new
+    first = stub(reusable?: true)
+    second = stub(reusable?: true)
     # Exact-hash expectations, no block matchers: the complete options hash IS
     # the claim (hyperv_host absent by construction, and the the contract WinRM
     # waits present on every composed client), and mocha's count stays
@@ -356,7 +399,7 @@ class HypervNodeOverridesTest < ActiveSupport::TestCase
   def test_override_lookup_makes_no_ledger_or_gate_reads
     fog = CrFog.new(roles: nil)
     cr, = build_cr(overrides: "node2 = #{OVERRIDE_HOST}", fog: fog)
-    assert_nil cr.send(:node_override, 'NODE9')
+    assert_nil cr.node_routing.resolve('NODE9', order: %i[override])
     assert_empty fog.fog_calls
   end
 end

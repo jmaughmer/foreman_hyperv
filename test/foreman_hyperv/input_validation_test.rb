@@ -177,8 +177,8 @@ class InputValidationTest < ActiveSupport::TestCase
 
   # Core's ComputeResource#host_interfaces_attrs merges ip: and ip6: onto
   # every physical NIC's compute_attributes — so a UI create carries them even
-  # though they name nothing Hyper-V is asked to do (create_interfaces excepts
-  # them before fog's setters). They are legitimate form traffic.
+  # though they name nothing Hyper-V is asked to do (the compound's adapter-row
+  # vocabulary excludes them before any wire). They are legitimate form traffic.
   def test_nic_context_accepts_cores_passthrough_ip_keys
     IV.validate_hash!(
       interfaces_attributes: {
@@ -269,6 +269,14 @@ class InputValidationTest < ActiveSupport::TestCase
     nested = { interfaces_attributes: { '0' => { vm_network_id: 'net-1' } } }
     assert_raises(ForemanHyperv::UnsafeIdentifier) { IV.validate_hash!(nested) }
     IV.validate_hash!({ interfaces_attributes: { '0' => { vm_network_id: GUID } } })
+
+    # The create-time references ride the same GUID-only contract.
+    %i[vm_template_id hardware_profile_id storage_classification_id guest_os_profile_id].each do |key|
+      assert_raises(ForemanHyperv::UnsafeIdentifier, "#{key} accepted a name") do
+        IV.validate_hash!({ key => 'template-1' })
+      end
+      IV.validate_hash!({ key => GUID })
+    end
   end
 
   def test_scvmm_nic_and_disk_keys_pass_the_gate
@@ -278,6 +286,7 @@ class InputValidationTest < ActiveSupport::TestCase
       logical_switch_id: '3c4d5e6f-7a8b-4c9d-0e1f-2a3b4c5d6e7f',
       port_classification_id: '4d5e6f7a-8b9c-4d0e-1f2a-3b4c5d6e7f80',
       mac_address_type: 'Static', mac_address_pool_id: '5e6f7a8b-9c0d-4e1f-2a3b-4c5d6e7f8091',
+      registered_mac: '00-16-D3-CC-00-1B',
       ipv4_address_type: 'Static', ipv4_address_pool_id: '6f7a8b9c-0d1e-4f2a-3b4c-5d6e7f8091a2',
       ipv4_addresses: ['192.0.2.10'],
       ipv6_address_type: 'DHCP', ipv6_address_pool_id: '7a8b9c0d-1e2f-4a3b-4c5d-6e7f8091a2b3',

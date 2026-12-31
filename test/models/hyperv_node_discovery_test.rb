@@ -183,6 +183,14 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     end
   end
 
+  def node_url(cr, node)
+    cr.node_routing.resolve(node, order: %i[override discovery]).endpoint
+  end
+
+  def discovered(cr, node)
+    cr.node_routing.resolve(node, order: %i[discovery]).identity_host
+  end
+
   def build_cr(overrides: nil, url: CR_URL, fog: CrFog.new, ca_trust_path: nil)
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
     cr.stubs(:id).returns(7) # a persisted resource: the route cache is keyed by it
@@ -199,13 +207,13 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   # ---- the script: one shell, a witness, both cluster legs, no pipeline-breaking shortcuts ----
 
   def test_the_address_script_witnesses_the_answering_cluster_first
-    script = ForemanHyperv::Hyperv.new.send(:cluster_node_address_script)
+    script = ForemanHyperv::ClusterNodeDirectory::ADDRESS_SCRIPT
     assert_includes script, '$cluster = Get-Cluster'
     assert_includes script, 'clusterName = [string]$cluster.Name'
   end
 
   def test_the_address_script_reads_both_cluster_legs_and_breaks_no_pipeline_rules
-    script = ForemanHyperv::Hyperv.new.send(:cluster_node_address_script)
+    script = ForemanHyperv::ClusterNodeDirectory::ADDRESS_SCRIPT
     assert_includes script, '@(Get-ClusterNetwork)'
     assert_includes script, '@(Get-ClusterNetworkInterface'
     assert_includes script, "$WarningPreference = 'SilentlyContinue'"
@@ -220,7 +228,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   # mutates the runspace global, and a shared listener session would carry
   # SilentlyContinue into whatever shell runs next on it.
   def test_the_address_script_scopes_its_warning_preference_inside_a_scriptblock
-    script = ForemanHyperv::Hyperv.new.send(:cluster_node_address_script)
+    script = ForemanHyperv::ClusterNodeDirectory::ADDRESS_SCRIPT
     assert script.strip.start_with?('& {'), 'the body must be invoked as a scriptblock'
     assert script.strip.end_with?('}'), 'the scriptblock must close the body'
     assert_match(/\A& \{\n {2}\$WarningPreference/, script,
@@ -234,28 +242,28 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   def test_the_documented_answer_yields_each_nodes_ipv4_on_the_client_role_network
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(documented_answer)))
     { 'node1' => '192.0.2.66', 'node2' => '192.0.2.67', 'node3' => '192.0.2.68' }.each do |node, ip|
-      assert_equal ip, cr.send(:discover_node_address, node)
+      assert_equal ip, discovered(cr, node)
     end
   end
 
   def test_names_match_case_insensitively_and_a_fqdn_is_read_by_its_first_label
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(documented_answer)))
-    assert_equal DISCOVERED_IP, cr.send(:discover_node_address, OWNER_NODE)
-    assert_equal DISCOVERED_IP, cr.send(:discover_node_address, 'node2.lab.example.com')
+    assert_equal DISCOVERED_IP, discovered(cr, OWNER_NODE)
+    assert_equal DISCOVERED_IP, discovered(cr, 'node2.lab.example.com')
   end
 
   def test_a_node_only_on_internal_networks_is_refused_by_name_and_reason
     answer = documented_answer
     answer['interfaces'] = answer['interfaces'].reject { |i| i['node'] == 'node3' && i['netRole'] == 3 }
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'NODE3') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'NODE3') }
     assert_includes error.message, 'node3', 'the refusal must name the node it could not address'
     assert_includes error.message.downcase, 'client', 'the refusal must say the interfaces were not client-role'
   end
 
   def test_an_unknown_node_is_refused_by_name
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(documented_answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node9') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'node9') }
     assert_includes error.message, 'node9'
   end
 
@@ -266,7 +274,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     answer['interfaces'] << { 'node' => 'node2', 'adapter' => 'stale',
                               'network' => 'Cluster Network 9', 'address' => '203.0.113.9', 'netRole' => 3 }
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'node2') }
     assert_includes error.message, '203.0.113.7'
     assert_includes error.message, '203.0.113.9', 'the refusal names the candidates it refused to choose between'
   end
@@ -277,7 +285,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
       i['node'] == 'node2' && i['netRole'] == 3 ? i.merge('address' => 'fe80::a1b2') : i
     end
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'node2') }
     assert_includes error.message, 'fe80::a1b2', 'the refusal names the address it could not dial'
   end
 
@@ -287,7 +295,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
       i['node'].casecmp?('NODE2') && i['netRole'] == 3 ? i.merge('address' => '999.999.999.999') : i
     end
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'NODE2') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'NODE2') }
     assert_includes error.message, '999.999.999.999',
                     'the octets are parsed, not counted: four numbers with dots is not four octets'
   end
@@ -295,8 +303,8 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   def test_the_address_read_runs_once_per_compute_resource_instance
     fog = CrFog.new(address_answer: Fog::JSON.encode(documented_answer))
     cr, = build_cr(fog: fog)
-    cr.send(:discover_node_address, 'node2')
-    cr.send(:discover_node_address, 'node3')
+    discovered(cr, 'node2')
+    discovered(cr, 'node3')
     assert_equal 1, fog.run_cmd_calls.size, 'the whole cluster answers one read; two lookups are not two reads'
   end
 
@@ -305,7 +313,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   def test_silence_and_undecodable_answers_are_refused
     ['', '   ', 'Cluster Network 1', '{"clusterName": "mock-cluster" oops'].each do |answer|
       cr, = build_cr(fog: CrFog.new(address_answer: answer))
-      assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, OWNER_NODE) }
+      assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, OWNER_NODE) }
     end
   end
 
@@ -321,11 +329,11 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     key = node_addresses_key(cr)
     Rails.cache.delete(key)
 
-    assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'node2') }
     assert_nil Rails.cache.read(key), 'the failed read stored nothing — the key stays empty'
 
     cr2 = persisted_cr(fog)
-    assert_equal DISCOVERED_IP, cr2.send(:discover_node_address, 'node2'),
+    assert_equal DISCOVERED_IP, discovered(cr2, 'node2'),
                  'the next request reads live and succeeds'
     assert_equal 2, fog.run_cmd_calls.size, 'the retry read live — the bad answer was never trusted'
   ensure
@@ -349,7 +357,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     answer = documented_answer
     answer['clusterName'] = ''
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, OWNER_NODE) }
     assert_includes error.message.downcase, 'cluster'
   end
 
@@ -360,7 +368,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
       { 'clusterName' => 'mock-cluster' }
     ].each do |answer|
       cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-      assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, OWNER_NODE) }
+      assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, OWNER_NODE) }
     end
   end
 
@@ -370,33 +378,83 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
   def test_a_single_interface_answer_stays_a_list
     answer = documented_answer.merge('interfaces' => documented_answer['interfaces'].first)
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(answer)))
-    assert_equal '192.0.2.66', cr.send(:discover_node_address, 'NODE1')
+    assert_equal '192.0.2.66', discovered(cr, 'NODE1')
   end
 
   # ---- the composition: override wins, discovery fills, R17 now names what it refuses ----
 
   def test_the_discovered_address_composes_the_http_endpoint
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(documented_answer)))
-    assert_equal "http://#{DISCOVERED_IP}:5985/wsman", cr.send(:node_endpoint, OWNER_NODE)
+    assert_equal "http://#{DISCOVERED_IP}:5985/wsman", node_url(cr, OWNER_NODE)
+  end
+
+  def test_kerberos_dials_a_node_by_its_full_name
+    [{ hyperv_transport: 'kerberos' }, { hyperv_realm: 'EXAMPLE.COM' }].each do |settings|
+      cr, fog = build_cr
+      cr.assign_attributes(settings)
+
+      assert_equal 'http://node2.example.com:5985/wsman', node_url(cr, OWNER_NODE)
+      assert_equal 'http://node2.lab.example.com:5985/wsman', node_url(cr, 'node2.lab.example.com')
+      assert_empty fog.run_cmd_calls, 'the name needs no address read'
+    end
+  end
+
+  def test_kerberos_takes_the_domain_from_the_endpoint_report_or_refuses
+    cr, fog = build_cr(url: 'http://node1:5985/wsman')
+    cr.hyperv_transport = 'kerberos'
+
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
+    assert_includes error.message, 'hyperv_node_overrides'
+
+    fog.define_singleton_method(:local_host_names) { ['node1', 'node1.example.com'] }
+    assert_equal 'http://node2.example.com:5985/wsman', node_url(cr, OWNER_NODE)
+  end
+
+  def test_kerberos_refuses_an_ip_override_before_any_node_read
+    [{ hyperv_transport: 'kerberos' }, { hyperv_realm: 'EXAMPLE.COM' }].each do |settings|
+      fog = CrFog.new(address_answer: nil)
+      cr, = build_cr(overrides: "node2 = #{DISCOVERED_IP}", fog: fog)
+      cr.assign_attributes(settings)
+
+      error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
+      assert_includes error.message, DISCOVERED_IP
+      assert_includes error.message.downcase, 'kerberos'
+      assert_empty fog.run_cmd_calls, 'the invalid identity is refused before a node operation'
+    end
+  end
+
+  def test_kerberos_accepts_a_full_name_override
+    cr, = build_cr(overrides: 'node2 = node2.lab.example.com')
+    cr.hyperv_transport = 'kerberos'
+
+    assert_equal 'http://node2.lab.example.com:5985/wsman', node_url(cr, OWNER_NODE)
+  end
+
+  def test_an_override_may_name_a_host_with_an_underscore
+    cr, = build_cr(overrides: 'hv_02 = hv_02.example.com:5985')
+    cr.valid?
+
+    assert_empty cr.errors[:hyperv_node_overrides]
+    assert_equal 'http://hv_02.example.com:5985/wsman', node_url(cr, 'HV_02')
   end
 
   def test_an_override_never_makes_the_address_read_run
     fog = CrFog.new(address_answer: nil)
     cr, = build_cr(overrides: "node2 = #{DISCOVERED_IP}", fog: fog)
-    assert_equal "http://#{DISCOVERED_IP}:5985/wsman", cr.send(:node_endpoint, OWNER_NODE)
+    assert_equal "http://#{DISCOVERED_IP}:5985/wsman", node_url(cr, OWNER_NODE)
     assert_empty fog.run_cmd_calls, 'the operator word wins without asking the cluster'
   end
 
   def test_the_https_resource_now_composes_a_named_override_endpoint
     cr, = build_cr(overrides: 'node2 = node2.lab.example.com', url: CR_URL_TLS,
                    fog: CrFog.new(address_answer: nil), ca_trust_path: CA_FILE)
-    assert_equal 'https://node2.lab.example.com:5986/wsman', cr.send(:node_endpoint, OWNER_NODE)
+    assert_equal 'https://node2.lab.example.com:5986/wsman', node_url(cr, OWNER_NODE)
   end
 
   def test_an_https_resource_refuses_an_ip_override_and_names_the_verification_reason
     cr, = build_cr(overrides: "node2 = #{DISCOVERED_IP}", url: CR_URL_TLS,
                    fog: CrFog.new(address_answer: nil))
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
     assert_includes error.message, "https://#{DISCOVERED_IP}:5986/wsman",
                     'the refusal names the composed endpoint it refused to dial'
     assert_includes error.message.downcase, 'hostname', 'the reason is certificate hostname verification'
@@ -404,23 +462,21 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
 
   def test_an_https_resource_refuses_a_discovered_ip_address_for_the_same_reason
     cr, = build_cr(fog: CrFog.new(address_answer: Fog::JSON.encode(documented_answer)), url: CR_URL_TLS)
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:node_endpoint, OWNER_NODE) }
+    error = assert_raises(ForemanHyperv::OperationRefused) { node_url(cr, OWNER_NODE) }
     assert_includes error.message.downcase, 'hostname'
   end
 
   # ---- the strict IPv4 shape, and the empty-hosts refusal ----
 
   def test_plain_ipv4_accepts_only_the_strict_dotted_quad
-    cr, = build_cr(fog: CrFog.new(address_answer: nil))
-
-    assert cr.send(:plain_ipv4?, '192.0.2.66')
-    assert cr.send(:plain_ipv4?, '203.0.113.7')
-    assert_not cr.send(:plain_ipv4?, '192.0.2.1/24'), 'a CIDR string is not an address the wire can dial'
-    assert_not cr.send(:plain_ipv4?, '999.999.999.999'), 'the octets are parsed, not counted'
-    assert_not cr.send(:plain_ipv4?, 'fe80::a1b2')
-    assert_not cr.send(:plain_ipv4?, '192.0.2')
-    assert_not cr.send(:plain_ipv4?, '')
-    assert_not cr.send(:plain_ipv4?, nil)
+    assert ForemanHyperv::NodeMap.plain_ipv4?('192.0.2.66')
+    assert ForemanHyperv::NodeMap.plain_ipv4?('203.0.113.7')
+    assert_not ForemanHyperv::NodeMap.plain_ipv4?('192.0.2.1/24'), 'a CIDR string is not an address the wire can dial'
+    assert_not ForemanHyperv::NodeMap.plain_ipv4?('999.999.999.999'), 'the octets are parsed, not counted'
+    assert_not ForemanHyperv::NodeMap.plain_ipv4?('fe80::a1b2')
+    assert_not ForemanHyperv::NodeMap.plain_ipv4?('192.0.2')
+    assert_not ForemanHyperv::NodeMap.plain_ipv4?('')
+    assert_not ForemanHyperv::NodeMap.plain_ipv4?(nil)
   end
 
   def test_a_node_answering_no_hosts_is_refused_not_crashed_on_nil
@@ -444,7 +500,7 @@ class HypervNodeDiscoveryTest < ActiveSupport::TestCase
     fog.stubs(:run_cmd).raises(RuntimeError, 'the winrm leg failed')
     cr, = build_cr(fog: fog)
 
-    error = assert_raises(ForemanHyperv::OperationRefused) { cr.send(:discover_node_address, 'node2') }
+    error = assert_raises(ForemanHyperv::OperationRefused) { discovered(cr, 'node2') }
     assert_includes error.message, 'the cluster address read did not answer (RuntimeError).',
                     'the reason rides the outer refusal, translated and sanitized'
     assert_includes error.message, 'node2'

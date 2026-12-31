@@ -1,0 +1,7 @@
+<% failures.each do |err| -%>
+<div class="alert alert-warning alert-dismissable">
+  <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
+  <%# Only the sanitized message: the raw PowerShell output can name paths and accounts. -%>
+  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= ForemanHyperv::Text.sanitize(err.message) %></span>
+</div>
+<% end -%>

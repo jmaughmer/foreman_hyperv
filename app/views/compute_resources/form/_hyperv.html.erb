@@ -2,25 +2,26 @@
 <%= text_f f, :user, label: _('User') %>
 <%= password_f f, :password, label: _('Password') %>
 
-<%# The management mode picks what the control plane dials with. The SCVMM
-    fields render hidden while the mode is direct; a hidden field submits
-    empty and the writers normalize, so a mode switch never leaks a stale
-    value. The mode toggle rides the plugin's JS (fail-open: without it the
-    server-rendered visibility stands). %>
+<%# SCVMM fields are hidden in direct mode and submit empty. Without JavaScript the
+    server-rendered state stays. %>
 <%= javascript_include_tag('foreman_hyperv/compute_resource_base.js') %>
 <%= select_f f, :hyperv_management_mode,
              [['', _('Direct (Hyper-V on the WinRM endpoint)')],
               ['scvmm', _('SCVMM management server')]],
              :first, :last, include_blank: false, label: _('Management mode'),
              onchange: 'hypervManagementModeChange(this);',
-             help_block: _('Direct dials the endpoint\'s own Hyper-V. SCVMM rides a System Center Virtual Machine Manager management server as the control plane, while the boot disk keeps dialing the owning Hyper-V node directly.') %>
+             help_block: _('Direct manages the Hyper-V host or cluster of the endpoint. SCVMM manages the machines through a System Center Virtual Machine Manager server; only the boot disk is still copied to the Hyper-V node directly.') %>
+<%= select_f f, :hyperv_vm_name_style,
+             [['short', _('Short name (default)')], ['fqdn', _('Fully qualified name')]],
+             :first, :last, include_blank: false, label: _('VM name style'),
+             help_block: _('The name a new machine is created under: the short name drops the domain (web1), the fully qualified name keeps it (web1.example.com). Applies to new machines only; existing machines keep their names.') %>
 <div data-hyperv-scvmm-fields class="<%= 'hide' unless f.object.scvmm_management? %>">
   <%= text_f f, :hyperv_scvmm_server, label: _('SCVMM server'),
-             help_block: _('The management server the control plane names. Blank is the VMM server itself (the WinRM endpoint\'s own host — no Kerberos double-hop); an FQDN, an IPv4/IPv6 address, or a NetBIOS name.') %>
+             help_block: _('The SCVMM management server. Leave it blank when it is the WinRM endpoint itself, which also needs no Kerberos delegation; an FQDN, an IPv4/IPv6 address, or a NetBIOS name.') %>
   <%= text_f f, :hyperv_scvmm_port, label: _('SCVMM port'),
              help_block: _('The VMM service port (TCP) — the default is 8100, the VMM service port rather than the WinRM listener. Must be a number between 1 and 65535.') %>
   <%= text_f f, :hyperv_scvmm_job_timeout, label: _('SCVMM job timeout (seconds)'),
-             help_block: _('How long a compound create may ride its bounded sync wait before the job handoff takes over. Whole seconds between 5 and 55 (the default is 45), and strictly below the operation timeout — a job poll that outlives its operation cuts the create off mid-flight. Both bounds are refused on save, never repaired.') %>
+             help_block: _('Maximum time (60-7200 seconds) Foreman waits asynchronously for an SCVMM VM creation job before it fails the task. The default is 1800; a value below 60 left by an older release reads as the default. The bounds are refused on save, never repaired.') %>
 </div>
 
 <%# Transport controls previously reachable only through the API. Verification stays
@@ -31,6 +32,8 @@
            help_block: _('Absolute path, on the Foreman server, to a CA certificate file that https endpoints are verified against (a bare absolute path or nothing at all — anything else is refused on save).') %>
 <%= textarea_f f, :hyperv_node_overrides, label: _('Cluster node endpoint overrides'),
                help_block: _('One NODE = host[:port] line per cluster node this endpoint does not serve. The value is a bare host or host:port — the scheme and port come from the WinRM endpoint above.') %>
+<%= textarea_f f, :hyperv_console_overrides, label: _('Console host overrides'),
+               help_block: _('One NODE = host[:port] line per Hyper-V host whose workstation console address differs from its WinRM address. Defaults to port 2179 when no port is given.') %>
 
 <%# Optional, for endpoints on routed links: blank keeps each field's prior behaviour. %>
 <%= select_f f, :hyperv_transport,

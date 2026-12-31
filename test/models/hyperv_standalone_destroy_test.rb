@@ -2,6 +2,7 @@
 
 require 'test_helper'
 require 'active_support/test_case'
+require_relative '../support/ride_claims'
 
 # The destroy gate, era-free. A destroy is refused when, and only when, the
 # classification reads say INDETERMINATE (a membership read that did not answer
@@ -38,6 +39,8 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 require 'winrm' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 
 class HypervStandaloneDestroyTest < ActiveSupport::TestCase
+  include TestSupport::RideClaims
+
   alias assert_not refute
 
   VM_NAME = 'destroy-vm'
@@ -134,27 +137,6 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       name == :servers || super
     end
 
-    # The role-removal transport: the guard and the removal script ride ONE
-    # call, and fog's contract is an empty body on every path. The default
-    # answer is that success; a test that means a dirty answer overwrites it.
-    attr_accessor :removal_out
-
-    def remove_cluster_virtual_machine_role(id:, computer_name: nil, expected_node: nil, **_options)
-      @fog_calls << [:remove_cluster_virtual_machine_role,
-                     { id: id, computer_name: computer_name, expected_node: expected_node }]
-      raise @removal_out if @removal_out.is_a?(Exception)
-
-      true
-    end
-
-    def run_cmdlist(steps, **kwargs)
-      @fog_calls << [:run_cmdlist, steps, kwargs]
-      out = @removal_out || ShellOut.new('', '', 0)
-      raise out if out.is_a?(Exception)
-
-      out
-    end
-
     def fog_calls_named(*names)
       fog_calls.select { |(name, _args)| names.include?(name) }
     end
@@ -174,21 +156,15 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   # fog's servers collection, including the get the destroy path starts from.
   class ServersDouble
-    attr_reader :new_calls, :get_calls
+    attr_reader :get_calls
 
     def initialize(vm)
       @vm = vm
-      @new_calls = []
       @get_calls = []
     end
 
     def all(*_args)
       [@vm].compact
-    end
-
-    def new(attributes = nil)
-      @new_calls << attributes
-      @vm
     end
 
     def get(id, *_args)
@@ -257,18 +233,16 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
       @clustered
     end
 
-    def stop(**kwargs)
-      @calls << [:stop, kwargs]
-    end
-
-    # Fog::Hyperv::Compute::Server#teardown is destroy's entry point: it stops,
-    # deletes the named VHD paths and removes the config folder when licensed.
+    # Fog::Hyperv::Compute::Server#teardown is destroy's entry point: the fused
+    # script releases the role (when the cluster answered one), stops, deletes
+    # the named VHD paths and removes the config folder when licensed.
     # The double answers in the vocabulary these assertions pin: the machine
-    # records the folder verdict, each drive records whether its file was named
+    # records the whole ask, each drive records whether its file was named
     # for deletion. The fog-side guard raises BEFORE any deletion, so an
     # UnsafeDeletion attempt touches no drive.
-    def teardown(delete_vhd_paths: [], underlying: false)
-      @calls << [:destroy, underlying]
+    def teardown(delete_vhd_paths: [], underlying: false, remove_cluster_role: false)
+      @calls << [:teardown, { delete_vhd_paths: delete_vhd_paths, underlying: underlying,
+                              remove_cluster_role: remove_cluster_role }]
       raise Fog::Hyperv::Errors::UnsafeDeletion, 'the folder holds a file this delete did not name' if
         underlying && @raise_unsafe_deletion
 
@@ -337,14 +311,23 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # transport, the machine stopped, drives detached without touching files (no
   # storage root was named to attribute them to), and the folder kept for the
   # same reason: nothing the endpoint reported attributes it to this machine.
+  # The teardown's whole ask, as the plugin sent it: the one fused shell.
+  def teardown_kwargs(vm)
+    call = vm.calls.find { |entry| entry.is_a?(Array) && entry.first == :teardown }
+    call&.last
+  end
+
   def assert_un_clustered_then_deleted(vm, fog)
-    assert_not_empty fog.fog_calls_named(:remove_cluster_virtual_machine_role),
-                     'the clustered role is released before the machine dies'
-    assert_includes vm.calls, [:stop, { turn_off: true }]
+    teardown = teardown_kwargs(vm)
+    assert teardown, 'the machine is torn down'
+    assert_equal true, teardown[:remove_cluster_role],
+                 'the machine’s own role rides the fused teardown — the one script releases it first'
+    assert(fog.cmd_calls.none? { |script| script.include?('Remove-ClusterGroup') },
+           'the role is no separate call: the script releases it inside the teardown')
     vm.hard_drives_under_test.each do |hdd|
       assert_includes hdd.calls, [:destroy, false], 'no file rides a delete the endpoint could not attribute'
     end
-    assert_includes vm.calls, [:destroy, false], 'the folder stays: no storage root attributed it'
+    assert_equal false, teardown[:underlying], 'the folder stays: no storage root attributed it'
   end
 
   def destroy_refused(cr, message_fragment)
@@ -384,6 +367,33 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # A pre-flight that carried no chain leg leaves the chain question to the
   # live fallback, asked once through the machine's node-scoped service where
   # it has one — and a fallback that dies mid-read is still :unknown.
+  # Saved holds its state in a file: the fused script's discard branch
+  # (Remove-VMSavedState) is the Saved answer — the plugin owes no stop verb
+  # at all, live states included.
+  def test_a_saved_machine_rides_the_teardown_discard_not_a_plugin_stop
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+    vm.state = :Saved
+
+    cr.destroy_vm(VM_GUID)
+
+    assert teardown_kwargs(vm),
+           'the teardown rides — the script’s discard branch is the Saved answer'
+    refute vm.calls.any? { |call| call.is_a?(Array) && call.first == :stop },
+           'the plugin owes no stop verb: the discard decision is the script’s'
+  end
+
+  def test_a_running_machine_still_stops_hard_inside_the_teardown
+    fog = allow_standalone(GateFog.new)
+    cr, _fog, vm = build_cr(fog: fog)
+
+    cr.destroy_vm(VM_GUID)
+
+    assert teardown_kwargs(vm), 'the teardown rides — the script’s stop branch is the hard stop'
+    refute vm.calls.any? { |call| call.is_a?(Array) && call.first == :stop },
+           'the plugin owes no separate stop: the fused script is the one shell'
+  end
+
   def test_a_pre_flight_without_the_chain_leg_asks_the_chain_live
     fog = allow_standalone(GateFog.new)
     fog.omit_checkpoints_leg = true
@@ -464,8 +474,9 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     cr.destroy_vm(VM_GUID)
 
-    assert_includes vm.calls, [:stop, { turn_off: true }]
-    assert_includes vm.calls, [:destroy, false], 'the proven stand-alone answer lets the destroy run'
+    assert teardown_kwargs(vm), 'the proven stand-alone answer lets the destroy run'
+    refute vm.calls.any? { |call| call.is_a?(Array) && call.first == :stop },
+           'the fused script is the one shell: no separate stop'
   end
 
   # The same generic code WITHOUT the sentence says nothing about membership.
@@ -558,7 +569,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
     cr.destroy_vm(VM_GUID)
-    assert_includes vm.calls, [:stop, { turn_off: true }]
+    assert teardown_kwargs(vm), 'the proven standalone answer tears the machine down'
 
     # ...but a stopped service whose own record is not present is a shape the
     # rule names indeterminate.
@@ -592,7 +603,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     fog.cdir_leg = absent_leg
     cr, _fog, vm = build_cr(fog: fog)
     cr.destroy_vm(VM_GUID)
-    assert_includes vm.calls, [:stop, { turn_off: true }]
+    assert teardown_kwargs(vm), 'the accepted absent-service shape tears the machine down'
 
     # ...but the acceptance dies on any other svc or cdir answer: an absent
     # service beside a surviving store says nothing.
@@ -681,11 +692,11 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     cr.destroy_vm(VM_GUID)
 
     assert_equal [VM_GUID], fog.servers_default.get_calls
-    assert_includes vm.calls, [:stop, { turn_off: true }]
-    assert_includes vm.calls, [:destroy, false]
-    assert_not_includes vm.calls, [:destroy, true], 'no storage root attributed the folder, so it stays'
+    teardown = teardown_kwargs(vm)
+    assert_equal false, teardown[:underlying], 'no storage root attributed the folder, so it stays'
+    assert_equal false, teardown[:remove_cluster_role], 'the endpoint answered no role for this machine'
     vm.hard_drives.each do |hdd|
-      assert_includes hdd.calls, [:destroy, false], 'the destroy detaches; it does not delete the VHDX'
+      assert_includes hdd.calls, [:destroy, false], 'no file rides a delete the endpoint could not attribute'
       assert_not_includes hdd.calls, [:destroy, true]
     end
     assert_equal 1, fog.pre_flight_calls.size,
@@ -709,8 +720,8 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
     assert_equal true, cr.destroy_vm(VM_GUID)
 
-    vm_destroys = vm.calls.select { |call| call.is_a?(Array) && call.first == :destroy }
-    assert_equal [[:destroy, true], [:destroy, false]], vm_destroys,
+    vm_destroys = vm.calls.select { |call| call.is_a?(Array) && call.first == :teardown }
+    assert_equal [true, false], vm_destroys.map { |call| call.last[:underlying] },
                  'the folder delete refused at the wire: retried keeping the folder'
     vm.hard_drives_under_test.each do |hdd|
       assert_includes hdd.calls, [:destroy, true], 'the attributed disks were proven deletable'
@@ -721,6 +732,7 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
 
   def test_a_machine_fog_cannot_find_is_the_same_nothing_as_not_found
     fog = allow_standalone(GateFog.new)
+    fog.define_singleton_method(:supports_clusters?) { false }
     cr, _fog, vm = build_cr(fog: fog)
     # After build_cr, because build_cr wires its own machine in: the fog now
     # answers no machine at all for any lookup.
@@ -736,52 +748,57 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
   # pre-answers steps of the NEXT build for the whole TTL. Both destroy
   # successes retire it; a refused destroy must leave a live build untouched.
 
-  RIDE_TICKET_KEY = "foreman_hyperv/bootdisk_pull/#{VM_GUID}".freeze
-  RIDE_POWER_KEY = "foreman_hyperv/bootdisk_power/#{VM_GUID}".freeze
-  RIDE_TASK_KEY = "foreman_hyperv/bootdisk_task/#{VM_GUID}".freeze
-
-  def mint_live_ride
-    Rails.cache.write(RIDE_TICKET_KEY, { vm_id: VM_GUID, nonce: 'nonce-destroy', bytes: 10 },
-                      expires_in: 60)
-    Rails.cache.write(RIDE_POWER_KEY, true, expires_in: 60)
-    Rails.cache.write(RIDE_TASK_KEY, 'ep-live', expires_in: 60)
+  def mint_live_ride(compute)
     ForemanTasks::Task.stubs(:find_by).with(id: 'ep-live').returns(stub(state: 'running'))
+    @ride_claim = seed_ride(VM_GUID, { nonce: 'nonce-destroy', bytes: 10 },
+                            power: true, task_id: 'ep-live', cr_id: compute.id)
+    assert_ride_stands
+  end
+
+  def ride_records
+    [@ride_claim.key, @ride_claim.task_key, @ride_claim.power_key].map { |key| Rails.cache.read(key) }
+  end
+
+  def assert_ride_stands(message = nil)
+    ride_records.each { |record| refute_nil record, message }
+  end
+
+  def assert_ride_retired(message = nil)
+    ride_records.each { |record| assert_nil record, message }
   end
 
   def sweep_ride_keys
-    [RIDE_TICKET_KEY, RIDE_POWER_KEY, RIDE_TASK_KEY].each { |key| Rails.cache.delete(key) }
+    return unless @ride_claim
+
+    [@ride_claim.key, @ride_claim.task_key, @ride_claim.power_key].each { |key| Rails.cache.delete(key) }
   end
 
   def test_a_destroy_with_a_live_ride_reads_the_real_machine_and_retires_the_ride_afterwards
     fog = allow_standalone(GateFog.new)
     cr, _fog, vm = build_cr(fog: fog)
-    mint_live_ride
+    mint_live_ride(cr)
     ForemanHyperv::BootdiskTransfer.expects(:discard).with('nonce-destroy')
 
     assert_equal true, cr.destroy_vm(VM_GUID)
 
-    assert_includes vm.calls, [:destroy, false],
-                    'the writers finder reads the real machine: the ride stand-in never fronts a destroy'
-    assert_nil Rails.cache.read(RIDE_TICKET_KEY)
-    assert_nil Rails.cache.read(RIDE_POWER_KEY)
-    assert_nil Rails.cache.read(RIDE_TASK_KEY), 'claim, mark and task id leave together'
+    assert_equal false, teardown_kwargs(vm)[:underlying],
+                 'the writers finder reads the real machine: the ride stand-in never fronts a destroy'
+    assert_ride_retired 'claim, mark and task id leave together'
   ensure
     sweep_ride_keys
   end
 
   def test_a_destroy_of_a_machine_that_was_already_gone_still_retires_the_live_ride
     fog = allow_standalone(GateFog.new)
+    fog.define_singleton_method(:supports_clusters?) { false }
     cr, _fog, _vm = build_cr(fog: fog)
     fog.servers_default = ServersDouble.new(nil)
-    mint_live_ride
+    mint_live_ride(cr)
     ForemanHyperv::BootdiskTransfer.expects(:discard).with('nonce-destroy')
 
     assert_equal true, cr.destroy_vm(VM_GUID)
 
-    assert_nil Rails.cache.read(RIDE_TICKET_KEY)
-    assert_nil Rails.cache.read(RIDE_POWER_KEY)
-    assert_nil Rails.cache.read(RIDE_TASK_KEY),
-               'the NotFound branch retires the ride too: a machine fog cannot find is gone'
+    assert_ride_retired 'the NotFound branch retires the ride too: a machine fog cannot find is gone'
   ensure
     sweep_ride_keys
   end
@@ -790,15 +807,12 @@ class HypervStandaloneDestroyTest < ActiveSupport::TestCase
     fog = allow_standalone(GateFog.new)
     fog.checkpoints_answer = 'PRESENT:2'
     cr, _fog, _vm = build_cr(fog: fog)
-    mint_live_ride
+    mint_live_ride(cr)
     ForemanHyperv::BootdiskTransfer.expects(:discard).never
 
     destroy_refused(cr, 'checkpoints')
 
-    refute_nil Rails.cache.read(RIDE_TICKET_KEY),
-               'a destroy that refused has not earned the right to retire a live build'
-    refute_nil Rails.cache.read(RIDE_POWER_KEY)
-    refute_nil Rails.cache.read(RIDE_TASK_KEY)
+    assert_ride_stands 'a destroy that refused has not earned the right to retire a live build'
   ensure
     sweep_ride_keys
   end

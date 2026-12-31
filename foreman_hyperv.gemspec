@@ -15,18 +15,17 @@ Gem::Specification.new do |spec|
   spec.homepage      = 'https://github.com/ananace/foreman_hyperv'
   spec.license       = 'GPL-3.0'
 
-  spec.files         = Dir['{app,config,lib,locale}/**/*'] + %w[LICENSE.txt Rakefile README.md]
+  spec.files         = Dir['{app,config,lib,locale}/**/*'] +
+                       %w[LICENSE.txt Rakefile README.md docs/scvmm-addressing-boundary.md]
   spec.require_paths = ['lib']
 
   spec.required_ruby_version = '>= 3.0'
 
-  # Pre-release floor for 0.3.x lab builds; switch to '~> 0.3' for the final release PR.
-  # Interim floor: 0.3.x is not published to rubygems yet, and the lab serves
-  # letter-led SHA prereleases ('0.3.0.pre.a<sha>') that a bare '~> 0.3' would
-  # refuse — RubyGems matches a prerelease only to a requirement that names one.
-  # The '< 0.4' bound keeps a future 1.x from resolving; the release PR swaps
-  # this for the plain '~> 0.3' the versioning rule describes.
-  spec.add_dependency 'fog-hyperv', '>= 0.3.0.pre.a', '< 0.4'
+  # Prerelease-aware floor below every 0.3.0 prerelease build ('a' < 'pre' in
+  # RubyGems segment order, so no hex-suffix corner case can sort beneath it).
+  # '< 0.4' keeps 1.x out; the final release commit flips this to '~> 0.3'
+  # once the 0.3.0 gem is published.
+  spec.add_dependency 'fog-hyperv', '>= 0.3.0.a', '< 0.4'
 
   # BootdiskPull < ::Actions::Base is eager-loaded, so a Foreman without
   # foreman-tasks dies at boot (NameError on Actions); the light-mode ISO path
@@ -39,6 +38,10 @@ Gem::Specification.new do |spec|
   spec.add_development_dependency 'bundler'
   spec.add_development_dependency 'minitest'
   spec.add_development_dependency 'rake'
+  # The SCVMM coverage gate measures with it; the test runner carries the gem
+  # system-wide the way fog's runner does, and the helper degrades to
+  # measured-nothing where no environment provides it.
+  spec.add_development_dependency 'simplecov'
   # Pinned to the verified minor: `# rubocop:disable-next` is statement-scoped
   # only on rubocop >= 1.90, and NewCops: enable makes the cop set version-sensitive.
   spec.add_development_dependency 'rubocop', '~> 1.93.0'

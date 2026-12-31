@@ -1,0 +1,41 @@
+<% title @console[:name].to_s %>
+<div class="blank-slate-pf">
+  <div class="blank-slate-pf-icon"><%= icon_text('screen', '', kind: 'pficon') %></div>
+  <h1><%= _('Hyper-V Console') %></h1>
+
+  <div class="blank-slate-pf-main-action">
+    <%= link_to _('Download RDP file'),
+                "data:application/x-rdp;base64,#{Base64.strict_encode64(@console[:rdp])}",
+                download: @console[:rdp_filename],
+                class: 'btn btn-primary btn-lg' %>
+    <% if @host && authorized_for(hash_for_host_path(@host)) -%>
+      <%= link_to _('Back to host'), current_host_details_path(@host),
+                  title: _('Back to host'), class: 'btn btn-default btn-lg' %>
+    <% end -%>
+  </div>
+
+  <div class="blank-slate-pf-secondary-action">
+    <dl>
+      <dt><%= _('Host') %></dt>
+      <dd><%= @console[:host] %></dd>
+      <dt><%= _('Port') %></dt>
+      <dd><%= @console[:port] %></dd>
+      <dt><%= _('VM ID') %></dt>
+      <dd><%= @console[:vm_id] %></dd>
+    </dl>
+
+    <p><%= _('FreeRDP command line:') %></p>
+    <p><code><%= ForemanHyperv::ConsoleDescriptor.freerdp_command(host: @console[:host],
+                                                                  vm_id: @console[:vm_id],
+                                                                  port: @console[:port]) %></code></p>
+    <p><%= _('FreeRDP 3.x requires passing /vmconnect when opening a downloaded .rdp file directly. ' \
+             'IPv6 targets or self-signed Hyper-V VMMS certificates should use the displayed CLI command ' \
+             'with /cert:tofu or a trusted CA.') %></p>
+
+    <ul>
+      <li><%= _('Sign in with a Windows account that has console access on the Hyper-V host, not a guest OS account.') %></li>
+      <li><%= _('Your workstation must reach the Hyper-V host on the port shown above.') %></li>
+      <li><%= _('Reopen this page if the virtual machine moves to another host.') %></li>
+    </ul>
+  </div>
+</div>

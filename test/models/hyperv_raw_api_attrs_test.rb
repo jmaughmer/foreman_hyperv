@@ -188,6 +188,7 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
       @memory_maximum = @new_attributes[:memory_maximum]
       @memory_startup = @new_attributes[:memory_startup]
       @hard_drives = RawApiHardDrives.new([])
+      @network_adapters = RawApiNetworkAdapters.new
       @persisted = persisted
     end
 
@@ -198,6 +199,13 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     def computer_name
       @new_attributes[:computer_name]
     end
+
+    # The compound-era machine carries the identity the create asked for.
+    def computer_name=(value)
+      @new_attributes[:computer_name] = value
+    end
+
+    def teardown(**_kwargs); end
 
     def service
       nil
@@ -299,6 +307,19 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     def new(attributes = nil)
       @built = RawApiVm.new(attributes)
     end
+
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(rows)
+      Array(rows).map { |row| RawApiVm.new(row) }
+    end
+  end
+
+  # The compound-era machine's adapter collection: empty — a create's NICs
+  # ride the compound payload, not a post-create read.
+  class RawApiNetworkAdapters
+    def all(_opts = {})
+      []
+    end
   end
 
   class RawApiInterfaces
@@ -308,10 +329,19 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   end
 
   class RawApiFog
-    attr_reader :servers
+    attr_reader :servers, :compound_calls
 
     def initialize
       @servers = RawApiServers.new
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine; the payload
+    # is where the create's settings land now.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: 'raw-guid', name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
 
     # vm_instance_defaults asks it, exactly as the real client answers.
@@ -402,8 +432,6 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
     cr.stubs(:validate_placement!)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr.stubs(:update_interfaces)
     cr.stubs(:update_volumes)
     [cr, fog]
@@ -465,18 +493,18 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
   # ---- 2. the create path rides the flag to the endpoint --------------------
 
-  def test_a_raw_create_asking_for_secure_boot_off_writes_off
+  def test_a_raw_create_asking_for_secure_boot_off_rides_the_compound_payload
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
     standalone_create(cr)
 
-    vm = cr.create_vm(raw_create_attrs(secure_boot_enabled: '0'))
+    cr.create_vm(raw_create_attrs(secure_boot_enabled: '0'))
 
-    assert_equal :UEFI, vm.generation, 'the double rode the create as a Gen-2 machine'
-    assert_equal :Off, vm.firmware.secure_boot,
-                 'the create handed the setter the raw 0; the setter casts it — the endpoint ' \
-                 'verb for a create that asked out of Secure Boot is EnableSecureBoot Off'
-    assert_equal 1, vm.firmware.saves
+    payload = fog.compound_calls.last
+    assert_equal 2, payload[:generation], 'the double rode the create as a Gen-2 machine'
+    assert_equal false, payload[:firmware_secure_boot],
+                 'the create handed the compound the raw 0; the cast lands in the payload — the ' \
+                 'endpoint verb for a create that asked out of Secure Boot is EnableSecureBoot Off'
   end
 
   # ---- 3. a bare secure_boot_enabled edit writes ---------------------------
@@ -543,6 +571,32 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     end
   end
 
+  # An unchanged ask is not a write: the security save is its own wire call,
+  # and an edit that repeats the machine's answer must not pay it — nor mint
+  # a key protector the machine already holds.
+  def test_an_unchanged_tpm_edit_makes_no_security_write
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    vm.security.tpm_enabled = true
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, tpm_enabled: 'true'))
+
+    assert_equal true, vm.security.tpm_enabled
+    assert_equal 0, vm.security.saves, 'the same answer repeated writes nothing'
+    assert_nil vm.security.key_protector, 'and mints no protector'
+  end
+
+  def test_an_unchanged_tpm_disable_edit_makes_no_security_write
+    vm = RawApiVm.new({ generation: 2 }, persisted: true)
+    vm.security.tpm_enabled = false
+    cr, = build_cr
+
+    call_save_vm(cr, save_attrs(vm, tpm_enabled: '0'))
+
+    assert_equal false, vm.security.tpm_enabled
+    assert_equal 0, vm.security.saves, 'the disable the machine already holds is not re-written'
+  end
+
   def test_an_absent_tpm_key_never_touches_security
     vm = RawApiVm.new({ generation: 2 }, persisted: true)
     cr, = build_cr
@@ -605,6 +659,46 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_empty vm.vhds.created, 'a removal builds nothing'
   end
 
+  def test_every_removal_flag_of_an_api_row_removes_the_disk_and_adds_none
+    [{ _delete: true }, { _delete: 'true' }, { _delete: 1 }, { _delete: '1' }, { _destroy: true }].each do |flag|
+      vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+      drive = stub('drive', id: GHOST_GUID, path: 'C:\\VMs\\raw-api-row\\disk-a.vhdx')
+      vm.hard_drives = RawApiHardDrives.new([drive])
+      cr = volume_cr(vm)
+      cr.stubs(:folder_deletion_path).returns(nil)
+      cr.stubs(:drive_deletion_allowed?).returns(true)
+      drive.expects(:destroy).with(underlying: true).once
+
+      call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { id: GHOST_GUID, **flag },
+                                                            '1' => { basename: 'disk-b', size_bytes: 1, **flag } }))
+
+      assert_empty vm.vhds.created, flag.inspect
+    end
+  end
+
+  def test_a_disk_row_that_is_kept_is_never_read_as_a_removal
+    cr, = build_cr
+    [false, 'false', 0, '0', '', nil].each do |flag|
+      rows = cr.send(:nested_attributes_for, :volumes, { '0' => { id: GHOST_GUID, _delete: flag } })
+
+      assert_equal 1, rows.size
+      assert_not_equal '1', rows.first[:_delete], flag.inspect
+    end
+  end
+
+  # Get-VHD -Path reads [1] as a wildcard.
+  def test_the_size_read_escapes_a_path_with_brackets
+    cr, = build_cr
+    service = mock('service')
+    escaped = 'Get-VHD -Path ([Management.Automation.WildcardPattern]::Escape($p))'
+    service.expects(:run_cmd).with { |script, **| script.include?(escaped) }
+           .returns(stub(stdout: "C:\\VMs\\data[1].vhdx|1073741824\n"))
+
+    sizes = cr.send(:batch_vhd_sizes, stub(name: 'vm', service: service), ['C:\\VMs\\data[1].vhdx'])
+
+    assert_equal({ 'c:\\vms\\data[1].vhdx' => 1.gigabyte }, sizes)
+  end
+
   def test_a_resize_of_a_drive_the_machine_does_not_carry_refuses_clearly
     vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
     cr = volume_cr(vm)
@@ -633,10 +727,23 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'the disk lands on node-local default storage'
   end
 
+  def test_an_edit_adding_a_disk_without_a_csv_uses_the_machines_cluster_folder
+    vm = RawApiVm.new({ name: 'raw-api-row', generation: 2 }, persisted: true)
+    vm.path = [VOL1, vm.name].join('\\')
+    cr = volume_cr(vm)
+
+    call_save_vm(cr, save_attrs(vm, volumes_attributes: { '0' => { basename: 'disk-b',
+                                                                   size_bytes: 2_147_483_648 } }))
+
+    created = vm.vhds.created
+    assert_equal 1, created.size, 'the walk builds the disk the row names'
+    assert_equal [VOL1, vm.name, 'disk-b.vhdx'].join('\\'), created.first[:attrs][:path],
+                 'without a row CSV the disk stays in the machine\'s own ClusterStorage folder'
+  end
+
   def test_a_create_places_each_disk_on_the_csv_its_own_row_names
     fog = RawApiFog.new
     cr, = build_cr(fog: fog)
-    cr.unstub(:create_volumes)
     cr.stubs(:endpoint_cluster).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage_domains).returns(
       [[ForemanHyperv::Hyperv::ApiStorageDomain.new('Volume1', VOL1, 0, 0, nil),
@@ -649,11 +756,34 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                                          '1' => { basename: 'disk-b', size_bytes: '1073741824', datastore: VOL2 }
                                        }))
 
-    created = vm.vhds.created
-    assert_equal [VOL1, vm.name, 'disk-a.vhdx'].join('\\'), created[0][:attrs][:path]
-    assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), created[1][:attrs][:path],
+    rows = fog.compound_calls.last[:hard_drives]
+    assert_equal [VOL1, vm.name, 'disk-a.vhdx'].join('\\'), rows[0][:path]
+    assert_equal [VOL2, vm.name, 'disk-b.vhdx'].join('\\'), rows[1][:path],
                  'volume 2 used to ride volume 1\'s folder, or the node-local default when no ' \
                  'first volume named a CSV'
+  end
+
+  def test_a_create_reads_a_disk_size_that_an_api_client_names_size
+    fog = RawApiFog.new
+    cr, = build_cr(fog: fog)
+    cr.unstub(:validate_volumes)
+    standalone_create(cr)
+
+    cr.create_vm(raw_create_attrs(volumes_attributes: { '0' => { basename: 'disk-a', size: '1073741824' } }))
+
+    assert_equal [1_073_741_824], fog.compound_calls.last[:hard_drives].pluck(:size_bytes)
+  end
+
+  def test_a_disk_row_gets_both_size_keys_and_the_megabytes_win
+    cr, = build_cr
+    sizes = ->(row) { cr.send(:nested_attributes_for, :volumes, { '0' => row }).first.values_at(:size, :size_bytes) }
+
+    assert_equal [5, 5], sizes.call({ size: 5 })
+    assert_equal [5, 5], sizes.call({ size: '', size_bytes: 5 })
+    assert_equal [5, 7], sizes.call({ size: 5, size_bytes: 7 })
+    assert_equal [2_097_152, 2_097_152], sizes.call({ size: 5, size_bytes: 7, size_mb: '2' })
+    assert_equal [0, 0], sizes.call({ size_mb: 'abc' })
+    assert_equal [nil, nil], sizes.call({ size_mb: '' })
   end
 
   # ---- 7b. the batch size read: one unreadable header must not cost the rest --
@@ -768,6 +898,28 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal 1, plain.firmware.saves
   end
 
+  # Foreman 3.14 to 3.17 take two arguments here, later versions three.
+  def test_the_firmware_choice_works_with_both_foreman_signatures
+    answer = { firmware: 'efi', secure_boot_enabled: false }
+    seen = []
+    two = ForemanHyperv::Hyperv.new
+    two.define_singleton_method(:process_firmware_attributes) do |firmware, type|
+      seen << [firmware, type]
+      answer
+    end
+    three = ForemanHyperv::Hyperv.new
+    three.define_singleton_method(:process_firmware_attributes) do |firmware, type, provision_method = nil|
+      seen << [firmware, type, provision_method]
+      answer
+    end
+
+    [two, three].each do |cr|
+      attr = cr.send(:apply_firmware_attributes, { foreman_firmware: 'uefi', provision_method: 'build' })
+      assert_equal 2, attr[:generation]
+    end
+    assert_equal [['uefi', ''], ['uefi', '', 'build']], seen
+  end
+
   def test_an_edit_without_the_flag_writes_no_firmware_at_all
     vm = RawApiVm.new({ generation: 2 }, persisted: true)
     cr, = build_cr
@@ -819,17 +971,21 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     cr, = build_cr(fog: fog)
     standalone_create(cr)
 
-    vm = cr.create_vm(raw_create_attrs(
-                        secure_boot_enabled: '0',
-                        volumes_attributes: { '0' => { name: 'disk0', size_bytes: '1073741824', datastore: VOL2 } }
-                      ))
+    cr.create_vm(raw_create_attrs(
+                   secure_boot_enabled: '0',
+                   volumes_attributes: { '0' => { basename: 'disk0', size_bytes: '1073741824', datastore: VOL2 } }
+                 ))
 
-    # create_vm builds through fog's whitelisted servers.new and hands the
-    # volumes to create_volumes (stubbed here, pinned by the placement suite);
-    # what this row pins is that the create that used to crash now BUILDS:
-    # New-VM ran and the Secure-Boot verb rode the same request.
-    assert_equal 'C:\VMs', vm.create_kwargs[:path]
-    assert_equal :Off, vm.firmware.secure_boot
+    # What this row pins is that the create that used to crash now BUILDS:
+    # the one compound script composes the machine, the Secure-Boot verb and
+    # the disk in the same request — the payload carries the host-root default,
+    # the cast flag, and the row as a disk (its CSV folder resolution is the
+    # placement suite's pin; this row names no cluster to resolve against).
+    payload = fog.compound_calls.last
+    assert_equal 'C:\\VMs', payload[:path], 'the stand-alone config fallback rides unchanged'
+    assert_equal false, payload[:firmware_secure_boot],
+                 'the raw 0 rides the payload cast — the endpoint verb is EnableSecureBoot Off'
+    assert_equal 1, payload[:hard_drives].size, 'the datastore-named row still rides the compound'
   end
 
   def test_the_accessor_rides_the_model_but_fog_never_persists_it
@@ -957,6 +1113,24 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal 1, nic.saves
   end
 
+  def test_a_new_mac_reaches_a_direct_adapter_and_an_equal_one_is_not_written
+    { '00-16-D3-CC-00-2B' => '00-16-D3-CC-00-2B', '00-16-D3-CC-00-1A' => '00:16:d3:cc:00:1a',
+      '' => '00:16:d3:cc:00:1a', nil => '00:16:d3:cc:00:1a' }.each do |asked, kept|
+      vm = RawApiVm.new({ generation: 2 }, persisted: true)
+      nic = NicRec.new(NIC_GUID)
+      nic.mac = '00:16:d3:cc:00:1a'
+      vm.network_adapters = NetworkAdaptersRec.new([nic])
+      cr, = build_cr
+      cr.unstub(:update_interfaces)
+
+      call_save_vm(cr, save_attrs(vm, interfaces_attributes: {
+                                    '0' => { id: '5', mac: asked, compute_attributes: { identity: NIC_GUID } }
+                                  }))
+
+      assert_equal kept, nic.mac, asked.inspect
+    end
+  end
+
   # The core mass-assign path receives Foreman's own NIC keys riding the
   # same payload; only the setters the fog models answer are written, and
   # the form's nested compute_attributes shape is unwrapped exactly as the
@@ -980,6 +1154,34 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal 'disk-a', vm.hard_drives.first.basename
   end
 
+  def test_host_interfaces_attrs_forwards_the_mac_in_each_management_mode
+    physical = stub('physical nic', physical?: true, compute_attributes: { identity: 'nic-1' },
+                                    ip: nil, ip6: nil, mac: '00:16:d3:cc:00:1a')
+    virtual = stub('virtual nic', physical?: false, compute_attributes: {}, ip: nil, ip6: nil,
+                                  mac: '00:16:d3:cc:00:2b')
+    blank = stub('blank mac nic', physical?: true, compute_attributes: { identity: 'nic-2' },
+                                  ip: nil, ip6: nil, mac: '')
+    host = stub('host', interfaces: [physical, virtual, blank])
+
+    { false => :mac, true => :registered_mac }.each do |scvmm, key|
+      cr, = build_cr
+      cr.stubs(:scvmm_management?).returns(scvmm)
+      rows = cr.host_interfaces_attrs(host)
+
+      assert_equal %w[0 1], rows.keys, 'only physical interfaces get rows'
+      assert_equal '00:16:d3:cc:00:1a', rows['0'][key]
+      assert_not rows['0'].key?(scvmm ? :mac : :registered_mac)
+      assert_not rows['1'].key?(key), 'a blank MAC adds no key'
+    end
+  end
+
+  def test_registered_mac_reads_the_rows_mac_with_compute_attributes_present
+    cr, = build_cr
+    iface = { mac: '00-16-D3-CC-00-2B', compute_attributes: { identity: NIC_GUID } }
+
+    assert_equal '0016D3CC002B', cr.send(:registered_mac, iface)
+  end
+
   # ---- 8. the memory keys an edit actually names -------------------------------
 
   # The form renders Startup Memory on both create and edit, and
@@ -995,6 +1197,19 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
 
     assert_equal 1_073_741_824, vm.memory_startup,
                  'the key was scheduled, validated and answered 200 — and never written'
+  end
+
+  def test_a_startup_memory_outside_the_bounds_is_refused_before_anything_changes
+    { memory_minimum: 3_221_225_472, memory_maximum: 1_610_612_736 }.each do |bound, bytes|
+      vm = RawApiVm.new({ generation: 2 }, persisted: true)
+      cr, = build_cr
+
+      error = assert_raises(ForemanHyperv::OperationRefused, bound) do
+        call_save_vm(cr, save_attrs(vm, { dynamic_memory_enabled: '1', bound => bytes }))
+      end
+      assert_includes error.message, 'startup memory'
+      assert_nil vm.dynamic_memory_enabled
+    end
   end
 
   def test_a_dynamic_memory_toggle_still_writes_both_bounds
@@ -1054,6 +1269,47 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
   # union would schedule an update for every edit. What the walk must read is
   # the fog vocabulary both sides hold — and the rows the old side now
   # carries, nested the way the form nests them.
+  def test_update_required_reads_every_removal_flag_of_a_disk
+    cr, = build_cr
+    old = { volumes_attributes: { '0' => { id: '1', basename: 'disk-a' } } }
+
+    ['1', true, 'true', 1].each do |flag|
+      removed = { volumes_attributes: { '0' => { id: '1', _delete: flag } } }
+      unborn = { volumes_attributes: { '1' => { basename: 'disk-b', _delete: flag } } }
+
+      assert cr.update_required?(old, removed), flag.inspect
+      assert_not cr.update_required?(old, unborn), 'a new row that is removed again changes nothing'
+    end
+    kept = { volumes_attributes: { '0' => { id: '1', _delete: false } } }
+    assert_not cr.update_required?(old, kept)
+  end
+
+  def test_update_required_reads_every_removal_flag_of_an_adapter
+    cr, = build_cr
+    old = { interfaces_attributes: { '0' => { compute_attributes: { identity: 'nic-1' } } } }
+
+    ['1', true, 'true', 1].each do |flag|
+      [{ id: '5' }, { identity: 'nic-1' }, { compute_attributes: { identity: 'nic-1' } }].each do |row|
+        assert cr.update_required?(old, { interfaces_attributes: { '0' => { **row, _destroy: flag } } }),
+               [row, flag].inspect
+      end
+      unborn = { interfaces_attributes: { '1' => { _destroy: flag, compute_attributes: {} } } }
+      assert_not cr.update_required?(old, unborn), 'a new row that is removed again changes nothing'
+    end
+    kept = { interfaces_attributes: { '0' => { id: '5', _destroy: false } } }
+    assert_not cr.update_required?(old, kept)
+  end
+
+  def test_update_required_reads_a_resize_under_the_other_size_key
+    cr, = build_cr
+    row = ->(key, size) { { volumes_attributes: { '0' => { id: '1', key => size } } } }
+
+    %i[size size_bytes].permutation(2) do |stored, sent|
+      assert cr.update_required?(row.call(stored, 1_073_741_824), row.call(sent, '2147483648')), sent.inspect
+      assert_not cr.update_required?(row.call(stored, 1_073_741_824), row.call(sent, '1073741824')), sent.inspect
+    end
+  end
+
   def test_update_required_reads_a_resize_the_top_arms_cannot_see
     cr, = build_cr
     old = { volumes_attributes: { '0' => { id: '1', basename: 'disk-a', size_bytes: 1_073_741_824 } } }
@@ -1062,6 +1318,54 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert cr.update_required?(old, new),
            'a resize is a fog-vocabulary change on a key both sides hold'
     assert_not cr.update_required?(old, old), 'unchanged answers no'
+  end
+
+  # The submission's MAC vocabulary is :registered_mac; the VM-side row
+  # answers :mac. The fold makes a MAC-only edit diff — normalized on both
+  # sides, so another spelling of the same address never does, and a blank
+  # ask folds nothing.
+  def test_update_required_folds_the_registered_mac_onto_the_row_mac
+    cr, = build_cr
+    old = { interfaces_attributes: { '0' => { id: 'nic-1', compute_attributes: {},
+                                              mac: '00:16:d3:cc:00:1a' } } }
+    changed = { interfaces_attributes: { '0' => { id: 'nic-1', compute_attributes: {},
+                                                  registered_mac: '00-16-D3-CC-00-2B' } } }
+    same = { interfaces_attributes: { '0' => { id: 'nic-1', compute_attributes: {},
+                                               registered_mac: '00:16:D3:CC:00:1A' } } }
+    blank = { interfaces_attributes: { '0' => { id: 'nic-1', compute_attributes: {} } } }
+
+    assert cr.update_required?(old, changed), 'a MAC-only edit schedules the update'
+    assert_not cr.update_required?(old, same), 'another spelling of the same address never does'
+    assert_not cr.update_required?(old, blank), 'a blank ask folds nothing'
+  end
+
+  def test_update_required_sees_a_new_mac_of_a_direct_adapter
+    cr, = build_cr
+    adapter = Fog::Hyperv::Compute::NetworkAdapter.new(id: 'nic-1', mac_address: '0016D3CC001A')
+    adapter.stubs(:compute_attributes).returns({ identity: 'nic-1' })
+    old = cr.send(:set_vm_interfaces_attributes, stub('vm', interfaces: [adapter]), {})
+    row = ->(mac) { { interfaces_attributes: { '0' => { id: '5', mac: mac, identity: 'nic-1' } } } }
+
+    assert cr.update_required?(old, row.call('00:16:d3:cc:00:2b'))
+    assert_not cr.update_required?(old, row.call('00-16-D3-CC-00-1A')), 'another spelling is no change'
+    assert_not cr.update_required?(old, row.call('')), 'a blank field is no change'
+  end
+
+  def test_update_required_sees_a_dynamic_adapter_that_holds_the_right_mac
+    cr, = build_cr
+    old = lambda do |type|
+      { interfaces_attributes: { '0' => { mac: '00:16:d3:cc:00:1a',
+                                          compute_attributes: { identity: 'nic-1', mac_address_type: type } } } }
+    end
+    form = { interfaces_attributes: { '0' => { id: '5', stored_mac: '00:16:d3:cc:00:1a',
+                                               compute_attributes: { identity: 'nic-1' } } } }
+
+    assert cr.update_required?(old.call('Dynamic'), form), 'the save makes the adapter static'
+    assert_not cr.update_required?(old.call('Static'), form)
+    assert_not cr.update_required?(old.call(nil), form), 'a direct machine has no type'
+
+    flat = { interfaces_attributes: { '0' => { id: '5', registered_mac: '00:16:d3:cc:00:1a', identity: 'nic-1' } } }
+    assert cr.update_required?(old.call('Dynamic'), flat), 'an API row may name the adapter at the top level'
   end
 
   def test_update_required_reads_a_nested_vlan_mode_switch
@@ -1108,5 +1412,18 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
            'the array answers too'
     assert_not cr.update_required?({ notes: 'web tier' }, { notes: 'web tier' }),
                'and equality still answers no'
+  end
+
+  # An unrelated edit is a re-spelling, not a change: the form re-renders the
+  # machine's own answers as strings, and the comparison reads the typed
+  # values as equal — an edit repeating what the machine already answered
+  # schedules nothing, and the save path is never dialed.
+  def test_an_edit_that_repeats_the_machine_answers_asks_for_no_update
+    cr, = build_cr
+    old = { memory_startup: 2048, processor_count: 2, dynamic_memory_enabled: true, notes: 'web tier' }
+    new = { memory_startup: '2048', processor_count: '2', dynamic_memory_enabled: 'true', notes: 'web tier' }
+
+    assert_not cr.update_required?(old, new),
+               'a re-spelled repeat of the machine\'s own answers is no edit'
   end
 end

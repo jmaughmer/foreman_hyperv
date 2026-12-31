@@ -24,7 +24,7 @@ require 'test_helper'
 #      that finish in the opposite order), the additive case-insensitive
 #      id dedup, one read per source, fail-soft for a node that raises, and
 #      the endpoint's own failure RAISED, not swallowed;
-#   4. concurrency is BOUNDED (MAX_CONCURRENT_NODE_READS): a large cluster
+#   4. concurrency is BOUNDED (BoundedFanOut::MAX_WORKERS): a large cluster
 #      must not stampede WinRM's per-user shell limits.
 class HypervParallelNodeListingTest < ActiveSupport::TestCase
   HOST = 'node1'
@@ -34,7 +34,13 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
   NODE3_VM = '88881111-2222-3333-4444-555566667777'
 
-  VmDouble = Struct.new(:id, :name, keyword_init: true)
+  VmDouble = Struct.new(:id, :name, keyword_init: true) do
+    # The wire shape: the rows hop serializes inside itself, and the consumer
+    # rehydrates from plain attributes.
+    def attributes
+      { id: id, name: name }
+    end
+  end
   NodeDouble = Struct.new(:name)
 
   # Shared across every fake of one listing: who is active RIGHT NOW, the
@@ -112,6 +118,12 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
       ensure
         @overlap.exited
       end
+    end
+
+    # The consumer's rehydrate: the hop's plain attributes become the
+    # listing's rows, bound to the request's own client — no remote read.
+    def load(rows)
+      Array(rows).map { |row| VmDouble.new(id: row[:id], name: row[:name]) }
     end
   end
 
@@ -284,7 +296,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
   # ---- 4: concurrency is bounded ----
 
   def test_concurrency_is_bounded_on_a_large_cluster
-    assert_equal 8, ForemanHyperv::ClusterNodeServers::MAX_CONCURRENT_NODE_READS,
+    assert_equal 8, ForemanHyperv::BoundedFanOut::MAX_WORKERS,
                  'the bound is part of the contract (WinRM per-user shell limits)'
 
     overlap = Overlap.new
@@ -307,7 +319,7 @@ class HypervParallelNodeListingTest < ActiveSupport::TestCase
     ids = cr.vms.all.map { |vm| vm.id.to_s.downcase }
 
     assert_equal node_fogs.size + endpoint_machines.size, ids.size, 'a bounded pool still drains'
-    assert_operator overlap.max_active, :<=, ForemanHyperv::ClusterNodeServers::MAX_CONCURRENT_NODE_READS
+    assert_operator overlap.max_active, :<=, ForemanHyperv::BoundedFanOut::MAX_WORKERS
     assert_operator overlap.max_active, :>=, 2, 'bounded, but not a ladder'
   end
 

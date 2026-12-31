@@ -1,13 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The scvmm_fabric action bolted onto core's compute-resources controller via
-  # include; authorization rides the prepended Hyperv module. The api block
-  # rides the method itself (Apipie's Concern copies it onto every controller
-  # that includes this one — the SwitchHostsAction note, verbatim). A resource
-  # that is not an SCVMM-mode Hyper-V compute resource — another provider, or
-  # this provider in direct mode — is answered the wrong request it is (422),
-  # and a fabric read that fails is a 422 too: never a 500.
+  # Adds scvmm_fabric to core's compute resources controller. A resource that is not in SCVMM
+  # mode, and a failed read, answer 422. The api block must stay on the method: Apipie copies it
+  # to each controller that includes this.
   module ScvmmFabricAction
     extend Apipie::DSL::Concern
     extend ActiveSupport::Concern
@@ -20,8 +16,8 @@ module ForemanHyperv
         N_('Read the SCVMM fabric — clusters, hosts, clouds, networks, pools, templates — ' \
            'of an SCVMM-managed Hyper-V compute resource')
     param :id, :number, desc: N_('ID of a compute resource')
-    param :fresh, [TrueClass, FalseClass],
-          desc: N_('Read the fabric live instead of riding the cached answer.'),
+    param :fresh, :bool,
+          desc: N_('Read the fabric live instead of from the cache.'),
           allow_nil: true
 
     def scvmm_fabric
@@ -43,7 +39,9 @@ module ForemanHyperv
     def read_scvmm_fabric
       @scvmm_fabric = @compute_resource.scvmm_fabric(fresh: Foreman::Cast.to_bool(params[:fresh]))
     rescue StandardError => e
-      Rails.logger.warn "The SCVMM fabric for #{@compute_resource.name} could not be read: #{e.class}"
+      detail = ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
+      Rails.logger.warn "The SCVMM fabric for #{@compute_resource.name} could not be read: " \
+                        "#{e.class}: #{detail}"
       message = format(_('%{name} did not answer its SCVMM fabric.'), name: @compute_resource.name)
       render_error :custom_error, status: :unprocessable_entity, locals: { message: message }
       nil

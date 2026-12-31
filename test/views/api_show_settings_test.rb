@@ -39,6 +39,7 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
     cr.hyperv_ssl_verify = false
     cr.hyperv_ca_trust_path = '/etc/pki/ca-trust/ca.pem'
     cr.hyperv_node_overrides = 'hv2.example = 198.51.100.12'
+    cr.hyperv_console_overrides = 'hv2.example = 198.51.100.22:2180'
     cr.hyperv_management_mode = 'scvmm'
     cr.hyperv_scvmm_server = 'vmm.example.com'
     cr.hyperv_scvmm_port = '8100'
@@ -83,10 +84,13 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
     assert_equal false, json['hyperv_ssl_verify']
     assert_equal '/etc/pki/ca-trust/ca.pem', json['hyperv_ca_trust_path']
     assert_equal 'hv2.example = 198.51.100.12', json['hyperv_node_overrides']
+    assert_equal 'hv2.example = 198.51.100.22:2180', json['hyperv_console_overrides']
     assert_equal 'scvmm', json['hyperv_management_mode']
     assert_equal 'vmm.example.com', json['hyperv_scvmm_server']
     assert_equal 8100, json['hyperv_scvmm_port']
     assert_equal 45, json['hyperv_scvmm_job_timeout']
+    assert_equal 'hyperv', json['display_type']
+    assert_equal false, json['set_console_password']
   end
 
   def test_the_key_passphrase_never_leaves_the_host
@@ -97,9 +101,9 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
     assert_not_includes JSON.parse(body).keys, 'hyperv_key_pass'
   end
 
-  # UI + API parity: the direct resource answers the SAME four keys (blank,
-  # the mode's default standing aside) — the settings surface is identical in
-  # both modes, only the values differ.
+  # UI + API parity: the direct resource answers the SAME keys (blank, the
+  # mode's default standing aside) — the settings surface is identical in both
+  # modes, only the values differ.
   def test_a_direct_resource_answers_the_same_four_settings_keys
     cr = ForemanHyperv::Hyperv.new(name: 'direct-cr', url: 'http://hv.example:5985/wsman',
                                    user: 'u', password: 'p')
@@ -110,5 +114,9 @@ class ApiShowSettingsTest < ActiveSupport::TestCase
     assert_nil json['hyperv_scvmm_server']
     assert_nil json['hyperv_scvmm_port']
     assert_nil json['hyperv_scvmm_job_timeout']
+    assert json.key?('hyperv_console_overrides')
+    assert_nil json['hyperv_console_overrides']
+    assert_equal 'hyperv', json['display_type']
+    assert_equal false, json['set_console_password']
   end
 end

@@ -10,6 +10,7 @@ Rails.application.routes.draw do
         member do
           get :switch_hosts
           get :scvmm_fabric
+          get 'available_virtual_machines/:vm_id/console', action: :console_vm, vm_id: %r{[^/]+}
         end
       end
     end
@@ -20,4 +21,12 @@ Rails.application.routes.draw do
       constraints: { nonce: /[0-9a-f]{32}\.iso/ },
       format: false,
       as: :bootdisk_pull
+
+  # Checkpoint create, revert, and delete borrow compute-resources-VMs permissions.
+  post 'compute_resources/:compute_resource_id/vms/:id/checkpoints',
+       to: 'foreman_hyperv/checkpoints#create', as: :create_vm_checkpoint
+  post 'compute_resources/:compute_resource_id/vms/:id/checkpoints/:checkpoint_id/revert',
+       to: 'foreman_hyperv/checkpoints#revert', as: :revert_vm_checkpoint
+  delete 'compute_resources/:compute_resource_id/vms/:id/checkpoints/:checkpoint_id',
+         to: 'foreman_hyperv/checkpoints#destroy', as: :remove_vm_checkpoint
 end

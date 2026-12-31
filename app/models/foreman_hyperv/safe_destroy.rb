@@ -1,17 +1,14 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # What a destroy may delete, proven from reads rather than from names.
-  # Unregistering leaves the files on the host, and the two obvious cleanup rules
-  # are both wrong: a folder whose name merely ENDS with the machine's name is not
-  # that machine's folder, and a recursive delete on Windows PowerShell 5.1
-  # descends through child junctions into the TARGET's contents. Every answer comes
-  # from what the hypervisor reported; a read that cannot be had answers keep.
+  # What a destroy may delete, proven by reads and not by names: a folder that ends with the
+  # machine's name can belong to another machine, and a recursive delete in PowerShell 5.1
+  # follows junctions. Without proof the file is kept.
   module SafeDestroy
     # -ErrorAction Stop inside the try sends a failing read to the catch, so an
     # unreadable chain answers UNKNOWN rather than ABSENT. Get-VMSnapshot has no
     # -VMId parameter, so resolve the VM by GUID first.
-    CHECKPOINT_PREFLIGHT_SCRIPT = 'try { $hvVm = Get-VM -Id %<id>s -ErrorAction Stop; ' \
+    CHECKPOINT_PREFLIGHT_SCRIPT = 'try { $hvVm = Get-VM -Id %{id} -ErrorAction Stop; ' \
                                   '$hvSnaps = @(Get-VMSnapshot -VM $hvVm -ErrorAction Stop); ' \
                                   "if ($hvSnaps.Count -gt 0) { \"PRESENT:$($hvSnaps.Count)\" } else { 'ABSENT' } } " \
                                   "catch { 'UNKNOWN' }"
@@ -20,7 +17,7 @@ module ForemanHyperv
 
     # Roots the hypervisor named; nothing the user typed. A root that cannot be
     # read is not a root, so attribution against it fails closed.
-    def storage_roots
+    def direct_storage_roots
       roots = []
       begin
         host = hypervisor
@@ -41,13 +38,13 @@ module ForemanHyperv
       roots.map { |root| normalize_windows_path(root) }.reject(&:empty?).uniq
     end
 
-    # A leading UNC pair is the path's identity (\\server is not server), so
-    # it survives the collapse; the body still collapses repeated separators
-    # and drops a trailing one.
+    # Keeps the two leading separators of a share and the separator of a drive root: 'D:\' is a
+    # root, 'D:' is the current folder of the drive.
     def normalize_windows_path(path)
       s = path.to_s.tr('/', '\\')
       prefix = s.start_with?('\\\\') ? '\\\\' : ''
-      body = s.delete_prefix(prefix).gsub(/\\{2,}/, '\\').sub(/\\\z/, '')
+      body = s.delete_prefix(prefix).gsub(/\\{2,}/, '\\')
+      body = body.sub(/\\\z/, '') unless body.match?(/\A[A-Za-z]:\\?\z/)
       "#{prefix}#{body}"
     end
 
@@ -101,30 +98,8 @@ module ForemanHyperv
       :unknown
     end
 
-    # exclude_paths: files this rollback just deleted — the cached drive rows
-    # still name them, and a deleted file must not keep the folder alive.
-    def rollback_folder_delete?(vm, exclude_paths: [])
-      machine_folder = folder_deletion_path(vm)
-      return false unless machine_folder
-
-      deleted = exclude_paths.map { |path| normalize_windows_path(path).downcase }
-      survivor = vm.hard_drives.any? do |hdd|
-        next false if deleted.include?(normalize_windows_path(hdd.path).downcase)
-
-        file_lives_in?(hdd, machine_folder)
-      end
-      if survivor
-        logger.warn "The config folder of #{vm.name} keeps itself: a disk file still lives in it, " \
-                    'and the rollback detached rather than decided it'
-        false
-      else
-        true
-      end
-    end
-
-    # Containment counts at any depth, because the folder delete RECURSES; a
-    # sibling folder spelled alike does not count. Normalize BEFORE splitting so a
-    # slash-spelled disk is not mistaken for one element.
+    # A disk at any depth counts, because
+    # the folder delete is recursive. Normalize before the split, so forward slashes count too.
     def file_lives_in?(hdd, folder)
       full = normalize_windows_path(hdd.path)
       parent = normalize_windows_path(full.split('\\')[0..-2]&.join('\\'))

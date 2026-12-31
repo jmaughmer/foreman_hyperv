@@ -1,13 +1,15 @@
-// Selects never fire onload, so the host select's first-load dimming runs here.
-// The cluster select needs no first-load pass: a disabled one (Edit Host) changes
-// nothing, a blank one (multi-cluster) keeps the server-rendered options, and a
-// preselected one (single cluster) already shows them — the view preselects only
-// when it also renders the options.
-// Handlers are fail-open: a failed fetch or empty selection leaves the server-rendered choices standing.
+// Selects do not fire onload, so the host select is handled here. The cluster select needs
+// nothing: the server already rendered its options. When a fetch fails, the server-rendered
+// options stay.
 $(document).ready(function () {
   $('#host_compute_attributes_computer_name, #compute_attribute_vm_attrs_computer_name')
     .each(function () {
       if ($(this).prop('disabled')) { return; }
+      // A blank select fires nothing: the first-load pass re-asserts the
+      // server-rendered state for a PRESELECTED host only — a blank one has
+      // nothing to assert, and its switch_hosts read would answer a question
+      // nobody asked. The user's pick fires the onchange handler instead.
+      if (!String($(this).val() || '')) { return; }
       hypervHostChange(this);
     });
   // The CR form's mode select: the server rendered the SCVMM fieldset's initial
@@ -19,36 +21,19 @@ $(document).ready(function () {
   });
 });
 
-// The CR form's management-mode selector reveals the SCVMM fieldset. The
-// fields submit empty while hidden and the writers normalize, so a mode
-// switch never leaks a stale value.
+// The CR form's management-mode selector reveals the SCVMM fieldset. Hidden
+// fields are disabled too: a hidden enabled field still submits its value,
+// and a direct-mode resource never carries the SCVMM settings it hides.
 function hypervManagementModeChange(item) {
   var fields = $(item).closest('form').find('[data-hyperv-scvmm-fields]');
   if (fields.length === 0) { return; }
 
   if (String($(item).val() || '') === 'scvmm') {
     fields.removeClass('hide').show();
+    fields.find('input, select').prop('disabled', false);
   } else {
     fields.addClass('hide').hide();
-  }
-}
-
-function hypervDynamicMemoryChange(item) {
-  var toIter = [
-    '#host_compute_attributes_memory_maximum',
-    '#host_compute_attributes_memory_minimum',
-    '#compute_attribute_vm_attrs_memory_maximum',
-    '#compute_attribute_vm_attrs_memory_minimum',
-  ];
-
-  if (item.checked) {
-    for (var i = 0; i < toIter.length; ++i) {
-      $(toIter[i]).removeAttr('disabled');
-    }
-  } else {
-    for (var i = 0; i < toIter.length; ++i) {
-      $(toIter[i]).attr('disabled', true);
-    }
+    fields.find('input, select').prop('disabled', true);
   }
 }
 
@@ -68,8 +53,9 @@ function hypervSwitchHosts(hostSelect, done) {
   var cluster = $cluster.length ? ($cluster.val() || '') : '';
   var key = url + '|' + cluster;
 
-  if (window.hypervSwitchHostsCache && window.hypervSwitchHostsCache.key === key) {
-    done(window.hypervSwitchHostsCache.info);
+  window.hypervSwitchHostsCache = window.hypervSwitchHostsCache || {};
+  if (Object.prototype.hasOwnProperty.call(window.hypervSwitchHostsCache, key)) {
+    done(window.hypervSwitchHostsCache[key]);
     return;
   }
 
@@ -81,9 +67,11 @@ function hypervSwitchHosts(hostSelect, done) {
     dataType: 'json',
     success: function (data) {
       if (gen !== hypervSwitchHostsGen) { return; }
-      var cr = (data && data.compute_resource) || {};
-      window.hypervSwitchHostsCache = { key: key, info: { switchHosts: cr.switch_hosts || {}, endpointSwitches: cr.endpoint_switches || null } };
-      done(window.hypervSwitchHostsCache.info);
+      // Foreman drops the root key of the answer.
+      var cr = (data && (data.compute_resource || data)) || {};
+      var info = { switchHosts: cr.switch_hosts || {}, endpointSwitches: cr.endpoint_switches || null };
+      window.hypervSwitchHostsCache[key] = info;
+      done(info);
     },
     error: function () {
       // Failed reads are not cached; the caller fails open.
@@ -155,10 +143,10 @@ function hypervFilterSwitchesForHost(hostSelect) {
 function hypervVLANParent(item) {
   var selectors = ['fieldset.compute_attributes', 'div.fields'];
   for (var i = 0; i < selectors.length; ++i) {
-    var found = Array.prototype.filter.call(document.querySelectorAll(selectors[i]), function (el) {
+    var matches = Array.prototype.filter.call(document.querySelectorAll(selectors[i]), function (el) {
       return el.contains(item);
-    })[0];
-    if (found) { return found; }
+    });
+    if (matches.length > 0) { return matches[matches.length - 1]; }
   }
   return undefined;
 }
@@ -247,18 +235,15 @@ function hypervClusterChange(item) {
   });
 }
 
+// The option text carries the free space / capacity where the row names them
+// (the rabl surface answers the sizings); the value stays the raw name. The
+// shared DOM rebuild keeps the current selection only while the new list
+// still offers it.
 function hypervApplyStorageDomains(selects, domains) {
-  var names = domains.map(function (domain) { return domain.name; });
+  var pairs = domains.map(function (domain) {
+    return [domain.name, hypervFormatStorageLabel(domain.name, domain.freespace, domain.capacity)];
+  });
   selects.each(function () {
-    var $select = $(this);
-    var current = $select.val() || '';
-    var html = '<option value=""></option>';
-    names.forEach(function (name) {
-      var esc = String(name).replace(/&/g, '&amp;').replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      html += '<option value="' + esc + '">' + esc + '</option>';
-    });
-    $select.html(html);
-    $select.val(names.indexOf(current) !== -1 ? current : '');
+    hypervRebuildOptions($(this), pairs);
   });
 }

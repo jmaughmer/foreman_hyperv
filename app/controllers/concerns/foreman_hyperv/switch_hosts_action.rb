@@ -1,13 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The switch_hosts action bolted onto core's compute-resources controller
-  # via include; authorization rides the prepended Hyperv module. The api
-  # block rides the method itself: Apipie's Concern captures it on definition
-  # and copies it onto every controller that includes this one, so it must
-  # not sit in an included block — and ActiveSupport::Concern is extended
-  # AFTER Apipie so its zero-arg `included` serves the block below while
-  # delegating the one-arg include hook to Apipie's transfer.
+  # Adds switch_hosts to core's compute resources controller. The api block must stay on the
+  # method: Apipie copies it to each controller that includes this. ActiveSupport::Concern is
+  # extended after Apipie, so both include hooks run.
   module SwitchHostsAction
     extend Apipie::DSL::Concern
     extend ActiveSupport::Concern
@@ -28,7 +24,22 @@ module ForemanHyperv
         render_error :custom_error,
                      status: :unprocessable_entity,
                      locals: {
-                       message: format(_('%<name>s is not a Hyper-V compute resource.'), name: @compute_resource.name)
+                       message: format(_('%{name} is not a Hyper-V compute resource.'), name: @compute_resource.name)
+                     }
+        return
+      end
+
+      # The SCVMM mode's nodes are not addressed for the direct switch map:
+      # the resource places its machines through the SCVMM server, and its
+      # fabric answers the host list — the map refuses 422, never an empty walk.
+      if @compute_resource.scvmm_management?
+        render_error :custom_error,
+                     status: :unprocessable_entity,
+                     locals: {
+                       message: format(_('%{name} is an SCVMM-managed compute resource: the switch map answers ' \
+                                         'direct-mode nodes, and an SCVMM resource places its machines through the ' \
+                                         'SCVMM server — its fabric answers the host list.'),
+                                       name: @compute_resource.name)
                      }
         return
       end

@@ -3,33 +3,30 @@
 require 'securerandom'
 require 'digest'
 require 'fileutils'
-require 'json'
 require 'socket'
 require 'uri'
 
 module ForemanHyperv
-  # The bootdisk transfer store: the handoff between the worker that GENERATES an
-  # ISO and the host that PULLS it over HTTP. The two roots are the security boundary —
-  # the SERVED root holds only final <32-hex-nonce>.iso files (anonymous-read, so the
-  # nonce is the whole URL secret) and the STAGING root (0700) holds janitor-named
-  # temps and sidecars; both must be visible to the process that answers the pull.
-  # stage() COPIES (the temp root may be a different filesystem) in this order: URL,
-  # probe, hash, chmod+fsync, rename — a refusal leaves nothing behind.
+  # Hands the ISO from the process that makes it to the one that serves it. The served folder
+  # holds only finished <32-hex-nonce>.iso files, readable by anyone who knows the name; the
+  # staging folder (0700) holds the rest. Files are copied, because the two may be on different
+  # file systems.
   module BootdiskTransfer
     Staged = Struct.new(:nonce, :url, :sha256, :bytes, keyword_init: true)
 
     class ConfiguredRootError < StandardError; end
 
     BOOTDISK_URL_UNREACHABLE_REFUSAL =
-      N_('The boot disk file cannot be staged for the host to pull: %<url>s ' \
-         'does not answer a TCP connection from Foreman (%<error>s). Check the ' \
+      N_('The boot disk file cannot be staged for the host to pull: %{url} ' \
+         'does not answer a TCP connection from Foreman (%{error}). Check the ' \
          'boot disk pull base URL setting (it overrides the unattended URL for ' \
          'the pull) and that the port it names is listening. Nothing was staged.')
 
-    # Patience a crashed ride gets: healthy files live minutes, so the bound only bounds residue.
-    JANITOR_MAX_AGE = 4 * 3600
+    # Only files of a crashed transfer get this old. Longer than the ticket lives, because the file
+    # is written before the ticket.
+    JANITOR_MAX_AGE = 5 * 3600
 
-    # A file either matches what stage() writes or it is not the janitor's to delete.
+    # Current transfer temps and legacy receipts are the janitor's to delete.
     JANITOR_SERVED_NAME = /\A[0-9a-f]{32}\.iso\z/
     JANITOR_STAGING_NAME = /\Astaging-[0-9a-f]{32}\.(?:iso\.part|json)\z/
 
@@ -41,11 +38,11 @@ module ForemanHyperv
         ensure_root!(staging_root!, 0o700)
       end
 
-      def stage(src, machine: nil)
+      def stage(src)
         served = served_root!
         staging = staging_root!
         base = File.basename(src.to_s)
-        raise ArgumentError, format(_('%<src>s is not a regular file'), src: src) if base.blank? || !File.file?(src)
+        raise ArgumentError, format(_('%{src} is not a regular file'), src: src) if base.blank? || !File.file?(src)
 
         base_url = transfer_url!
         require_url_reachable!(base_url)
@@ -54,7 +51,6 @@ module ForemanHyperv
         nonce = SecureRandom.hex(16)
         url = "#{base_url}/#{nonce}.iso"
         tmp = File.join(staging, "staging-#{nonce}.iso.part")
-        sidecar = File.join(staging, "staging-#{nonce}.json")
         final = File.join(served, "#{nonce}.iso")
 
         begin
@@ -62,12 +58,9 @@ module ForemanHyperv
           File.chmod(0o644, tmp)
           # Durability BEFORE visibility: fsync before the rename publishes.
           File.open(tmp, 'rb', &:fsync)
-          write_sidecar(sidecar, nonce: nonce, machine: machine, source: base, bytes: bytes, sha256: sha256)
           FileUtils.mv(tmp, final)
         rescue StandardError
           FileUtils.rm_f(tmp)
-          # rm_f swallows ENOENT: the sidecar goes whether or not it was written.
-          FileUtils.rm_f(sidecar)
           # A cross-filesystem mv can leave a partial file under the final name.
           FileUtils.rm_f(final)
           raise
@@ -81,10 +74,14 @@ module ForemanHyperv
         n = nonce.to_s
         return unless n.match?(/\A[0-9a-f]{32}\z/)
 
-        served = served_root!
-        staging = staging_root!
         begin
+          served = served_root!
           FileUtils.rm_f(File.join(served, "#{n}.iso"))
+        rescue StandardError
+          nil
+        end
+        begin
+          staging = staging_root!
           FileUtils.rm_f(File.join(staging, "staging-#{n}.json"))
         rescue StandardError
           nil
@@ -99,8 +96,7 @@ module ForemanHyperv
         File.file?(path) ? path : nil
       end
 
-      # The janitor: age-only (file MTIME, never the sidecar), so it has no ownership
-      # questions and can run blindly. Dormant answers nil, absent roots zero counts.
+      # Age-only sweep: file MTIME decides. Dormant answers nil; absent roots answer zero counts.
       def sweep(now: Time.now.utc, max_age: JANITOR_MAX_AGE)
         cutoff = now - max_age
         begin
@@ -140,6 +136,21 @@ module ForemanHyperv
         true
       rescue SocketError, SystemCallError, URI::Error
         false
+      end
+
+      # The optional certificate pin the host's pull verifies the server against:
+      # blank answers nil and fog's own certificate validation stands; a value
+      # that is not a SHA-256 thumbprint refuses before the wire rather than
+      # silently downgrading to a trust-the-anything pull.
+      def ca_thumbprint!
+        pin = Setting[:hyperv_bootdisk_pull_ca_thumbprint].to_s.strip
+        return nil if pin.empty?
+        return pin if pin.match?(/\A\h{64}\z/)
+
+        raise ForemanHyperv::OperationRefused,
+              _('The boot disk pull is refused: hyperv_bootdisk_pull_ca_thumbprint is set to a ' \
+                'value that is not a SHA-256 certificate thumbprint (64 hex digits), so the host ' \
+                'could not be told which certificate to pin. Nothing was staged.')
       end
 
       private
@@ -222,21 +233,31 @@ module ForemanHyperv
                   'Nothing was staged.')
         end
 
+        enforce_transfer_scheme!(base)
         "#{base.chomp('/')}/bootdisk-pull"
       end
 
-      # Every keyword is a field of the sidecar receipt; an options hash would hide the on-disk shape.
-      # rubocop:disable-next Metrics/ParameterLists
-      def write_sidecar(path, nonce:, machine:, source:, bytes:, sha256:)
-        meta = {
-          nonce: nonce,
-          machine: machine,
-          source: source,
-          bytes: bytes,
-          sha256: sha256,
-          staged_at: Time.now.utc.strftime('%Y-%m-%dT%H:%M:%SZ')
-        }
-        File.write(path, JSON.generate(meta))
+      def enforce_transfer_scheme!(base)
+        uri = URI.parse(base)
+        return if uri.scheme == 'https'
+        unless uri.scheme == 'http'
+          raise ForemanHyperv::OperationRefused, _('The boot disk pull URL must use https or http.')
+        end
+
+        if Setting[:hyperv_bootdisk_pull_ca_thumbprint].to_s.strip.present?
+          raise ForemanHyperv::OperationRefused,
+                _('The boot disk pull is refused: hyperv_bootdisk_pull_ca_thumbprint requires an https pull URL.')
+        end
+
+        unless Foreman::Cast.to_bool(Setting[:hyperv_bootdisk_allow_http_pull]) == true
+          raise ForemanHyperv::OperationRefused,
+                _('The boot disk pull is refused: hyperv_bootdisk_allow_http_pull is set to No. ' \
+                  'Set hyperv_bootdisk_pull_base_url to an https URL, or set hyperv_bootdisk_allow_http_pull to Yes.')
+        end
+
+        Rails.logger.warn("The boot disk is fetched from #{uri.host} over HTTP, which is not encrypted")
+      rescue URI::InvalidURIError
+        raise ForemanHyperv::OperationRefused, _('The boot disk pull URL is not a valid URL.')
       end
     end
   end

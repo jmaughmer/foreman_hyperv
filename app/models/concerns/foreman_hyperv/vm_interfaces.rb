@@ -1,14 +1,10 @@
 # frozen_string_literal: true
 
-require 'zlib'
-
 module ForemanHyperv
   # The NIC family: the create/update validation gates, the switch
   # resolution, the write application (create, update, legacy shape), and
   # the static-MAC walk with its populate-by-restart fallback.
   module VMInterfaces
-    extend ActiveSupport::Concern
-
     protected
 
     def validate_interfaces(attr)
@@ -32,10 +28,10 @@ module ForemanHyperv
       case compute[:vlan_operation_mode].to_s
       when '', 'Untagged' then nil
       when 'Access'
-        raise Foreman::Exception, _('Interface is missing access VLAN') unless compute[:access_vlan_id].to_i.positive?
+        validate_vlan_id(compute[:access_vlan_id], _('Interface is missing access VLAN'))
       when 'Trunk'
-        raise Foreman::Exception, _('Interface is missing native VLAN') unless compute[:native_vlan_id].to_i.positive?
-        raise Foreman::Exception, _('Interface is missing allowed VLANs') if compute[:allowed_vlan_ids].blank?
+        validate_vlan_id(compute[:native_vlan_id], _('Interface is missing native VLAN'))
+        validate_vlan_list(compute[:allowed_vlan_ids], _('Interface is missing allowed VLANs'))
       when 'Private'
         validate_private_vlan(compute)
       else
@@ -43,57 +39,78 @@ module ForemanHyperv
       end
     end
 
+    # fog can set Private mode only on an adapter that already exists.
+    def refuse_private_vlan_on_create(attr)
+      rows = nested_attributes_for :interfaces, attr[:interfaces_attributes]
+      rows = rows.reject do |iface|
+        ActiveModel::Type::Boolean.new.cast(iface[:_destroy]) == true || iface[:_delete].to_s == '1'
+      end
+      return if rows.none? { |iface| (iface[:compute_attributes] || iface)[:vlan_operation_mode].to_s == 'Private' }
+
+      raise Foreman::Exception,
+            _('Private VLAN mode can be set only on an existing virtual machine. ' \
+              'Create the machine first, then edit it.')
+    end
+
     def validate_private_vlan(compute)
-      raise Foreman::Exception, _('Interface is missing primary VLAN') unless compute[:primary_vlan_id].to_i.positive?
+      validate_vlan_id(compute[:primary_vlan_id], _('Interface is missing primary VLAN'))
 
       if compute[:vlan_private_mode].to_s == 'Promiscuous'
-        raise Foreman::Exception, _('Interface is missing secondary VLANs') if compute[:secondary_vlan_ids].blank?
-      elsif !compute[:secondary_vlan_id].to_i.positive?
-        raise Foreman::Exception, _('Interface is missing secondary VLAN')
+        validate_vlan_list(compute[:secondary_vlan_ids], _('Interface is missing secondary VLANs'))
+      else
+        validate_vlan_id(compute[:secondary_vlan_id], _('Interface is missing secondary VLAN'))
       end
     end
 
-    # A switch GUID names one node's switch; translate back to the shared name
-    # so fog dials Get-VMSwitch -Name on the node the machine lives on.
-    def resolve_nic_switch(iface)
+    def validate_vlan_list(value, missing)
+      raise Foreman::Exception, missing if FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(value).empty?
+    end
+
+    # An edit writes both lists of a row in every mode, and a bad one stops it halfway.
+    def refuse_bad_vlan_lists(attr)
+      rows = nested_attributes_for :interfaces, attr[:interfaces_attributes]
+      rows.reject { |iface| iface[:_destroy] == '1' }.each do |iface|
+        (iface[:compute_attributes] || iface).values_at(:allowed_vlan_ids, :secondary_vlan_ids).each do |list|
+          FogExtensions::Hyperv::NetworkAdapter.parse_vlan_list(list)
+        end
+      end
+    end
+
+    # Zero is how an adapter without a VLAN reads, so it counts as missing.
+    def validate_vlan_id(value, missing)
+      text = value.to_s.strip
+      raise Foreman::Exception, missing if text.empty? || text == '0'
+      return if text.match?(/\A\d+\z/) && FogExtensions::Hyperv::NetworkAdapter::VLAN_RANGE.cover?(text.to_i)
+
+      raise Foreman::Exception,
+            format(_('A VLAN ID must be a whole number from 1 to 4094, not %{id}'), id: sanitize_text(text))
+    end
+
+    # Each node has its own id for a switch of the same name. The form sends the id of the
+    # endpoint, so that listing is asked first and then the node.
+    def resolve_nic_switch(iface, switch_host = nil)
       iface ||= {}
       guid = iface[:switch_id].presence
       return iface unless guid
 
-      shared = switches(nil).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }
-      return iface unless shared
+      name = switch_name_for(guid, switch_host)
+      return iface unless name
 
-      iface.merge(switch_name: shared.name).except(:switch_id)
+      iface.merge(switch_name: name).except(:switch_id)
     end
 
-    def create_interfaces(vm, attr)
-      interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      # Rows the UI marked for removal before the machine existed never join it.
-      interfaces.reject! { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
-      logger.debug "Creating interfaces with: #{interfaces}"
-      media_boot = attr[:provision_method].to_s == 'bootdisk'
-      first_provisioned = false
-      interfaces.each do |iface|
-        # The VM is pre-created with one NIC regardless of given creation options, so configure that one first
-        nic = first_provisioned ? nil : vm.network_adapters.first
-        first_provisioned = true
-        configure_created_nic(nic || vm.network_adapters.new, iface, media_boot)
-      end
-      # ONE full-field read for the gate, the taken set and the walk: a
-      # projected read carries no id, and the models must stay writable.
-      adapters = vm.network_adapters.all
-      assign_static_macs(vm, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
-    end
+    def switch_name_for(guid, switch_host = nil)
+      guid = guid.to_s
+      return nil if guid.strip.empty?
 
-    def configure_created_nic(nic, iface, media_boot)
-      apply_nic_writes(nic, resolve_nic_switch(iface.except(:identity, :ip, :ip6, :is_legacy)))
-      apply_create_legacy_shape(nic, iface, media_boot)
-      nic.save
+      named = endpoint_switch_list&.find { |sw| sw[:id].to_s.casecmp?(guid) }&.fetch(:name)
+      named ||= switches(switch_host).detect { |sw| sw.id.to_s.casecmp?(guid) }&.name if switch_host
+      named
     end
 
     def update_interfaces(vm, attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      logger.debug "Updating interfaces with: #{interfaces}"
+      logger.debug { "Updating interfaces with: #{interfaces}" }
       machine_off = vm.state == :Off
       # One read for every identity the edit carries, instead of one per NIC;
       # an edit with only brand-new NICs pays no adapter read at all.
@@ -103,13 +120,39 @@ module ForemanHyperv
         else
           {}
         end
-      interfaces.each { |interface| save_updated_interface(vm, interface, machine_off, adapters_by_id) }
+      macs = macs_for_added_interfaces(vm, interfaces)
+      interfaces.each do |interface|
+        save_updated_interface(vm, interface, machine_off, adapters_by_id, added_mac: macs[interface])
+      end
     end
 
-    def save_updated_interface(vm, interface, machine_off, adapters_by_id = {})
+    # The MAC of every adapter that this edit adds, by row. The restart that a create falls
+    # back to would stop a machine in use, so an edit without a free MAC is refused.
+    def macs_for_added_interfaces(vm, interfaces)
+      added = interfaces.select { |interface| adds_adapter?(interface) }
+      return {}.compare_by_identity if added.empty?
+
+      asked = interfaces.map { |interface| registered_mac(interface) }
+      macs = preassign_static_macs(added, vm_service(vm) || client, vm.name, also_taken: asked)
+      if macs.any?(&:nil?)
+        raise ForemanHyperv::OperationRefused,
+              _('No free MAC address was found for the new network adapter, so it was not added. ' \
+                'Enter a MAC address and try again.')
+      end
+      added.zip(macs).each_with_object({}.compare_by_identity) { |(row, mac), map| map[row] = mac }
+    end
+
+    # An existing Foreman row without an identity is the sync's to map, not the
+    # adapter's to create: an unmapped row must not grow an adapter on every edit.
+    def adds_adapter?(interface)
+      compute = interface[:compute_attributes] || interface
+      compute[:identity].blank? && interface[:id].blank? && interface[:_destroy] != '1'
+    end
+
+    def save_updated_interface(vm, interface, machine_off, adapters_by_id = {}, added_mac: nil)
       # The flat API payload carries the NIC keys at the top level; the form
       # nests the provider's under compute_attributes. Both are the intent.
-      compute = resolve_nic_switch(interface[:compute_attributes] || interface)
+      compute = resolve_nic_switch(interface[:compute_attributes] || interface, switch_host_for(vm))
       legacy_asked = explicit_legacy(compute)
       attrs = compute.except(:is_legacy)
       if attrs[:identity].present?
@@ -118,18 +161,21 @@ module ForemanHyperv
         nic = adapters_by_id[attrs[:identity].to_s.downcase] || vm.network_adapters.get(attrs[:identity])
         return nic.destroy if interface[:_destroy] == '1'
       else
-        return if interface[:_destroy] == '1'
-        # An existing Foreman row without an identity is the sync's to map,
-        # not the adapter's to create: an unmapped row must not grow an
-        # adapter on every edit.
-        return if interface[:id].present?
+        return unless adds_adapter?(interface)
 
         nic = vm.network_adapters.new
       end
       apply_nic_writes(nic, attrs)
       apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
-      nic.mac ||= interface[:mac].presence
+      added_mac ? nic.mac = added_mac : write_registered_mac(nic, interface[:mac])
       nic.save
+    end
+
+    # The adapter always has the MAC that Foreman has. An equal one is not written:
+    # Hyper-V refuses any MAC write while the machine runs.
+    def write_registered_mac(nic, mac)
+      asked = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac)
+      nic.mac = mac if asked && asked != FogExtensions::Hyperv::NetworkAdapter.normalize_mac(nic.mac)
     end
 
     # Only an answer that actually carries an intent: a key absent or blank
@@ -156,23 +202,6 @@ module ForemanHyperv
       end
     end
 
-    # New-VM's automatic generation 1 NIC is a legacy adapter, and its driver
-    # (the tulip family) is gone from enterprise Linux installers: the machine
-    # boots its media blind to the network. An explicit intent always wins;
-    # otherwise only the boot disk converts the pre-created NIC, because it is
-    # the only build whose media must see the network. The fog update composes
-    # the compound for a legacy→synthetic change and the answer's identity
-    # merges through the model's own save path, so this write lands on live
-    # hardware.
-    def apply_create_legacy_shape(nic, iface, media_boot)
-      legacy_asked = explicit_legacy(iface)
-      if !legacy_asked.nil?
-        nic.is_legacy = legacy_asked
-      elsif nic.persisted? && nic.is_legacy && media_boot
-        nic.is_legacy = false
-      end
-    end
-
     def apply_update_legacy_shape(nic, legacy_asked, vm, machine_off)
       return if legacy_asked.nil?
 
@@ -192,93 +221,50 @@ module ForemanHyperv
       nic.is_legacy = legacy_asked
     end
 
-    # Assign static MACs from the host's administered range; the
-    # populate-by-restart cycle answers only the adapters a walk could not pin.
-    # The listener does not refuse a duplicated static MAC at write time — it
-    # accepts the write and the collision survives as two machines answering
-    # one address — so the walk dedupes against this machine's adapters, the
-    # MACs the host itself answers for, and the MACs Foreman has answered for
-    # the resource.
+    # Gives adapters a static MAC from the host's range. Hyper-V accepts a duplicate MAC, so
+    # addresses of this machine, of the host and of this resource in Foreman are skipped.
     def assign_static_macs(vm, adapters)
-      bounds = hypervisor_mac_range
+      bounds = host_mac_range(vm_service(vm))
       if bounds.nil?
         logger.warn 'The host MAC range did not answer; new adapters take the populate-by-restart path'
         return populate_macs_by_restart(vm)
       end
 
-      min, max = bounds
-      span = max - min + 1
-      taken = static_mac_taken_set(adapters, vm)
-      # A name-derived start spreads machines across the whole range and keeps
-      # a retried create re-walking the same ladder.
-      start = Zlib.crc32(vm.name.to_s) % span
-      failed = walk_unpinned_adapters(adapters, min, span, start, taken)
-
-      return if failed.empty?
-
-      populate_macs_by_restart(vm)
+      taken = adapters.map(&:mac_address) + mac_inventory_on(vm.service) + assigned_macs_on_this_resource
+      allocator = MacAllocator.new(bounds, taken: taken, seed: vm.name, claims: MacClaims.new(logger))
+      unplaced = adapters.select(&:dynamic_mac_address_enabled).reject { |nic| pin_static_mac(nic, allocator) }
+      populate_macs_by_restart(vm) if unplaced.any?
     end
 
-    # This machine's adapters, the host's own inventory, and Foreman's
-    # inventory for this resource — the three places a MAC can already be
-    # spoken for.
-    def static_mac_taken_set(adapters, vm)
-      taken = adapters.filter_map { |nic| nic.mac_address.to_s.delete(':').upcase.presence }
-      taken |= in_use_macs_on_this_host(vm)
-      taken |= assigned_macs_on_this_resource
-      taken
-    end
+    # Used addresses are skipped without a write, so only refused writes count
+    # against the limit.
+    def pin_static_mac(nic, allocator)
+      Hyperv::MAC_ASSIGN_ATTEMPTS.times do
+        candidate = allocator.next_free
+        return false unless candidate
 
-    # The MACs the host itself answers for, read once over the machine's own
-    # client: machines built outside Foreman stay outside Foreman's inventory,
-    # and their MACs are exactly the duplicates the DB dedupe cannot see. A
-    # read that fails degrades the walk to this machine plus Foreman's
-    # inventory — the walk still runs.
-    def in_use_macs_on_this_host(vm)
-      raw = vm.service.get_vm_network_adapter(all: true, _return_fields: %i[mac_address])
-      rows = raw.is_a?(Array) ? raw : [raw].compact
-      rows.filter_map do |row|
-        row.is_a?(Hash) ? row[:mac_address].to_s.delete(':').upcase.presence : nil
+        begin
+          nic.dynamic_mac_address_enabled = false
+          nic.mac_address = candidate
+          nic.save
+          return true
+        rescue StandardError => e
+          logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
+        end
       end
+      false
+    end
+
+    # The MACs in use on a host, read once; they include machines that Foreman does not know.
+    # When the read fails, only the other lists are used.
+    def mac_inventory_on(service)
+      raw = service.get_vm_network_adapter(all: true, _return_fields: %i[mac_address])
+      rows = raw.is_a?(Array) ? raw : [raw].compact
+      rows.filter_map { |row| row[:mac_address] if row.is_a?(Hash) }
     rescue StandardError => e
       logger.warn 'The host MAC inventory read failed; the walk dedupes against this machine and ' \
                   "Foreman's inventory: #{e.class}"
       []
-    end
-
-    # One walk over the range, shared across the machine's adapters: each
-    # dynamic adapter takes the next address the walk offers. A taken address
-    # is stepped over WITHOUT spending a wire attempt, so a block of taken MACs
-    # cannot exhaust the walk; only real writes count against the cap. The
-    # cursor is shared, so no two adapters receive one MAC.
-    def walk_unpinned_adapters(adapters, min, span, start, taken)
-      cursor = 0
-      failed = []
-      adapters.each do |nic|
-        next unless nic.dynamic_mac_address_enabled
-
-        attempts = 0
-        pinned = false
-        while cursor < span && !pinned && attempts < Hyperv::MAC_ASSIGN_ATTEMPTS
-          candidate = format('%012X', min + ((start + cursor) % span))
-          cursor += 1
-          next if taken.include?(candidate)
-
-          attempts += 1
-          begin
-            nic.dynamic_mac_address_enabled = false
-            nic.mac_address = candidate
-            nic.save
-            taken << candidate
-            pinned = true
-          rescue StandardError => e
-            # The host refused this candidate; the walk moves on.
-            logger.warn "The Hyper-V listener refused MAC #{candidate} for a new adapter: #{e.class}"
-          end
-        end
-        failed << nic unless pinned
-      end
-      failed
     end
 
     # Fallback: run the machine once so the hypervisor populates dynamic MACs, then pin them.
@@ -292,33 +278,59 @@ module ForemanHyperv
       end
     end
 
-    # The MACs Foreman has already answered for machines of this resource:
-    # the inventory it can see, normalized to the walk's colon-less hex.
-    # A machine created outside Foreman stays outside this set — the honest
-    # limit of the dedupe; the listener's own refusal would catch that one,
-    # if it refused.
+    # The MACs Foreman holds for machines of this resource.
     def assigned_macs_on_this_resource
       Nic::Managed.joins(:host)
                   .where(hosts: { compute_resource_id: id })
                   .pluck(:mac)
-                  .filter_map { |mac| mac.to_s.delete(':').upcase.presence }
     rescue ActiveRecord::StatementInvalid => e
       logger.warn "The MAC inventory read failed; the walk dedupes against this machine alone: #{e.class}"
       []
     end
 
-    # The host's administered MAC range as integers, or nil when it does not answer.
-    def hypervisor_mac_range
-      host = hypervisor
-      min = host.mac_address_minimum.to_s.delete(':').upcase
-      max = host.mac_address_maximum.to_s.delete(':').upcase
-      return nil unless /\A\h{12}\z/.match?(min) && /\A\h{12}\z/.match?(max)
+    # The MAC range of the host behind +service+ as integers, or nil when it does not
+    # answer. Every Hyper-V node has its own range, so a routed machine never takes the
+    # range of another node.
+    def host_mac_range(service)
+      host = if service.respond_to?(:hosts) && !service.equal?(client)
+               node_host(service) || service.hosts.new({})
+             else
+               hypervisor
+             end
+      min, max = [host.mac_address_minimum, host.mac_address_maximum].map { |mac| mac.to_s.delete(':') }
+      return nil unless [min, max].all?(/\A\h{12}\z/)
 
       bounds = [min.to_i(16), max.to_i(16)]
       bounds if bounds[0] <= bounds[1]
     rescue StandardError => e
       logger.warn "The host MAC range read failed: #{e.class}"
       nil
+    end
+
+    # The service that built this machine, when it names one: a stand-in or a
+    # proxy carries no service, and those answer at the endpoint's own rung.
+    def vm_service(vm)
+      vm.service if vm.respond_to?(:service)
+    end
+
+    # The host report of a node, or nil when it cannot be read.
+    def node_host(service)
+      remember_node_host(service)
+    rescue StandardError
+      nil
+    end
+
+    # The host answering the machine's switch names; nil is the endpoint's own
+    # first node — the default read.
+    def switch_host_for(vm)
+      service = vm_service(vm)
+      return nil unless service.respond_to?(:hosts) && !service.equal?(client)
+
+      node_host(service)
+    end
+
+    def wire_switch_name_resolver(vm)
+      vm.switch_name_resolver = ->(guid) { switch_name_for(guid, switch_host_for(vm)) }
     end
   end
 end

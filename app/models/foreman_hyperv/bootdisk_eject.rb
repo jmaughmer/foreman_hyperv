@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The boot disk's eject half: which loaded disc is the plugin's to remove,
-  # the eject itself, and the read that proves it. Included into
-  # ForemanHyperv::Hyperv beside BootdiskProvisioning, which writes the
-  # attach record this concern reads. iso_detach is the entry point and lives
-  # there; every method here is its private machinery.
+  # Ejecting the boot disk: which disc belongs to the plugin, the eject, and the read that
+  # proves it. iso_detach in BootdiskProvisioning calls it.
   module BootdiskEject
     private
 
@@ -25,9 +22,12 @@ module ForemanHyperv
       node_client = bootdisk_node_client(server)
       drives = dvd_drive_list(node_client.get_vm_dvd_drive(vm_id: vm_id, computer_name: node))
       loaded = drives.select { |drive| extract_dvd_path(drive).present? }
-      return logger.debug("Hyperv #{name}: bootdisk iso_detach: no media for #{vm_id}") if loaded.empty?
+      if loaded.empty?
+        logger.debug("Hyperv #{name}: bootdisk iso_detach: no media for #{ForemanHyperv::Text.sanitize(vm_id)}")
+        return
+      end
 
-      recorded = Rails.cache.read(bootdisk_attach_key(vm_id))
+      recorded = bootdisk_ride.read_attach_path(vm_id)
       if recorded.present?
         eject, untouched = loaded.partition { |drive| same_windows_path?(extract_dvd_path(drive), recorded) }
       else
@@ -37,7 +37,8 @@ module ForemanHyperv
         eject, untouched = loaded.partition { |drive| boot_disk_shape?(extract_dvd_path(drive), roots) }
       end
       untouched.each do |drive|
-        logger.debug "Hyperv #{name}: bootdisk iso_detach: #{extract_dvd_path(drive)} is not the boot disk; it stays"
+        safe_path = ForemanHyperv::Text.sanitize(extract_dvd_path(drive))
+        logger.debug "Hyperv #{name}: bootdisk iso_detach: #{safe_path} is not the boot disk; it stays"
       end
       return if eject.empty?
 
@@ -74,12 +75,15 @@ module ForemanHyperv
       false
     end
 
-    # The eject is proven by the read that follows it: an answer still naming
-    # a path says the disc is in the drive and first in boot order, and that
-    # is an operator fact, not a warn-and-forget. Like every detach path the
-    # answer to the caller stays true — the /unattended/built save fails on a
-    # falsy return and wedges the host in build mode.
+    # In SCVMM mode SCVMM reads the machine again, also when the eject did not succeed.
     def eject_loaded_drive(node_client, node, vm_id, drive)
+      eject_on_node(node_client, node, vm_id, drive)
+      scvmm_refresh_after_eject(vm_id) if scvmm_management?
+    end
+
+    # A read after the eject proves it; a disc that is still there is logged. The answer stays
+    # true, because the save of /unattended/built fails on false.
+    def eject_on_node(node_client, node, vm_id, drive)
       drive_id = if drive.is_a?(Hash)
                    drive['id'] || drive[:id]
                  else
@@ -90,18 +94,23 @@ module ForemanHyperv
       path = extract_dvd_path(drive)
       answer = node_client.eject_vm_dvd_drive(id: drive_id, vm_id: vm_id, computer_name: node)
       left = extract_dvd_path([answer].flatten.compact.first)
+      safe_vm = ForemanHyperv::Text.sanitize(vm_id)
+      safe_path = ForemanHyperv::Text.sanitize(path)
       if left.present?
-        logger.error "Hyperv #{name}: bootdisk iso_detach asked #{vm_id} to eject #{path}, " \
-                     "but the drive still reads #{left}; the disc stays first in boot order until ejected"
+        logger.error "Hyperv #{name}: bootdisk iso_detach asked #{safe_vm} to eject #{safe_path}, " \
+                     "but the drive still reads #{ForemanHyperv::Text.sanitize(left)}; " \
+                     'the disc stays first in boot order until ejected'
       elsif answer.nil?
-        logger.warn "Hyperv #{name}: bootdisk iso_detach's eject of #{path} from #{vm_id} answered no re-read; " \
-                    'the ejection is unproven and the disc may still be first in boot order'
+        logger.warn "Hyperv #{name}: bootdisk iso_detach's eject of #{safe_path} from #{safe_vm} " \
+                    'answered no re-read; the ejection is unproven and the disc may still be first in boot order'
       else
-        logger.info "Hyperv #{name}: bootdisk iso_detach ejected #{path} from #{vm_id}"
+        logger.info "Hyperv #{name}: bootdisk iso_detach ejected #{safe_path} from #{safe_vm}"
       end
     rescue StandardError => e
-      logger.error "Hyperv #{name}: bootdisk iso_detach could not eject #{path} from #{vm_id} " \
-                   "(#{e.message}); the disc stays first in boot order until ejected"
+      safe_vm ||= ForemanHyperv::Text.sanitize(vm_id)
+      safe_path ||= ForemanHyperv::Text.sanitize(path)
+      logger.error "Hyperv #{name}: bootdisk iso_detach could not eject #{safe_path} from #{safe_vm} " \
+                   "(#{ForemanHyperv::Text.sanitize(e.message)}); the disc stays first in boot order until ejected"
     end
 
     # A drive row is a Hash from the raw answer or a fog model on its way

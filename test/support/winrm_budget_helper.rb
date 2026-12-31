@@ -44,6 +44,15 @@ module WinRmBudgetHelper
     # host-update request, and the plugin reads the TPM seam exactly once
     # per call (pinned in the owners-write suite) — the per-call count is
     # the contract a future multiplication shows up against.
-    vm_compute_attributes_uefi: { max_shells: 2, max_wql: 0 }
+    vm_compute_attributes_uefi: { max_shells: 2, max_wql: 0 },
+    # Two adapters with a new VLAN, three grown disks and one setting, after the machine is read.
+    direct_save_adapters_and_disks: { max_shells: 14, max_wql: 0 },
+    # The SCVMM pages. A browser request has 60 seconds in all, and one SCVMM
+    # call can take 20 of them, so a new call here needs a lab measurement.
+    scvmm_new_host_cold: { max_shells: 1, max_wql: 0 },
+    scvmm_new_host_warm: { max_shells: 0, max_wql: 0 },
+    scvmm_edit_host_cold: { max_shells: 3, max_wql: 0 },
+    scvmm_edit_host_warm: { max_shells: 2, max_wql: 0 },
+    scvmm_save_every_kind: { max_shells: 6, max_wql: 0 }
   }.freeze
 end

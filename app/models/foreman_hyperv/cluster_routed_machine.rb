@@ -1,15 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The machine a clustered compute resource answers with when its route
-  # cache names the node holding it. Core's PowerManager::Virt constructor
-  # dials find_vm_by_uuid inside a hard 15-second Timeout, and no WinRM
-  # session this side of the holding node fits that window. The window only
-  # wraps the constructor, so the constructor answers with this lazy machine
-  # and every real read happens afterwards, uncapped, on the node the cache
-  # names. The route is a shortcut, never a claim: a machine that refuses the
-  # cached node is re-read through the cluster role, and only the role's
-  # fresh answer may replace the route.
+  # The machine when the cache names its node. Core reads a machine inside a 15 second limit,
+  # which a WinRM session can exceed, so the read happens on first use. When the machine has
+  # moved it is read through the cluster role, which also corrects the cache.
   class ClusterRoutedMachine < LazyMachineProxy
     def initialize(compute_resource, uuid, node)
       super(compute_resource, uuid)

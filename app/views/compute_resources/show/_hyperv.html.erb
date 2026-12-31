@@ -1,12 +1,6 @@
-<%# The non-secret transport and listing settings, one row each, rendered as
-    tbody rows of core's compute-resource show table. Secrets stay off this
-    page: the password and the key passphrase are never rendered. An absent
-    setting displays the default its reader answers with; a setting with no
-    default displays a dash. -%>
+<%# One row per setting that is not a secret; the password and the key passphrase are never
+    shown. A setting without a value shows its default or a dash. -%>
 <% compute_resource = local_assigns.fetch(:compute_resource, @compute_resource) -%>
-<%# The management mode is structural: the row rides every resource, and the
-    SCVMM rows behind it only an SCVMM one (a direct resource's mode-specific
-    settings would be noise). -%>
 <tr>
   <td><%= _('Management Mode') %></td>
   <td><%= compute_resource.scvmm_management? ? _('SCVMM management server') : _('Direct (Hyper-V on the WinRM endpoint)') %></td>
@@ -22,7 +16,7 @@
 </tr>
 <tr>
   <td><%= _('SCVMM Job Timeout') %></td>
-  <td><%= compute_resource.hyperv_scvmm_job_timeout || ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT %></td>
+  <td><%= compute_resource.effective_scvmm_job_timeout %></td>
 </tr>
 <% end -%>
 <tr>
@@ -56,6 +50,10 @@
 <tr>
   <td><%= _('Cluster Node Overrides') %></td>
   <td><%= compute_resource.hyperv_node_overrides.present? ? simple_format(compute_resource.hyperv_node_overrides) : '-' %></td>
+</tr>
+<tr>
+  <td><%= _('Console Host Overrides') %></td>
+  <td><%= compute_resource.hyperv_console_overrides.present? ? simple_format(compute_resource.hyperv_console_overrides) : '-' %></td>
 </tr>
 <tr>
   <td><%= _('WinRM Operation Timeout') %></td>

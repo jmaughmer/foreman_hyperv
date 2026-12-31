@@ -1,11 +1,8 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Bootdisk payload-staleness guard plus the rebuild power step core's
-  # create-only queue leaves unqueued. Core fills blank addresses before the ISO
-  # generates, so only a CREATE whose primary NIC uses MAC-based IPAM (EUI-64,
-  # filled after Hyper-V assigns the MAC) can go stale; a rebuild runs
-  # queue_compute_update, which has no IPAM step.
+  # Only Hyper-V bootdisk creates can go stale: core fills blank addresses before ISO generation.
+  # Rebuilds skip IPAM and need an explicit power-up.
   module BootdiskSeam
     extend ActiveSupport::Concern
 
@@ -15,15 +12,13 @@ module ForemanHyperv
     end
 
     def bootdisk_payload_would_go_stale?
-      # The seam is included onto Host::Managed, so it rides every provider;
-      # the payload-staleness contract is Hyper-V's alone.
       return false unless provider == 'Hyper-V'
       return false unless provision_method == 'bootdisk'
       return false unless (old.nil? || !old.build?) && build?
       return false unless new_record? || uuid.blank?
       return false unless compute_provides?(:mac)
 
-      # The gate rides the primary nic; detection here keeps a missing primary check_interfaces' error, not a 500.
+      # Detection here keeps a missing primary check_interfaces' error, not a 500.
       primary = interfaces.detect(&:primary)
       return false unless primary
       return false unless primary.mac_based_ipam?(:subnet) || primary.mac_based_ipam?(:subnet6)
@@ -51,7 +46,7 @@ module ForemanHyperv
 
     # A rebuild queues no power-up, so the machine would sit attached and switched off.
     def queue_bootdisk_rebuild_power_up
-      # Same ride-every-provider seam: only Hyper-V's rebuild leaves the machine off.
+      # Only Hyper-V's rebuild leaves the machine off.
       return unless provider == 'Hyper-V'
       return unless compute? && errors.empty?
       return unless provision_method == 'bootdisk'
@@ -67,24 +62,18 @@ module ForemanHyperv
       logger.info "Powering on the boot disk machine #{uuid} for #{name} after the ISO attach"
       compute_resource.start_vm(uuid)
     rescue StandardError => e
-      failure format(_('Failed to power on a compute %<compute_resource>s instance %<name>s: %<e>s'),
+      failure format(_('Failed to power on a compute %{compute_resource} instance %{name}: %{e}'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
 
-    # Core's rollback rewrites the queued action's set… to del… and calls it
-    # (orchestration.rb's execute: "rollback are expected to replace set with
-    # del in the method name") — without this counterpart the rollback logs
-    # "invalid method delBootdiskPowerUp" and the machine this task powered on
-    # keeps booting a build Foreman has rolled back.
+    # Core's rollback calls the del… twin of a queued set… step. Without it, the machine this
+    # task started would keep booting a build that Foreman rolled back.
     def delBootdiskPowerUp # rubocop:disable Naming/MethodName
       logger.info "Rolling back the boot disk power-up for #{uuid} on #{name}"
-      if compute_resource.live_bootdisk_ticket(uuid).present?
-        # The ride is still running: its pull task would attach and power a
-        # machine whose host record no longer exists. The staged bytes, the
-        # claim, the deferred power mark and the task id leave together; the
-        # pull task then finds no claim and refuses.
-        logger.info "Abandoning the boot disk ride for #{uuid}: the host record rolled back"
-        compute_resource.abandon_bootdisk_ride!(uuid)
+      if compute_resource.bootdisk_ride.active?(uuid).present?
+        # Its pull task would attach and power a machine whose host record no longer exists.
+        logger.info "Abandoning the boot disk transfer for #{uuid}: the host record rolled back"
+        compute_resource.bootdisk_ride.abandon(uuid)
         return
       end
 
@@ -93,7 +82,7 @@ module ForemanHyperv
 
       compute_resource.stop_vm(uuid)
     rescue StandardError => e
-      failure format(_('Failed to roll back the boot disk power-on for %<compute_resource>s instance %<name>s: %<e>s'),
+      failure format(_('Failed to roll back the boot disk power-on for %{compute_resource} instance %{name}: %{e}'),
                      compute_resource: compute_resource, name: name, e: e), e
     end
   end

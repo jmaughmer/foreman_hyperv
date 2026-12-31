@@ -52,8 +52,8 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
   class RoutingVm
     # the plugin's fog extension gives every fog server this accessor;
     # a double of that class answers to it too.
-    attr_accessor :switch_name_resolver
-    attr_reader :new_attributes, :id, :name, :computer_name
+    attr_accessor :switch_name_resolver, :computer_name, :path
+    attr_reader :new_attributes, :id, :name
 
     def initialize(attributes, answer_name)
       @new_attributes = (attributes || {}).dup
@@ -77,31 +77,54 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
       true
     end
 
+    # The compound-era machine: the answer's rows plus the identity the create
+    # asked for; the follow-ups only write onto it, and a rollback finds it
+    # already persisted.
+    def network_adapters
+      @network_adapters ||= Struct.new(:rows) { def all(_opts = {}) = rows }.new([])
+    end
+
+    def teardown(**_kwargs); end
+
     def start; end
   end
 
   class RoutingServers
     def initialize(answer_name)
       @answer_name = answer_name
+      @loaded = []
     end
 
     def new(attributes = nil)
       @built = RoutingVm.new(attributes, @answer_name)
     end
 
-    attr_reader :built
+    # The compound's rehydrate: the answer's rows become the machine model.
+    def load(rows)
+      @loaded = Array(rows).map { |row| RoutingVm.new(row, @answer_name) }
+    end
+
+    attr_reader :built, :loaded
   end
 
   # A fog client double that records every role add it receives under its own
   # tag. Both the endpoint client and the per-node client are doubles of this
   # class, so "which client ran the Add" is an observable fact.
   class RoutingFog
-    attr_reader :servers
+    attr_reader :servers, :compound_calls
 
     def initialize(service_tag, log, answer_name)
       @service_tag = service_tag
       @log = log
       @servers = RoutingServers.new(answer_name)
+      @compound_calls = []
+    end
+
+    # The compound create: one call composes the whole machine.
+    def new_vm_compound(**attrs)
+      @compound_calls << attrs
+      { vm: { id: VM_ID, name: attrs[:name], state: 'Off' },
+        network_adapters: [], hard_drives: [], role_added: false }
     end
 
     def add_cluster_virtual_machine_role(**kwargs)
@@ -123,8 +146,6 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
                                                      virtual_hard_disk_path: 'C:\VMs\Disks'))
     cr.stubs(:validate_interfaces)
     cr.stubs(:validate_volumes)
-    cr.stubs(:create_interfaces)
-    cr.stubs(:create_volumes)
     cr.stubs(:cluster_named).returns(stub('cluster', name: 'mock-cluster'))
     cr.stubs(:placement_storage).returns(
       ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, 50)
@@ -178,11 +199,21 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
                  'the self-rung identity stays the model name the endpoint itself answers'
   end
 
+  def test_a_create_on_the_endpoint_ignores_an_override_that_names_it
+    cr, log = build_cr(answer_name: HOST)
+    cr.hyperv_node_overrides = "#{HOST} = 192.0.2.101:5995"
+    cr.expects(:client_for_node).never
+
+    cr.create_vm(create_attrs)
+
+    assert_equal([[:endpoint, HOST]], log.entries.map { |entry| entry.values_at(:service, :computer_name) })
+  end
+
   # ---- the standalone self rung: the URL's own host is the endpoint's identity ----
 
   # placement_target_names accepts URI(url).host beside the endpoint's own
   # name; a standalone create answering it used to fail self_rung_name?
-  # (shortname only), enter discover_node_address — Get-Cluster on a host
+  # (shortname only), enter the cluster address read — Get-Cluster on a host
   # that is not a cluster — and have the create refused.
   def test_a_standalone_create_on_the_url_host_name_stays_on_the_self_rung
     cr, = build_cr(answer_name: HOST)
@@ -192,13 +223,13 @@ class HypervRoleAddRoutingTest < ActiveSupport::TestCase
     cr.stubs(:clusterize?).returns(false)
     cr.stubs(:cluster_named).returns(nil)
     cr.stubs(:placement_storage).returns(nil)
-    cr.expects(:discover_node_address).never
+    cr.node_routing.expects(:discovered_address).never
     cr.expects(:client_for_node).never
 
     vm = cr.create_vm(create_attrs(cluster_name: nil, computer_name: HOST))
 
     assert_equal HOST, vm.computer_name
-    assert_same cr.client.servers.built, vm, 'the machine is built through the endpoint itself'
+    assert_same cr.client.servers.loaded.first, vm, 'the machine is built through the endpoint itself'
   end
 
   # ---- ha_enabled: every spelling the API and hammer actually send ----------------

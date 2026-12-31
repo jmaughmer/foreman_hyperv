@@ -32,7 +32,13 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   HA_VM = 'e8f37f42-11c4-4a5e-9b3a-0f2d8c1a6b77'
   NODE2_VM = '77771111-2222-3333-4444-555566667777'
 
-  VmDouble = Struct.new(:id, :name, :path, keyword_init: true)
+  VmDouble = Struct.new(:id, :name, :path, keyword_init: true) do
+    # The wire shape: the rows hop serializes inside itself, and the consumer
+    # rehydrates from plain attributes.
+    def attributes
+      { id: id, name: name, path: path }
+    end
+  end
   NodeDouble = Struct.new(:name)
   # A cluster model shaped like fog's: the cache block in Hyperv#clusters
   # maps its models to attributes, and endpoint_cluster reads .name back.
@@ -107,7 +113,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
   # so a test can say "the lane landed while the listing still ran" without
   # racing the clock.
   class EndpointFog
-    attr_reader :probe_calls, :nodes_calls, :rows_calls, :roles_calls
+    attr_reader :probe_calls, :nodes_calls, :rows_calls, :roles_calls, :role_filters
 
     def initialize(overlap:, machines:, node_names:, roles:, sleep_s: 0.15, roles_sleep: 0.01,
                    supports: true, roles_error: nil)
@@ -123,6 +129,7 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
       @nodes_calls = 0
       @rows_calls = 0
       @roles_calls = 0
+      @role_filters = []
       @servers = ServersCollection.new(self)
       @clusters = [ClusterDouble.new(id: 'mock-cluster', name: 'mock-cluster')]
     end
@@ -204,6 +211,12 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
 
         @fog.all_rows
       end
+
+      # The consumer's rehydrate: plain attributes become the listing's rows,
+      # bound to the request's own client — no remote read.
+      def load(rows)
+        Array(rows).map { |row| VmDouble.new(id: row[:id], name: row[:name], path: row[:path]) }
+      end
     end
 
     class RolesCollection
@@ -211,7 +224,11 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
         @fog = fog
       end
 
-      def all(_filters = nil)
+      # The Index's membership walk records what it asked for: the per-group
+      # owner read is skipped there, and the reads that need owners carry the
+      # default — the pin tells the two paths apart.
+      def all(filters = {})
+        @fog.role_filters << filters
         @fog.all_roles
       end
     end
@@ -309,17 +326,18 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
     assert_equal 0, @client_fog.probe_calls,
                  'and never re-probed either: the gate that started the lane IS the membership ' \
                  'answer '
+    assert_includes @pipeline_fog.role_filters, { include_owners: false },
+                    'the Index walks the roles for MEMBERSHIP: the per-group owner read is skipped'
   end
 
-  def test_the_lane_has_landed_by_the_time_the_listing_returns
+  def test_the_listing_pays_nothing_for_a_registration_read_nobody_walks
     overlap = Overlap.new
     cr = build_cr(overlap: overlap)
 
-    cr.vms.all # the FULL listing: fan-out runs while the 0.01 s lane read completes
+    cr.vms.all # the FULL listing: the rows walk, the lane stays unstarted
 
-    assert_equal 1, @pipeline_fog.roles_calls,
-                 'the prefetch is the point: by the end of the listing the answer is HOME, ' \
-                 'and render waits for nothing'
+    assert_equal 0, @pipeline_fog.roles_calls,
+                 'the lazy lane: a listing that never reads registration data pays no fourth client'
   end
 
   def test_the_full_page_reads_the_clusters_roles_exactly_once_across_every_client
@@ -377,6 +395,8 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                  "the failed lane is named exactly once, before the fallback; got: #{warns.inspect}"
     assert_equal 1, @client_fog.probe_calls, 'the sequential path ran VERBATIM: the contract probe...'
     assert_equal 1, @client_fog.roles_calls, '...and the contract read-retry read, on the resource client'
+    assert_includes @client_fog.role_filters, { include_owners: false },
+                    'the sequential Index walk skips the owner read exactly like the lane'
   end
 
   # ---- 5: stand-alone is honored ----
@@ -410,29 +430,27 @@ class HypervRoleIndexLaneTest < ActiveSupport::TestCase
                  'no listing, no pipeline traffic at all'
   end
 
-  # ---- 7: the lane is claim-once and start-once, like every other hop ----
+  # ---- 7: the lane starts on demand, gated by the confirmed verdict ----
 
-  def test_the_role_lane_starts_once_and_is_taken_once
+  def test_the_role_lane_starts_on_demand_and_is_taken_once
     overlap = Overlap.new
-    # The confident stand-alone keeps the lane unstarted: the cold probe's
-    # false answer chains nothing. The reader is injected at construction —
-    # a start with no reader allocates no slot at all — so the manual starts
-    # below drive the lane through the reader the pipeline holds.
-    cr = build_cr(overlap: overlap, supports: false)
+    # The cold pipeline gates the lane on the membership answer: the take
+    # waits the probe's confirmed CLUSTER verdict instead of dialling roles
+    # through an unconfirmed gate. The reader is injected at construction — a
+    # start with no reader allocates no slot at all.
+    cr = build_cr(overlap: overlap, supports: true)
     reads = 0
     pipeline = ForemanHyperv::ListingPipeline.new(cr) do |_client|
       reads += 1
       %w[first]
     end
 
-    assert_nil pipeline.take_role_lane, 'a listing that never gated cluster has no lane to take'
+    assert_equal %w[first], pipeline.role_read, 'the first take waits the gate, starts the lane and receives it'
+    assert_nil pipeline.role_read, 'the answer is claimed once; a later consumer re-reads live'
 
-    pipeline.start_role_lane
-    pipeline.start_role_lane
-
-    assert_equal %w[first], pipeline.take_role_lane, 'the first start wins; a re-evaluated gate cannot double-dial'
-    assert_nil pipeline.take_role_lane, 'the answer is claimed once; a later consumer re-reads live'
+    # A re-evaluated start cannot double-dial the lane that already answered.
+    pipeline.role_read
     sleep 0.05
-    assert_equal 1, reads, 'the second start ran nothing'
+    assert_equal 1, reads, 'the re-evaluated start ran nothing'
   end
 end

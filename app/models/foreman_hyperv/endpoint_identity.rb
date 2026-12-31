@@ -45,10 +45,6 @@ module ForemanHyperv
     PRE_FLIGHT_LEGS = %w[service svc cdir params clusdb].freeze
     MARKER_LEGS = %w[params clusdb].freeze
 
-    # SafeDestroy's pre-flight checkpoint probe. It rides the compound script
-    # as a bare PowerShell statement, not inside a double-quoted string, so
-    # the script's own quotes are correct exactly as they stand.
-    CHECKPOINT_PROBE_SCRIPT = ForemanHyperv::SafeDestroy::CHECKPOINT_PREFLIGHT_SCRIPT
     CHECKPOINT_GUID_PATTERN = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/i
 
     # One fact, two verbs: this endpoint cannot reach a machine on another
@@ -61,6 +57,12 @@ module ForemanHyperv
          'routed the target. Nothing %{aftermath}.')
     SELF_RUNG_CREATE = { doing: 'Creating', aftermath: 'was asked of the host and nothing was created' }.freeze
     SELF_RUNG_DESTROY = { doing: 'Destroying', aftermath: 'was stopped and nothing was deleted' }.freeze
+
+    def endpoint_host_name
+      URI.parse(url.to_s).host.to_s.strip.downcase.delete_suffix('.').presence
+    rescue URI::Error
+      nil
+    end
 
     private
 
@@ -177,9 +179,7 @@ module ForemanHyperv
     end
 
     def cache_checkpoint_verdict(vm_id, token)
-      # The script bag pre-declares checkpoints, so a no-vm_id pre-flight
-      # answers null; null rides the same road as an absent key — the live
-      # fallback probe owns the chain question then.
+      # Without a machine id the script answers null, and the checkpoints are read later.
       return if vm_id.blank? || token['checkpoints'].nil?
 
       answer = token['checkpoints'].to_s
@@ -219,12 +219,9 @@ module ForemanHyperv
       :indeterminate
     end
 
-    # Built-in cmdlets only (CLM/WDAC-safe); one JSON line per round trip.
-    # Only path constants and a GUID-validated machine id are interpolated.
-    # One verb is one script: the heredoc IS the method body; splitting it would split the AST gate's proof.
-    # The bag gains a leg property ONLY through pre-declaration: assigning a
-    # property absent from a fixed pscustomobject is a runtime failure that
-    # parses clean and passes every fake, and it only ever speaks on a real host.
+    # Built-in cmdlets only, so it runs in Constrained Language Mode. Only constants and a
+    # validated GUID are interpolated. Every property must be declared up front: setting a
+    # missing one fails, and only on a real host.
     # rubocop:disable-next Metrics/MethodLength
     def cluster_service_read_script(vm_id: nil)
       checkpoint_line = checkpoint_probe_line(vm_id)
@@ -282,7 +279,7 @@ module ForemanHyperv
       return nil unless vm_id.to_s.match?(CHECKPOINT_GUID_PATTERN)
 
       quoted = Fog::Hyperv::Utils::PsQuote.quote(vm_id.to_s)
-      "$ForemanHypervServiceRead.checkpoints = #{format(CHECKPOINT_PROBE_SCRIPT, id: quoted)}"
+      "$ForemanHypervServiceRead.checkpoints = #{format(SafeDestroy::CHECKPOINT_PREFLIGHT_SCRIPT, id: quoted)}"
     end
 
     def self_rung?(vm)
@@ -305,12 +302,6 @@ module ForemanHyperv
     rescue StandardError => e
       logger.warn "The endpoint could not name itself for the self-check: #{e.class}"
       false
-    end
-
-    def endpoint_host_name
-      URI.parse(url.to_s).host.to_s.strip.downcase.presence
-    rescue URI::Error
-      nil
     end
 
     # Tri-state: fog's supports_clusters? returns true/false (confident) or nil
@@ -353,8 +344,7 @@ module ForemanHyperv
       Rails.logger.warn "The Hyper-V membership verdict for #{name} could not be cached: #{e.message.lines.first}"
     end
 
-    # The verdict rides the connection fingerprint: a credential or endpoint
-    # edit must not be served the previous connection's membership answer.
+    # The key holds the connection fingerprint, so an edited connection reads live.
     def cluster_verdict_cache_key
       :"hyperv_cluster_verdict-#{connection_fingerprint}"
     end
@@ -365,15 +355,6 @@ module ForemanHyperv
         self,
         entry_duration: ttl ? ttl.seconds : ForemanHyperv::ClusterInventory::CLUSTER_CACHE_EXPIRY
       )
-    end
-
-    # Pipelined probe if available and not yet consumed, else nil ("ask live").
-    def consumed_endpoint_probe
-      return nil unless instance_variable_defined?(:@listing_pipeline) && @listing_pipeline
-
-      ForemanHyperv::LaneTake.take(name, 'cluster probe', 'asking the endpoint directly') do
-        @listing_pipeline.take_probe
-      end
     end
   end
 end

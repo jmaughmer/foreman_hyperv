@@ -429,7 +429,7 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     names = cr.available_networks(CLUSTER).map(&:name)
 
     assert_equal 10, names.size, 'every node still answers'
-    assert_operator overlap.max_active, :<=, ForemanHyperv::ClusterNodeServers::MAX_CONCURRENT_NODE_READS,
+    assert_operator overlap.max_active, :<=, ForemanHyperv::BoundedFanOut::MAX_WORKERS,
                     'the WinRM per-user shell budget the instance listing shares'
   end
 
@@ -440,6 +440,77 @@ class HypervParallelSwitchListingTest < ActiveSupport::TestCase
     cr.available_networks(CLUSTER)
 
     trackers.each_value { |tracker| assert_equal 1, tracker.calls, 'no node gets asked twice for one listing' }
+  end
+
+  # The warm/cold partition: a host the switch cache already answers resolves
+  # inline — no worker slot, no fresh client, no WinRM shell — and only the
+  # cold nodes fan out. The staging binds the hosts to the shared endpoint
+  # client (the binding own_client_host swaps the cold reads off of) and warms
+  # the switch cache per node.
+  class WarmSwitchCache
+    def initialize(switches)
+      @switches = switches
+    end
+
+    def cache_enabled?
+      true
+    end
+
+    def read(key)
+      @switches[key.to_s.split('-switches-').first]
+    end
+
+    # The read-through the cold workers ride: the fake answers no write-back,
+    # so a miss dials exactly once — the worker's own read.
+    def cache(_key)
+      raise ArgumentError, 'a cache read-through needs a block' unless block_given?
+
+      yield
+    end
+
+    def write(_key, _value)
+      nil
+    end
+  end
+
+  def warm_switch_staging(overlap, warm_nodes)
+    answers = node_switch_answers
+    shared = MainFog.new(endpoint_reads: answers, overlap: overlap)
+    cr = base_cr
+    cr.stubs(:client).returns(shared)
+    cr.stubs(:cluster_named).returns(ClusterDouble.new(CLUSTER, []))
+    hosts = answers.keys.map { |name| shared.hosts.new(name: name) }
+    cr.stubs(:cluster_backed_hosts).returns(hosts)
+    warm = {}
+    warm_nodes.each { |name| warm[name.downcase] = answers[name].map(&:attributes) }
+    cr.stubs(:cache).returns(WarmSwitchCache.new(warm))
+    [cr, shared]
+  end
+
+  def test_a_fully_warm_listing_resolves_inline_and_dials_nothing
+    overlap = Overlap.new
+    cr, shared = warm_switch_staging(overlap, %w[NODE1 NODE2 NODE3])
+
+    names = cr.available_networks(CLUSTER).map(&:name)
+
+    assert_equal 0, overlap.max_active, 'a fully warm listing opens no WinRM shell at all'
+    assert_equal [], shared.dialled, 'not one node read is re-dialed'
+    assert_equal %w[LAN SRV-1 SRV-2 SRV-3], names.sort,
+                 'the warm answers form the union: one LAN choice, every node switch'
+  end
+
+  def test_a_warm_node_answers_from_cache_while_the_cold_nodes_fan_out
+    overlap = Overlap.new
+    cr, = warm_switch_staging(overlap, %w[NODE1])
+    fresh = Array.new(2) { MainFog.new(endpoint_reads: node_switch_answers, overlap: overlap) }
+    cr.stubs(:fresh_endpoint_client).returns(fresh[0], fresh[1])
+
+    names = cr.available_networks(CLUSTER).map(&:name)
+
+    assert_equal %w[NODE2 NODE3], fresh.flat_map(&:dialled).sort,
+                 'only the cold nodes dial: the warm node never leaves the cache'
+    assert_equal %w[LAN SRV-1 SRV-2 SRV-3], names.sort,
+                 "the warm node's switches join the union"
   end
 
   def test_the_same_switch_name_on_two_nodes_is_one_choice_and_the_first_node_wins

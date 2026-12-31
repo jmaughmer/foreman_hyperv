@@ -30,9 +30,6 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     end
   end
 
-  # A fog before the self-report vocabulary does not exist on it.
-  SilentFog = Class.new
-
   def build_cr(url: IP_URL)
     ForemanHyperv::Hyperv.new(name: 'test-cr', url: url, user: 'u', password: 'p')
   end
@@ -101,23 +98,8 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     assert_not serves?(cr, nil), 'nil answers false'
   end
 
-  def test_an_old_fog_keeps_exactly_the_url_rule
-    cr = build_cr
-    stage_compositions(SilentFog.new)
-    cr.send(:client)
-
-    assert_nil cr.instance_variable_get(:@endpoint_self_names), 'a fog with no self-report vocabulary leaves no note'
-    assert_not serves?(cr, 'NODE1'),
-               'with old fog the IP miss is kept — the capability gate degrades, it does not guess'
-    assert_not serves?(cr, '192'),
-               'an IPv4 endpoint has no first label to skip to — the refusal IS the URL rule'
-    assert serves?(cr, '192.0.2.5'), 'the whole URL host matches, as it did'
-  end
-
   def test_a_report_of_no_names_leaves_the_rule_on_the_url
-    # A fog that carries the vocabulary but learned nothing (discovery
-    # failed): the note is not written and the answer is the URL rule alone.
-    # (The no-vocabulary-at-all leg is SilentFog, pinned above.)
+    # Fog could not learn the names of the endpoint, so only the URL decides.
     cr = build_cr
     stage_compositions(ReportingFog.new([]))
     cr.send(:client)
@@ -168,7 +150,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
     node_fog = ReportingFog.new(['node2'])
     stage_compositions(endpoint_fog, node_fog)
     cr.send(:client)
-    cr.stubs(:node_endpoint).returns('http://192.0.2.9:5985/wsman')
+    cr.node_routing.stubs(:discovered_address).returns('192.0.2.9')
 
     cr.send(:client_for_node, 'NODE2')
 
@@ -286,9 +268,7 @@ class HypervEndpointIdentityTest < ActiveSupport::TestCase
   end
 
   def test_the_listing_degrades_to_the_url_rule_when_fog_reports_no_names
-    # A fog that answers local_host_names with nothing (the no-method-at-all
-    # leg is SilentFog, pinned above) reads every node — the same shape the
-    # cluster gate gives, reached by silence instead of by verdict.
+    # Without the endpoint's names, every node is read.
     cr, endpoint_servers, node1, node2 = build_listing_cr(endpoint_names: nil)
 
     rows = ForemanHyperv::ClusterNodeServers.new(cr).all({})

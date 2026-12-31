@@ -8,14 +8,17 @@ module ForemanHyperv
     include ForemanHyperv::SafeDestroy
     include ForemanHyperv::NodeAddressing
     include ForemanHyperv::ClusterRoles
+    include ForemanHyperv::NodeSearch
     include ForemanHyperv::ClusterRegistration
     include ForemanHyperv::ClusterPlacement
     include ForemanHyperv::TransportSettings
     include ForemanHyperv::BootdiskProvisioning
-    include ForemanHyperv::BootdiskTickets
     include ForemanHyperv::BootdiskEject
+    include ForemanHyperv::BootdiskCleanup
     include ForemanHyperv::ClusterInventory
     include ForemanHyperv::VMAssociation
+    include ForemanHyperv::VMCheckpoints
+    include ForemanHyperv::VMConsole
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
     include ForemanHyperv::VMFinder
@@ -26,8 +29,19 @@ module ForemanHyperv
     include ForemanHyperv::VMInterfaces
     include ForemanHyperv::VMVolumes
     include ForemanHyperv::VMCreation
+    include ForemanHyperv::VMCompoundCreate
+    include ForemanHyperv::VMNameSettings
     include ForemanHyperv::ScvmmSettings
+    include ForemanHyperv::ScvmmVMSettings
     include ForemanHyperv::ScvmmFabric
+    include ForemanHyperv::ScvmmEntry
+    include ForemanHyperv::ScvmmPlacementGating
+    include ForemanHyperv::ScvmmLifecycle
+    include ForemanHyperv::ScvmmDisks
+    include ForemanHyperv::ScvmmDeviceEdits
+    include ForemanHyperv::ScvmmBootdisk
+    include ForemanHyperv::PowerStates
+    include ForemanHyperv::ModeDispatch
 
     before_validation :reconcile_key_pass_clear
 
@@ -128,15 +142,15 @@ module ForemanHyperv
     end
 
     # Get-VMHost proves the account can manage Hyper-V, unlike fog's valid?.
-    # An explicit or edited test reads live; form renders ride the
-    # fingerprinted cache.
+    # A test of the connection reads live, a form uses the cached answer.
     #
     # @return [String, nil] the reason the connection can not be used
-    def connection_error(fresh: false)
+    def direct_connection_error(fresh: false)
       attributes = fresh ? live_hypervisor_attributes : hypervisor_attributes
       cache.write(hypervisor_cache_key, attributes) if fresh && attributes && cache.cache_enabled?
-      attributes ? nil : format(_('%<url>s did not return a Hyper-V host'), url: url)
+      attributes ? nil : format(_('%{url} did not return a Hyper-V host'), url: url)
     rescue StandardError => e
+      cache.delete(hypervisor_cache_key) if fresh && cache.cache_enabled?
       e.message
     end
 
@@ -163,7 +177,7 @@ module ForemanHyperv
       []
     end
 
-    def new_vm(attr = {})
+    def direct_new_vm(attr = {})
       # Validate and gate the input before it reaches fog's mass-assign.
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       # Work on our own copy: the caller's hash is never mutated, and string
@@ -173,53 +187,23 @@ module ForemanHyperv
       apply_firmware_attributes(attr)
       attr.delete :id
 
-      vm = super
+      vm = ::ComputeResource.instance_method(:new_vm).bind_call(self, attr)
       # Core's new_vm returns nil when the connection test failed (and callers
       # like pretty_vm_attrs tolerate that).
       return nil if vm.nil?
 
-      iface_nested_attrs = nested_attributes_for :interfaces, attr[:interfaces_attributes]
-      vm.network_adapters = iface_nested_attrs.map do |iface|
-        iface.delete :id
-        # The form nests the provider's own keys under compute_attributes —
-        # the validators read the same shape; the top level carries
-        # Foreman's NIC keys.
-        compute = iface[:compute_attributes] || iface
-        Fog::Hyperv::Compute::NetworkAdapter.new(service: vm.service, vm: vm).tap do |nic|
-          compute.select { |_, v| v.present? }.each do |k, v|
-            # Foreman's own NIC keys ride the same payload; fog's adapter
-            # answers the keys it declares, and nothing else is this
-            # object's to set.
-            next unless nic.respond_to?(:"#{k}=")
-
-            nic.send(:"#{k}=", v)
-          end
-        end
-      end
-      volume_nested_attrs = nested_attributes_for :volumes, attr[:volumes_attributes]
-      vm.hard_drives = volume_nested_attrs.map do |volume_attr|
-        volume_attr.delete :id
-        Fog::Hyperv::Compute::HardDrive.new(service: vm.service, vm: vm).tap do |hdd|
-          volume_attr.select { |_, v| v.present? }.each do |k, v|
-            next unless hdd.respond_to?(:"#{k}=")
-
-            hdd.send(:"#{k}=", v)
-          end
-        end
-      end
+      preview_children(vm, attr)
       vm
     end
 
     # Assembled here and nowhere else: every key fog is handed arrives through this one contract.
     # rubocop:disable-next Metrics/MethodLength
-    def create_vm(attr = {})
-      # The VHDs this call creates, so the rollback can delete exactly its own
-      # files: New-VHD creates a new file or fails — it never adopts.
-      created_vhds = []
+    def direct_create_vm(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
 
       attr = vm_instance_defaults.merge(attr)
+      attr[:name] = vm_name_for_create(attr[:name])
       attr.delete :computer_name if attr[:computer_name].blank?
       start = Foreman::Cast.to_bool(attr.delete(:start))
       # A bootdisk machine must not boot during its own build.
@@ -228,6 +212,7 @@ module ForemanHyperv
       apply_firmware_attributes(attr)
 
       validate_vm(attr, new: true)
+      refuse_private_vlan_on_create(attr)
       validate_interfaces(attr)
       validate_volumes(attr)
 
@@ -252,31 +237,15 @@ module ForemanHyperv
       computer = attr[:computer_name].presence
       routed_via_node = false
       if computer && !self_rung_name?(computer)
-        override = node_override(computer)
-        computer = override.split(':', 2).first if override
-        computer = discover_node_address(computer) if override.nil?
-        build_client = client_for_node(attr[:computer_name])
+        route = node_routing.resolve(computer, order: %i[override discovery])
+        computer = route.identity_host
+        build_client = route.client
         routed_via_node = true
       end
 
-      # The placement folder is the placed volume's mount plus a machine folder.
-      placement_path = [storage.id, attr[:name]].join('\\') if storage
-
-      vm = build_client.servers.new(
-        name: attr[:name],
-        computer_name: computer || hypervisor.name,
-        placement_path: placement_path,
-        generation: attr[:generation],
-        dynamic_memory_enabled: Foreman::Cast.to_bool(attr[:dynamic_memory_enabled]),
-        memory_startup: attr[:memory_startup].to_i,
-        memory_minimum: attr[:memory_minimum].to_i,
-        memory_maximum: attr[:memory_maximum].to_i,
-        processor_count: attr[:processor_count].to_i,
-        notes: attr[:notes]
-      )
       # A self-rung machine must carry the name the endpoint gives itself.
       raise ForemanHyperv::OperationRefused.new(SELF_RUNG_REFUSAL, SELF_RUNG_CREATE) \
-        unless routed_via_node || self_rung?(vm)
+        unless routed_via_node || self_rung_name?(computer || hypervisor.name)
 
       # The config root is named by the machine's own host.
       config_root = if storage
@@ -287,18 +256,15 @@ module ForemanHyperv
                       hypervisor.virtual_machine_path
                     end
 
-      vm.create(
-        # TODO: should be :VHD if image build - when image build support exists
-        boot_device: attr[:boot_device].present? ? attr[:boot_device].to_sym : :NetworkAdapter,
-        path: config_root
-      )
-      # The host's create answer erases placement; re-assert it before disks build.
-      vm.placement_path = placement_path if placement_path
-
-      apply_creation_security(vm, attr)
-
-      create_interfaces(vm, attr)
-      create_volumes(vm, attr, created_vhds)
+      # ONE script composes the machine, its settings, firmware, adapters
+      # (pre-assigned static MACs), disks and the start — the answer drives the
+      # rollback without guessing. The role stays a follow-up: its proof needs
+      # the machine's settled storage.
+      created_disk_rows = compound_disk_rows(attr, config_root)
+      vm = create_machine_compound(attr, build_client: build_client, computer: computer,
+                                         config_root: config_root, start: start,
+                                         created_disk_rows: created_disk_rows)
+      cache_cluster_route(vm.id, attr[:computer_name]) if routed_via_node
 
       # The role goes on last, once storage is where every node can reach it.
       # Success is proven by reading the role back, not by the Add's exception.
@@ -309,14 +275,7 @@ module ForemanHyperv
         ride_failback_after_role(vm, service: build_client, target: role_target, auto_failback: auto_failback)
       end
 
-      # Hand the held machine the endpoint's switch-name translation, read lazily.
-      vm.switch_name_resolver = lambda do |guid|
-        next if guid.blank?
-
-        switches(nil).detect { |sw| sw.id.to_s.casecmp?(guid.to_s) }&.name
-      end
-
-      vm.start if start
+      wire_switch_name_resolver(vm)
       vm
     rescue StrandIndeterminate
       # Neither success nor failure is established: no teardown, leave all untouched.
@@ -324,13 +283,14 @@ module ForemanHyperv
                   "at #{sanitize_text(vm&.path)} were left untouched"
       raise
     rescue StandardError
-      rollback_failed_create(vm, created_vhds: created_vhds, role_added: role_added)
+      rollback_failed_create(vm, created_vhd_paths: Array(created_disk_rows).pluck(:path),
+                                 role_added: role_added)
       raise
     end
 
     # One contract: NotFound, route invalidation and bootdisk cleanup run in exactly this order.
     # rubocop:disable-next Metrics/MethodLength
-    def destroy_vm(uuid)
+    def direct_destroy_vm(uuid)
       ForemanHyperv::InputValidation.validate_id!(uuid)
       vm = find_vm_for_change(uuid)
       return true if vm.nil?
@@ -374,26 +334,27 @@ module ForemanHyperv
         drive_deletes << [hdd, delete_file]
       end
 
-      vm.stop(turn_off: true) unless vm.state == :Off
-      # The role is released only when the cluster answered one for this machine.
-      remove_cluster_role(vm) if role_answer
+      # Saved holds its state in a file and every other state but Off stops
+      # hard — the fused teardown does both inside its one script, after the
+      # role it releases first (only when the cluster answered one for this
+      # machine).
       delete_vhd_paths = drive_deletes.select { |_h, del| del }.map { |h, _| h.path }.compact
       begin
-        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: folder_delete)
+        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: folder_delete,
+                    remove_cluster_role: role_answer)
       rescue Fog::Hyperv::Errors::UnsafeDeletion => e
         # The fog-side attribution read kept the config folder: keep every file.
         logger.warn "Keeping config folder of #{vm.name}: #{e.message}"
-        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false)
+        vm.teardown(delete_vhd_paths: delete_vhd_paths, underlying: false,
+                    remove_cluster_role: role_answer)
       end
-      # The machine is gone; a route naming the node that held it would only
-      # send the next lookup on a doomed dial, and a ride claim for a machine
-      # that no longer exists would hold its staged bytes for the whole TTL.
+      # The machine is gone, so its cached node and its boot disk transfer go as well.
       drop_cluster_route(uuid)
-      abandon_bootdisk_ride(uuid)
+      discard_bootdisk(uuid, server: vm)
       true
     rescue ActiveRecord::RecordNotFound, Fog::Errors::NotFound
       drop_cluster_route(uuid)
-      abandon_bootdisk_ride(uuid)
+      discard_bootdisk(uuid, server: vm)
       true
     end
   end

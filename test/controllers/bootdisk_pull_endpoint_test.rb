@@ -3,6 +3,7 @@
 require 'test_helper'
 require 'tmpdir'
 require 'fileutils'
+require_relative '../support/bootdisk_ssl_test_helper'
 
 # The pull endpoint IS the feature's only unauthenticated door: a staged boot
 # disk ISO carries the host's provisioning payload, and the 32-hex nonce in
@@ -37,6 +38,8 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 class BootdiskPullEndpointTest < ActiveSupport::TestCase
   NONCE = '0123456789abcdef0123456789abcdef'
   OTHER = 'fedcba9876543210fedcba9876543210'
+
+  include BootdiskSslTestHelper
 
   def setup
     unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)

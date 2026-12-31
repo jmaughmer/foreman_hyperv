@@ -11,18 +11,20 @@ require 'active_support/test_case'
 # GUID RAISES "No Ethernet switch
 # could be found matching the specified criteria" rather than answering
 # empty). So a create onto a second cluster node died in fog's NIC switch
-# save (create_interfaces sets the endpoint's switch_id on the VM's NIC, the
-# save sees a switch change, and the resolve dials Get-VMSwitch -Id on the
+# save (the create path set the endpoint's switch_id on the VM's NIC, the
+# save saw a switch change, and the resolve dialed Get-VMSwitch -Id on the
 # TARGET node), which is exactly what the first clustered machine driven through
 # the form hit, in that create's own production-log lines.
 #
 # The name is the identifier the nodes share: the network list offers only
-# switches whose names every node answers (the shared-name listing), so
-# the plugin translates the endpoint's GUID back to that name and hands fog
-# the name — Get-VMSwitch -Name on the target answers for the node's own
-# switch of that name. A GUID the endpoint's list does not carry is left
-# exactly as it arrived: that switch is missing even from the endpoint, and
-# the loud error it earns is the honest answer, not a silent name miss.
+# switches whose names every node answers (the shared-name listing), so the
+# plugin translates the endpoint's GUID back to that name and hands fog the
+# name — Get-VMSwitch -Name on the target answers for the node's own
+# switch of that name. The compound create's vocabulary carries the switch
+# by that NAME and never by a GUID, so a GUID no listing answers has no
+# honest name to ride: the create REFUSES before any wire — a row that
+# quietly dropped the switch would attach the node's default switch, and the
+# silent miss is the failure, not the answer.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -75,6 +77,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     )
     cr.stubs(:client)
     cr.stubs(:switches).returns([FakeSwitch.new('External', ENDPOINT_SWITCH_GUID)])
+    cr.stubs(:preassign_static_macs).returns(['00155D1FD201'])
     cr
   end
 
@@ -87,40 +90,110 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     vm.stubs(:network_adapters).returns(nics)
     # The update path decides the legacy shape on the machine's power state.
     vm.stubs(:state).returns(:Off)
+    vm.stubs(:name).returns('web01')
     vm
+  end
+
+  # The compound create's adapter rows: the translation rides the one script's
+  # Add — the GUID the form stored becomes the name every node answers, and
+  # the GUID itself never rides.
+  def compound_rows(cr, attrs)
+    interfaces = cr.send(:compound_interface_rows, attrs)
+    cr.send(:compound_adapter_rows, interfaces, Array.new(interfaces.size), cr.client)
   end
 
   test 'a create connects by the switch name the nodes share, not by the endpoint GUID' do
     cr = build_cr
-    nic = FakeNic.new
-    vm = build_vm(nic)
     attrs = {
       interfaces_attributes: {
         '0' => { switch_id: ENDPOINT_SWITCH_GUID, vlan_operation_mode: 'Untagged' }
       }
     }
 
-    cr.send(:create_interfaces, vm, attrs)
+    rows = compound_rows(cr, attrs)
 
-    assert_equal 'External', nic.switch_name
-    assert_nil nic.switch_id
-    assert nic.saved
+    assert_equal 'External', rows.first[:switch_name]
+    refute rows.first.key?(:switch_id),
+           'the endpoint GUID does not ride: the shared name the Add dials replaces it'
   end
 
-  test 'a GUID the endpoint never reported is passed through untouched' do
+  test 'a GUID the endpoint never reported is refused before the compound' do
     cr = build_cr
-    nic = FakeNic.new
-    vm = build_vm(nic)
     attrs = {
       interfaces_attributes: {
         '0' => { switch_id: FOREIGN_SWITCH_GUID, vlan_operation_mode: 'Untagged' }
       }
     }
 
-    cr.send(:create_interfaces, vm, attrs)
+    error = assert_raises(ForemanHyperv::OperationRefused) { compound_rows(cr, attrs) }
 
-    assert_equal FOREIGN_SWITCH_GUID, nic.switch_id
-    assert_nil nic.switch_name
+    assert_includes error.message, FOREIGN_SWITCH_GUID, 'the refusal names the switch nothing answers'
+    assert_includes error.message, 'nothing was created',
+                    'the refusal lands before the compound: a silent default-switch attach ' \
+                    'is the miss, not the answer'
+  end
+
+  # The routed create: the machine lands on another node, so the compound's
+  # switch read would ride THAT node — but the row's GUID is the endpoint's
+  # (the form's listing is the endpoint's), and the target answers the same
+  # name with its OWN guid. The endpoint's listing is the translation source;
+  # the shared name is what rides.
+  test 'a routed create carries the shared name, translating the endpoint GUID through the endpoint listing' do
+    cr = ForemanHyperv::Hyperv.new(name: 'routed-cr', url: CR_URL,
+                                   user: 'admin@lab.example.com', password: 'password')
+    target = mock('target node host')
+    cr.stubs(:endpoint_switch_list).returns([{ id: ENDPOINT_SWITCH_GUID, name: 'External' }])
+    cr.stubs(:switches).returns([FakeSwitch.new('External', FOREIGN_SWITCH_GUID)])
+    cr.stubs(:client).returns(mock('endpoint client'))
+    node_client = mock('node client')
+    node_hosts = mock('node hosts')
+    node_hosts.stubs(:first).returns(target)
+    node_client.stubs(:hosts).returns(node_hosts)
+
+    attrs = {
+      interfaces_attributes: {
+        '0' => { switch_id: ENDPOINT_SWITCH_GUID, vlan_operation_mode: 'Untagged' }
+      }
+    }
+    interfaces = cr.send(:compound_interface_rows, attrs)
+
+    rows = cr.send(:compound_adapter_rows, interfaces, Array.new(interfaces.size), node_client)
+
+    assert_equal 'External', rows.first[:switch_name],
+                 'the endpoint GUID the form stored translates to the name the target answers ' \
+                 'by name — the endpoint listing is the source, never the target node GUID'
+    refute rows.first.key?(:switch_id), 'the GUID does not ride: the shared name replaces it'
+  end
+
+  # The fallback arm of the resolution order: the endpoint listing answers
+  # nothing for the row GUID (a silent endpoint, or a row built against the
+  # node itself — an API client can name a switch no endpoint listing knows),
+  # and the row carries the target node's own GUID. That node's listing is the
+  # one table that knows it, so it answers.
+  test 'a row carrying a GUID only the target listing answers resolves through it' do
+    cr = ForemanHyperv::Hyperv.new(name: 'target-guid-cr', url: CR_URL,
+                                   user: 'admin@lab.example.com', password: 'password')
+    target = mock('target node host')
+    cr.stubs(:endpoint_switch_list).returns([])
+    cr.stubs(:switches).returns([FakeSwitch.new('External', FOREIGN_SWITCH_GUID)])
+    cr.stubs(:client).returns(mock('endpoint client'))
+    node_client = mock('node client')
+    node_hosts = mock('node hosts')
+    node_hosts.stubs(:first).returns(target)
+    node_client.stubs(:hosts).returns(node_hosts)
+
+    attrs = {
+      interfaces_attributes: {
+        '0' => { switch_id: FOREIGN_SWITCH_GUID, vlan_operation_mode: 'Untagged' }
+      }
+    }
+    interfaces = cr.send(:compound_interface_rows, attrs)
+
+    rows = cr.send(:compound_adapter_rows, interfaces, Array.new(interfaces.size), node_client)
+
+    assert_equal 'External', rows.first[:switch_name],
+                 'the node listing answers the row GUID it knows — the silent endpoint does not strand it'
+    refute rows.first.key?(:switch_id), 'the GUID does not ride: the shared name replaces it'
   end
 
   test 'an edit resolves the endpoint GUID to the shared name the same way' do
@@ -177,6 +250,7 @@ class HypervSwitchTranslationTest < ActiveSupport::TestCase
     nics.expects(:all).never
     nics.expects(:new).once.returns(nic)
     vm = mock('vm')
+    vm.stubs(:name).returns('web01')
     vm.stubs(:network_adapters).returns(nics)
     vm.stubs(:state).returns(:Off)
     attrs = {

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'bigdecimal'
 require 'fog/hyperv/utils/ps_quote'
 
 module ForemanHyperv
@@ -7,14 +8,43 @@ module ForemanHyperv
   # over volumes_attributes, the deletion-attribution questions, and the
   # batched size read.
   module VMVolumes
-    extend ActiveSupport::Concern
-
     protected
+
+    # Core and this plugin read '1', the web form's removal flag. An API client sends
+    # true, so every disk and adapter row gets the one spelling here. Like core, a removed
+    # disk row that names no disk is dropped.
+    def nested_attributes_for(type, opts)
+      rows = super
+      case type.to_s
+      when 'interfaces'
+        rows.each { |row| row[:_destroy] = '1' if row_removal?(row) }
+      when 'volumes'
+        normalize_volume_size_units!(rows, remove_unit: false)
+        rows.each { |row| row[:_delete] = '1' if row_removal?(row) }
+        rows.reject { |row| row_removal?(row) && row[:id].blank? && row[:identity].blank? }
+      else
+        rows
+      end
+    end
+
+    def row_removal?(row)
+      Foreman::Cast.to_bool(row[:_delete]) == true || Foreman::Cast.to_bool(row[:_destroy]) == true
+    end
+
+    # The disk type a volume names: Dynamic or Fixed (blank is Dynamic).
+    def volume_disk_type(value)
+      name = value.to_s.strip
+      return 'Dynamic' if name.empty? || name.casecmp('dynamic').zero?
+      return 'Fixed' if name.casecmp('fixed').zero?
+
+      raise Foreman::Exception, format(_('Disk type must be Dynamic or Fixed, not %{type}'), type: value)
+    end
 
     def validate_volumes(attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       volumes.reject! { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
       volumes.each do |vol|
+        volume_disk_type(vol[:disk_type])
         raise Foreman::Exception, _('Volume lacks name') if vol[:basename].blank?
 
         basename = vol[:basename].to_s
@@ -27,37 +57,16 @@ module ForemanHyperv
       raise Foreman::Exception, _('Volume names need to be unique')
     end
 
-    # The basename names ONE file inside the machine's own folder, and the
-    # delete path refuses what this gate would let compose: no path, wildcard
-    # or control characters, no traversal segment, no trailing dot or space
-    # Windows would trim off the name it thinks it was given. Dots INSIDE a
-    # name are legal — FQDN-named disks are real.
+    # The name is one file in the machine's folder: no path, wildcard, control character or ..,
+    # and no final dot or space, which Windows drops. Dots inside are fine.
     def plain_filename?(basename)
       basename.match?(%r{\A[^\\/:*?"<>|\x00-\x1f]+\z}) && basename != '.' &&
         basename.exclude?('..') && !basename.match?(/[. ]\z/)
     end
 
-    def create_volumes(vm, attr, created_vhds)
-      volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
-      # Rows the UI marked for removal before the machine existed never join it.
-      volumes.reject! { |vol| vol[:_delete] == '1' || vol[:_destroy] == '1' }
-      logger.debug "Creating volumes with: #{volumes}"
-      volumes.each do |vol|
-        # vm.vhds is bound to THIS machine, so fog composes the disk folder from it.
-        vhd_attrs = { basename: vol[:basename], size: vol[:size_bytes].to_i }
-        storage = volume_storage(attr, vol)
-        # The row's own CSV, not the machine folder's: volume 2+ may place
-        # on a different shared volume than the first.
-        vhd_attrs[:path] = [storage.id, vm.name, "#{vol[:basename]}.vhdx"].join('\\') if storage
-        vhd = vm.vhds.create(vhd_attrs)
-        created_vhds << vhd
-        vm.hard_drives.create vhd: vhd
-      end
-    end
-
     # Delete one VHD this call created. A failure warns with the path and
-    # answers false, so the caller keeps the file OUT of the folder verdict's
-    # exclusion list — the file still lives, and the folder must keep itself.
+    # answers false — the file still lives, and the caller's verdict must
+    # account for it staying.
     def destroy_created_vhd(vhd)
       vhd.destroy
       true
@@ -68,7 +77,7 @@ module ForemanHyperv
 
     def update_volumes(vm, attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
-      logger.debug "Updating volumes with: #{volumes}"
+      logger.debug { "Updating volumes with: #{volumes}" }
       # One drive listing, one root read, one folder verdict shared below.
       drives_by_id = vm.hard_drives.index_by(&:id)
       roots = storage_roots
@@ -91,9 +100,7 @@ module ForemanHyperv
       end
     end
 
-    # A row whose drive the machine does not carry is already satisfied:
-    # there is nothing to attribute and nothing to destroy — nil.path used to
-    # crash the walk instead.
+    # A row without a drive on the machine needs no removal.
     def requested_deletions(volumes, drives_by_id, vm, roots:, machine_folder:)
       volumes.filter_map do |volume|
         next unless volume[:id].present? && volume[:_delete] == '1'
@@ -117,7 +124,7 @@ module ForemanHyperv
     def grow_volume(drive, volume, current_sizes)
       if drive.nil?
         raise ForemanHyperv::OperationRefused.new(
-          _('Volume %<volume>s is not on the machine: a drive the endpoint does not ' \
+          _('Volume %{volume} is not on the machine: a drive the endpoint does not ' \
             'carry cannot be resized or updated'),
           volume: sanitize_text(volume[:id])
         )
@@ -149,9 +156,14 @@ module ForemanHyperv
     # An existing machine carries no placement folder: without the row's own
     # CSV the disk would land on node-local default storage.
     def add_new_volume(vm, attr, volume)
-      vhd_attrs = { basename: volume[:basename], size: volume[:size_bytes].to_i }
+      vhd_attrs = { basename: volume[:basename], size: volume[:size_bytes].to_i,
+                    vhd_type: volume_disk_type(volume[:disk_type]) == 'Fixed' ? :Fixed : :Dynamic }
       storage = volume_storage(attr, volume)
-      vhd_attrs[:path] = [storage.id, vm.name, "#{volume[:basename]}.vhdx"].join('\\') if storage
+      if storage
+        vhd_attrs[:path] = [storage.id, vm.name, "#{volume[:basename]}.vhdx"].join('\\')
+      elsif vm.path.to_s.include?('\\ClusterStorage\\')
+        vhd_attrs[:path] = [vm.path.to_s.chomp('\\'), "#{volume[:basename]}.vhdx"].join('\\')
+      end
       vhd = vm.vhds.create(vhd_attrs)
       begin
         vm.hard_drives.create path: vhd.path
@@ -165,16 +177,46 @@ module ForemanHyperv
 
     private
 
-    # The current VHD sizes as one wire round trip (downcased path => bytes).
-    # Each path is read inside its own try/catch: one unreadable header does
-    # not end the pipeline and cost the remaining disks their sizes. A read
-    # that raises wholesale answers nil — the caller tells that apart from a
-    # hash that simply omits the paths the wire could not read.
+    def normalize_volume_size_units!(rows, remove_unit: true)
+      rows = rows.values if rows.respond_to?(:values)
+      Array(rows).each do |row|
+        next unless row.respond_to?(:key?)
+
+        normalize_volume_size_unit!(row, remove_unit: remove_unit)
+        nested = row[:compute_attributes] || row['compute_attributes']
+        next unless nested.respond_to?(:key?)
+
+        normalize_volume_size_unit!(nested, remove_unit: remove_unit)
+      end
+    end
+
+    # SCVMM reads size and direct mode reads size_bytes, so a row gets both. size_mb wins.
+    def normalize_volume_size_unit!(row, remove_unit:)
+      key = row.key?(:size_mb) ? :size_mb : 'size_mb'
+      megabytes = remove_unit ? row.delete(key) : row[key]
+      if megabytes.present?
+        row[:size] = row[:size_bytes] = megabytes_to_bytes(megabytes)
+      elsif row[:size].blank? && row[:size_bytes].present?
+        row[:size] = row[:size_bytes]
+      elsif row[:size_bytes].blank? && row[:size].present?
+        row[:size_bytes] = row[:size]
+      end
+    end
+
+    def megabytes_to_bytes(value)
+      (BigDecimal(value.to_s) * 1.megabyte).to_i
+    rescue ArgumentError
+      0
+    end
+
+    # The disk sizes in one round trip (lower-case path => bytes). A disk that cannot be read is
+    # missing from the hash; nil means the whole read failed.
     def batch_vhd_sizes(vm, paths)
       return {} if paths.blank?
 
       quoted = paths.map { |path| Fog::Hyperv::Utils::PsQuote.quote(path.to_s) }.join(', ')
-      script = "foreach ($p in @(#{quoted})) { try { $v = Get-VHD -Path $p -ErrorAction Stop; " \
+      script = "foreach ($p in @(#{quoted})) { try { $v = Get-VHD -Path " \
+               '([Management.Automation.WildcardPattern]::Escape($p)) -ErrorAction Stop; ' \
                '$v.Path + "|" + $v.Size } catch { } }'
       out = vm.service.run_cmd(script, _skip_json: true)&.stdout.to_s
       out.each_line.filter_map do |line|

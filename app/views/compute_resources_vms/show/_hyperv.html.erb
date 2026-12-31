@@ -3,6 +3,9 @@
 <div class='col-md-12'>
   <%# One shell for every read below. %>
   <% @vm.load_display_summary! %>
+  <%# In SCVMM mode everything comes from SCVMM: no firmware, the disks with path and size only,
+      and the cluster from the cached fabric. %>
+  <% scvmm = @compute_resource.scvmm_management? -%>
   <table class="<%= table_css_classes %>">
     <thead>
       <tr><th colspan="2"><%=_('Properties') %></th></tr>
@@ -12,14 +15,16 @@
       <%= prop :id %>
       <tr>
         <td><%= _('Generation') %></td>
-        <td><%= format(_('Generation %<number>s (%<firmware>s)'),
+        <td><%= format(_('Generation %{number} (%{firmware})'),
                        number: @vm.generation_num, firmware: @vm.generation) %></td>
       </tr>
-      <% if @vm.generation == :UEFI %>
-        <tr>
-          <td><%= _('SecureBoot') %></td>
-          <td><%= @vm.firmware.secure_boot %></td>
-        </tr>
+      <% unless scvmm %>
+        <% if @vm.generation == :UEFI %>
+          <tr>
+            <td><%= _('SecureBoot') %></td>
+            <td><%= @vm.firmware.secure_boot %></td>
+          </tr>
+        <% end %>
       <% end %>
       <%= prop :processor_count %>
       <%= hyperv_memory_prop @vm, :memory_startup %>
@@ -30,18 +35,25 @@
       <% @vm.network_adapters.each do |nic| %>
         <tr>
           <td><%= _('NIC') %></td>
-          <td><%= nic.name %> - <%= nic.mac %> (<% if nic.connected %><%= nic.switch_name %><% end %>)</td>
+          <% if scvmm %>
+            <td><%= nic.mac_address %> (<%= nic.vm_network_name %><%= " - #{nic.logical_switch_name}" if nic.logical_switch_name.present? %>)</td>
+          <% else %>
+            <td><%= nic.name %> - <%= nic.mac %> (<% if nic.connected %><%= nic.switch_name %><% end %>)</td>
+          <% end %>
         </tr>
       <% end %>
       <% @vm.hard_drives.each do |hdd| %>
         <tr>
           <td><%= _('Disk') %></td>
-          <% if hdd.vhd? %>
-          <td><%= format(_('%<name>s - VHD (%<file>s %<size>s)'), name: hdd.name, file: hdd.vhd.basename,
-                          size: number_to_human_size(hdd.size_bytes)) %></td>
+          <% if scvmm %>
+            <td><%= format(_('%{name} - VHD (%{file} %{size})'), name: hdd.name, file: hdd.path,
+                           size: number_to_human_size(hdd.size)) %></td>
+          <% elsif hdd.vhd? %>
+            <td><%= format(_('%{name} - VHD (%{file} %{size})'), name: hdd.name, file: hdd.vhd.basename,
+                            size: number_to_human_size(hdd.size_bytes)) %></td>
           <% else %>
-          <td><%= format(_('%<name>s - Physical (%<controller>s)'), name: hdd.name,
-                          controller: hdd.controller_type) %></td>
+            <td><%= format(_('%{name} - Physical (%{controller})'), name: hdd.name,
+                            controller: hdd.controller_type) %></td>
           <% end %>
         </tr>
       <% end %>
@@ -49,37 +61,117 @@
       <%= prop :state %>
       <%= prop :status %>
       <%= prop :notes %>
-      <%# The HA rows ride the cluster's role listing, read live once on this
-          page (a resource already known stand-alone answers without it). The
-          preferred owners are edited on the Edit Host form; the other knobs
-          change in Failover Cluster Manager. %>
-      <% ha = @compute_resource.cluster_ha_settings(@vm) -%>
-      <% if ha.found? -%>
+      <% if scvmm -%>
         <tr>
-          <td><%= _('Failover priority') %></td>
-          <td><%= ha.priority_label %></td>
+          <td><%= _('Cluster') %></td>
+          <td><%= @compute_resource.scvmm_cluster_name_for_vm(@vm) %></td>
         </tr>
-        <% unless ha.auto_failback_label.nil? -%>
+      <% else -%>
+        <%# Read live from the cluster, once for this page. The
+            preferred owners are edited on the Edit Host form; the other knobs
+            change in Failover Cluster Manager. %>
+        <% ha = @compute_resource.cluster_ha_settings(@vm) -%>
+        <% if ha.found? -%>
           <tr>
-            <td><%= _('Cluster auto failback') %></td>
-            <td><%= ha.auto_failback_label %></td>
+            <td><%= _('Failover priority') %></td>
+            <td><%= ha.priority_label %></td>
           </tr>
-          <tr>
-            <td><%= _('Failback window') %></td>
-            <td><%= ha.failback_window_label %></td>
-          </tr>
-        <% end -%>
-        <% unless ha.preferred_owners_label.nil? -%>
-          <tr>
-            <td><%= _('Preferred owners') %></td>
-            <td><%= ha.preferred_owners_label %></td>
-          </tr>
+          <% unless ha.auto_failback_label.nil? -%>
+            <tr>
+              <td><%= _('Cluster auto failback') %></td>
+              <td><%= ha.auto_failback_label %></td>
+            </tr>
+            <tr>
+              <td><%= _('Failback window') %></td>
+              <td><%= ha.failback_window_label %></td>
+            </tr>
+          <% end -%>
+          <% unless ha.preferred_owners_label.nil? -%>
+            <tr>
+              <td><%= _('Preferred owners') %></td>
+              <td><%= ha.preferred_owners_label %></td>
+            </tr>
+          <% end -%>
         <% end -%>
       <% end -%>
       <tr>
         <td><%= _('Running on') %></td>
         <td><%= link_to @compute_resource, compute_resource_path(@compute_resource) %></td>
       </tr>
+    </tbody>
+  </table>
+</div>
+
+<div class='col-md-12'>
+  <%# The number of checkpoints comes with the display read, so a machine without any needs no
+      extra call. When it is unknown the list is read; an error there shows a message. %>
+  <% checkpoint_count = @vm.checkpoint_count -%>
+  <% checkpoint_rows = if checkpoint_count.nil? || checkpoint_count.positive?
+       begin
+         @compute_resource.vm_checkpoints(@vm)
+       rescue StandardError
+         nil
+       end
+     else
+       []
+     end -%>
+  <% if checkpoint_rows.present? -%>
+    <div class="alert alert-warning">
+      <%= _('This virtual machine has checkpoints. Delete all checkpoints below before deleting the host or virtual machine.') %>
+    </div>
+  <% end -%>
+  <% if authorized_for(controller: 'compute_resources_vms', action: 'create', auth_object: @compute_resource) -%>
+    <%= form_tag create_vm_checkpoint_path(compute_resource_id: @compute_resource, id: @vm.identity),
+                 method: :post, class: 'form-inline', style: 'margin-bottom: 10px;' do %>
+      <div class="form-group">
+        <%= text_field_tag :checkpoint_name, nil,
+                           placeholder: _('Checkpoint name (optional)'),
+                           class: 'form-control input-sm' %>
+      </div>
+      <%= submit_tag _('Create checkpoint'), class: 'btn btn-default btn-sm' %>
+    <% end %>
+  <% end -%>
+  <table class="<%= table_css_classes %>">
+    <thead>
+      <tr><th colspan="2"><%=_('Checkpoints') %></th></tr>
+    </thead>
+    <tbody>
+      <% if checkpoint_rows.nil? -%>
+        <tr>
+          <td><%=_('Checkpoint list') %></td>
+          <td><%=_('The checkpoint list could not be read.') %></td>
+        </tr>
+      <% elsif checkpoint_rows.empty? -%>
+        <tr>
+          <td><%=_('Checkpoints') %></td>
+          <td><%=_('None') %></td>
+        </tr>
+      <% else -%>
+        <% checkpoint_rows.each do |checkpoint| -%>
+          <tr>
+            <td><%= checkpoint[:name] %></td>
+            <td>
+              <%= checkpoint[:creation_time] || checkpoint[:added_time] %>
+              <% if authorized_for(controller: 'compute_resources_vms', action: 'power', auth_object: @compute_resource) -%>
+                <%= link_to _('Revert'),
+                            revert_vm_checkpoint_path(compute_resource_id: @compute_resource,
+                                                      id: @vm.identity,
+                                                      checkpoint_id: checkpoint[:id]),
+                            method: :post,
+                            data: { confirm: _('Revert %{vm} to checkpoint %{name}? Current unsaved state will be lost.') % { vm: @vm.name, name: checkpoint[:name] } } %>
+              <% end -%>
+              <% if authorized_for(controller: 'compute_resources_vms', action: 'destroy', auth_object: @compute_resource) -%>
+                <%= link_to _('Delete'),
+                            remove_vm_checkpoint_path(compute_resource_id: @compute_resource,
+                                                      id: @vm.identity,
+                                                      checkpoint_id: checkpoint[:id]),
+                            method: :delete,
+                            data: { confirm: _('Delete checkpoint %{name}?') % { name: checkpoint[:name] } } %>
+              <% end -%>
+            </td>
+          </tr>
+        <% end -%>
+      <% end -%>
     </tbody>
   </table>
 </div>

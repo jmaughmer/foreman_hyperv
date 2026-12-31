@@ -28,7 +28,7 @@ module TestSupport
       @loaded = nil
     end
 
-    def all
+    def all(_filters = {})
       @models
     end
 
@@ -71,12 +71,19 @@ module TestSupport
     end
 
     ContractHelper::FOG_CLIENT_CONTRACT.each do |request|
-      next if %i[run_cmd run_wql supports_clusters?].include?(request)
+      next if %i[run_cmd run_wql supports_clusters? reusable?].include?(request)
 
       define_method(request) do |*args, **options|
         @recorded_shells << [request, args, options]
         answer_for(request)
       end
+    end
+
+    # The pool's reuse gate is a capability probe, not a request: it opens no
+    # shell, so it rides no recording — the answers hash scripts it like any
+    # other answer, and an unscripted client is reusable (a warm shell).
+    def reusable?
+      @answers.key?(:reusable?) ? @answers[:reusable?] : true
     end
 
     def run_cmd(cmd, **options)

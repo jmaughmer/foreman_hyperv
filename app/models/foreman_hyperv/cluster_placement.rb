@@ -1,40 +1,33 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # Where a machine may be placed, checked against what the hypervisor named.
-  # computer_name must be a host the endpoint reported or a node on the cluster's
-  # unfiltered node list; cluster_name must be in the cached cluster listing; a
-  # volume must be one of that cluster's shared volumes AND placeable storage.
-  # Every membership test is answered by a read the user's string never enters.
+  # Checks where a machine may be placed against what the hypervisor reported: the host, the
+  # cluster and the shared volume. The text of the user is never part of those reads.
   module ClusterPlacement
     VOLUME_STATE_ONLINE = 2
     VOLUME_STATE_OFFLINE = 3
 
     # A volume the cluster answers but does not offer gets its exclusion named.
     STORAGE_EXCLUDED_REFUSAL =
-      N_('Refusing to place a disk on the shared volume %<volume>s: %<reason>s. ' \
+      N_('Refusing to place a disk on the shared volume %{volume}: %{reason}. ' \
          'It is a volume of this cluster but not placement storage; nothing was ' \
          'asked of the host.')
     # The chosen storage answering no mount path: neither a guessed path nor a relative disk folder.
     STORAGE_BLANK_PATH_REFUSAL =
       N_('Refusing to place the virtual machine on the shared volume ' \
-         '%<volume>s: the volume answers no mount path, and no config path ' \
+         '%{volume}: the volume answers no mount path, and no config path ' \
          'or disk folder may be guessed from its name — a guessed path lands ' \
          'the files on one node’s local disk, off the cluster. Nothing was ' \
          'asked of the host and nothing was created.')
     # A switch the owning node cannot deliver, refused before the machine exists.
     NIC_SWITCH_NOT_ON_NODE_REFUSAL =
-      N_('Refusing to attach the virtual machine to the switch %<switch>s: ' \
-         'the node %<node>s answers a completed switch read that does not ' \
-         'include it (that node answers: %<present>s). Nothing was asked of ' \
+      N_('Refusing to attach the virtual machine to the switch %{switch}: ' \
+         'the node %{node} answers a completed switch read that does not ' \
+         'include it (that node answers: %{present}). Nothing was asked of ' \
          'the host and nothing was created.')
 
-    # The disk form's shared-volume sweep, once per request: the form renders
-    # a row per volume (and the Add Volume template), and every row would
-    # otherwise rebuild the same offered list and re-log the same
-    # excluded-volume lines. A read that fails answers no domains and warns
-    # once per request — never a 500 mid-form. The VM form's disk partial
-    # reads this at render time, so it is the resource's public surface.
+    # The volumes for the disk form, read once per request because every disk row asks. A failed
+    # read answers none and warns once. Public because the form calls it.
     def form_storage_domains(cluster)
       @form_storage_domains ||= {}
       key = cluster.name.to_s
@@ -153,7 +146,7 @@ module ForemanHyperv
       offered, excluded = placement_storage_domains(cluster)
       if offered.empty?
         if excluded.empty?
-          raise Foreman::Exception.new(_('Cluster %<cluster>s has no shared volumes to place a virtual machine on'),
+          raise Foreman::Exception.new(_('Cluster %{cluster} has no shared volumes to place a virtual machine on'),
                                        cluster: sanitize_text(cluster.name))
         end
 
@@ -184,7 +177,7 @@ module ForemanHyperv
                                      reason: sanitize_text(hit.last))
       end
 
-      raise Foreman::Exception.new(_('Cluster %<cluster>s has no shared volume named %<volume>s'),
+      raise Foreman::Exception.new(_('Cluster %{cluster} has no shared volume named %{volume}'),
                                    cluster: sanitize_text(cluster.name), volume: sanitize_text(asked))
     end
 
@@ -195,11 +188,8 @@ module ForemanHyperv
       cluster_name ? cluster_named(cluster_name) : endpoint_cluster
     end
 
-    # One row's chosen shared volume, resolved to its domain; a row that
-    # names nothing places where the machine places. The gate has already
-    # refused what the cluster does not offer, so a name the cache no longer
-    # offers is a read that flapped between the two — the disk refuses rather
-    # than landing on the wrong CSV.
+    # The volume a disk row chose; a row without one uses the machine's. A volume that is no
+    # longer offered is refused, so the disk never lands elsewhere.
     def volume_storage(attr, volume)
       asked = volume[:datastore].presence
       return nil if asked.nil?
@@ -220,9 +210,16 @@ module ForemanHyperv
 
     def placement_storage_domains(cluster)
       # An identifier that names no cluster answers "no domains", not a crash:
-      # a nil cluster has no volumes to sweep.
+      # a nil cluster has no volumes to sweep. Memoized per instance: one
+      # request sweeps the cluster's volumes once, however many forms ask.
       return [[], []] if cluster.nil?
 
+      @placement_storage_domains ||= {}
+      key = cluster.name.to_s
+      @placement_storage_domains[key] ||= classify_placement_storage_domains(cluster)
+    end
+
+    def classify_placement_storage_domains(cluster)
       offered = []
       excluded = []
       cached_shared_volumes(cluster).each do |volume|

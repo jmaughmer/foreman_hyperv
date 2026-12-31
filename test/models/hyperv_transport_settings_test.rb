@@ -248,8 +248,18 @@ class HypervTransportSettingsTest < ActiveSupport::TestCase
     assert_includes cr.errors[:hyperv_ca_trust_path].join, 'not a plain absolute path'
   end
 
+  def test_a_client_certificate_needs_an_https_url
+    cr = build_cr
+    cr.url = 'http://node1.example.com:5985/wsman'
+    cr.hyperv_client_cert = '/etc/pki/test-ca/client.crt'
+
+    refute cr.valid?
+    assert_includes cr.errors[:hyperv_client_cert].join, 'https'
+  end
+
   def test_a_plain_absolute_path_passes_all_three_fields
     cr = build_cr
+    cr.url = 'https://node1.example.com:5986/wsman'
     cr.hyperv_ca_trust_path = '/etc/pki/test-ca/ca.crt'
     cr.hyperv_client_cert = '/etc/pki/test-ca/client.crt'
     cr.hyperv_client_key = '/etc/pki/test-ca/client.key'

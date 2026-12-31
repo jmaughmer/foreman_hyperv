@@ -182,32 +182,89 @@ class HypervScvmmSettingsTest < ActiveSupport::TestCase
     assert_includes cr.errors[:hyperv_scvmm_port].join, '8100s'
   end
 
-  def test_a_job_timeout_outside_the_window_is_refused
+  def test_a_job_timeout_above_the_ceiling_is_refused_verbatim
+    cr = build_cr
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_scvmm_job_timeout = '7201'
+
+    refute cr.valid?
+    assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, '7201'
+  end
+
+  def test_a_non_numeric_job_timeout_is_refused_verbatim
+    cr = build_cr
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_scvmm_job_timeout = 'half an hour'
+
+    assert_equal 'half an hour', cr.attrs[:hyperv_scvmm_job_timeout], 'the repair never happens'
+    refute cr.valid?
+    assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, 'half an hour'
+  end
+
+  def test_the_floor_rides_the_new_range
     cr = build_cr
     cr.hyperv_management_mode = 'scvmm'
     cr.hyperv_scvmm_job_timeout = '60'
 
-    refute cr.valid?
-    assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, '60'
+    assert cr.valid?
+    assert_equal 60, cr.effective_scvmm_job_timeout
   end
 
-  def test_a_job_timeout_at_or_above_the_operation_wait_is_refused
+  def test_a_set_timeout_in_the_range_rides_verbatim
     cr = build_cr
     cr.hyperv_management_mode = 'scvmm'
-    cr.hyperv_operation_timeout = '50'
-    cr.hyperv_scvmm_job_timeout = '50'
-
-    refute cr.valid?
-    assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, 'strictly below'
-  end
-
-  def test_a_job_timeout_strictly_below_the_operation_wait_validates
-    cr = build_cr
-    cr.hyperv_management_mode = 'scvmm'
-    cr.hyperv_operation_timeout = '60'
-    cr.hyperv_scvmm_job_timeout = '50'
+    cr.hyperv_scvmm_job_timeout = '3600'
 
     assert cr.valid?
+    assert_equal 3600, cr.effective_scvmm_job_timeout
+  end
+
+  def test_a_job_timeout_below_the_range_is_refused
+    %w[30 0 -5].each do |value|
+      cr = build_cr
+      cr.hyperv_management_mode = 'scvmm'
+      cr.hyperv_scvmm_job_timeout = value
+
+      refute cr.valid?, value
+      assert_includes cr.errors[:hyperv_scvmm_job_timeout].join, value
+    end
+  end
+
+  # An older version stored 45. That value must not block a change of another setting.
+  def test_a_stored_low_job_timeout_allows_an_unrelated_edit
+    cr = build_cr
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_scvmm_job_timeout = '45'
+    cr.stubs(persisted?: true, attrs_in_database: cr.attrs.dup)
+    cr.hyperv_scvmm_port = '8101'
+
+    assert cr.valid?, cr.errors.full_messages.to_sentence
+    cr.hyperv_scvmm_job_timeout = '44'
+    refute cr.valid?, 'a new low value is refused'
+    cr.hyperv_scvmm_job_timeout = '45'
+    assert_equal 45, cr.hyperv_scvmm_job_timeout, 'the stored value is never repaired'
+    assert_equal ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT, cr.effective_scvmm_job_timeout
+  end
+
+  def test_a_blank_job_timeout_reads_as_the_default
+    cr = build_cr
+    assert_equal ForemanHyperv::ScvmmSettings::SCVMM_JOB_TIMEOUT_DEFAULT, cr.effective_scvmm_job_timeout
+  end
+
+  # The job timeout does not depend on the operation timeout, valid or not.
+  def test_a_non_numeric_operation_timeout_no_longer_crashes_the_job_timeout_gate
+    cr = build_cr
+    cr.hyperv_management_mode = 'scvmm'
+    cr.hyperv_operation_timeout = 'not-a-number'
+    cr.hyperv_scvmm_job_timeout = '120'
+
+    begin
+      cr.valid?
+    rescue ArgumentError
+      flunk 'the operation wait crashed the job timeout gate'
+    end
+    assert_empty cr.errors[:hyperv_scvmm_job_timeout], 'a valid job timeout is refused by nothing'
+    assert_equal 120, cr.effective_scvmm_job_timeout
   end
 
   def test_a_blank_job_timeout_stands_aside_for_the_default

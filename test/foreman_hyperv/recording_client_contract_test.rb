@@ -5,6 +5,7 @@ require 'active_support/test_case'
 require_relative '../support/contract_helper'
 require_relative '../support/winrm_budget_helper'
 require_relative '../support/recording_client'
+require_relative '../support/scvmm_lifecycle_double'
 
 # S11 + S13 wired up. The two support helpers documented a contract and a
 # budget discipline that no test loaded or called — dead letters are how the
@@ -41,7 +42,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
     def destroy(underlying: false); end
 
     # destroy's entry point on the pinned fog floor; keyword-only like destroy.
-    def teardown(delete_vhd_paths: [], underlying: false); end
+    def teardown(delete_vhd_paths: [], underlying: false, remove_cluster_role: false); end
   end
 
   class CanonicalHardDriveDouble
@@ -53,7 +54,7 @@ class RecordingClientContractTest < ActiveSupport::TestCase
   class CanonicalTransportDouble
     def run_cmd(cmd, _skip_json: false, _target_computer: nil, _operation_timeout: nil, _retryable: nil, **options); end
 
-    def run_wql(query, _namespace: 'root/virtualization/v2', **where); end
+    def run_wql(query, _namespace: 'root/virtualization/v2'); end
   end
 
   def build_cr(double)
@@ -72,6 +73,19 @@ class RecordingClientContractTest < ActiveSupport::TestCase
 
   def test_the_double_covers_every_public_fog_seam_the_plugin_consumes
     verify_fog_double!(TestSupport::RecordingFogDouble.new)
+  end
+
+  def test_the_scvmm_double_refuses_what_the_real_request_refuses
+    double = TestSupport::ScvmmLifecycleFogDouble.new(set_scvmm_vm: {})
+
+    double.set_scvmm_vm(id: 'vm-1', cpu_count: 2)
+    unknown = assert_raises(Minitest::Assertion) { double.set_scvmm_vm(id: 'vm-1', processor_count: 2) }
+    missing = assert_raises(Minitest::Assertion) { double.set_scvmm_vm(cpu_count: 2) }
+    unscripted = assert_raises(Minitest::Assertion) { double.start_scvmm_vm(id: 'vm-1') }
+
+    assert_includes unknown.message, 'processor_count'
+    assert_includes missing.message, 'missing [:id]'
+    assert_includes unscripted.message, 'did not script an answer for start_scvmm_vm'
   end
 
   # ---- C1: the destroy seam is keyword-only --------------------------------

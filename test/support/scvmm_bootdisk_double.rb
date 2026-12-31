@@ -51,12 +51,29 @@ module TestSupport
   # nil (no drive), one bare Hash, or an Array of Hashes.
   class ScvmmBootdiskNodeDouble
     attr_reader :calls
-    attr_accessor :dvd_rows
+    attr_accessor :dvd_rows, :secure_boot
 
     def initialize(dvd_rows: nil, fetch_answer: nil)
       @calls = []
       @dvd_rows = dvd_rows
       @fetch_answer = fetch_answer
+    end
+
+    def reusable? = true
+
+    # Only the firmware of the machine that a caller builds is ever read here.
+    def servers = self
+
+    def new(id:, computer_name:, generation:)
+      @firmware_of = [id, computer_name, generation]
+      self
+    end
+
+    def firmware
+      @calls << [:firmware, *@firmware_of]
+      raise secure_boot if secure_boot.is_a?(Exception)
+
+      Struct.new(:secure_boot).new(secure_boot)
     end
 
     def attach_vm_boot_dvd(vm_id:, path:, secure_boot_template: nil, computer_name: nil, **_rest)
@@ -80,6 +97,11 @@ module TestSupport
       @fetch_answer.nil? ? size : @fetch_answer
     end
 
+    def remove_files(targets:, computer_name: nil, **_options)
+      @calls << [:remove_files, targets, computer_name]
+      targets.map { |target| { path: target[:path], removed: true, error: '' } }
+    end
+
     def call_count(request)
       @calls.count { |(name, _)| name == request }
     end
@@ -91,10 +113,11 @@ module TestSupport
   # mirroring fog's model dispatch (service.scvmm? routes start to
   # start_scvmm_vm), which is the route the suite pins.
   class ScvmmBootdiskMachineDouble
-    attr_reader :id, :state, :computer_name, :path, :generation, :starts
+    attr_reader :id, :state, :computer_name, :path, :generation, :starts, :scvmm_status
 
     def initialize(id, control:, state: :Off, computer_name: 'node-a1',
-                   path: 'C:\\ClusterStorage\\Volume1\\web1', generation: :UEFI, secure_boot: false)
+                   path: 'C:\\ClusterStorage\\Volume1\\web1', generation: :UEFI, secure_boot: false,
+                   scvmm_status: nil)
       @id = id
       @control = control
       @state = state
@@ -102,6 +125,7 @@ module TestSupport
       @path = path
       @generation = generation
       @secure_boot = secure_boot
+      @scvmm_status = scvmm_status
       @starts = 0
     end
 

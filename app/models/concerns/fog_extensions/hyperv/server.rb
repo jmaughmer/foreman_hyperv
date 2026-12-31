@@ -3,7 +3,6 @@
 module FogExtensions
   module Hyperv
     module Server
-      extend ActiveSupport::Concern
       include ActionView::Helpers::NumberHelper
 
       def to_s
@@ -22,10 +21,7 @@ module FogExtensions
         hard_drives
       end
 
-      # Not dead: core's fields_for keys its nested-collection path off these
-      # writers (a respond_to? on *_attributes=). Without them the new-machine
-      # form renders one phantom row and trips a local it never passes; the
-      # create path reads the nested attrs from the hash, so the sink is empty.
+      # Required by Foreman fields_for (respond_to? check); create reads the attrs hash directly.
       def interfaces_attributes=(_attributes); end
 
       def volumes_attributes=(_attributes); end
@@ -34,10 +30,7 @@ module FogExtensions
         @cluster_name
       end
 
-      # The writer stores the name and nothing else — no listing read on every
-      # mass-assign. Membership is the compute resource's own gate:
-      # validate_placement! refuses a cluster the cached listing does not name,
-      # on every new_vm/create_vm/save_vm entry.
+      # Stores cluster name without querying; validate_placement! checks membership.
       def cluster_name=(name)
         @cluster_name = name.presence&.to_s
       end
@@ -61,7 +54,10 @@ module FogExtensions
         firmware.save
       end
 
+      # nil in SCVMM mode, which does not report Secure Boot.
       def secure_boot_enabled
+        return nil if service&.scvmm?
+
         return false if generation != :UEFI
         return unless persisted?
 
@@ -72,7 +68,7 @@ module FogExtensions
       # FogExtensions expectation for every resource) to label the compute
       # attribute; without it the label silently blanks.
       def vm_description
-        format _('%<cpus>s CPUs and %<ram>s memory'),
+        format _('%{cpus} CPUs and %{ram} memory'),
                cpus: processor_count,
                ram: number_to_human_size(memory_startup)
       end
@@ -80,10 +76,10 @@ module FogExtensions
       # The endpoint's switch-GUID-to-name translation, supplied by the compute resource.
       attr_accessor :switch_name_resolver
 
-      # Create-form request state; the write rides the cluster-role request, never this model.
+      # A field of the create form. The cluster role request writes it, not this model.
       attr_accessor :auto_failback
 
-      # Lets the form key survive servers.new mass assignment; the write rides the cluster-role request.
+      # As auto_failback.
       attr_accessor :preferred_owners
 
       # ISO-upload storage id read back by the bootdisk orchestration; fog never persists it.
@@ -92,6 +88,13 @@ module FogExtensions
       # Boot-disk media mode for the generator: 'light' or 'full'.
       attr_accessor :bootdisk_mode
 
+      # The adapters whose MAC address the last SCVMM save wrote; the host stores the addresses.
+      attr_accessor :scvmm_written_adapters
+
+      # SCVMM create-form placement/image state: read by _base_scvmm and
+      # round-tripped through scvmm_preview_vm; fog never persists these.
+      attr_accessor :vm_host, :vm_template_id, :hardware_profile_id, :storage_classification_id
+
       # The create's default boot rung: the new-machine preview answers it for
       # the form's boot-device select (select_f reads the object's value), and
       # the create defaults the same rung when the submitted key is absent.
@@ -99,10 +102,7 @@ module FogExtensions
         :NetworkAdapter
       end
 
-      # The SCVMM identity round-trip: the keys the SCVMM form and core's
-      # change-detect compare an existing machine against. The SCVMM attributes
-      # ride as fog declares them (scvmm_id, cloud, host group, cluster, job);
-      # a direct-mode machine answers the core keys only.
+      # Returns core VM attributes plus SCVMM identity attributes when present.
       def compute_attributes
         attributes
           .slice(
@@ -142,12 +142,16 @@ module FogExtensions
 
       # The networking rung: narrow to identical switch and VLAN configuration, then take the first.
       def network_match(fog_nics, nic_attrs)
+        return scvmm_network_match(fog_nics, nic_attrs) if service&.scvmm?
+
         # Limit potentials down to identical configuration, then pick the first.
-        endpoint_name = switch_name_resolver&.call(nic_attrs['switch_id'].presence)
+        switch_id = nic_attrs['switch_id'].presence
+        switch_names = [nic_attrs['switch_name'].presence, switch_name_resolver&.call(switch_id)].compact
         potential = fog_nics.select do |fn|
-          fn.switch_id == nic_attrs['switch_id'].presence ||
-            fn.switch_name == nic_attrs['switch_name'].presence ||
-            (endpoint_name.present? && fn.switch_name == endpoint_name)
+          # An interface without a switch takes an adapter without one, and only then.
+          next fn.switch_id.blank? && fn.switch_name.blank? if switch_id.nil? && switch_names.empty?
+
+          (switch_id && fn.switch_id == switch_id) || switch_names.include?(fn.switch_name)
         end
         potential.select! do |fn|
           fn.vlan_operation_mode.to_s == (nic_attrs['vlan_operation_mode'].presence || 'Untagged')
@@ -179,6 +183,18 @@ module FogExtensions
             potential.select! { |fn| fn.secondary_vlan_id.to_s == nic_attrs['secondary_vlan_id'].to_s }
           end
         end
+        potential.first
+      end
+
+      # Matches adapters by VM network and VLAN from the display summary. The direct match reads
+      # the VLAN settings on the host, which an SCVMM client may not do, and SCVMM has no VLAN
+      # modes. A blank field narrows nothing; ids are compared without regard to case.
+      def scvmm_network_match(fog_nics, nic_attrs)
+        potential = fog_nics
+        network_id = nic_attrs['vm_network_id'].presence
+        vlan_id = nic_attrs['vlan_id'].presence
+        potential = potential.select { |fn| fn.vm_network_id.to_s.casecmp(network_id.to_s).zero? } if network_id
+        potential = potential.select { |fn| fn.vlan_enabled && fn.vlan_id.to_s == vlan_id.to_s } if vlan_id
         potential.first
       end
     end

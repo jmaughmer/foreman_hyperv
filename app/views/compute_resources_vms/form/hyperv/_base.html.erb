@@ -1,21 +1,22 @@
+<%= javascript_include_tag('foreman_hyperv/interface_modal_select2.js', 'foreman_hyperv/volume_defaults.js') %>
 <% if compute_resource.scvmm_management? -%>
   <%# The SCVMM mode's placement surface: the control plane's fabric, not the
       endpoint's cluster. The direct body below stays byte-identical for direct
       resources — the SCVMM partials render only in SCVMM mode. -%>
   <%= render partial: 'compute_resources_vms/form/hyperv/base_scvmm', locals: local_assigns %>
 <% else -%>
+<%= javascript_include_tag("foreman_hyperv/compute_resource_common.js") %>
 <%= javascript_include_tag("foreman_hyperv/compute_resource_base.js") %>
 <%
+  f.object.load_display_summary! if !new_host && f.object.respond_to?(:load_display_summary!) && f.object.persisted?
   cluster_errors = []
   begin
     clusters = compute_resource.clusters.map(&:name)
     f.object.cluster_name = clusters.first if clusters.count == 1
-    computers = compute_resource.form_computers(f.object.cluster_name)
+    computers = new_host ? compute_resource.form_computers(f.object.cluster_name) : compute_resource.edit_form_computers(f.object.cluster_name)
     f.object.computer_name ||= computers.first&.name
   rescue StandardError => ex
-    # Any read failure rides the warning banner below: a WinRM flap, a
-    # refused node address, or the empty-listing flap answers degraded,
-    # never a 500 mid-form.
+    # The form still renders, with the error above it.
     clusters = []
     computers = []
 
@@ -23,24 +24,34 @@
   end
 -%>
 <% if clusters.any? -%>
-  <%# The cluster select also drives the disk placement select; core's nested route
-      answers cluster names, so the URL rides only the resource's own path. -%>
+  <%# The script reads the storage of the chosen cluster from this address. -%>
   <%= select_f f, :cluster_name, clusters, :to_s, :to_s, { include_blank: true }, label: _('Cluster'), disabled: !new_host, onchange: 'hypervClusterChange(this);', data: { hyperv_storage_domains_base_url: "#{api_compute_resource_path(compute_resource)}/available_clusters" } %>
   <% if computers.count > 1 -%>
-    <%# The switch-hosts endpoint URL rides the host select; the JS reads it off the element. -%>
     <%= select_f f, :computer_name, computers, :name, :name, {}, label: _('Computer Name'), disabled: !new_host, onchange: 'hypervHostChange(this);', data: { hyperv_switch_hosts_url: switch_hosts_api_compute_resource_path(compute_resource) } %>
   <% end -%>
-  <%# Create-only: failback is applied once, after the role add is proven. The edit
-      form leaves it alone; the Registration column shows the cluster's answer. -%>
+  <%
+    # Shown only at create and for a clustered machine: a disabled checkbox would still submit
+    # false and cause a change that is refused.
+    registration = new_host ? nil : compute_resource.vm_registration(f.object, with_owners: true)
+    clustered_context = registration&.state == :clustered
+    # The create form's box starts from the form object's own value (a
+    # compute profile may seed it); the edit form's box starts from the
+    # cluster's reported answer — the machine model carries no failback.
+    auto_failback_current =
+      if clustered_context
+        registration.auto_failback == true
+      else
+        Foreman::Cast.to_bool(f.object.auto_failback)
+      end
+  -%>
   <%= checkbox_f f, :auto_failback, { help_inline: _('After the machine joins the cluster, turn on automatic failback for it. The instance list shows what the cluster reports.'),
                                       label: _('Automatic failback'),
-                                      label_size: 'col-md-2' }, 'true', 'false' if new_host -%>
+                                      label_size: 'col-md-2',
+                                      checked: auto_failback_current }, 'true', 'false' if new_host || clustered_context -%>
   <%
-    # Preferred owners are edited on the EDIT form only (the create path has no role yet).
-    # A nil answer renders no control rather than a selection the page cannot claim to show;
-    # the current list pre-selects, and the options lead with the current owners in the
-    # cluster's priority order — a multi-select submits in DOM order, so the option order
-    # is the order an untouched save submits.
+    # Only on Edit Host, because a new machine has no role. Not shown when the owners are
+    # unknown. The current owners come first, in their order, because a browser submits the
+    # options in this order.
     preferred_owners = new_host ? nil : compute_resource.cluster_preferred_owners_for(f.object)
     node_names = preferred_owners.nil? ? nil : compute_resource.cluster_node_names
     owner_node_choices =
@@ -53,49 +64,17 @@
                    help_inline: _('Nodes the cluster may run this machine on. Leave the list empty to allow any node; the instance list shows what the cluster reports.') } -%>
   <% end -%>
 <% end -%>
-<% cluster_errors.each do |err| -%>
-<div class="alert alert-warning alert-dismissable">
-  <button type="button" class="close" data-dismiss="alert" aria-hidden="true">×</button>
-  <%# PSError carries the PowerShell detail in #info; Foreman errors already name
-      themselves in #message, so the suffix rides only what has it. -%>
-  <span class="pficon pficon-error-circle-o "></span> <span class="text"><%= err.message %><%= " (#{err.info})" if err.respond_to?(:info) %></span>
-</div>
-<% end -%>
+<%= render partial: 'compute_resources_vms/form/hyperv/errors', locals: { failures: cluster_errors } %>
 
-<%
-  firmware_type = compute_resource.firmware_type(f.object.foreman_firmware, f.object.secure_boot_enabled)
--%>
-<%= field(f, :foreman_firmware, :label => _('Firmware'), :label_help => _("Choose 'Automatic' to set the firmware based on the PXE loader of the host. If no PXE loader is selected, firmware defaults to BIOS."), :label_size => "col-md-2") do
-  compute_resource.firmware_types.collect do |type, name|
-    enabled = new_vm
-    enabled ||= firmware_type != 'bios' && type.to_s.start_with?('uefi')
-
-    radio_button_f f, :foreman_firmware, { :checked => (firmware_type == type), :disabled => !enabled, :value => type, :text => _(name) }
-  end.join(' ').html_safe
-end %>
+<%= render partial: 'compute_resources_vms/form/hyperv/firmware',
+           locals: { f: f, compute_resource: compute_resource, new_vm: new_vm } %>
 <%= checkbox_f f, :tpm_enabled, { help_inline: _('Add Virtual TPM module to the VM.'),
                                   label: _('Virtual TPM'),
                                   label_help: _('Only compatible with UEFI firmware.'),
                                   label_size: 'col-md-2' } %>
 <%= select_f f, :boot_device, hyperv_boot_devices, :first, :last, {}, label: _('Boot device'), label_help: _('Has effect only for network based provisioning'), class: 'col-md-2' if new_vm %>
-<%# Boot-disk provisioning: the generated ISO lands on one host-reported root and the
-    media mode picks the config image or the complete ISO. Blank rides the machine's own root. -%>
-<%= select_f f, :iso_upload_storage, compute_resource.bootdisk_storage_roots, :to_s, :to_s,
-             { include_blank: _('The storage the machine is placed on') },
-             label: _('Boot disk storage'), label_size: 'col-md-2',
-             help_inline: _('Has effect only for boot disk provisioning; the choices are the storage roots the host reports.') %>
-<%= select_f f, :bootdisk_mode, [['light', _('Small config image (the machine fetches its kernel)')],
-                                 ['full', _('Complete ISO image')]], :first, :last,
-             { include_blank: _('Complete ISO image (default)') },
-             label: _('Boot disk media'), label_size: 'col-md-2',
-             help_inline: _('Has effect only for boot disk provisioning.') %>
-
-<%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
-<%= byte_size_f f, :memory_startup, label: _('Memory (Startup)'), label_size: 'col-md-2' %>
-
-<%= checkbox_f f, :dynamic_memory_enabled, { label: _('Use Dynamic Memory'), onchange: 'hypervDynamicMemoryChange(this);' }, 'true', 'false' %>
-<%= byte_size_f f, :memory_maximum, class: 'col-md-2', label: _('Memory Maximum'), disabled: !f.object.dynamic_memory_enabled %>
-<%= byte_size_f f, :memory_minimum, class: 'col-md-2', label: _('Memory Minimum'), disabled: !f.object.dynamic_memory_enabled %>
+<%= render partial: 'compute_resources_vms/form/hyperv/boot_disk_and_memory',
+           locals: { f: f, compute_resource: compute_resource } %>
 
 <% checked = params[:host] && params[:host][:compute_attributes] && params[:host][:compute_attributes][:start] || '1' -%>
 <%= checkbox_f f, :start, { checked: (checked == '1'), help_inline: _("Power ON this machine"), label: _('Start'), label_size: "col-md-2"} if new_host && controller_name != "compute_attributes" %>

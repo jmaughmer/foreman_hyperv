@@ -3,19 +3,14 @@
 module FogExtensions
   module Hyperv
     module HardDrive
-      extend ActiveSupport::Concern
-
       # Survives the volume-assignment pass so placement validation can read it;
       # not a declared fog attribute, so it stays out of the composed request.
       attr_accessor :datastore
 
-      # The SCVMM disk shape rides the form rows as plain keys — the
-      # lifecycle's gate and the wire read them from the submitted
-      # compute_attributes, never from this object — so the accessors only
-      # let the form render against it. The same posture datastore rides:
-      # not declared fog attributes, so they stay out of the composed
-      # request.
-      attr_accessor :bus, :lun, :size
+      # The SCVMM form keeps MB input; expansion rounds up at the provider boundary.
+      def size_mb
+        size.to_f / 1.megabyte if size
+      end
 
       def size_bytes=(new_size)
         raise ArgumentError, _("Can't modify a physical disk") if disk
@@ -35,7 +30,11 @@ module FogExtensions
         vhd.basename = new_basename
       end
 
+      # SCVMM: only the size of an existing disk can change, so its id and size are all that is
+      # compared.
       def compute_attributes
+        return attributes.slice(:id, :size) if service&.scvmm?
+
         attributes
           .slice(:id)
           .merge(

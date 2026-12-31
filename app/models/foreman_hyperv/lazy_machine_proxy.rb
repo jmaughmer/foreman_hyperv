@@ -17,18 +17,15 @@ module ForemanHyperv
     end
     alias identity id
 
-    # Capability checks answer from the model class, never from a read:
-    # respond_to? — and the present?/blank? built on it — must not dial the
-    # machine the proxy stands in for. The plugin's fog extensions ride the
-    # Server class's own ancestor chain (the engine prepends them), so their
-    # methods count too.
+    # Answered from the model class: respond_to? and present? must not read the machine.
     def respond_to_missing?(method_name, include_private = false)
       Fog::Hyperv::Compute::Server.public_method_defined?(method_name) || super
     end
 
     # Ruby 3 keeps keywords separate from positional hashes: a *args-only
-    # proxy folds vm.teardown(delete_vhd_paths:, underlying:) into one
-    # positional Hash, and fog's keywords-only teardown answers ArgumentError.
+    # proxy folds vm.teardown(delete_vhd_paths:, underlying:,
+    # remove_cluster_role:) into one positional Hash, and fog's
+    # keywords-only teardown answers ArgumentError.
     def method_missing(method_name, ...)
       if real_vm.respond_to?(method_name)
         real_vm.public_send(method_name, ...)

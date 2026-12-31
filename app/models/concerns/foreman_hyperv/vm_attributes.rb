@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The VM attribute builders core and the forms call: the new-machine and
-  # new-volume constructors, the instance defaults, the compute-attribute
-  # projection, and the two nested-attribute setters.
+  # VM attribute builders called by core and forms: constructors, defaults, attribute projection, nested setters.
   module VMAttributes
-    extend ActiveSupport::Concern
+    MEMORY_BOUNDS_REFUSAL =
+      N_('Dynamic memory needs the startup memory between its minimum and maximum (%{minimum} MB .. ' \
+         '%{maximum} MB); the machine\'s startup memory is %{startup} MB. Nothing was changed.')
 
     def new_interface(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :nic)
@@ -14,11 +14,18 @@ module ForemanHyperv
 
     def new_volume(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :hdd)
-      # Work on our own copy: the caller's hash is never mutated, and string
-      # keys become the symbols the splat below requires.
+      # Work on our own copy; string keys become symbols for the splat below.
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       basename = attr.delete(:basename) { 'Disk' }
       size = attr.delete(:size)
+      attr[:disk_type] = 'Dynamic' if attr[:disk_type].blank?
+
+      # SCVMM disk rows pre-fill first-disk shape (bus 0, lun 0, name from file); explicit values win.
+      if scvmm_management?
+        attr[:name] = basename if attr[:name].blank?
+        attr[:bus] = 0 if attr[:bus].blank?
+        attr[:lun] = 0 if attr[:lun].blank?
+      end
 
       vhd = client.vhds.new({ basename: basename, size: size }.compact)
       Fog::Hyperv::Compute::HardDrive.new vhd: vhd, **attr
@@ -33,22 +40,35 @@ module ForemanHyperv
       )
     end
 
+    # Core's host_interfaces_attrs omits nic.mac, so user-typed MACs would never reach create_vm.
+    def host_interfaces_attrs(host)
+      host.interfaces.select(&:physical?).each.with_index.each_with_object({}) do |(nic, index), hash|
+        attrs = nic.compute_attributes.merge(ip: nic.ip, ip6: nic.ip6)
+        attrs[scvmm_management? ? :registered_mac : :mac] = nic.mac if nic.mac.present?
+        hash[index.to_s] = attrs
+      end
+    end
+
     def vm_compute_attributes(vm)
+      # Hydrate collections once so change detection sees current disks and NICs.
+      vm.load_display_summary!
       attr = super.slice(
         :computer_name, :name, :generation,
         :dynamic_memory_enabled,
+        :highly_available, :host_cluster_name,
         :memory_maximum, :memory_minimum, :memory_startup,
         :notes, :processor_count,
-        # The rows core's change-detect compares against the submission:
-        # without them a VLAN switch or a resize never schedules the update
-        # that writes it, because there is nothing on the old side to
-        # compare against.
         :volumes_attributes, :interfaces_attributes
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
-      # The current preferred-owners list, when it can be honestly offered.
-      owners = cluster_preferred_owners_for(vm)
+      # nil means the role did not say; the SCVMM form has no failback field.
+      registration = scvmm_management? ? nil : vm_registration(vm, with_owners: true)
+      attr[:auto_failback] = registration.auto_failback if registration&.state == :clustered
+      # The folder that SCVMM chose, for the locked field of the edit form.
+      attr[:placement_path] = vm.path if scvmm_management? && vm.path.present?
+      # SCVMM reads owners from the machine's own row; the cluster role listing is the direct mechanism.
+      owners = scvmm_management? ? vm.preferred_owners : cluster_preferred_owners_for(vm)
       attr[:preferred_owners] = owners if owners
 
       attr
@@ -65,11 +85,10 @@ module ForemanHyperv
     def set_vm_interfaces_attributes(vm, vm_attrs)
       interfaces = vm.interfaces || []
       vm_attrs[:interfaces_attributes] = interfaces.each_with_index.to_h do |interface, index|
-        # Nested — the shape the form submits: the provider's keys ride
-        # under compute_attributes, where change-detect compares them
-        # against the submission's own nested block. The MAC is structural
-        # — the compute form never edits it — so it stays out of the row.
-        [index.to_s, { compute_attributes: interface.compute_attributes }]
+        # The same nesting as a submitted form, because the two are compared.
+        row = { compute_attributes: interface.compute_attributes }
+        row[:mac] = FogExtensions::Hyperv::NetworkAdapter.normalize_mac(interface.mac_address)
+        [index.to_s, row]
       end
       vm_attrs
     end
@@ -84,6 +103,17 @@ module ForemanHyperv
       return unless Foreman::Cast.to_bool(attr[:dynamic_memory_enabled])
       raise Foreman::Exception, _('VM lacks memory minimum') unless attr[:memory_minimum].to_i.positive?
       raise Foreman::Exception, _('VM lacks memory maximum') unless attr[:memory_maximum].to_i.positive?
+
+      refuse_memory_out_of_bounds!(attr[:memory_startup], attr[:memory_minimum], attr[:memory_maximum])
+    end
+
+    # Hyper-V and SCVMM both refuse a startup memory outside the limits, after other changes are already made.
+    def refuse_memory_out_of_bounds!(startup, minimum, maximum)
+      startup, minimum, maximum = [startup, minimum, maximum].map { |bytes| bytes.to_i / 1.megabyte }
+      return if startup.between?(minimum, maximum)
+
+      raise ForemanHyperv::OperationRefused,
+            format(_(MEMORY_BOUNDS_REFUSAL), minimum: minimum, maximum: maximum, startup: startup)
     end
   end
 end

@@ -110,11 +110,13 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     end
 
     # Fog::Hyperv::Compute::Server#teardown takes ONLY keyword arguments
-    # (delete_vhd_paths:, underlying:); a proxy that folds them into a
-    # positional hash dies as ArgumentError "given 1, expected 0" — a host
-    # delete destroyed through a cluster-routed machine raised exactly that.
-    def teardown(delete_vhd_paths: [], underlying: false)
-      @teardowns << { delete_vhd_paths: delete_vhd_paths, underlying: underlying }
+    # (delete_vhd_paths:, underlying:, remove_cluster_role:); a proxy that
+    # folds them into a positional hash dies as ArgumentError "given 1,
+    # expected 0" — a host delete destroyed through a cluster-routed machine
+    # raised exactly that.
+    def teardown(delete_vhd_paths: [], underlying: false, remove_cluster_role: false)
+      @teardowns << { delete_vhd_paths: delete_vhd_paths, underlying: underlying,
+                      remove_cluster_role: remove_cluster_role }
       true
     end
   end
@@ -128,12 +130,12 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     @cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: CR_URL, user: 'u', password: 'p')
     @cr.stubs(:id).returns(7)
     @cr.stubs(:client).returns(@endpoint)
-    @cr.stubs(:bootdisk_ticket).returns(nil)
+    @cr.stubs(:bootdisk_ride).returns(stub(active?: nil, abandon: nil, read_file: nil, machine_proxy: nil))
     # The default route is the discovered-address arm: node2 is neither the
     # endpoint's own node nor overridden, and its client-role address is the
     # one the discovery would answer.
     @cr.stubs(:client_for_node).returns(@node_client)
-    @cr.stubs(:discover_node_address).with(NODE2).returns(DISCOVERED_IP)
+    @cr.node_routing.stubs(:discovered_address).with(NODE2).returns(DISCOVERED_IP)
   end
 
   teardown do
@@ -158,6 +160,20 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
                  'the Virt constructor window is the whole budget: the finder must answer without a call'
     assert_empty @node_servers.calls
     refute machine.nil?, 'a machine is never the NotFound the endpoint answered'
+  end
+
+  # The status window is a different span: the Hosts-page badge's timeout,
+  # whose budget the fleet snapshot spends for the WHOLE page — so the finder
+  # answers the window's stand-in there, ahead of the warm route (which stays
+  # the Virt constructor's answer).
+  def test_the_status_window_answers_the_power_stand_in_ahead_of_the_warm_route
+    warm
+
+    machine = ForemanHyperv::StatusWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
+
+    assert_kind_of ForemanHyperv::StatusMachine, machine
+    assert_empty @servers.calls, 'the stand-in answers from the window, never from a dial'
+    assert_empty @node_servers.calls
   end
 
   # Outside the constructor there is no Timeout to dodge: every other caller
@@ -212,7 +228,9 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
   def test_the_ride_claim_outranks_the_cached_route
     warm
-    @cr.stubs(:bootdisk_ticket).returns({ 'node' => 'NODE2' })
+    ride = stub(active?: { 'node' => 'NODE2' })
+    ride.stubs(:machine_proxy).with(VM_GUID).returns(ForemanHyperv::BootdiskRideMachine.new(@cr, VM_GUID))
+    @cr.stubs(:bootdisk_ride).returns(ride)
 
     assert_kind_of ForemanHyperv::BootdiskRideMachine, @cr.find_vm_by_uuid(VM_GUID)
   end
@@ -270,7 +288,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
   # from discovery; that is a stale route too, not a verdict on the machine.
   def test_a_node_that_no_longer_resolves_is_answered_as_a_stale_route
     warm
-    @cr.stubs(:discover_node_address).with(NODE2)
+    @cr.node_routing.stubs(:discovered_address).with(NODE2)
        .raises(ForemanHyperv::OperationRefused.new('the cluster answered no client-role address'))
     rerouted = VmDouble.new(state: :Off)
     @cr.stubs(:vm_from_cluster_owner).returns(rerouted)
@@ -297,7 +315,8 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
     machine = ForemanHyperv::PowerWindow.open { @cr.find_vm_by_uuid(VM_GUID) }
 
     assert_equal true, machine.teardown(delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true)
-    assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true }], @vm.teardowns,
+    assert_equal [{ delete_vhd_paths: ['C:\vhd1.vhdx'], underlying: true, remove_cluster_role: false }],
+                 @vm.teardowns,
                  'Ruby 3 keeps keywords and positional hashes apart: fog teardown accepts only ' \
                  'keywords, and a proxy that folds them over dies mid-destroy'
   end
@@ -334,9 +353,9 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
                                             hyperv_node_overrides: "node2 = #{OVERRIDE_HOST}:5986")
     override_cr.stubs(:id).returns(7)
     override_cr.stubs(:client).returns(@endpoint)
-    override_cr.stubs(:bootdisk_ticket).returns(nil)
+    override_cr.stubs(:bootdisk_ride).returns(stub(active?: nil, abandon: nil, read_file: nil, machine_proxy: nil))
     override_cr.stubs(:client_for_node).returns(@node_client)
-    override_cr.expects(:discover_node_address).never
+    override_cr.node_routing.expects(:discovered_address).never
 
     assert_kind_of VmDouble, override_cr.send(:vm_from_cluster_owner, VM_GUID)
     assert_equal NODE2, override_cr.cluster_route_identity(VM_GUID)
@@ -382,7 +401,7 @@ class HypervClusterRoutedMachineTest < ActiveSupport::TestCase
 
     assert_nil @cr.cluster_route_identity(VM_GUID)
     refute_kind_of ForemanHyperv::ClusterRoutedMachine, @cr.find_vm_by_uuid(VM_GUID)
-    assert_equal [{ delete_vhd_paths: [], underlying: false }], @vm.teardowns,
+    assert_equal [{ delete_vhd_paths: [], underlying: false, remove_cluster_role: false }], @vm.teardowns,
                  'the destroy ran exactly one routed teardown before dropping the route'
   end
 end
