@@ -34,6 +34,12 @@ module ForemanHyperv
          'refused rather than auto-stopping it. Stop the machine, then edit it.')
     TPM_GENERATION_REFUSAL =
       N_('TPM requires Generation 2 (UEFI); the requested change was refused and nothing was changed.')
+    TPM_HOST_REFUSAL =
+      N_('Virtual TPM is not supported on %{value} (%{reason}). Nothing was asked of the SCVMM server ' \
+         'and nothing was changed.')
+    TPM_SCOPE_REFUSAL =
+      N_('No host in %{value} supports virtual TPM (requires Hyper-V 10.0+ with passing attestation). ' \
+         'Nothing was asked of the SCVMM server and nothing was changed.')
 
     # The form's three-state ask (blank is Automatic): nil for the absent
     # form, the boolean for a named one.
@@ -109,6 +115,43 @@ module ForemanHyperv
       return if generation.to_s == '2' || generation.to_s.casecmp('uefi').zero?
 
       raise ForemanHyperv::OperationRefused, _(TPM_GENERATION_REFUSAL)
+    end
+
+    # Checks that the named host (or at least one host in the chosen scope) can host a vTPM.
+    def scvmm_validate_tpm_hosts!(attr)
+      host = attr[:vm_host].presence && scvmm_find_fabric(scvmm_hosts, :hosts, attr[:vm_host])
+      if host
+        reason = scvmm_host_tpm_ineligible_reason(host)
+        return unless reason
+
+        raise ForemanHyperv::OperationRefused,
+              format(_(TPM_HOST_REFUSAL), value: ForemanHyperv::Text.sanitize(host[:name].to_s), reason: reason)
+      elsif attr[:cloud_id].present? || attr[:host_group_id].present?
+        hosts = scvmm_scope_hosts(attr)
+        return if hosts.empty? || hosts.any? { |row| scvmm_host_tpm_ineligible_reason(row).nil? }
+
+        scope = attr[:cloud_id].presence || attr[:host_group_id]
+        raise ForemanHyperv::OperationRefused,
+              format(_(TPM_SCOPE_REFUSAL), value: ForemanHyperv::Text.sanitize(scope.to_s))
+      end
+    end
+
+    # Returns nil when the host supports vTPM (or does not report capability fields),
+    # or a short operator-facing reason when the host cannot host a vTPM.
+    def scvmm_host_tpm_ineligible_reason(host)
+      platform = host[:virtualization_platform].to_s.strip
+      return "virtualization platform #{platform} is not Hyper-V" if platform.present? && !platform.casecmp?('hyperv')
+
+      version = host[:hyper_v_version].to_s.strip
+      return "Hyper-V version #{version} is below 10.0" if version.present? && version.split('.').first.to_i < 10
+
+      status = host[:attestation_status].to_s.strip
+      return "host attestation status is #{status}" if status.casecmp?('failed')
+
+      state = host[:attestation_state].to_s.strip
+      return "host attestation state is #{state}" if %w[notsupported invalid].include?(state.downcase)
+
+      nil
     end
 
     # The whole-MB conversion the wire's own parameter names carry (the rows

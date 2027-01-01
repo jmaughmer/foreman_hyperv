@@ -131,6 +131,7 @@ module ForemanHyperv
       else
         scvmm_refuse_tpm_generation!(attr[:generation])
       end
+      scvmm_validate_tpm_hosts!(attr)
     end
 
     # Once the wire runs, a transport failure is indeterminate rather than a refusal.

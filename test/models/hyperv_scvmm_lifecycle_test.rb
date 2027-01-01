@@ -456,6 +456,42 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal false, cr.client.last_kwargs(:new_scvmm_vm)[:tpm_enabled]
   end
 
+  def test_tpm_create_refuses_ineligible_scvmm_host_before_the_wire
+    cases = [
+      [{ hyper_v_version: '6.3.9600', virtualization_platform: 'HyperV', attestation_status: 'Passed' }, 'below 10.0'],
+      [{ hyper_v_version: '10.0.26100', virtualization_platform: 'HyperV', attestation_status: 'Failed' }, 'Failed'],
+      [{ hyper_v_version: '10.0.26100', virtualization_platform: 'VMwareESX' }, 'not Hyper-V']
+    ]
+    cases.each do |host_attrs, expected|
+      cr = build_scvmm_cr
+      cr.stubs(:scvmm_hosts).returns([{ id: 'h-1', name: 'old-hv.example.com' }.merge(host_attrs)])
+      cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+      error = assert_raises(ForemanHyperv::OperationRefused, expected) do
+        cr.create_vm(create_attrs(vm_host: 'old-hv.example.com', generation: 2, tpm_enabled: true))
+      end
+
+      assert_includes error.message, expected
+      assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+    end
+  end
+
+  def test_tpm_create_refuses_scope_when_no_host_supports_tpm
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_clouds).returns([cloud_row.merge(host_group_ids: [GROUP_ID])])
+    cr.stubs(:scvmm_hosts).returns(
+      [{ id: 'h-1', name: 'old-hv.example.com', host_group_id: GROUP_ID,
+         hyper_v_version: '6.3.9600', virtualization_platform: 'HyperV' }]
+    )
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.create_vm(create_attrs(cloud_id: CLOUD_ID, generation: 2, tpm_enabled: true))
+    end
+
+    assert_includes error.message, 'supports virtual TPM'
+    assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+  end
+
   # The create gate reads NIC intent nested; a hand-built FLAT row key would
   # drop silently. The refusal names the key AND the nesting it belongs under —
   # SCVMM carries these keys, just not at the top level.
