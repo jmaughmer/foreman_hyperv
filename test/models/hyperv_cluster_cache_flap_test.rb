@@ -368,7 +368,10 @@ class HypervClusterCacheFlapTest < ActiveSupport::TestCase
       assert_empty cluster_writes(writes),
                    'the failed read writes NOTHING (base wrote its fold [] under the key)'
 
-      recovered = cr.clusters
+      assert_equal [], cr.clusters, 'the same page does not ask again'
+      assert_equal 2, fog.listing_calls
+
+      recovered = build_persisted_cr(fog).clusters
       assert_equal ['mock-cluster'], recovered.pluck(:name),
                    'the failed read left nothing behind: the next request reads the truth, ' \
                    'where base served its cached [] for the whole TTL'
