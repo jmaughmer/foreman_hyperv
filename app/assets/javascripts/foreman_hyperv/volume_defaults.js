@@ -93,8 +93,7 @@ function hypervEnsureAddVolumeButton() {
   var container = document.querySelector('#storage_volumes .children_fields');
   if (!container) { return; }
   if (!container.querySelector('.volumes_fields_template')) { return; }
-  if (document.querySelector('#storage_volumes a.add_nested_fields[data-association="volumes"]') ||
-      container.querySelector('a.add_nested_fields[data-association="volumes"]')) { return; }
+  if (document.querySelector('#storage_volumes a.add_nested_fields[data-association="volumes"]')) { return; }
 
   var t = typeof __ === 'function' ? __ : function (s) { return s; };
   var link = document.createElement('a');

@@ -26,13 +26,17 @@ module ForemanHyperv
       refs = rows.filter_map { |row| row[:mac_address_pool] }.uniq
       return [] if refs.empty?
 
-      macs = Nic::Base.where.not(mac: [nil, '']).pluck(:mac).uniq.filter_map do |mac|
+      rel = Nic::Base.where.not(mac: [nil, ''])
+      macs = (rel.respond_to?(:distinct) ? rel.distinct : rel).pluck(:mac).uniq.filter_map do |mac|
         FogExtensions::Hyperv::NetworkAdapter.normalize_mac(mac)
       end
       ranges = refs.map { |ref| pool_range(ref) }
       return macs if ranges.any?(&:nil?)
 
-      macs.select { |mac| ranges.any? { |range| range.cover?(mac.delete(':').hex) } }
+      macs.select do |mac|
+        address = mac.delete(':').hex
+        ranges.any? { |range| range.cover?(address) }
+      end
     end
 
     # The best pool for the placement of this create, or nil when no pool is usable.

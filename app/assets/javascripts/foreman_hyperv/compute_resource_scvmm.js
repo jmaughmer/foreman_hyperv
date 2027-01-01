@@ -11,6 +11,7 @@ var hypervScvmmFabricPending = null;
 
 function hypervScvmmFabric(url, done) {
   if (!url) { done(null); return; }
+  url = hypervScvmmFabricUrl(url);
   if (hypervScvmmFabricCache && hypervScvmmFabricCache.url === url) {
     done(hypervScvmmFabricCache.info);
     return;
@@ -40,6 +41,10 @@ function hypervScvmmFabric(url, done) {
     });
   }
   hypervScvmmFabricPending.queue.push(done);
+}
+
+function hypervScvmmFabricUrl(url) {
+  return url + (url.indexOf('?') === -1 ? '?' : '&') + 'sections=vm_networks,vm_subnets,ip_pools';
 }
 
 // The row's container: the NIC/disk row, or the bare form when a control
@@ -103,12 +108,16 @@ function hypervScvmmTemplateChange(item) {
 
   var form = $(item).closest('form');
   var value = String($(item).val() || '');
-  var meta = {};
-  try {
-    meta = JSON.parse(item.getAttribute('data-template-meta') || '{}') || {};
-  } catch (e) {
-    meta = {};
+  var raw = item.getAttribute('data-template-meta') || '{}';
+  if (item._hypervTemplateMetaRaw !== raw) {
+    try {
+      item._hypervTemplateMeta = JSON.parse(raw) || {};
+    } catch (e) {
+      item._hypervTemplateMeta = {};
+    }
+    item._hypervTemplateMetaRaw = raw;
   }
+  var meta = item._hypervTemplateMeta || {};
   var hint = form.find('#hyperv_scvmm_template_hint');
   var template = meta[value];
   if (hint.length) {
@@ -230,6 +239,8 @@ $(document).ready(function () {
     if (String($(this).val() || '') !== '') { hypervScvmmNetworkChange(this); }
   });
   $('select[name$="[vm_subnet_id]"]').each(function () {
+    var network = $(this).closest('.removable-item').find('select[name$="[vm_network_id]"]');
+    if (network.length && String(network.val() || '') !== '') { return; }
     if (String($(this).val() || '') !== '') { hypervScvmmSubnetChange(this); }
   });
   $('select[name$="[ipv4_address_type]"]').each(function () { hypervScvmmAddressTypeChange(this, 'ipv4'); });

@@ -45,10 +45,19 @@ module ForemanHyperv
     # read — write nothing". Never crosses a public boundary.
     class ClustersUnread < StandardError; end
 
-    # A failed read answers an empty list and caches nothing. The key holds the connection
-    # fingerprint, so an edited connection reads live.
+    # A failed read answers an empty list and caches nothing. The request memo and the shared
+    # cache both hold the connection fingerprint, so an edited connection reads live.
     def clusters
-      client.clusters.load(
+      fingerprint = connection_fingerprint
+      if @clusters_cache_fp != fingerprint
+        @clusters_cache_fp = fingerprint
+        @clusters_cache = nil
+        @clusters_failed = false
+      end
+      return @clusters_cache if @clusters_cache
+      return client.clusters.load([]) if @clusters_failed
+
+      @clusters_cache = client.clusters.load(
         cache.cache(clusters_cache_key) do
           listed = _clusters
           raise ClustersUnread if listed.nil?
@@ -57,6 +66,7 @@ module ForemanHyperv
         end
       )
     rescue ClustersUnread
+      @clusters_failed = true
       client.clusters.load([])
     end
 
@@ -98,9 +108,14 @@ module ForemanHyperv
     end
 
     # The deprecated route names no cluster, so it looks in all of them.
-    def storage_domain(name)
-      clusters.flat_map { |cluster| available_storage_domains(cluster.id) }
-              .detect { |domain| domain.id == name || domain.name == name }
+    def direct_storage_domain(name)
+      clusters.each do |cluster|
+        domain = available_storage_domains(cluster.id).detect do |candidate|
+          candidate.id == name || candidate.name == name
+        end
+        return domain if domain
+      end
+      nil
     end
 
     # The cluster of the endpoint, or nil for a stand-alone host. Remembered per instance, so a
@@ -118,6 +133,8 @@ module ForemanHyperv
 
     # The node names, from the cached list when there is one. nil when they cannot be read.
     def cluster_node_names
+      return nil unless cluster_endpoint?
+
       cluster = endpoint_cluster
       nodes = cluster ? cached_cluster_nodes(cluster) : client.cluster_nodes
       names = Array(nodes).map { |node| node.name.to_s.strip }.reject(&:empty?).sort

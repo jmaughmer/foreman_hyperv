@@ -15,14 +15,13 @@ module ForemanHyperv
 
     private
 
-    # The MACs of one machine. When the read of its node failed this is nil, and the machine is
-    # read by itself.
+    # The MACs of one machine. A failed batch read answers no association for this request.
     def associate_macs_for(vm)
       node = vm.computer_name.to_s.downcase
       by_node = (@associate_macs_by_node ||= {})
       by_node[node] = node_adapter_macs(vm) unless by_node.key?(node)
       macs = by_node[node]
-      return vm.network_adapters.filter_map(&:mac) if macs.nil?
+      return [] if macs.nil?
 
       macs[vm.id.to_s.downcase] || []
     end

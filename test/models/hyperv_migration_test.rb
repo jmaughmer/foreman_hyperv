@@ -3,6 +3,16 @@
 require 'test_helper'
 require 'active_support/test_case'
 
+ENV['RAILS_ENV'] = 'test'
+unless defined?(FOREMAN_BOOT)
+  FOREMAN_BOOT = [
+    File.expand_path('../../config/environment.rb', __dir__),
+    File.expand_path('../../../config/environment.rb', __dir__),
+    File.expand_path('../../../../config/environment.rb', __dir__)
+  ].find { |path| File.exist?(path) }
+end
+require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
+
 class HypervMigrationTest < ActiveSupport::TestCase
   VM_ID = '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b'
   SCVMM_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
@@ -177,5 +187,24 @@ class HypervMigrationTest < ActiveSupport::TestCase
     assert_raises(ForemanHyperv::UnsafeIdentifier) { cr.migrate_vm('not-a-guid', destination_host: 'NODE2') }
     assert_raises(ForemanHyperv::UnsafeIdentifier) { cr.attach_vm_iso('not-a-guid', 'C:\\ISO\\drivers.iso') }
     assert_raises(ForemanHyperv::UnsafeIdentifier) { cr.eject_vm_iso('not-a-guid') }
+  end
+
+  def test_vm_migrate_action_delegates_to_migrate_vm
+    skip 'Needs a booted Foreman (rake test:plugins)' unless FOREMAN_BOOT || (defined?(Rails) && Rails.application)
+    assert ForemanHyperv.const_defined?(:VMMigrate)
+
+    calls = []
+    resource = Object.new
+    resource.define_singleton_method(:migrate_vm) do |uuid, destination_host:, path:|
+      calls << [uuid, destination_host, path]
+    end
+    ::ComputeResource.stubs(:find).with(7).returns(resource)
+    action = ForemanHyperv::VMMigrate.allocate
+    action.stubs(:input).returns(compute_resource_id: 7, vm_uuid: VM_ID,
+                                 destination_host: 'NODE2', placement_path: nil)
+
+    action.run
+
+    assert_equal [[VM_ID, 'NODE2', nil]], calls
   end
 end

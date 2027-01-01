@@ -19,6 +19,9 @@ module ForemanHyperv
     param :fresh, :bool,
           desc: N_('Read the fabric live instead of from the cache.'),
           allow_nil: true
+    param :sections, String,
+          desc: N_('Comma-separated fabric sections to return.'),
+          allow_nil: true
 
     def scvmm_fabric
       unless @compute_resource.is_a?(ForemanHyperv::Hyperv) && @compute_resource.scvmm_management?
@@ -37,7 +40,14 @@ module ForemanHyperv
     # 422 itself, so the caller renders nothing over it. A fabric that did not
     # answer is the wrong request answered, never a 500 mid-render.
     def read_scvmm_fabric
-      @scvmm_fabric = @compute_resource.scvmm_fabric(fresh: Foreman::Cast.to_bool(params[:fresh]))
+      fresh = Foreman::Cast.to_bool(params[:fresh])
+      sections = requested_scvmm_fabric_sections
+      @scvmm_fabric = if sections && !fresh
+                        sections.index_with { |section| @compute_resource.scvmm_fabric_section(section) }
+                      else
+                        fabric = @compute_resource.scvmm_fabric(fresh: fresh)
+                        sections ? fabric.slice(*sections) : fabric
+                      end
     rescue StandardError => e
       detail = ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
       Rails.logger.warn "The SCVMM fabric for #{@compute_resource.name} could not be read: " \
@@ -45,6 +55,16 @@ module ForemanHyperv
       message = format(_('%{name} did not answer its SCVMM fabric.'), name: @compute_resource.name)
       render_error :custom_error, status: :unprocessable_entity, locals: { message: message }
       nil
+    end
+
+    # The requested sections, or nil for the full fabric. Unknown names are
+    # ignored so a stale client cannot ask for an unexpected key.
+    def requested_scvmm_fabric_sections
+      return if params[:sections].blank?
+
+      allowed = Fog::Hyperv::Utils::Scvmm::SECTIONS.map(&:to_s)
+      requested = params[:sections].to_s.split(',').map(&:strip).reject(&:empty?).map(&:to_sym)
+      requested.select { |section| allowed.include?(section.to_s) }
     end
 
     # Two honest refusals: another provider's resource, and this provider's

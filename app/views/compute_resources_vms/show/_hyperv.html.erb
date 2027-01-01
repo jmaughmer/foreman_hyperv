@@ -176,22 +176,24 @@
   </table>
 </div>
 
-<% targets = @compute_resource.migration_target_hosts(@vm) -%>
-<% if targets.any? && authorized_for(controller: 'compute_resources_vms', action: 'power', auth_object: @compute_resource) -%>
-  <div class="col-md-12">
-    <%= form_tag migrate_vm_path(compute_resource_id: @compute_resource, id: @vm.identity),
-                 method: :post, class: 'form-inline', style: 'margin-bottom: 10px;' do %>
-      <div class="form-group">
-        <%= label_tag :destination_host, _('Destination host') %>
-        <%= select_tag :destination_host, options_for_select(targets), class: 'form-control input-sm' %>
-      </div>
-      <div class="form-group">
-        <%= text_field_tag :placement_path, nil, placeholder: _('Placement path (optional)'),
-                           class: 'form-control input-sm' %>
-      </div>
-      <%= submit_tag _('Live migration'), class: 'btn btn-default btn-sm' %>
-    <% end %>
-  </div>
+<% if authorized_for(controller: 'compute_resources_vms', action: 'power', auth_object: @compute_resource) -%>
+  <% targets = @compute_resource.migration_target_hosts(@vm) -%>
+  <% if targets.any? -%>
+    <div class="col-md-12">
+      <%= form_tag migrate_vm_path(compute_resource_id: @compute_resource, id: @vm.identity),
+                   method: :post, class: 'form-inline', style: 'margin-bottom: 10px;' do %>
+        <div class="form-group">
+          <%= label_tag :destination_host, _('Destination host') %>
+          <%= select_tag :destination_host, options_for_select(targets), class: 'form-control input-sm' %>
+        </div>
+        <div class="form-group">
+          <%= text_field_tag :placement_path, nil, placeholder: _('Placement path (optional)'),
+                             class: 'form-control input-sm' %>
+        </div>
+        <%= submit_tag _('Live migration'), class: 'btn btn-default btn-sm' %>
+      <% end %>
+    </div>
+  <% end -%>
 <% end -%>
 
 <% if !scvmm && authorized_for(controller: 'compute_resources_vms', action: 'power', auth_object: @compute_resource) -%>

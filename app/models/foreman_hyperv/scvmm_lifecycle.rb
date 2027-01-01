@@ -39,7 +39,7 @@ module ForemanHyperv
     end
 
     def scvmm_nics
-      ForemanHyperv::ScvmmNics.new(self)
+      @scvmm_nics ||= ForemanHyperv::ScvmmNics.new(self)
     end
 
     protected

@@ -6,9 +6,22 @@ module ForemanHyperv
     before_action :find_compute_resource
 
     def create
-      vm = @compute_resource.migrate_vm(params[:id], destination_host: params[:destination_host],
-                                                     path: params[:placement_path])
-      success format(_('%{vm} was migrated.'), vm: vm.name)
+      ForemanHyperv::InputValidation.validate_id!(params[:id])
+      if params[:destination_host].blank?
+        raise ForemanHyperv::OperationRefused, _('A destination host is required for migration.')
+      end
+
+      if defined?(::ForemanTasks)
+        ::ForemanTasks.async_task(ForemanHyperv::VMMigrate, @compute_resource.id,
+                                  params[:id], params[:destination_host],
+                                  params[:placement_path].presence)
+        success format(_('Migration to %{host} was queued.'),
+                       host: ForemanHyperv::Text.sanitize(params[:destination_host]))
+      else
+        vm = @compute_resource.migrate_vm(params[:id], destination_host: params[:destination_host],
+                                                       path: params[:placement_path])
+        success format(_('%{vm} was migrated.'), vm: vm.name)
+      end
       redirect_to_machine
     rescue ActiveRecord::RecordNotFound, ForemanHyperv::UnsafeIdentifier
       not_found

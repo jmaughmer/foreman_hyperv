@@ -49,7 +49,7 @@ module ForemanHyperv
     # names itself in the log: a silent empty answering for a section the
     # answer never carried masks a fabric mismatch downstream.
     def scvmm_fabric_section(section)
-      scvmm_fabric.fetch(section) do
+      scvmm_fabric_group(FAST_SECTIONS.include?(section) ? :fast : :slow).fetch(section) do
         logger.warn "Hyperv #{name}: the SCVMM fabric answer named no #{section} section; " \
                     'it decoded to the empty default'
         section == :server ? {} : []
@@ -146,8 +146,7 @@ module ForemanHyperv
       cluster_id = host[:host_cluster_id].to_s
       return nil if cluster_id.empty?
 
-      cluster = scvmm_clusters.find { |c| c[:id].to_s.casecmp(cluster_id).zero? }
-      cluster&.fetch(:name, nil).presence
+      scvmm_clusters_by_id[cluster_id.downcase]&.fetch(:name, nil).presence
     rescue StandardError
       nil
     end
@@ -167,7 +166,31 @@ module ForemanHyperv
       scvmm_fabric_write(group, data, scope: pinned_scope)
     end
 
+    # One group for a typed section read; the whole-fabric readers keep their own merge path.
+    def scvmm_fabric_group(group)
+      @scvmm_fabric_groups ||= {}
+      return @scvmm_fabric_groups[group] if @scvmm_fabric_groups.key?(group)
+
+      entry = scvmm_fabric_group_read(group)
+      @scvmm_fabric_groups[group] = if entry
+                                      entry.fetch(:data)
+                                    else
+                                      client.get_scvmm_fabric(sections: scvmm_fabric_sections(group))
+                                    end
+    end
+
+    # The deprecated route searches the fabric's unscoped storage domains.
+    def scvmm_storage_domain(name)
+      scvmm_available_storage_domains(nil).detect do |domain|
+        domain.id == name || domain.name == name
+      end
+    end
+
     private
+
+    def scvmm_clusters_by_id
+      @scvmm_clusters_by_id ||= scvmm_clusters.index_by { |cluster| cluster[:id].to_s.downcase }
+    end
 
     # The read path: both groups cached — serve the merge and revalidate what
     # aged; one group cold — read that group's sections live once; both cold —
@@ -320,9 +343,11 @@ module ForemanHyperv
     end
 
     def scvmm_available_clusters
-      hosts = scvmm_hosts
+      hosts_by_cluster = scvmm_hosts.each_with_object(Hash.new(0)) do |host, counts|
+        counts[host[:host_cluster_id].to_s] += 1
+      end
       scvmm_clusters.map do |cluster|
-        count = hosts.count { |host| host[:host_cluster_id].to_s == cluster[:id].to_s }
+        count = hosts_by_cluster[cluster[:id].to_s]
         ClusterInventory::ApiCluster.new(cluster[:name], cluster[:id], nil, nil, count)
       end
     rescue StandardError => e
@@ -335,9 +360,8 @@ module ForemanHyperv
       if cluster_id.present?
         cluster = scvmm_find(scvmm_clusters, cluster_id)
         if cluster
-          group_ids = scvmm_hosts.select { |host| host[:host_cluster_id].to_s == cluster[:id].to_s }
-                                 .map { |host| host[:host_group_id].to_s.downcase }
-          networks = networks.select { |network| scvmm_network_in_scope?(network, cluster, group_ids) }
+          scope = scvmm_network_scope(cluster)
+          networks = networks.select { |network| scvmm_network_in_scope?(network, scope) }
         end
       end
       networks.map do |network|
@@ -348,13 +372,18 @@ module ForemanHyperv
       []
     end
 
-    def scvmm_network_in_scope?(network, cluster, group_ids)
+    def scvmm_network_scope(cluster)
+      group_ids = scvmm_hosts.select { |host| host[:host_cluster_id].to_s == cluster[:id].to_s }
+                             .map { |host| host[:host_group_id].to_s.downcase }
+      Set.new(group_ids + [cluster[:id].to_s.downcase, cluster[:name].to_s.downcase])
+    end
+
+    def scvmm_network_in_scope?(network, scope)
       ids = scvmm_ids([network[:cluster_id], network[:cluster_name], network[:host_group_id],
                        *Array(network[:host_group_ids])]).reject(&:empty?)
       return true if ids.empty?
 
-      scope = group_ids + [cluster[:id].to_s.downcase, cluster[:name].to_s.downcase]
-      (ids & scope).any?
+      ids.any? { |id| scope.include?(id) }
     end
 
     def scvmm_available_storage_domains(cluster_id = nil)
