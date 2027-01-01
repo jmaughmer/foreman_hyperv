@@ -228,3 +228,36 @@ test('choosing a VM template clears storage classification and moves a default 0
   window.hypervScvmmTemplateChange(find('[name="vm[vm_template_id]"]'));
   assert.equal(find('[name="vm[storage_classification_id]"]').disabled, false);
 });
+
+test('edit host restores Add Volume button and skips occupied bus/lun slots', () => {
+  const { window, find } = open(`
+    <input name="host[name]" value="web1.example.com">
+    <fieldset id="storage_volumes">
+      <div class="children_fields">
+        <div class="volumes_fields_template" style="display:none">
+          <div class="removable-item"><input name="v[new][name]" value="Disk"></div>
+        </div>
+        <div class="removable-item">
+          <input name="v[0][name]" value="osdisk" disabled>
+          <input name="v[0][bus]" value="0" disabled>
+          <input name="v[0][lun]" value="0" disabled>
+        </div>
+        <div class="removable-item" id="added">
+          <input name="v[1][name]" value="Disk">
+          <input name="v[1][bus]" value="0">
+          <input name="v[1][lun]" value="0">
+        </div>
+      </div>
+    </fieldset>`);
+  window.eval(fs.readFileSync(path.join(SCRIPTS, 'volume_defaults.js'), 'utf8'));
+
+  const buttons = window.document.querySelectorAll('#storage_volumes a.add_nested_fields[data-association="volumes"]');
+  assert.equal(buttons.length, 1, 'injects + Add Volume when Foreman core omits it on edit');
+  window.hypervEnsureAddVolumeButton();
+  assert.equal(window.document.querySelectorAll('#storage_volumes a.add_nested_fields[data-association="volumes"]').length, 1);
+
+  window.hypervNumberDiskRow(find('#added'));
+  assert.equal(find('[name="v[1][name]"]').value, 'web1_disk_2');
+  assert.equal(find('[name="v[1][bus]"]').value, '0');
+  assert.equal(find('[name="v[1][lun]"]').value, '2');
+});
