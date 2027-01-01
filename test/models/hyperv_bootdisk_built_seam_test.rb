@@ -111,11 +111,12 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
 
     other = Host::Managed.new(name: 'vm.example.com')
     other.stubs(:provider).returns('VMware')
-    inner = Module.new { define_method(:queue_bootdisk_compute) { :the_release_itself } }
+    steps = %i[queue_bootdisk_compute bootdisk_upload_iso bootdisk_attach_iso]
+    inner = Module.new { steps.each { |step| define_method(step) { :the_release_itself } } }
     other.singleton_class.prepend(inner)
     other.singleton_class.prepend(ForemanHyperv::BootdiskLegacySeam)
 
-    assert_equal :the_release_itself, other.queue_bootdisk_compute
+    steps.each { |step| assert_equal :the_release_itself, other.public_send(step), step }
   end
 
   test 'a machine that is not bootdisk answers the seam with nothing queued at all' do
@@ -157,6 +158,23 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     assert detach_answer, 'a falsy answer fails the whole /unattended/built save (core-orchestration.rb:149) ' \
                           '— a truthy detach is what keeps a completed install from looking failed'
     assert delete_answer
+  end
+
+  # The steps of the installed release, so on Foreman 3.14 this runs BootdiskLegacySeam.
+  test 'the chosen boot disk storage reaches the upload and the attach' do
+    root = 'C:\\ClusterStorage\\Volume1'
+    { { 'iso_upload_storage' => root } => root, {} => nil, nil => nil }.each do |attributes, storage_id|
+      host = bootdisk_host(build_was: false, build_now: true)
+      host.compute_attributes = attributes
+      compute = mock('compute')
+      compute.expects(:iso_upload).with(ISOFILE, UUID, storage_id: storage_id).returns(true)
+      compute.expects(:iso_attach).with(File.basename(ISOFILE), UUID, storage_id: storage_id).returns(true)
+      host.stubs(:compute_resource).returns(compute)
+      host.stubs(:bootdisk_isofile).returns(ISOFILE)
+
+      assert host.setIsoImage
+      assert host.setAttachIsoImage
+    end
   end
 
   # ---- the rebuild power-up (plugin prio 901) --------------------------------------
