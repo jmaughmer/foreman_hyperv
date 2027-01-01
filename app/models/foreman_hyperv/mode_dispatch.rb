@@ -5,6 +5,8 @@ module ForemanHyperv
   # implementations and nothing else defines the public name, so the order of the includes of the
   # resource does not matter.
   module ModeDispatch
+    include ForemanHyperv::ImageProvisioning
+
     def connection_error(fresh: false)
       scvmm_management? ? scvmm_connection_error(fresh: fresh) : direct_connection_error(fresh: fresh)
     end

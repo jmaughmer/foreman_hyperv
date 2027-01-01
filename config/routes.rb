@@ -22,11 +22,12 @@ Rails.application.routes.draw do
       format: false,
       as: :bootdisk_pull
 
-  # Checkpoint create, revert, and delete borrow compute-resources-VMs permissions.
-  post 'compute_resources/:compute_resource_id/vms/:id/checkpoints',
-       to: 'foreman_hyperv/checkpoints#create', as: :create_vm_checkpoint
-  post 'compute_resources/:compute_resource_id/vms/:id/checkpoints/:checkpoint_id/revert',
-       to: 'foreman_hyperv/checkpoints#revert', as: :revert_vm_checkpoint
-  delete 'compute_resources/:compute_resource_id/vms/:id/checkpoints/:checkpoint_id',
-         to: 'foreman_hyperv/checkpoints#destroy', as: :remove_vm_checkpoint
+  scope 'compute_resources/:compute_resource_id/vms/:id' do
+    post 'checkpoints', to: 'foreman_hyperv/checkpoints#create', as: :create_vm_checkpoint
+    post 'checkpoints/:checkpoint_id/revert', to: 'foreman_hyperv/checkpoints#revert', as: :revert_vm_checkpoint
+    delete 'checkpoints/:checkpoint_id', to: 'foreman_hyperv/checkpoints#destroy', as: :remove_vm_checkpoint
+    post 'migrate', to: 'foreman_hyperv/migrations#create', as: :migrate_vm
+    post 'dvd/attach', to: 'foreman_hyperv/dvd_drives#attach', as: :attach_vm_dvd
+    delete 'dvd/eject', to: 'foreman_hyperv/dvd_drives#eject', as: :eject_vm_dvd
+  end
 end

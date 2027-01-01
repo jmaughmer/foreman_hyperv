@@ -18,6 +18,7 @@ module ForemanHyperv
     include ForemanHyperv::ClusterInventory
     include ForemanHyperv::VMAssociation
     include ForemanHyperv::VMCheckpoints
+    include ForemanHyperv::VMMigration
     include ForemanHyperv::VMConsole
     include ForemanHyperv::SwitchListing
     include ForemanHyperv::EndpointIdentity
@@ -126,7 +127,7 @@ module ForemanHyperv
     end
 
     def capabilities
-      %i[build bootdisk]
+      scvmm_management? ? scvmm_capabilities : %i[build bootdisk]
     end
 
     def test_connection(options = {})

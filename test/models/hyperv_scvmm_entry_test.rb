@@ -94,10 +94,9 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
 
   # ---- capabilities: the image surface stays withheld until the builds land ----
 
-  def test_capabilities_withhold_image_until_the_image_builds_land
+  def test_capabilities_include_image_in_scvmm_mode
     cr = build_scvmm_cr
-    assert_equal %i[build bootdisk], cr.capabilities
-    refute_includes cr.capabilities, :image
+    assert_equal %i[build bootdisk image], cr.capabilities
   end
 
   def test_capabilities_in_direct_mode_are_unchanged
