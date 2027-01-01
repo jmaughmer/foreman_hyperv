@@ -18,9 +18,9 @@
     ip_pools = []
     fabric_errors << ex
   end
-  network_choices = networks.map { |row| [row[:id], row[:name]] }
-  subnet_choices = subnets.map { |row| [row[:id], row[:name]] }
-  switch_choices = switches.map { |row| [row[:id], row[:name]] }
+  network_choices = networks.map { |row| [row[:id], row[:name]] }.sort_by { |_, name| name.to_s.downcase }
+  subnet_choices = subnets.map { |row| [row[:id], row[:name]] }.sort_by { |_, name| name.to_s.downcase }
+  switch_choices = switches.map { |row| [row[:id], row[:name]] }.sort_by { |_, name| name.to_s.downcase }
   classification_choices = classifications.map { |row| [row[:id], row[:name]] }
   mac_pool_choices = mac_pools.map { |row| [row[:id], row[:name]] }
   ip_pool_choices = ip_pools.map { |row| [row[:id], row[:name]] }

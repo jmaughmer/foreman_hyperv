@@ -141,12 +141,12 @@ function hypervScvmmNetworkChange(item) {
     if (badge.length) { badge.text(isolation); }
 
     var networkId = String(network ? network.id : '').toLowerCase();
-    hypervScvmmFillOptions(
-      row.find('select[name$="[vm_subnet_id]"]'),
-      (fabric.vm_subnets || []).filter(function (subnet) {
-        return String(subnet.vm_network_id).toLowerCase() === networkId;
-      })
-    );
+    var matchingSubnets = (fabric.vm_subnets || []).filter(function (subnet) {
+      return String(subnet.vm_network_id).toLowerCase() === networkId;
+    }).sort(function (a, b) {
+      return String(a.name || '').toLowerCase().localeCompare(String(b.name || '').toLowerCase());
+    });
+    hypervScvmmFillOptions(row.find('select[name$="[vm_subnet_id]"]'), matchingSubnets);
 
     var vlan = row.find('input[name$="[vlan_id]"]');
     if (vlan.length) {
