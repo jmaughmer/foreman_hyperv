@@ -18,6 +18,7 @@ class HypervModeDispatchTest < ActiveSupport::TestCase
     available_clusters: [%i[direct_available_clusters scvmm_available_clusters], []],
     available_networks: [%i[direct_available_networks scvmm_available_networks], []],
     available_storage_domains: [%i[direct_available_storage_domains scvmm_available_storage_domains], []],
+    storage_domain: [%i[direct_storage_domain scvmm_storage_domain], ['name']],
     bootdisk_ride_check!: [%i[direct_bootdisk_ride_check! scvmm_bootdisk_ride_check!], ['id']],
     bootdisk_wait_state: [%i[direct_bootdisk_wait_state scvmm_bootdisk_wait_state], ['key', 'token', nil]],
     bootdisk_storage_choices: [%i[direct_bootdisk_storage_choices scvmm_bootdisk_storage_choices], []],
@@ -25,6 +26,8 @@ class HypervModeDispatchTest < ActiveSupport::TestCase
     bootdisk_node_client: [%i[direct_bootdisk_node_client client_for_node], [nil]],
     bootdisk_placement_root!: [%i[direct_bootdisk_placement_root! scvmm_hosting_root!], [nil, 'step', 'phase', []]]
   }.freeze
+  # Hyper-V has no resource pools, so both modes answer the same empty list.
+  SAME_IN_BOTH_MODES = %i[available_resource_pools].freeze
 
   def resource(mode)
     ForemanHyperv::Hyperv.new(name: 'test-cr', hyperv_management_mode: mode)
@@ -44,7 +47,8 @@ class HypervModeDispatchTest < ActiveSupport::TestCase
   test 'every method of the dispatch is covered here' do
     dispatch = ForemanHyperv::ModeDispatch
 
-    assert_equal (dispatch.instance_methods(false) + dispatch.private_instance_methods(false)).sort, ROUTES.keys.sort
+    assert_equal (dispatch.instance_methods(false) + dispatch.private_instance_methods(false)).sort,
+                 (ROUTES.keys + SAME_IN_BOTH_MODES).sort
   end
 
   ROUTES.each do |name, (targets, args)|

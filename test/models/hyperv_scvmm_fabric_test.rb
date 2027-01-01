@@ -168,6 +168,25 @@ class HypervScvmmFabricTest < ActiveSupport::TestCase
     assert_equal 2, fake.writes, 'one cold read writes both groups'
   end
 
+  # The network pickers ask for sections of both groups at once.
+  def test_section_reads_share_one_shell_and_warm_the_next_page
+    fake = FakeFabricCache.new
+    fog = FabricFog.new(fabric: fabric)
+    pages = Array.new(2) do
+      build_scvmm_cr.tap do |cr|
+        cr.stubs(:scvmm_fabric_cache).returns(fake)
+        cr.stubs(:client).returns(fog)
+      end
+    end
+
+    pages.each do |cr|
+      assert_equal fabric[:vm_networks], cr.scvmm_vm_networks
+      assert_equal fabric[:clusters], cr.scvmm_clusters
+    end
+
+    assert_equal 1, fog.calls, 'a cold section read fills the cache, so the next page does not dial'
+  end
+
   def test_a_fresh_read_bypasses_the_cache
     cr = build_scvmm_cr
     fake = FakeFabricCache.new

@@ -24,7 +24,7 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 # with a live token. These are PINS — they hold on the tree that already
 # shipped, deliberately: red-first belongs to the new endpoint wiring (see
 # hyperv_bootdisk_endpoint_test.rb); the live end-to-end ride is the lab
-# wave's.
+# wave's. On release 22 (Foreman 3.14) BootdiskLegacySeam gives the same chain.
 class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
   ISOFILE = '/tmp/dynflow-private/bd3.example.com.iso'
@@ -97,6 +97,28 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
            'installer has not even booted from'
   end
 
+  # foreman_bootdisk 22 attaches after the power-on and has no delete step. Whatever release is
+  # installed, the layer for it must change Hyper-V hosts only.
+  test 'the layer for an old foreman_bootdisk answers the same queue and leaves other providers alone' do
+    host = bootdisk_host(build_was: false, build_now: true)
+    host.singleton_class.prepend(ForemanHyperv::BootdiskLegacySeam)
+    queued = []
+    host.stubs(:queue).returns(recording_queue(queued))
+
+    assert host.queue_bootdisk_compute
+    steps = queued.map { |step| [step[:priority], step[:action].last] }
+    assert_equal [[5, :setGenerateIsoImage], [6, :setIsoImage], [900, :setAttachIsoImage]], steps
+
+    other = Host::Managed.new(name: 'vm.example.com')
+    other.stubs(:provider).returns('VMware')
+    steps = %i[queue_bootdisk_compute bootdisk_upload_iso bootdisk_attach_iso]
+    inner = Module.new { steps.each { |step| define_method(step) { :the_release_itself } } }
+    other.singleton_class.prepend(inner)
+    other.singleton_class.prepend(ForemanHyperv::BootdiskLegacySeam)
+
+    steps.each { |step| assert_equal :the_release_itself, other.public_send(step), step }
+  end
+
   test 'a machine that is not bootdisk answers the seam with nothing queued at all' do
     host = bootdisk_host
     host.provision_method = 'build'
@@ -136,6 +158,23 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     assert detach_answer, 'a falsy answer fails the whole /unattended/built save (core-orchestration.rb:149) ' \
                           '— a truthy detach is what keeps a completed install from looking failed'
     assert delete_answer
+  end
+
+  # The steps of the installed release, so on Foreman 3.14 this runs BootdiskLegacySeam.
+  test 'the chosen boot disk storage reaches the upload and the attach' do
+    root = 'C:\\ClusterStorage\\Volume1'
+    { { 'iso_upload_storage' => root } => root, {} => nil, nil => nil }.each do |attributes, storage_id|
+      host = bootdisk_host(build_was: false, build_now: true)
+      host.compute_attributes = attributes
+      compute = mock('compute')
+      compute.expects(:iso_upload).with(ISOFILE, UUID, storage_id: storage_id).returns(true)
+      compute.expects(:iso_attach).with(File.basename(ISOFILE), UUID, storage_id: storage_id).returns(true)
+      host.stubs(:compute_resource).returns(compute)
+      host.stubs(:bootdisk_isofile).returns(ISOFILE)
+
+      assert host.setIsoImage
+      assert host.setAttachIsoImage
+    end
   end
 
   # ---- the rebuild power-up (plugin prio 901) --------------------------------------

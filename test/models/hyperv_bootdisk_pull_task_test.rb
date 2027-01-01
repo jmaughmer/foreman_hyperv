@@ -133,8 +133,8 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
     action = ForemanHyperv::BootdiskPull.allocate
 
-    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token',
-                                    deadline_at: deadline, job_id: 'job-new')
+    action.expects(:plan_self).with({ cr_id: 7, ticket_key: 'key', claim_token: 'token',
+                                      deadline_at: deadline, job_id: 'job-new' })
 
     action.plan(7, 'key', 'token')
   end
@@ -149,7 +149,7 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
     action = ForemanHyperv::BootdiskPull.allocate
 
-    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token')
+    action.expects(:plan_self).with({ cr_id: 7, ticket_key: 'key', claim_token: 'token' })
 
     action.plan(7, 'key', 'token')
   end
@@ -165,8 +165,8 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
     action = ForemanHyperv::BootdiskPull.allocate
 
-    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token',
-                                    deadline_at: ticket_deadline, job_id: 'job-create')
+    action.expects(:plan_self).with({ cr_id: 7, ticket_key: 'key', claim_token: 'token',
+                                      deadline_at: ticket_deadline, job_id: 'job-create' })
 
     action.plan(7, 'key', 'token')
   end
@@ -186,8 +186,8 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
     action = ForemanHyperv::BootdiskPull.allocate
 
-    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token',
-                                    deadline_at: first_deadline, job_id: 'job-old')
+    action.expects(:plan_self).with({ cr_id: 7, ticket_key: 'key', claim_token: 'token',
+                                      deadline_at: first_deadline, job_id: 'job-old' })
 
     action.plan(7, 'key', 'token')
   end
@@ -205,8 +205,8 @@ class HypervBootdiskPullTaskTest < ActiveSupport::TestCase
     ::ComputeResource.stubs(:unscoped).returns(stub(find: resource))
     action = ForemanHyperv::BootdiskPull.allocate
 
-    action.expects(:plan_self).with(cr_id: 7, ticket_key: 'key', claim_token: 'token',
-                                    deadline_at: ticket_deadline, job_id: 'job-ticket')
+    action.expects(:plan_self).with({ cr_id: 7, ticket_key: 'key', claim_token: 'token',
+                                      deadline_at: ticket_deadline, job_id: 'job-ticket' })
 
     action.plan(7, 'key', 'token')
   end

@@ -237,6 +237,7 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     disk = stub(name: 'vm-1', path: 'C:\ClusterStorage\Volume1\vm-1.vhdx', size: 32 * 1_073_741_824)
     vm = stub(
       name: 'web1', id: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
+      identity: '94f8b7b0-2a1d-4a1d-9f2e-6c0f1d2e3a4b',
       generation: :UEFI, generation_num: 2,
       processor_count: 2, memory_startup: 2.gigabytes, dynamic_memory_enabled: false,
       network_adapters: [nic], hard_drives: [disk],

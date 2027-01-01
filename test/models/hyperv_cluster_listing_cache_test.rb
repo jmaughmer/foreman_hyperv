@@ -255,7 +255,9 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   # node list: the cached list answers the names, and a second render (or a
   # preferred-owners save) must not re-dial Get-ClusterNode.
   def test_the_node_names_ride_the_cached_node_list
-    cr = build_cr # the stand-alone scope stub: the key's scope is not the claim
+    cr = build_cr
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:hyperv_cache_scope).returns('hv-c1') # the cluster name in the key would be read live
     collection = Collection.new(%w[NODE1 NODE2])
     cluster = FakeCluster.new(nodes: collection)
     cr.stubs(:endpoint_cluster).returns(cluster)
@@ -266,15 +268,23 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
     assert_equal 1, collection.all_calls, 'the cached node list answered both renders'
   end
 
-  # With no endpoint cluster to read from, the names still come from the
-  # endpoint's own node list — the live read the cached path replaced.
+  # When a clustered endpoint could not list its cluster, the names still come
+  # from the endpoint's own node list — the live read the cached path replaced.
   def test_the_node_names_still_read_live_without_an_endpoint_cluster
     cr = build_cr
+    cr.stubs(:cluster_endpoint?).returns(true)
     node_rows = [Struct.new(:name).new('NODE1'), Struct.new(:name).new('NODE2')]
     cr.stubs(:endpoint_cluster).returns(nil)
     cr.stubs(:client).returns(stub('client', cluster_nodes: node_rows))
 
     assert_equal %w[NODE1 NODE2], cr.send(:cluster_node_names)
+  end
+
+  def test_a_stand_alone_host_has_no_node_names_and_asks_for_none
+    cr = build_cr
+    cr.expects(:client).never
+
+    assert_nil cr.send(:cluster_node_names)
   end
 
   # Membership belongs to the endpoint, not to one request: inside the TTL a

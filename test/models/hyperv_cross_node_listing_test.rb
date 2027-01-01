@@ -35,7 +35,7 @@ require 'test_helper'
 #      iterates vms directly), and the core loading hint never reaches a read;
 #   6. the association match never queries with a nil MAC — an unassigned
 #      (all-zero) adapter binds an unrelated host — and reads every adapter
-#      on a node in ONE batched shell, falling back to the per-machine read
+#      on a node in ONE batched shell, matching no host (never a per-machine read)
 #      when the batch fails.
 class HypervCrossNodeListingTest < ActiveSupport::TestCase
   HOST = 'node1'
@@ -46,20 +46,20 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
 
   # A listed machine: the identity the union keys on, plus a name. The
   # association rows also carry the node that owns the machine (the memo's
-  # key), the fog its batch read rides, and the live adapters the fallback
-  # read answers.
+  # key), the fog its batch read rides, and the live adapters
+  # that no association may read.
   VmDouble = Struct.new(:id, :name, :computer_name, :service, :network_adapters, keyword_init: true) do
     # The wire shape: the rows hop serializes inside itself, and the consumer
     # rehydrates from plain attributes — the members the registration column
-    # and the adapter fallback read, carried through the round trip.
+    # and the adapters, carried through the round trip.
     def attributes
       { id: id, name: name, computer_name: computer_name,
         service: service, network_adapters: network_adapters }
     end
   end
 
-  # An adapter of the per-machine fallback read: the reader answers nil for
-  # an unassigned MAC, exactly like the batch normalization does.
+  # A live adapter of one machine: a match through it means that the machine
+  # was read by itself.
   NicDouble = Struct.new(:mac)
 
   # The colon form the association answers; the wire carries bare hex.
@@ -455,20 +455,16 @@ class HypervCrossNodeListingTest < ActiveSupport::TestCase
                  node2_fog.adapter_reads
   end
 
-  def test_a_batch_that_raises_falls_back_to_the_per_machine_read
+  def test_a_batch_that_raises_matches_no_host_and_runs_once_per_node
     fog = ClusterFogDouble.new(ServersDouble.new([]), [], adapter_error: SocketError)
     cr = association_cr
-    vm = assoc_machine(fog: fog, live_adapters: [NicDouble.new(nil), NicDouble.new(ASSOC_MAC)])
+    machines = [VM_WEB01, PLAIN].map do |id|
+      assoc_machine(id: id, fog: fog, live_adapters: [NicDouble.new(ASSOC_MAC)])
+    end
+    cr.expects(:associate_by).never
 
-    cr.expects(:associate_by).with('mac', [ASSOC_MAC]).returns(nil)
-    assert_nil cr.associated_host(vm)
+    machines.each { |vm| assert_nil cr.associated_host(vm) }
 
-    # The failed batch is remembered: the second machine of the node reads
-    # its own adapters instead of re-running the batch per machine.
-    second = assoc_machine(id: PLAIN, fog: fog, live_adapters: [NicDouble.new(ASSOC_MAC)])
-    cr.expects(:associate_by).with('mac', [ASSOC_MAC]).returns(nil)
-    cr.associated_host(second)
-
-    assert_equal 1, fog.adapter_reads.size
+    assert_equal 1, fog.adapter_reads.size, 'the failed batch is remembered for the node'
   end
 end

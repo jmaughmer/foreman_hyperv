@@ -1,5 +1,10 @@
 # frozen_string_literal: true
 
+# Bundler requires only the gems a Gemfile names, never their dependencies, and
+# the eager-loaded actions need ::Actions from foreman-tasks at boot.
+require 'foreman-tasks'
+require 'foreman_bootdisk'
+
 module ForemanHyperv
   class Engine < ::Rails::Engine
     engine_name 'foreman_hyperv'
@@ -163,6 +168,17 @@ module ForemanHyperv
         console_perm.actions.concat(console_actions - console_perm.actions)
       end
 
+      # The machine page actions, under the core permission that each controller checks.
+      {
+        create_compute_resources_vms: %w[foreman_hyperv/checkpoints/create],
+        destroy_compute_resources_vms: %w[foreman_hyperv/checkpoints/destroy],
+        power_compute_resources_vms: %w[foreman_hyperv/checkpoints/revert foreman_hyperv/migrations/create
+                                        foreman_hyperv/dvd_drives/attach foreman_hyperv/dvd_drives/eject]
+      }.each do |name, pages|
+        permission = Foreman::AccessControl.permission(name)
+        permission&.actions&.concat(pages - permission.actions)
+      end
+
       require 'fog/hyperv'
 
       require 'fog/hyperv/compute/models/server'
@@ -176,6 +192,7 @@ module ForemanHyperv
 
       Host::Managed.prepend ::ForemanHyperv::HostManagedExtensions
       Host::Managed.include ::ForemanHyperv::BootdiskSeam
+      Host::Managed.prepend ::ForemanHyperv::BootdiskLegacySeam if ::ForemanHyperv::BootdiskLegacySeam.needed?
 
       Foreman::Controller::ConsoleCommon.prepend ::ForemanHyperv::ConsoleRendering \
         if defined?(Foreman::Controller::ConsoleCommon)

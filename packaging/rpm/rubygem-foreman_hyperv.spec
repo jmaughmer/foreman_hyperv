@@ -15,7 +15,7 @@ Requires:       foreman >= 3.14
 Requires:       rubygem(fog-hyperv) >= 0.3
 Requires:       rubygem(fog-hyperv) < 0.4
 Requires:       rubygem(foreman_bootdisk) >= 22.0
-Requires:       rubygem(foreman-tasks) >= 11.0
+Requires:       rubygem(foreman-tasks) >= 10.0
 BuildRequires:  ruby
 BuildRequires:  rubygems
 

@@ -29,6 +29,14 @@ class ScvmmCompletionCacheFake
     @atomic_release = true
   end
 
+  # Foreman's own test teardown clears Rails.cache, which is this store here.
+  def clear(*)
+    @mutex.synchronize do
+      @values.clear
+      @expires_at.clear
+    end
+  end
+
   def read(key)
     value = @mutex.synchronize do
       expire_key(key)

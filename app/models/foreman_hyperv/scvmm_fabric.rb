@@ -49,7 +49,7 @@ module ForemanHyperv
     # names itself in the log: a silent empty answering for a section the
     # answer never carried masks a fabric mismatch downstream.
     def scvmm_fabric_section(section)
-      scvmm_fabric_group(FAST_SECTIONS.include?(section) ? :fast : :slow).fetch(section) do
+      scvmm_fabric.fetch(section) do
         logger.warn "Hyperv #{name}: the SCVMM fabric answer named no #{section} section; " \
                     'it decoded to the empty default'
         section == :server ? {} : []
@@ -164,19 +164,6 @@ module ForemanHyperv
 
       data = client.get_scvmm_fabric(sections: scvmm_fabric_sections(group))
       scvmm_fabric_write(group, data, scope: pinned_scope)
-    end
-
-    # One group for a typed section read; the whole-fabric readers keep their own merge path.
-    def scvmm_fabric_group(group)
-      @scvmm_fabric_groups ||= {}
-      return @scvmm_fabric_groups[group] if @scvmm_fabric_groups.key?(group)
-
-      entry = scvmm_fabric_group_read(group)
-      @scvmm_fabric_groups[group] = if entry
-                                      entry.fetch(:data)
-                                    else
-                                      client.get_scvmm_fabric(sections: scvmm_fabric_sections(group))
-                                    end
     end
 
     # The deprecated route searches the fabric's unscoped storage domains.

@@ -4,8 +4,8 @@ require 'test_helper'
 require 'active_support/test_case'
 
 # The association walk's SCVMM arm: ONE shell answers every machine's
-# adapter MACs, the read memoizes once per walk, and a failed batch answers
-# the per-machine read — never a re-run per machine.
+# adapter MACs, the read memoizes once per walk, and a failed batch matches
+# no host — never a read per machine.
 ENV['RAILS_ENV'] = 'test'
 unless defined?(FOREMAN_BOOT)
   FOREMAN_BOOT = [
@@ -83,15 +83,15 @@ class HypervScvmmAssociationTest < ActiveSupport::TestCase
     assert_equal 1, cr.client.calls, 'one shell for the whole walk — never per machine'
   end
 
-  def test_a_failed_batch_answers_the_per_machine_read_once
+  def test_a_failed_batch_matches_no_host_and_reads_no_machine
     cr = build_scvmm_cr(adapters: [], error: Fog::Hyperv::Errors::ServiceError.new('no answer'))
-    cr.expects(:associate_by).with('mac', ['00:15:5d:aa:0b:0c']).twice.returns('the-host')
+    cr.expects(:associate_by).never
     vm = machine(VM_GUID, ['00:15:5d:aa:0b:0c'])
+    vm.expects(:network_adapters).never
 
-    assert_equal 'the-host', cr.associated_host(vm)
-    cr.associated_host(vm)
+    assert_nil cr.associated_host(vm)
+    assert_nil cr.associated_host(vm)
 
-    assert_equal 1, cr.client.calls, 'the failed batch is never re-run per machine — ' \
-                                     'the per-machine read covers every walk, locally'
+    assert_equal 1, cr.client.calls, 'the failed batch is remembered for the walk, never re-run per machine'
   end
 end

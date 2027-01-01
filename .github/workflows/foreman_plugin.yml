@@ -29,6 +29,8 @@ jobs:
       plugin: foreman_hyperv
       foreman_version: 3.14-stable
       additional_packages: libkrb5-dev
+      # Foreman 3.14 also tests Ruby 2.7; the plugin and fog-hyperv need >= 3.0.
+      matrix_exclude: '[{"ruby": "2.7"}]'
 
   foreman-3-19:
     name: Foreman 3.19

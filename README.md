@@ -347,6 +347,13 @@ receipts and `staging-*.iso.part` files older than five hours and nothing
 else. New transfers no longer write the unused `staging-<nonce>.json`
 receipt; the janitor still removes receipt files left by earlier versions.
 
+Foreman 3.14 has no hook for hourly plugin jobs, so the janitor does not run by itself
+there. Add a cron entry for it, for example in `/etc/cron.d/foreman_hyperv`:
+
+```
+45 * * * * foreman /usr/sbin/foreman-rake foreman_hyperv:bootdisk_janitor >/dev/null 2>&1
+```
+
 ### Network boot (build) on Generation 1
 
 Generation 1 machines PXE-boot only through a legacy network adapter, so a
