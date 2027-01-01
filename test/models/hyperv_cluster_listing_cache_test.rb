@@ -257,6 +257,7 @@ class HypervClusterListingCacheTest < ActiveSupport::TestCase
   def test_the_node_names_ride_the_cached_node_list
     cr = build_cr
     cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:hyperv_cache_scope).returns('hv-c1') # the cluster name in the key would be read live
     collection = Collection.new(%w[NODE1 NODE2])
     cluster = FakeCluster.new(nodes: collection)
     cr.stubs(:endpoint_cluster).returns(cluster)

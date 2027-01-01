@@ -168,6 +168,17 @@ module ForemanHyperv
         console_perm.actions.concat(console_actions - console_perm.actions)
       end
 
+      # The machine page actions, under the core permission that each controller checks.
+      {
+        create_compute_resources_vms: %w[foreman_hyperv/checkpoints/create],
+        destroy_compute_resources_vms: %w[foreman_hyperv/checkpoints/destroy],
+        power_compute_resources_vms: %w[foreman_hyperv/checkpoints/revert foreman_hyperv/migrations/create
+                                        foreman_hyperv/dvd_drives/attach foreman_hyperv/dvd_drives/eject]
+      }.each do |name, pages|
+        permission = Foreman::AccessControl.permission(name)
+        permission&.actions&.concat(pages - permission.actions)
+      end
+
       require 'fog/hyperv'
 
       require 'fog/hyperv/compute/models/server'

@@ -19,16 +19,29 @@ class HypervPermissionsTest < ActiveSupport::TestCase
     assert_equal 0, Foreman::AccessControl.allowed_actions(:view_compute_resources).count(action)
   end
 
+  test 'the machine page actions belong to the VM permission that their controller checks' do
+    { create_compute_resources_vms: %w[checkpoints/create],
+      destroy_compute_resources_vms: %w[checkpoints/destroy],
+      power_compute_resources_vms: %w[checkpoints/revert dvd_drives/attach dvd_drives/eject migrations/create] }
+      .each do |permission, pages|
+        allowed = Foreman::AccessControl.allowed_actions(permission)
+        ours = allowed.grep(%r{\Aforeman_hyperv/}).map { |page| page.delete_prefix('foreman_hyperv/') }
+
+        assert_equal pages, ours.sort
+        pages.each do |page|
+          controller_name, action = page.split('/')
+          controller = "foreman_hyperv/#{controller_name}_controller".classify.constantize.new
+          controller.stubs(:params).returns({ action: action })
+          checked = controller.send(:path_to_authenticate)
+
+          assert_includes allowed, checked.values_at(:controller, :action).join('/'), page
+        end
+      end
+  end
+
   # A new page must get a permission, or a check of its own and a place in this list.
-  # Each of these answers a machine only to a user with the matching permission on it:
-  # create, power or destroy, which its controller names in action_permission. The boot
-  # disk pull checks the nonce in its address.
-  SELF_CHECKED = %w[
-    foreman_hyperv/bootdisk_pulls/show
-    foreman_hyperv/checkpoints/create foreman_hyperv/checkpoints/destroy foreman_hyperv/checkpoints/revert
-    foreman_hyperv/dvd_drives/attach foreman_hyperv/dvd_drives/eject
-    foreman_hyperv/migrations/create
-  ].freeze
+  # The boot disk pull checks the nonce in its address.
+  SELF_CHECKED = %w[foreman_hyperv/bootdisk_pulls/show].freeze
 
   test 'every page of the plugin has a permission, except those that check access themselves' do
     pages = Rails.application.routes.routes.map { |route| route.defaults.values_at(:controller, :action).join('/') }
