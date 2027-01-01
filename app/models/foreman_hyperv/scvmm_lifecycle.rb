@@ -170,7 +170,18 @@ module ForemanHyperv
         network_adapters: pairs.map(&:first),
         hard_drives: scvmm_compose_disk_children(volumes, attr),
         avoid_macs: Array(avoid_macs)
-      }
+      }.tap do |intent|
+        intent[:guest_os_profile] = scvmm_guest_os_profile(attr) if attr[:guest_os_profile_id].present?
+        intent[:computer_name] = attr[:guest_computer_name].to_s.strip if attr[:guest_computer_name].present?
+      end
+    end
+
+    def scvmm_guest_os_profile(attr)
+      ref = attr[:guest_os_profile_id].presence
+      return unless ref
+
+      row = scvmm_find_fabric(scvmm_guest_os_profiles, :guest_os_profiles, ref)
+      row ? row[:id].presence || ref.to_s : ref.to_s
     end
 
     def scvmm_secure_boot_template(attr)

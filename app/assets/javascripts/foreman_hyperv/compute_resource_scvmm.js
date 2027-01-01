@@ -102,7 +102,29 @@ function hypervScvmmTemplateChange(item) {
   if ($(item).data('scvmm-locked') === true) { return; }
 
   var form = $(item).closest('form');
-  var hasTemplate = String($(item).val() || '') !== '';
+  var value = String($(item).val() || '');
+  var meta = {};
+  try {
+    meta = JSON.parse(item.getAttribute('data-template-meta') || '{}') || {};
+  } catch (e) {
+    meta = {};
+  }
+  var hint = form.find('#hyperv_scvmm_template_hint');
+  var template = meta[value];
+  if (hint.length) {
+    if (template && (template.nic_count > 0 || template.disk_count > 0)) {
+      var t = typeof __ === 'function' ? __ : function (text) { return text; };
+      hint[0].textContent = t('Template inherits %{nics} network adapter(s) and %{disks} disk(s).')
+        .replace('%{nics}', template.nic_count)
+        .replace('%{disks}', template.disk_count);
+      hint.removeClass('hide');
+    } else {
+      hint.addClass('hide');
+      hint[0].textContent = '';
+    }
+  }
+
+  var hasTemplate = value !== '';
   var $classification = form.find('select[name$="[storage_classification_id]"]');
   if ($classification.length && $classification.data('scvmm-locked') !== true) {
     if (hasTemplate) {

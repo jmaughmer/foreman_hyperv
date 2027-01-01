@@ -242,6 +242,36 @@ test('choosing a VM template clears storage classification and moves a default 0
   assert.equal(find('[name="vm[storage_classification_id]"]').disabled, false);
 });
 
+test('the template hint shows inherited devices and hides again', () => {
+  const meta = JSON.stringify({
+    'with-devices': { nic_count: 2, disk_count: 1 },
+    empty: { nic_count: 0, disk_count: 0 },
+  });
+  const { window, find } = open(`
+    <select name="vm[vm_template_id]" data-template-meta='${meta}'>
+      <option value=""></option><option value="with-devices" selected>with-devices</option>
+      <option value="empty">empty</option>
+    </select>
+    <div id="hyperv_scvmm_template_hint" class="alert alert-info hide"></div>`);
+  const template = find('[name="vm[vm_template_id]"]');
+  const hint = find('#hyperv_scvmm_template_hint');
+
+  window.hypervScvmmTemplateChange(template);
+  assert.equal(hint.classList.contains('hide'), false);
+  assert.match(hint.textContent, /2/);
+  assert.match(hint.textContent, /1/);
+
+  template.value = 'empty';
+  window.hypervScvmmTemplateChange(template);
+  assert.equal(hint.classList.contains('hide'), true);
+  assert.equal(hint.textContent, '');
+
+  template.value = 'with-devices';
+  template.setAttribute('data-template-meta', '{bad json');
+  window.hypervScvmmTemplateChange(template);
+  assert.equal(hint.classList.contains('hide'), true);
+});
+
 test('edit host restores Add Volume button and skips occupied bus/lun slots', () => {
   const { window, find } = open(`
     <input name="host[name]" value="web1.example.com">

@@ -12,6 +12,7 @@
     clusters = compute_resource.scvmm_clusters
     templates = compute_resource.scvmm_vm_templates
     profiles = compute_resource.scvmm_hardware_profiles
+    guest_os_profiles = compute_resource.scvmm_guest_os_profiles
     classifications = compute_resource.scvmm_storage_classifications
   rescue StandardError => ex
     clouds = []
@@ -20,6 +21,7 @@
     clusters = []
     templates = []
     profiles = []
+    guest_os_profiles = []
     classifications = []
     fabric_errors << ex
   end
@@ -29,7 +31,11 @@
   host_choices = hosts.map { |row| [row[:name], row[:name]] }
   template_choices = templates.map { |row| [row[:id], row[:name]] }
   profile_choices = profiles.map { |row| [row[:id], row[:name]] }
+  guest_os_profile_choices = guest_os_profiles.map { |row| [row[:id], row[:name]] }
   classification_choices = classifications.map { |row| [row[:id], row[:name]] }
+  template_meta = templates.each_with_object({}) do |row, meta|
+    meta[row[:id].to_s] = { nic_count: row[:nic_count].to_i, disk_count: row[:disk_count].to_i }
+  end
 -%>
 <%= render partial: 'compute_resources_vms/form/hyperv/errors', locals: { failures: fabric_errors } %>
 
@@ -74,13 +80,20 @@
 <%= select_f f, :vm_template_id, template_choices, :first, :last, { include_blank: true },
              label: _('VM template'), disabled: !new_host,
              onchange: 'hypervScvmmTemplateChange(this)',
-             data: { 'scvmm-locked': !new_host },
+             data: { 'scvmm-locked': !new_host, 'template-meta': template_meta.to_json },
              help_inline: _('Clone the machine from a library template; a clone\'s generation comes from its ' \
                             'template.') %>
+<div id="hyperv_scvmm_template_hint" class="alert alert-info hide"></div>
 <%= select_f f, :hardware_profile_id, profile_choices, :first, :last, { include_blank: true },
              label: _('Hardware profile'), disabled: !new_host,
              data: { 'scvmm-locked': !new_host },
              help_inline: _('The hardware profile a blank machine is created with.') %>
+<%= select_f f, :guest_os_profile_id, guest_os_profile_choices, :first, :last, { include_blank: true },
+             label: _('Guest OS profile'), disabled: !new_host,
+             data: { 'scvmm-locked': !new_host } %>
+<% if new_host -%>
+<%= text_f f, :guest_computer_name, label: _('Guest computer name'), disabled: !new_host %>
+<% end -%>
 <%= select_f f, :storage_classification_id, classification_choices, :first, :last, { include_blank: true },
              label: _('Storage classification'), disabled: !new_host,
              help_inline: _('The storage classification the machine\'s disks are governed by; the fabric must ' \

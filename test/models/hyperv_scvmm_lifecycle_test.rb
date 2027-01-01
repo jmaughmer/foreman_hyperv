@@ -38,6 +38,7 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
   TEMPLATE_ID = '9c0d1e2f-3a4b-4c5d-6e7f-8091a2b3c4d5'
   PROFILE_ID = '0d1e2f3a-4b5c-4d6e-7f80-91a2b3c4d5e6'
   STORAGE_ID = '1e2f3a4b-5c6d-4e7f-8091-a2b3c4d5e6f7'
+  GUEST_OS_PROFILE_ID = '2a3b4c5d-6e7f-4890-91a2-b3c4d5e6f708'
   NETWORK_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
   JOB_ID = '2f3a4b5c-6d7e-4f80-91a2-b3c4d5e6f708'
 
@@ -71,7 +72,8 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     # The fabric answers an empty world unless a test names one: the gates
     # read the typed readers, never the wire, for membership.
     %i[scvmm_clouds scvmm_hosts scvmm_host_groups scvmm_clusters scvmm_csvs
-       scvmm_vm_templates scvmm_hardware_profiles scvmm_storage_classifications].each do |reader|
+       scvmm_vm_templates scvmm_hardware_profiles scvmm_storage_classifications
+       scvmm_guest_os_profiles].each do |reader|
       cr.stubs(reader).returns([])
     end
     cr.stubs(:drop_cluster_route)
@@ -395,6 +397,19 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal TEMPLATE_ID, intent[:vm_template]
     # A clone's generation comes from its template — the intent carries none.
     assert_nil intent[:generation]
+  end
+
+  def test_the_create_forwards_the_guest_os_profile_and_guest_computer_name
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_guest_os_profiles).returns([{ id: GUEST_OS_PROFILE_ID, name: 'Windows Server' }])
+
+    cr.create_vm(create_attrs(guest_os_profile_id: GUEST_OS_PROFILE_ID,
+                              guest_computer_name: '  guest-1  '))
+
+    intent = cr.client.last_kwargs(:new_scvmm_vm)
+    assert_equal GUEST_OS_PROFILE_ID, intent[:guest_os_profile]
+    assert_equal 'guest-1', intent[:computer_name]
   end
 
   # ---- the refused keys ----------------------------------------------------------
