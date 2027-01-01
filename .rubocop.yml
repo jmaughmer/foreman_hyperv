@@ -4,6 +4,13 @@ plugins:
 
 AllCops:
   TargetRubyVersion: 3.0
+  # RPM specs match RuboCop's spec globs but are not Ruby. Setting Exclude
+  # replaces RuboCop's defaults, so the dependency trees are listed too.
+  Exclude:
+    - '**/*.spec'
+    - 'node_modules/**/*'
+    - 'tmp/**/*'
+    - 'vendor/**/*'
   NewCops: enable
 
 # Don't enforce documentation

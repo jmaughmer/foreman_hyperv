@@ -42,8 +42,4 @@ Gem::Specification.new do |spec|
   # system-wide the way fog's runner does, and the helper degrades to
   # measured-nothing where no environment provides it.
   spec.add_development_dependency 'simplecov'
-  # Pinned to the verified minor: `# rubocop:disable-next` is statement-scoped
-  # only on rubocop >= 1.90, and NewCops: enable makes the cop set version-sensitive.
-  spec.add_development_dependency 'rubocop', '~> 1.93.0'
-  spec.add_development_dependency 'rubocop-rails', '~> 2.38.0'
 end
