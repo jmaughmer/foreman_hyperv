@@ -124,6 +124,8 @@ class HypervBootdiskOptinTest < ActiveSupport::TestCase
   # tests assert THIS tripwire's message.
   def create_cr
     cr = build_cr
+    # The placement check asks this before the first read of the host.
+    cr.stubs(:cluster_endpoint?).returns(false)
     cr.stubs(:hypervisor).raises(RuntimeError, 'fog reads started: hypervisor was reached')
     cr
   end

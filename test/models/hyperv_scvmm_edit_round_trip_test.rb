@@ -69,6 +69,14 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
     'notes' => ['new', { description: 'new' }],
     'tpm_enabled' => ['true', { tpm_enabled: true }]
   }.freeze
+  # The browser sends each memory size as a value and a unit, and nothing else.
+  # field => [the untouched value in GB, the new one, what SCVMM must receive]
+  MEMORY_EDITS = {
+    'memory_startup' => ['4', '6', { memory: 6144 }],
+    'memory_minimum' => ['2', '1', { memory_minimum: 1024 }],
+    'memory_maximum' => ['8', '16', { memory_maximum: 16_384 }]
+  }.freeze
+  MEMORY_FIELDS = MEMORY_EDITS.keys.flat_map { |field| ["#{field}_value", "#{field}_unit"] }.freeze
   # These two matter to a boot disk build only. An edit never sends them.
   BOOT_DISK_FIELDS = %w[iso_upload_storage bootdisk_mode].freeze
 
@@ -181,7 +189,8 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
   end
 
   def test_every_editable_field_has_a_case
-    assert_equal([*MACHINE_EDITS.keys, *BOOT_DISK_FIELDS].sort, editable_fields('_base_scvmm.html.erb'))
+    assert_equal([*(MACHINE_EDITS.keys - MEMORY_EDITS.keys), *MEMORY_FIELDS, *BOOT_DISK_FIELDS].sort,
+                 editable_fields('_base_scvmm.html.erb'))
     assert_equal([*ADAPTER_EDITS.keys, *OTHER_ADAPTER_FIELDS].sort, editable_fields('_network_scvmm.html.erb'))
   end
 
@@ -208,6 +217,38 @@ class HypervScvmmEditRoundTripTest < ActiveSupport::TestCase
       assert @cr.update_required?(current_attributes, form), "Foreman must notice a changed #{field}"
       @cr.save_vm(VM_GUID, form)
       assert_equal expected, @fog.last_kwargs(:set_scvmm_vm).except(:id, :scvmm_id)
+    end
+  end
+
+  def browser_form(changes = {})
+    sizes = MEMORY_EDITS.each_with_object({}) do |(field, (untouched, _new, _expected)), form|
+      form["#{field}_value"] = untouched
+      form["#{field}_unit"] = 'GB'
+    end
+    MACHINE_FORM.except(*MEMORY_EDITS.keys).merge(sizes, changes)
+  end
+
+  def test_untouched_memory_sizes_change_nothing
+    assert_not @cr.update_required?(current_attributes, browser_form.merge(adapter_form)),
+               'Foreman must not see a change'
+    @cr.save_vm(VM_GUID, browser_form)
+    assert_equal 0, @fog.call_count(:set_scvmm_vm)
+  end
+
+  MEMORY_EDITS.each do |field, (_untouched, value, expected)|
+    define_method("test_a_new_#{field}_value_sends_only_that") do
+      form = browser_form("#{field}_value" => value)
+
+      assert @cr.update_required?(current_attributes, form), "Foreman must notice a changed #{field}"
+      @cr.save_vm(VM_GUID, form)
+      assert_equal expected, @fog.last_kwargs(:set_scvmm_vm).except(:id, :scvmm_id)
+    end
+
+    define_method("test_the_same_#{field}_in_mb_changes_nothing") do
+      megabytes = (MACHINE.fetch(field.to_sym) / 1024 / 1024).to_s
+      form = browser_form("#{field}_value" => megabytes, "#{field}_unit" => 'MB')
+
+      assert_not @cr.update_required?(current_attributes, form.merge(adapter_form))
     end
   end
 

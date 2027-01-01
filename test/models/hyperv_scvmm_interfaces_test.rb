@@ -854,7 +854,7 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     macs = { '00:16:d3:cc:00:11' => 'requested-1', nil => 'template', '00:16:D3:CC:00:12' => 'requested-2' }
     interfaces = macs.map do |mac, identity|
       nic = stub(physical?: true, mac: mac, compute_attributes: nil)
-      nic.expects(:compute_attributes=).with('identity' => identity)
+      nic.expects(:compute_attributes=).with({ 'identity' => identity })
       nic.expects(:mac=).with(mac ? mac.downcase : '00:16:d3:cc:00:99')
       nic.expects(:save!)
       nic

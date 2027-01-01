@@ -310,8 +310,8 @@ class HypervClusterBackedHostsTest < ActiveSupport::TestCase
       clients = {}
       hosts_by_node = {}
       nodes.each do |node|
-        models = [FakeSwitch.new('name' => 'LAN', 'id' => "guid-#{node.name.downcase}"),
-                  FakeSwitch.new('name' => 'SRV-1', 'id' => "guid-#{node.name.downcase}")]
+        models = [FakeSwitch.new({ 'name' => 'LAN', 'id' => "guid-#{node.name.downcase}" }),
+                  FakeSwitch.new({ 'name' => 'SRV-1', 'id' => "guid-#{node.name.downcase}" })]
         host = FakeSwitchHost.new(node.name.downcase, { 'name' => node.name.downcase }, models)
         hosts_by_node[node.name] = host
         clients[node.name] = FakeNodeClient.new(host)
