@@ -173,7 +173,13 @@ and `/usr/local/lib64/gems` remain readable by the `foreman` and `foreman-proxy`
   certificate when only a certificate is set, and Negotiate otherwise. Microsoft is
   phasing out NTLM, so prefer Kerberos in a domain.
 * **`hyperv_realm`**, **`hyperv_service`** — the Kerberos realm, and the service class
-  when the listener does not use `WSMAN`.
+  when the listener does not use `WSMAN`. `ruby-winrm`'s `:kerberos` transport
+  (`HttpGSSAPI`) uses MIT Kerberos GSSAPI directly rather than running `kinit` with
+  the stored password: configure a client keytab (`KRB5_CLIENT_KTNAME=/etc/foreman/hyperv.keytab`,
+  mode `0640`, group `foreman`) and `KRB5CCNAME=MEMORY:` via systemd drop-ins on
+  `foreman.service` and `dynflow-sidekiq@.service` so MIT Kerberos acquires and
+  renews tickets automatically (also required on FIPS-enabled hosts where NTLM/MD4
+  is blocked).
 * **`hyperv_client_cert`**, **`hyperv_client_key`**, **`hyperv_key_pass`** — absolute
   paths on the Foreman host to the client certificate and its key, and the passphrase
   of the key. They need an https URL.
