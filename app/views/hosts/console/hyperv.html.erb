@@ -4,9 +4,11 @@
   <h1><%= _('Hyper-V Console') %></h1>
 
   <div class="blank-slate-pf-main-action">
+    <% rdp_download_href = request.present? ? "#{request.path}?#{request.query_parameters.merge(download: '1').to_query}" : '?download=1' -%>
     <%= link_to _('Download RDP file'),
-                "data:application/x-rdp;base64,#{Base64.strict_encode64(@console[:rdp])}",
+                rdp_download_href,
                 download: @console[:rdp_filename],
+                data: { turbolinks: false },
                 class: 'btn btn-primary btn-lg' %>
     <% if @host && authorized_for(hash_for_host_path(@host)) -%>
       <%= link_to _('Back to host'), current_host_details_path(@host),

@@ -951,7 +951,8 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
 
     html = render_console_template(descriptor)
 
-    assert_includes html, 'data:application/x-rdp;base64,', 'the RDP file rides a data URL'
+    assert_includes html, 'download=1', 'the RDP file downloads from the same-origin console route'
+    assert_not_includes html, 'data:application/x-rdp;base64,', 'avoids Edge-blocked data: URI downloads'
     assert_includes html, 'download="web1.rdp"', 'the download keeps the descriptor filename'
     assert_includes html, 'hv.example.com'
     assert_includes html, '2179'

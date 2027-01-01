@@ -18,10 +18,20 @@ class ConsoleRenderingTest < ActiveSupport::TestCase
   class ControllerDouble < ParentDouble
     include ForemanHyperv::ConsoleRendering
 
-    attr_reader :rendered
+    attr_reader :rendered, :sent
+    attr_accessor :params
+
+    def initialize
+      super
+      @params = {}
+    end
 
     def render(template)
       @rendered = template
+    end
+
+    def send_data(data, **options)
+      @sent = [data, options]
     end
   end
 
@@ -35,6 +45,25 @@ class ConsoleRenderingTest < ActiveSupport::TestCase
     assert_equal 'hosts/console/hyperv', controller.console
     assert_equal 'hosts/console/hyperv', controller.rendered
     assert_not controller.super_called, 'the plugin template replaces core console rendering'
+  end
+
+  test 'download=1 streams the RDP file as a same-origin attachment' do
+    controller = build_controller(
+      type: 'hyperv',
+      name: 'web1',
+      rdp_filename: 'web1.rdp',
+      rdp: "full address:s:hv:2179\r\n"
+    )
+    controller.params = { download: '1' }
+
+    controller.console
+
+    assert_nil controller.rendered
+    expected = [
+      "full address:s:hv:2179\r\n",
+      { filename: 'web1.rdp', type: 'application/x-rdp', disposition: 'attachment' }
+    ]
+    assert_equal expected, controller.sent
   end
 
   test 'other console types fall through to core' do
