@@ -29,6 +29,9 @@ class HypervBootdiskRideTest < ActiveSupport::TestCase
                                          user: 'u', password: 'p')
     @compute.stubs(:id).returns(7)
     @ride = @compute.bootdisk_ride
+    # One layer below async_task, so an expectation on async_task stays as strict. A real
+    # task would run on behind the next tests and hold the database connections they need.
+    ForemanTasks.stubs(:trigger_task).returns(stub(id: nil))
   end
 
   teardown do

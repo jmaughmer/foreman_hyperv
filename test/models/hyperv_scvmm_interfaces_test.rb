@@ -62,6 +62,9 @@ class HypervScvmmInterfacesTest < ActiveSupport::TestCase
     end
     @previous_cache = Rails.cache
     Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    # One layer below async_task, so an expectation on async_task stays as strict. A real
+    # task would run on behind the next tests and hold the database connections they need.
+    ForemanTasks.stubs(:trigger_task).returns(stub(id: nil))
   end
 
   def teardown
