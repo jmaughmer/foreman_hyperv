@@ -91,6 +91,13 @@ class ComputeResourceViewsRenderTest < ActiveSupport::TestCase
     # The dead-handler class: <select> never fires onload, so dimming never runs on
     # first load. Checked on the RENDERED html and on the ERB source (`onload:` option).
     assert_no_match(/<select[^>]*\bonload=/, html['base'], 'rendered _base still carries <select onload=...>')
+    assert_includes html['base'], 'host_compute_attributes_memory_startup_value',
+                    'startup memory renders numeric value input'
+    mem_unit_select = select_for(html['base'], 'host_compute_attributes_memory_startup_unit')
+    refute_nil mem_unit_select, 'startup memory renders unit dropdown'
+    %w[MB GB TB].each do |unit|
+      assert_includes mem_unit_select, ">#{unit}<", "startup memory unit select offers #{unit}"
+    end
     assert_includes html['volume'], 'host_compute_attributes_size_value',
                     'the direct disk row submits a size value'
     direct_unit_select = select_for(html['volume'], 'host_compute_attributes_size_unit')

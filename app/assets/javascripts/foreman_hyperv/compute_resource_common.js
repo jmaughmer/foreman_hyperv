@@ -3,10 +3,22 @@ function hypervDynamicMemoryChange(item) {
   var toIter = [
     '#host_compute_attributes_memory_maximum',
     '#host_compute_attributes_memory_minimum',
+    '#host_compute_attributes_memory_maximum_value',
+    '#host_compute_attributes_memory_maximum_unit',
+    '#host_compute_attributes_memory_minimum_value',
+    '#host_compute_attributes_memory_minimum_unit',
     '#compute_attribute_vm_attrs_memory_maximum',
     '#compute_attribute_vm_attrs_memory_minimum',
+    '#compute_attribute_vm_attrs_memory_maximum_value',
+    '#compute_attribute_vm_attrs_memory_maximum_unit',
+    '#compute_attribute_vm_attrs_memory_minimum_value',
+    '#compute_attribute_vm_attrs_memory_minimum_unit',
     '#vm_memory_maximum',
     '#vm_memory_minimum',
+    '#vm_memory_maximum_value',
+    '#vm_memory_maximum_unit',
+    '#vm_memory_minimum_value',
+    '#vm_memory_minimum_unit',
   ];
 
   if (item.checked) {

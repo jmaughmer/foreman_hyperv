@@ -183,6 +183,7 @@ module ForemanHyperv
       # Work on our own copy: the caller's hash is never mutated, and string
       # keys become the symbols fog's mass-assign expects.
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
+      normalize_memory_size_units!(attr)
       validate_placement!(attr)
       apply_firmware_attributes(attr)
       attr.delete :id
@@ -201,6 +202,7 @@ module ForemanHyperv
     def direct_create_vm(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
+      normalize_memory_size_units!(attr)
 
       attr = vm_instance_defaults.merge(attr)
       attr[:name] = vm_name_for_create(attr[:name])

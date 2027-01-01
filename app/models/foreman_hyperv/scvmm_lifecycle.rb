@@ -49,6 +49,7 @@ module ForemanHyperv
       @scvmm_create_job_id = nil
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
+      normalize_memory_size_units!(attr)
       attr = vm_instance_defaults.merge(attr)
       attr.delete :id
       attr[:name] = vm_name_for_create(attr[:name])
@@ -79,6 +80,7 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      normalize_memory_size_units!(attr)
       secure_boot_chosen = attr[:foreman_firmware].to_s == 'uefi_secure_boot'
       attr = apply_firmware_attributes(attr, set_generation: false) if secure_boot_chosen
       scvmm_refuse_flat_nic_keys!(attr)

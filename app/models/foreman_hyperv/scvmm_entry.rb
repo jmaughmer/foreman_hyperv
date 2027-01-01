@@ -63,6 +63,7 @@ module ForemanHyperv
     def scvmm_preview_vm(attr)
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
+      normalize_memory_size_units!(attr)
       apply_firmware_attributes(attr)
       attr.delete :id
       test_connection

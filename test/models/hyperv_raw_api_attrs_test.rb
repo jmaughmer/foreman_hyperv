@@ -1255,6 +1255,28 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
                  'the key was scheduled, validated and answered 200 — and never written'
   end
 
+  def test_memory_value_and_unit_fields_convert_to_bytes_on_save_and_diff
+    vm = RawApiVm.new({ generation: 2, memory_startup: 2.gigabytes }, persisted: true)
+    cr, = build_cr
+
+    old_attrs = { memory_startup: 2.gigabytes }
+    same_form = { memory_startup_value: '2', memory_startup_unit: 'GB' }
+    changed_form = { memory_startup_value: '4', memory_startup_unit: 'GB' }
+
+    assert_not cr.update_required?(old_attrs, same_form), 'unchanged GB value answers no update'
+    assert cr.update_required?(old_attrs, changed_form), 'changed GB value schedules update'
+
+    call_save_vm(cr, save_attrs(vm, memory_startup_value: '4', memory_startup_unit: 'GB',
+                                    dynamic_memory_enabled: '1',
+                                    memory_minimum_value: '512', memory_minimum_unit: 'MB',
+                                    memory_maximum_value: '1', memory_maximum_unit: 'TB')
+                           .except(:memory_startup))
+
+    assert_equal 4.gigabytes, vm.memory_startup
+    assert_equal 512.megabytes, vm.memory_minimum
+    assert_equal 1.terabyte, vm.memory_maximum
+  end
+
   def test_a_startup_memory_outside_the_bounds_is_refused_before_anything_changes
     { memory_minimum: 3_221_225_472, memory_maximum: 1_610_612_736 }.each do |bound, bytes|
       vm = RawApiVm.new({ generation: 2 }, persisted: true)

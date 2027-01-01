@@ -52,5 +52,30 @@ module ForemanHyperv
     def hyperv_private_vlan_modes
       Fog::Hyperv::Compute::NetworkAdapterVlan::PRIVATE_VLAN_MODE.reject { |mode| mode == :Unknown }.map { |mode| [mode, mode] }
     end
+
+    def hyperv_byte_size_unit(bytes)
+      num = bytes.to_i
+      return 'GB' unless num.positive?
+
+      if (num % 1.terabyte).zero?
+        'TB'
+      elsif (num % 1.gigabyte).zero?
+        'GB'
+      else
+        'MB'
+      end
+    end
+
+    def hyperv_byte_size_value(bytes)
+      return nil if bytes.blank?
+
+      num = bytes.to_i
+      return nil unless num.positive?
+
+      multiplier = FogExtensions::Hyperv::HardDrive::SIZE_UNIT_MULTIPLIERS.fetch(hyperv_byte_size_unit(num))
+      return num / multiplier if (num % multiplier).zero?
+
+      (num.to_f / multiplier).round(2)
+    end
   end
 end

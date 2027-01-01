@@ -8,6 +8,7 @@ module ForemanHyperv
       ForemanHyperv::InputValidation.validate_id!(uuid)
       attr = web_attr.deep_symbolize_keys
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
+      normalize_memory_size_units!(attr)
       # Placement strings the submission names must be hypervisor members.
       validate_placement!(attr)
       attr.delete :start
@@ -78,6 +79,8 @@ module ForemanHyperv
     def update_required?(old_attrs, new_attrs)
       old_cmp = old_attrs.deep_symbolize_keys
       new_cmp = new_attrs.deep_symbolize_keys
+      normalize_memory_size_units!(old_cmp)
+      normalize_memory_size_units!(new_cmp)
       normalize_volume_size_units!(old_cmp[:volumes_attributes])
       normalize_volume_size_units!(new_cmp[:volumes_attributes])
       return true if structural_change?(new_cmp)

@@ -52,18 +52,31 @@ const FABRIC = {
 test('dynamic memory opens and closes both limits', () => {
   const { window, find } = open(`
     <input type="checkbox" id="toggle">
-    <input id="host_compute_attributes_memory_maximum" disabled><input id="vm_memory_minimum" disabled>`);
+    <input id="host_compute_attributes_memory_maximum" disabled>
+    <input id="host_compute_attributes_memory_maximum_value" disabled>
+    <select id="host_compute_attributes_memory_maximum_unit" disabled></select>
+    <input id="vm_memory_minimum" disabled>
+    <input id="vm_memory_minimum_value" disabled>
+    <select id="vm_memory_minimum_unit" disabled></select>`);
   const toggle = find('#toggle');
 
   toggle.checked = true;
   window.hypervDynamicMemoryChange(toggle);
   assert.equal(find('#host_compute_attributes_memory_maximum').disabled, false);
+  assert.equal(find('#host_compute_attributes_memory_maximum_value').disabled, false);
+  assert.equal(find('#host_compute_attributes_memory_maximum_unit').disabled, false);
   assert.equal(find('#vm_memory_minimum').disabled, false);
+  assert.equal(find('#vm_memory_minimum_value').disabled, false);
+  assert.equal(find('#vm_memory_minimum_unit').disabled, false);
 
   toggle.checked = false;
   window.hypervDynamicMemoryChange(toggle);
   assert.equal(find('#host_compute_attributes_memory_maximum').disabled, true);
+  assert.equal(find('#host_compute_attributes_memory_maximum_value').disabled, true);
+  assert.equal(find('#host_compute_attributes_memory_maximum_unit').disabled, true);
   assert.equal(find('#vm_memory_minimum').disabled, true);
+  assert.equal(find('#vm_memory_minimum_value').disabled, true);
+  assert.equal(find('#vm_memory_minimum_unit').disabled, true);
 });
 
 test('a storage label shows the sizes only when both are known', () => {

@@ -9,6 +9,7 @@ module ForemanHyperv
 
     DEFAULT_VOLUME_SIZE = 32
     DEFAULT_VOLUME_SIZE_UNIT = 'GB'
+    MEMORY_SIZE_KEYS = %i[memory_startup memory_minimum memory_maximum].freeze
 
     def new_interface(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :nic)
@@ -119,6 +120,19 @@ module ForemanHyperv
     end
 
     protected
+
+    def normalize_memory_size_units!(attr)
+      return attr unless attr.respond_to?(:key?)
+
+      MEMORY_SIZE_KEYS.each do |field|
+        val = attr.delete(:"#{field}_value")
+        unit = attr.delete(:"#{field}_unit")
+        next if val.blank?
+
+        attr[field] = volume_size_to_bytes(val, unit)
+      end
+      attr
+    end
 
     def validate_vm(attr, new: false)
       raise Foreman::Exception, _('VM lacks generation') if new && attr[:generation].blank?
