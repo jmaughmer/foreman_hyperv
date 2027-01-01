@@ -122,6 +122,8 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
   def build_cr(volumes: [], cluster_name: 'mock-cluster', cluster_id: 'f5fc878c-0000-0000-0000-000000000000')
     cluster = ClusterDouble.new(id: cluster_id, name: cluster_name, volumes: volumes)
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    # The cache key asks whether the endpoint is a cluster; unstubbed, that dials the host.
+    cr.stubs(:cluster_endpoint?).returns(true)
     cr.stubs(:clusters).returns([cluster])
     log = LogDouble.new
     cr.stubs(:logger).returns(log)
@@ -212,6 +214,7 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
       raise ForemanHyperv::OperationRefused, 'the read contradicted its own witness'
     end
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr.stubs(:cluster_endpoint?).returns(true)
     cr.stubs(:clusters).returns([cluster])
 
     assert_raises(ForemanHyperv::OperationRefused) { cr.available_storage_domains('c') }
@@ -256,15 +259,18 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     assert_empty cr.available_storage_domains(nil)
     assert_empty cr.available_storage_domains('')
     cr2 = ForemanHyperv::Hyperv.new(name: 'standalone', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr2.stubs(:cluster_endpoint?).returns(false)
     cr2.stubs(:clusters).returns([])
     assert_empty cr2.available_storage_domains('anything')
     cr3 = ForemanHyperv::Hyperv.new(name: 'old-fog', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr3.stubs(:cluster_endpoint?).returns(true)
     cr3.stubs(:clusters).returns([NO_VOLUMES_CLUSTER.new(id: 'c1', name: 'mock-cluster')])
     assert_empty cr3.available_storage_domains('c1'), 'a cluster with no volumes simply has none to offer'
   end
 
   def test_storage_domain_lookup_answers_from_the_offered_set_only
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
+    cr.stubs(:cluster_endpoint?).returns(true)
     cr.stubs(:clusters).returns([ClusterDouble.new(id: 'c1', name: 'mock-cluster', volumes: [])])
     offered = [ForemanHyperv::Hyperv::ApiStorageDomain.new('Cluster Volume1', VOL1, 100, 50, nil)]
     cr.stubs(:available_storage_domains).returns(offered)
@@ -341,6 +347,8 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:placement_target_names).returns([HOST])
     cluster = ClusterDouble.new(id: 'c1', name: 'mock-cluster', volumes: [offline_volume('Cluster Volume2')])
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:clusters).returns([cluster])
     cr.stubs(:endpoint_cluster).returns(cluster)
     cr.stubs(:logger).returns(LogDouble.new)
 
@@ -355,6 +363,8 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:placement_target_names).returns([HOST])
     cluster = ClusterDouble.new(id: 'c1', name: 'mock-cluster', volumes: [online_volume('Cluster Volume1', VOL1)])
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:clusters).returns([cluster])
     cr.stubs(:endpoint_cluster).returns(cluster)
     cr.stubs(:logger).returns(LogDouble.new)
 
@@ -371,6 +381,8 @@ class HypervAvailableStorageDomainsTest < ActiveSupport::TestCase
     cr = ForemanHyperv::Hyperv.new(name: 'test-cr', url: "http://#{HOST}:5985/wsman", user: 'u', password: 'p')
     cr.stubs(:placement_target_names).returns([HOST])
     cluster = ClusterDouble.new(id: 'c1', name: 'mock-cluster', volumes: [online_volume('Cluster Volume1', VOL1)])
+    cr.stubs(:cluster_endpoint?).returns(true)
+    cr.stubs(:clusters).returns([cluster])
     cr.stubs(:endpoint_cluster).returns(cluster)
     cr.stubs(:logger).returns(LogDouble.new)
 
