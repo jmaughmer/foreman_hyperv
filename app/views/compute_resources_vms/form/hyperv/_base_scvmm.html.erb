@@ -26,13 +26,14 @@
     fabric_errors << ex
   end
   # The fabric rows are plain hashes; the selects answer id/value pairs.
-  cloud_choices = clouds.map { |row| [row[:id], row[:name]] }
-  host_group_choices = host_groups.map { |row| [row[:id], row[:name]] }
-  host_choices = hosts.map { |row| [row[:name], row[:name]] }
-  template_choices = templates.map { |row| [row[:id], row[:name]] }
-  profile_choices = profiles.map { |row| [row[:id], row[:name]] }
-  guest_os_profile_choices = guest_os_profiles.map { |row| [row[:id], row[:name]] }
-  classification_choices = classifications.map { |row| [row[:id], row[:name]] }
+  sort_by_name = ->(rows) { rows.sort_by { |row| row[:name].to_s.downcase } }
+  cloud_choices = sort_by_name.call(clouds).map { |row| [row[:id], row[:name]] }
+  host_group_choices = sort_by_name.call(host_groups).map { |row| [row[:id], row[:name]] }
+  host_choices = sort_by_name.call(hosts).map { |row| [row[:name], row[:name]] }
+  template_choices = sort_by_name.call(templates).map { |row| [row[:id], row[:name]] }
+  profile_choices = sort_by_name.call(profiles).map { |row| [row[:id], row[:name]] }
+  guest_os_profile_choices = sort_by_name.call(guest_os_profiles).map { |row| [row[:id], row[:name]] }
+  classification_choices = sort_by_name.call(classifications).map { |row| [row[:id], row[:name]] }
   template_meta = templates.each_with_object({}) do |row, meta|
     meta[row[:id].to_s] = { nic_count: row[:nic_count].to_i, disk_count: row[:disk_count].to_i }
   end
