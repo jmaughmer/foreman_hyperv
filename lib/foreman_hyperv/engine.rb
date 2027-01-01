@@ -1,5 +1,10 @@
 # frozen_string_literal: true
 
+# Bundler requires only the gems a Gemfile names, never their dependencies, and
+# the eager-loaded actions need ::Actions from foreman-tasks at boot.
+require 'foreman-tasks'
+require 'foreman_bootdisk'
+
 module ForemanHyperv
   class Engine < ::Rails::Engine
     engine_name 'foreman_hyperv'

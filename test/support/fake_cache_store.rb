@@ -16,6 +16,12 @@ module TestSupport
       @raw_keys = {}
     end
 
+    # Foreman's own test teardown clears Rails.cache, which is this store here.
+    def clear(*)
+      @store.clear
+      @raw_keys.clear
+    end
+
     def read(key, **_opts)
       @store[key]
     end
