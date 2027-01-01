@@ -71,20 +71,17 @@ module ForemanHyperv
       assign_static_macs(machine, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
     end
 
-    # A memory limit in bytes, or nil for a blank or non-positive one.
     def compound_memory_bound(value)
       int = value.to_i
       int.positive? ? int : nil
     end
 
-    # The adapter rows without those that the user removed in the form.
     def compound_interface_rows(attr)
       interfaces = nested_attributes_for :interfaces, attr[:interfaces_attributes]
       interfaces.reject! { |iface| iface[:_destroy] == '1' || iface[:_delete] == '1' }
       interfaces
     end
 
-    # Builds adapter rows for the compound create script.
     def compound_adapter_rows(interfaces, macs, build_client)
       return [] if interfaces.empty?
 
@@ -117,7 +114,6 @@ module ForemanHyperv
       end
     end
 
-    # The host whose switches the machine can use.
     def compound_switch_host(build_client)
       return nil if build_client.equal?(client)
 

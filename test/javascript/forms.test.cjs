@@ -274,3 +274,34 @@ test('edit host restores Add Volume button and skips occupied bus/lun slots', ()
   assert.equal(find('[name="v[1][bus]"]').value, '0');
   assert.equal(find('[name="v[1][lun]"]').value, '2');
 });
+
+test('Add Volume button is not duplicated when core renders it outside .children_fields and uses __ helper', () => {
+  const { window } = open(`
+    <fieldset id="storage_volumes">
+      <a class="add_nested_fields" data-association="volumes" href="#">+ Add Volume</a>
+      <div class="children_fields">
+        <div class="volumes_fields_template" style="display:none">
+          <div class="removable-item"><input name="v[new][name]" value="Disk"></div>
+        </div>
+      </div>
+    </fieldset>`);
+  window.eval(fs.readFileSync(path.join(SCRIPTS, 'volume_defaults.js'), 'utf8'));
+
+  window.hypervEnsureAddVolumeButton();
+  assert.equal(window.document.querySelectorAll('#storage_volumes a.add_nested_fields[data-association="volumes"]').length, 1);
+
+  const i18n = open(`
+    <fieldset id="storage_volumes">
+      <div class="children_fields">
+        <div class="volumes_fields_template" style="display:none">
+          <div class="removable-item"><input name="v[new][name]" value="Disk"></div>
+        </div>
+      </div>
+    </fieldset>`);
+  i18n.window.__ = text => 'i18n:' + text;
+  i18n.window.eval(fs.readFileSync(path.join(SCRIPTS, 'volume_defaults.js'), 'utf8'));
+
+  const link = i18n.window.document.querySelector('#storage_volumes .children_fields a.add_nested_fields[data-association="volumes"]');
+  assert.equal(link.getAttribute('title'), 'i18n:add new storage volume');
+  assert.equal(link.textContent, '+ i18n:Add Volume');
+});

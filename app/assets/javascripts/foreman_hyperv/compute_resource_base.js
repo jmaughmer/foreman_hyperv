@@ -138,8 +138,7 @@ function hypervFilterSwitchesForHost(hostSelect) {
 }
 
 // The row's own container: the provider fieldset, or the bare field group
-// when the partial renders outside one. ES5 on purpose — the lint gate runs
-// the repo's eslintrc, whose default ecmaVersion is 5.
+// when the partial renders outside one.
 function hypervVLANParent(item) {
   var selectors = ['fieldset.compute_attributes', 'div.fields'];
   for (var i = 0; i < selectors.length; ++i) {

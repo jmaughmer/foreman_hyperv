@@ -3,14 +3,10 @@
 require 'zlib'
 
 module ForemanHyperv
-  # Hands out free static MACs from a host's address range, each at most once.
-  # Hyper-V accepts a duplicate MAC silently, so every address already in use has
-  # to be named here. It reads nothing itself.
-  # +claims+ keeps creates that run at the same time apart; see MacClaims.
+  # Allocates each free static MAC at most once; Hyper-V silently accepts duplicates.
+  # Shared claims keep concurrent creates apart.
   class MacAllocator
-    # +range+ is the host's first and last address as integers, or nil when the host
-    # did not answer. +seed+ is the machine name: it spreads machines across the range
-    # and lets a retried create try the same addresses again.
+    # The seed spreads machines across the range and stabilizes retries.
     def initialize(range, taken:, seed:, claims:)
       @first, last = range
       @size = range ? last - @first + 1 : 0
@@ -21,8 +17,7 @@ module ForemanHyperv
       @taken = taken.filter_map { |mac| FogExtensions::Hyperv::NetworkAdapter.bare_mac(mac) }.to_set
     end
 
-    # The next free address as bare hex, or nil once the range is used up. An address
-    # that another create claimed is the last resort.
+    # Claimed addresses are the last resort once the range is exhausted.
     def next_free
       while @offset < @size
         candidate = format('%012X', @first + ((@start + @offset) % @size))

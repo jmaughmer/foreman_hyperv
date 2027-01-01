@@ -18,13 +18,14 @@ module ForemanHyperv
 
     def new_volume(attr = {})
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :hdd)
-      # Work on our own copy; string keys become symbols for the splat below.
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       basename = attr.delete(:basename) { 'Disk' }
       size = attr.delete(:size)
-      size = default_volume_size_bytes if size.blank?
+      size_value = attr.delete(:size_value)
       size_unit = attr.delete(:size_unit)
       size_unit = default_volume_size_unit if size_unit.blank?
+      size = volume_size_to_bytes(size_value, size_unit) if size.blank? && size_value.present?
+      size = default_volume_size_bytes if size.blank?
       attr[:disk_type] = 'Dynamic' if attr[:disk_type].blank?
 
       # SCVMM disk rows pre-fill first-disk shape (bus 0, lun 0, name from file); explicit values win.

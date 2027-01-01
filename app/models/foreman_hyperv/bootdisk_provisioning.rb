@@ -82,7 +82,7 @@ module ForemanHyperv
 
         note_bootdisk_file([vm_id], target, node)
         received = node_client.fetch_url_to_path(url: staged.url, path: target, sha256: staged.sha256,
-                                                 size: staged.bytes, computer_name: node,
+                                                 size: staged.bytes, computer_name: node, **bootdisk_fetch_root(target),
                                                  ca_thumbprint: ForemanHyperv::BootdiskTransfer.ca_thumbprint!)
         unless received == staged.bytes
           raise ForemanHyperv::OperationRefused.new(BOOTDISK_TRANSFER_FAILED,
@@ -315,10 +315,12 @@ module ForemanHyperv
     # removed.
     def bootdisk_pull_staged!(server, ticket)
       node_client = bootdisk_node_client(server)
-      received = node_client.fetch_url_to_path(url: ticket[:url], path: ticket[:target],
+      target = ticket[:target].to_s
+      received = node_client.fetch_url_to_path(url: ticket[:url], path: target,
                                                sha256: ticket[:sha256], size: ticket[:bytes],
                                                computer_name: reading_node(server).presence || ticket[:node],
-                                               ca_thumbprint: ForemanHyperv::BootdiskTransfer.ca_thumbprint!)
+                                               ca_thumbprint: ForemanHyperv::BootdiskTransfer.ca_thumbprint!,
+                                               **bootdisk_fetch_root(target))
       return if received == ticket[:bytes].to_i
 
       raise ForemanHyperv::OperationRefused.new(BOOTDISK_TRANSFER_FAILED,
@@ -326,6 +328,12 @@ module ForemanHyperv
                                                 received: sanitize_text(received.inspect))
     ensure
       ForemanHyperv::BootdiskTransfer.discard(ticket[:nonce])
+    end
+
+    # Windows parents need backslash splitting; a bare drive root is not a parent.
+    def bootdisk_fetch_root(target)
+      parent = target.to_s.rpartition('\\').first
+      parent.include?('\\') ? { root: parent } : {}
     end
 
     # Returns the node client carried on the fog model, or the endpoint client.

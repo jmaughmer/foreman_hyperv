@@ -38,9 +38,7 @@ module ForemanHyperv
 
     protected
 
-    # The create's disk gate: a row must name the bus, lun, path, and name the
-    # wire demands — a half-composed disk is refused, not invented. A storage
-    # classification with no disk to govern refuses too.
+    # The create's disk gate: refuse a half-composed disk and an ungoverned storage classification.
     def scvmm_validate_volumes(attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       volumes.reject! { |volume| volume[:_destroy] == '1' || volume[:_delete] == '1' }

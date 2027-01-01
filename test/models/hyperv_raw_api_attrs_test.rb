@@ -799,6 +799,15 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal [0, 0], sizes.call({ size_value: 'abc', size_unit: 'GB' })
   end
 
+  def test_an_unchanged_rounded_disk_size_preserves_exact_bytes
+    cr, = build_cr
+    row = { size_bytes: 100_000_000_000, size_value: '95367.43', size_unit: 'MB' }
+
+    normalized = cr.send(:nested_attributes_for, :volumes, { '0' => row }).first
+
+    assert_equal [100_000_000_000, 100_000_000_000], normalized.values_at(:size, :size_bytes)
+  end
+
   def test_non_decimal_disk_sizes_return_zero_without_bigdecimal_errors
     cr, = build_cr
     sizes = ->(row) { cr.send(:nested_attributes_for, :volumes, { '0' => row }).first.values_at(:size, :size_bytes) }
@@ -830,7 +839,8 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     cr, = build_cr
     paths = %w[
       /proc/self/environ /sys/kernel /dev/mem /etc/shadow /etc/gshadow
-      /etc/foreman/encryption_key /ETC/SHADOW
+      /etc/foreman/encryption_key /ETC/SHADOW //etc/shadow /etc//shadow
+      /etc/./shadow //proc/self/environ
     ]
 
     paths.each do |path|
@@ -862,6 +872,18 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal 50, scvmm_drive.size_value
     assert_equal 'GB', scvmm_drive.size_unit
     assert_not_includes scvmm_drive.attributes.keys, :size_unit
+  end
+
+  def test_new_volume_converts_size_value_without_forwarding_it
+    cr, = build_cr
+    vhds = Object.new
+    vhds.define_singleton_method(:new) { |attrs = {}| Fog::Hyperv::Compute::Vhd.new(attrs) }
+    cr.client.stubs(:vhds).returns(vhds)
+
+    drive = cr.new_volume(size_value: '50', size_unit: 'GB')
+
+    assert_equal 50.gigabytes, drive.size_bytes
+    assert_not_includes drive.attributes.keys, :size_value
   end
 
   def test_hard_drive_infers_size_unit_and_value_for_persisted_disks

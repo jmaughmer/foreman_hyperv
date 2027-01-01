@@ -19,7 +19,7 @@
              help_block: _('The VHD path the disk lands on. Blank inherits the machine\'s placement — ' \
                            'SCVMM puts it on the volume the machine landed on.') %>
   <%= f.hidden_field :size %>
-  <%= number_f f, :size_value, label: _('Size'), step: 'any', min: 1,
+  <%= number_f f, :size_value, label: _('Size'), step: 'any', min: '0.01',
                help_inline: _('Enter a size larger than the current disk to expand. ' \
                               'SCVMM rounds the request up to a whole GiB.') %>
   <%= select_f f, :size_unit, [['MB', _('MB')], ['GB', _('GB')], ['TB', _('TB')]], :first, :last,
@@ -36,7 +36,7 @@
              label: _('Disk type'), disabled: f.object.persisted?,
              help_inline: _('Fixed disks allocate their full size at once; Dynamic disks grow as written.') %>
 <%= f.hidden_field :size_bytes %>
-<%= number_f f, :size_value, label: _('Size'), step: 'any', min: 1 %>
+<%= number_f f, :size_value, label: _('Size'), step: 'any', min: '0.01' %>
 <%= select_f f, :size_unit, [['MB', _('MB')], ['GB', _('GB')], ['TB', _('TB')]], :first, :last,
              { include_blank: false, selected: f.object.size_unit || 'GB' },
              label: _('Size unit') %>

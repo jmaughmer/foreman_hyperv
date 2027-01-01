@@ -10,18 +10,18 @@
              help_inline: _('Has effect only for boot disk provisioning.') %>
 <% size_units = [['MB', _('MB')], ['GB', _('GB')], ['TB', _('TB')]] -%>
 <%= counter_f f, :processor_count, label: _('CPUs'), label_size: 'col-md-2' %>
-<%= number_f f, :memory_startup_value, label: _('Memory (Startup)'), label_size: 'col-md-2', step: 'any', min: 1,
+<%= number_f f, :memory_startup_value, label: _('Memory (Startup)'), label_size: 'col-md-2', step: 'any', min: '0.01',
              value: hyperv_byte_size_value(f.object.memory_startup) %>
 <%= select_f f, :memory_startup_unit, size_units, :first, :last,
              { include_blank: false, selected: hyperv_byte_size_unit(f.object.memory_startup) },
              label: _('Memory (Startup) unit'), label_size: 'col-md-2' %>
 <%= checkbox_f f, :dynamic_memory_enabled, { label: _('Use Dynamic Memory'), onchange: 'hypervDynamicMemoryChange(this);' }, 'true', 'false' %>
-<%= number_f f, :memory_maximum_value, label: _('Memory Maximum'), label_size: 'col-md-2', step: 'any', min: 1,
+<%= number_f f, :memory_maximum_value, label: _('Memory Maximum'), label_size: 'col-md-2', step: 'any', min: '0.01',
              value: hyperv_byte_size_value(f.object.memory_maximum), disabled: !f.object.dynamic_memory_enabled %>
 <%= select_f f, :memory_maximum_unit, size_units, :first, :last,
              { include_blank: false, selected: hyperv_byte_size_unit(f.object.memory_maximum) },
              label: _('Memory Maximum unit'), label_size: 'col-md-2', disabled: !f.object.dynamic_memory_enabled %>
-<%= number_f f, :memory_minimum_value, label: _('Memory Minimum'), label_size: 'col-md-2', step: 'any', min: 1,
+<%= number_f f, :memory_minimum_value, label: _('Memory Minimum'), label_size: 'col-md-2', step: 'any', min: '0.01',
              value: hyperv_byte_size_value(f.object.memory_minimum), disabled: !f.object.dynamic_memory_enabled %>
 <%= select_f f, :memory_minimum_unit, size_units, :first, :last,
              { include_blank: false, selected: hyperv_byte_size_unit(f.object.memory_minimum) },

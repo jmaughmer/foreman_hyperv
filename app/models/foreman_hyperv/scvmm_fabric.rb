@@ -55,7 +55,6 @@ module ForemanHyperv
       end
     end
 
-    # The typed readers, one per contract section.
     def scvmm_server
       scvmm_fabric_section(:server)
     end

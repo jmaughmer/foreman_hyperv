@@ -61,10 +61,8 @@ module ForemanHyperv
 
     private
 
-    # Rails.cache has no portable compare-and-swap. The short-lived
-    # unless_exist lock is shared by every Puma worker using this cache.
-    # A late writer may not replace the marker owned by another job. An
-    # untagged legacy marker is replaced by the first identified writer.
+    # Rails.cache has no portable compare-and-swap; the shared unless_exist lock
+    # fences replacements between Puma workers and orders late writers.
     def write_marker(scvmm_id, marker, expires_in:, replace: false, generation: nil)
       key = ready_key(scvmm_id)
       # Allocate before waiting for the lock: a delayed writer keeps its
@@ -115,9 +113,7 @@ module ForemanHyperv
                       (current_job.present? || current['state'] == 'pending')
 
       if replace == :pending && TERMINAL_MARKER_STATES.include?(current['state'])
-        # An identified pending write may replace a legacy terminal marker
-        # that has no job identity. A tagged terminal marker needs revision
-        # ordering, except that the same job can never resurrect it.
+        # A pending write replaces a terminal marker only when identified and newer.
         return false if new_job.blank?
         return false if current_job.present? && current_job.to_s == new_job.to_s
       end
@@ -160,13 +156,8 @@ module ForemanHyperv
       replace_marker_without_compare_and_delete(key, current, marker, expires_in, fence)
     end
 
-    # MemoryStore, RedisCacheStore and MemCacheStore all provide atomic
-    # unless_exist writes, but not compare_and_delete. Hold a bounded lease
-    # across the compare/delete/write sequence so a lease expiring in the
-    # middle cannot admit a second writer. A crashed writer therefore cannot
-    # leave the key locked forever; the next writer waits for the lease and
-    # acquires it. If the store cannot provide these primitives, replacement
-    # fails closed rather than performing a racy delete/write.
+    # Without compare_and_delete, a bounded write lease serializes the
+    # compare/delete/write sequence and fails closed if the lease is lost.
     def replace_marker_without_compare_and_delete(key, current, marker, expires_in, fence)
       cache = Rails.cache
       return false unless cache.respond_to?(:delete)
@@ -315,7 +306,7 @@ module ForemanHyperv
         return
       end
       return unless cache.respond_to?(:delete)
-      # Legacy callers without a snapshot retain the fail-closed behavior.
+      # Without a snapshot, retain the fail-closed behavior.
       return unless fence.key?(:current) || marker_lock_owned?(fence[:lock_key], fence[:token])
 
       lock_key = "#{key}/write"

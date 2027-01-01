@@ -105,9 +105,7 @@ module ForemanHyperv
       scvmm_id = bootdisk_ride.canonical_id(vm_id)
       # One snapshot keeps the job identity and deadline from the same state.
       marker = scvmm_job_completion.marker_snapshot(scvmm_id)
-      # The create's explicit identity is authoritative. Pending and terminal
-      # markers are fallbacks for older handoffs; capturing a terminal identity
-      # lets a fast result release the unscoped transfer immediately.
+      # Explicit job identity wins; pending and terminal markers cover older handoffs.
       pending = marker if marker['state'] == 'pending'
       terminal = marker if SCVMM_FINISH_TERMINAL_STATES.include?(marker['state'])
       create_job_id = job_id.presence || @scvmm_create_job_id
@@ -156,9 +154,7 @@ module ForemanHyperv
     def scvmm_finish_state(scvmm_id, probe: true, job_id: nil, marker: nil)
       marker = scvmm_job_completion.marker_snapshot(scvmm_id) if marker.nil?
       marker = {} unless marker.is_a?(Hash)
-      # Every terminal state belongs to the job that wrote it. An unscoped
-      # ticket cannot authenticate a tagged terminal marker, so ignore it;
-      # an absent or legacy untagged marker still permits the machine fallback.
+      # Unscoped tickets ignore tagged terminal markers; untagged markers permit fallback.
       if job_id.blank? && marker['job_id'].present? &&
          SCVMM_FINISH_TERMINAL_STATES.include?(marker['state'])
         return

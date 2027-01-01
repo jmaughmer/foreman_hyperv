@@ -173,7 +173,7 @@ module ForemanHyperv
         until File.directory?(node)
           missing << node
           parent = File.dirname(node)
-          break if parent == node # reached the filesystem root
+          break if parent == node
 
           node = parent
         end

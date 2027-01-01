@@ -1,23 +1,19 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The lazy machine both deferred answers share: the machine's own identity
-  # answers from the route or the claim without a dial, and every other read
-  # passes to the real fog model the first time anything asks for it.
+  # Deferred machine proxy: identity answers locally; other reads load the fog model.
   class LazyMachineProxy
     def initialize(compute_resource, uuid)
       @compute_resource = compute_resource
       @uuid = uuid
     end
 
-    # The machine's own identity answers without a dial: callers comparing
-    # vm.id or vm.identity must never pay a WinRM read.
+    # Identity stays local so callers comparing vm.id never dial.
     def id
       @uuid
     end
     alias identity id
 
-    # Answered from the model class: respond_to? and present? must not read the machine.
     def respond_to_missing?(method_name, include_private = false)
       Fog::Hyperv::Compute::Server.public_method_defined?(method_name) || super
     end
@@ -42,7 +38,6 @@ module ForemanHyperv
       @real_vm ||= perform_read
     end
 
-    # Each proxy decides how the real read reaches the machine.
     def perform_read
       raise NotImplementedError
     end

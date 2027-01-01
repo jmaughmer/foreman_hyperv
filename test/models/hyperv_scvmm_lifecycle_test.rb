@@ -476,6 +476,34 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     end
   end
 
+  def test_a_non_numeric_hyper_v_version_fails_open_for_tpm
+    cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
+    cr.stubs(:scvmm_clouds).returns([cloud_row])
+    cr.stubs(:scvmm_hosts).returns(
+      [{ id: HOST_ID, name: 'node1', host_group_id: GROUP_ID, hyper_v_version: 'unknown' }]
+    )
+
+    cr.create_vm(create_attrs(vm_host: 'node1', generation: 2, tpm_enabled: true))
+
+    assert_equal 1, cr.client.call_count(:new_scvmm_vm)
+  end
+
+  def test_enabling_tpm_on_edit_refuses_when_the_current_host_does_not_support_tpm
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_hosts).returns(
+      [{ id: HOST_ID, name: 'node1', host_group_id: GROUP_ID, attestation_status: 'Failed' }]
+    )
+    vm = stub('vm', generation: 2, tpm_enabled: false, computer_name: 'node1')
+    changes = {}
+
+    error = assert_raises(ForemanHyperv::OperationRefused) do
+      cr.send(:scvmm_tpm_change, changes, vm, { tpm_enabled: '1' })
+    end
+
+    assert_includes error.message, 'node1'
+    assert_empty changes
+  end
+
   def test_tpm_create_refuses_scope_when_no_host_supports_tpm
     cr = build_scvmm_cr
     cr.stubs(:scvmm_clouds).returns([cloud_row.merge(host_group_ids: [GROUP_ID])])

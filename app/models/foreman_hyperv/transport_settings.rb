@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'pathname'
+
 module ForemanHyperv
   # What the resource dials with, and what it refuses to be configured as.
   # Writers normalize; validators run at save and refuse the value verbatim, never repairing it.
@@ -115,10 +117,7 @@ module ForemanHyperv
       nil
     end
 
-    # A blank submission never wipes a stored passphrase: the edit form renders
-    # the field empty and submits it on every save. A legacy plaintext value is
-    # re-encrypted on this write when a key is present, so the upgrade migrates
-    # it on the next save without the operator touching the field.
+    # A blank edit submission preserves the stored passphrase and migrates legacy plaintext on save.
     def hyperv_key_pass=(value)
       text = value.to_s
       @hyperv_key_pass_submitted = text.strip.present?
@@ -131,10 +130,7 @@ module ForemanHyperv
       attrs[:hyperv_key_pass] = encrypt_field(text)
     end
 
-    # The clear control is submission-only: it is never rendered checked (the
-    # stored passphrase is not echoed), and the before_validation hook consumes
-    # it — after every assignment, so the verdict never depends on the order
-    # the form's attributes arrived in.
+    # This submission-only flag is consumed after assignment, independent of form field order.
     def hyperv_clear_key_pass
       @hyperv_clear_key_pass == true
     end
@@ -172,10 +168,7 @@ module ForemanHyperv
       hyperv_transport == 'kerberos' || (hyperv_transport.blank? && hyperv_realm.present?)
     end
 
-    # Composition only: building the client never dials for the endpoint's self-reported names.
-    # With hyperv_keep_session on, the client is checked out of (and checked
-    # back into, at request end) the warm-session pool under the connection's
-    # own key; the pool is inert while the setting is off.
+    # Client construction never dials; optional warm-session pooling is keyed by connection.
     def client
       @client ||= begin
         key = session_pool_key
@@ -186,10 +179,7 @@ module ForemanHyperv
       end
     end
 
-    # The pool key: the resource's id and the connection fingerprint — an
-    # edit to the connection changes the fingerprint, so the pool never hands
-    # one endpoint's warm client to another's request. A node client appends
-    # its own endpoint URL.
+    # Resource identity and connection fingerprint prevent cross-endpoint client reuse.
     def session_pool_key(node_url = nil)
       key = "#{id}:#{connection_fingerprint}"
       node_url.present? ? "#{key}:#{node_url}" : key
@@ -233,18 +223,19 @@ module ForemanHyperv
     # One shape test and one wording for every absolute-path field, so the CA
     # file and a certificate transport's pair cannot drift apart.
     def refuse_unless_absolute_path(field, value)
-      sensitive = SENSITIVE_PATH_PREFIXES.any? { |prefix| value.downcase.start_with?(prefix) }
-      return if !sensitive && CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
+      cleaned = Pathname.new(value).cleanpath.to_s
+      sensitive = SENSITIVE_PATH_PREFIXES.any? { |prefix| cleaned.downcase.start_with?(prefix) }
+      segments = value.split('/')
+      plain = cleaned == value && value.exclude?('//') && segments.exclude?('..') &&
+              segments.exclude?('.') && CA_TRUST_PATH_SHAPE.match?(value)
+      return if plain && !sensitive
 
       errors.add(field,
                  format(_('%{value} is not a plain absolute path (no spaces, no backticks, no ' \
                           'subshell characters, no .. segments) — refused, not repaired'), value: value.inspect))
     end
 
-    # Clearing the stored passphrase and entering a new one in the same save
-    # contradict: the save refuses instead of guessing which the operator
-    # meant. The writers record what THIS save submitted; this hook runs after
-    # every assignment, so the verdict never depends on assignment order.
+    # Clearing and replacing the passphrase in one save is refused rather than guessed.
     def reconcile_key_pass_clear
       return unless hyperv_clear_key_pass
 

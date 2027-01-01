@@ -1,14 +1,9 @@
 # frozen_string_literal: true
 
 module ForemanHyperv
-  # The power states for the Hosts page: one read per host, or one per node of a cluster, kept
-  # for a short time and shared by all rows. A lookup answers the state, that the machine is
-  # missing, or that nothing could be read; it never starts a read per machine. A power action
-  # drops the states.
+  # Shared, briefly cached power states for the Hosts page; lookups never dial per machine.
   module PowerStates
-    # The snapshot's lifetime, the age past which a read is refreshed in the
-    # background, the cold poll's cadence and ceiling, the invalidation mark's
-    # lifetime, and the single-flight lock's ceiling.
+    # Cache and single-flight timing shared by every Hosts-page lookup.
     POWER_STATES_TTL = 60.seconds
     POWER_STATES_FRESH_WINDOW = 15.seconds
     POWER_STATES_POLL_INTERVAL = 0.2
@@ -16,9 +11,7 @@ module ForemanHyperv
     POWER_STATES_INVALIDATION_TTL = 120.seconds
     POWER_STATES_LOCK_TTL = 60.seconds
 
-    # [:known, state] when the states name the machine, [:missing, nil] when a complete read does
-    # not, and [:unavailable, nil] when nothing was read in time or a node did not answer: its
-    # machines are not missing, and reading each one would cost one call per row.
+    # Incomplete reads answer unavailable: per-machine lookups would dial once per row.
     def power_state_lookup(uuid)
       key = uuid.to_s.downcase
       snapshot = power_states_snapshot
@@ -29,18 +22,13 @@ module ForemanHyperv
       power_states_answer(snapshot, key)
     end
 
-    # A power mutation (or a create/destroy) just landed: the snapshot no
-    # longer speaks. The mark outlives the snapshot it invalidates, so a
-    # snapshot written before the mutation is ignored even if it lingers.
+    # The longer-lived mark invalidates snapshots written before the mutation.
     def invalidate_power_window
       Rails.cache.write(power_states_invalidation_key, Time.now.utc.to_f,
                         expires_in: POWER_STATES_INVALIDATION_TTL)
     end
 
-    # The background worker: the fleet read (or the cluster's per-node
-    # fan-out), the snapshot write, and — SCVMM mode only — the id-hint
-    # cache's fleet fill: every row names both identities. The time is taken before the read, so
-    # a power action during the read makes the states too old.
+    # Timestamp before reading so a concurrent power action invalidates the snapshot.
     def power_states_refresh
       started_at = Time.now.utc.to_f
       rows, complete = power_states_read
@@ -64,10 +52,7 @@ module ForemanHyperv
       [snapshot[:incomplete] ? :unavailable : :missing, nil]
     end
 
-    # The rows, and whether every source answered. The mode dispatch: SCVMM's rows carry the control plane's own state
-    # words (mapped through the fabric's enum, and keeping the SCVMM id
-    # beside the state — the refresh fills the id-hint cache from these very
-    # rows); the direct rows arrive already mapped by fog's own enum.
+    # SCVMM rows retain their ids for the refresh's id-hint cache; direct rows are already mapped.
     def power_states_read
       return [scvmm_power_rows, true] if scvmm_management?
       return cluster_power_states if cluster_endpoint?
@@ -105,9 +90,7 @@ module ForemanHyperv
       nil
     end
 
-    # Cold or invalidated: one coalesced refresh, polled briefly. A snapshot
-    # that arrives answers immediately; when nothing arrives inside the
-    # ceiling the window answers unavailable — never a live per-VM dial.
+    # Coalesce the cold refresh and poll briefly instead of dialing per VM.
     def power_states_cold(key)
       power_states_refresh_async
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + POWER_STATES_POLL_CEILING
@@ -122,8 +105,7 @@ module ForemanHyperv
       [:unavailable, nil]
     end
 
-    # The snapshot, or nil when absent, malformed, or overtaken by an
-    # invalidation mark: a snapshot older than the mark is ignored.
+    # Ignore absent, malformed, or pre-invalidation snapshots.
     def power_states_snapshot
       snapshot = Rails.cache.read(power_states_key)
       return nil unless snapshot.is_a?(Hash) && snapshot[:rows].is_a?(Hash)

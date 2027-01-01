@@ -16,7 +16,7 @@ module FogExtensions
 
       attr_writer :size_unit
 
-      # The SCVMM form keeps MB input; expansion rounds up at the provider boundary.
+      # Legacy megabyte accessor for API and view callers.
       def size_mb
         size.to_f / 1.megabyte if size
       end

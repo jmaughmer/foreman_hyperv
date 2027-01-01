@@ -1,5 +1,5 @@
 // The SCVMM form. One fabric fetch serves every select; when it fails, the server-rendered
-// options stay and the save checks them. ES5, because eslint runs with ecmaVersion 5.
+// options stay and the save checks them.
 
 // The fabric answer, fetched once per URL: in-flight callers queue behind the
 // one request, a generation number makes the newest request own the form (the
@@ -49,7 +49,6 @@ function hypervScvmmRow(item) {
   return row.length ? row : $(item).closest('form');
 }
 
-// Fill a select with the id and name of each fabric row.
 function hypervScvmmFillOptions(select, rows) {
   var pairs = rows.map(function (row) {
     var value = row.id === undefined || row.id === null ? '' : String(row.id);

@@ -34,7 +34,6 @@ module ForemanHyperv
       Foreman::Cast.to_bool(row[:_delete]) == true || Foreman::Cast.to_bool(row[:_destroy]) == true
     end
 
-    # The disk type a volume names: Dynamic or Fixed (blank is Dynamic).
     def volume_disk_type(value)
       name = value.to_s.strip
       return 'Dynamic' if name.empty? || name.casecmp('dynamic').zero?
@@ -82,11 +81,9 @@ module ForemanHyperv
     def update_volumes(vm, attr)
       volumes = nested_attributes_for :volumes, attr[:volumes_attributes]
       logger.debug { "Updating volumes with: #{volumes}" }
-      # One drive listing, one root read, one folder verdict shared below.
       drives_by_id = vm.hard_drives.index_by(&:id)
       roots = storage_roots
       machine_folder = folder_deletion_path(vm, roots: roots)
-      # Every requested removal is decided before any is executed.
       deletions = requested_deletions(volumes, drives_by_id, vm, roots: roots,
                                                                  machine_folder: machine_folder)
       deletions.each { |hd| hd.destroy(underlying: true) }
@@ -202,7 +199,7 @@ module ForemanHyperv
       megabytes = extract_volume_key(row, :size_mb, remove_unit: remove_unit)
 
       if value.present?
-        row[:size] = row[:size_bytes] = volume_size_to_bytes(value, unit)
+        row[:size] = row[:size_bytes] = preserved_volume_size(row, value, unit)
       elsif megabytes.present?
         row[:size] = row[:size_bytes] = megabytes_to_bytes(megabytes)
       elsif row[:size].blank? && row[:size_bytes].present?
@@ -215,6 +212,27 @@ module ForemanHyperv
     def extract_volume_key(row, sym_key, remove_unit:)
       key = row.key?(sym_key) ? sym_key : sym_key.to_s
       remove_unit ? row.delete(key) : row[key]
+    end
+
+    # An unchanged rounded form value must not shrink the disk on an untouched edit.
+    def preserved_volume_size(row, value, unit)
+      existing = row[:size_bytes].presence || row[:size].presence
+      return volume_size_to_bytes(value, unit) unless existing.to_i.positive?
+
+      normalized_unit = unit.to_s.strip.upcase.presence || 'GB'
+      multiplier = FogExtensions::Hyperv::HardDrive::SIZE_UNIT_MULTIPLIERS[normalized_unit]
+      return volume_size_to_bytes(value, unit) unless multiplier
+
+      submitted = decimal_volume_value(value)
+      formatted = (existing.to_i.to_f / multiplier).round(2)
+      submitted == BigDecimal(formatted.to_s) ? existing.to_i : volume_size_to_bytes(value, unit)
+    rescue ArgumentError
+      volume_size_to_bytes(value, unit)
+    end
+
+    def decimal_volume_value(value)
+      text = value.to_s.strip
+      BigDecimal(text) if DECIMAL_SIZE_SHAPE.match?(text) && text.length <= 64
     end
 
     def volume_size_to_bytes(value, unit)

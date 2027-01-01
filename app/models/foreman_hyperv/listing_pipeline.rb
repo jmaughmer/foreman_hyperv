@@ -7,10 +7,7 @@ module ForemanHyperv
   class ListingPipeline
     Result = Struct.new(:rows, :dropped_nodes, keyword_init: true)
 
-    # ClusterMachineListing composes node clients before it starts its workers.
-    # These references defer that composition to the worker which actually
-    # reads the node, while the mutex keeps the resource's node-client cache
-    # safe when several workers compose at once.
+    # Deferred node-client composition runs on the reading worker; the mutex protects the resource cache.
     class ListingResource < SimpleDelegator
       def initialize(compute_resource)
         super
@@ -122,11 +119,8 @@ module ForemanHyperv
       prepare_verdict
       return nil unless @verdict
 
-      # The unreadable-node fallback can call this reader directly on the
-      # request thread. Dispatch that case through the bounded pool; an
-      # existing fan-out worker stays on its current worker. The row client
-      # closes on that worker, while the request client remains tracked by the
-      # existing ClientRegistry until executor completion.
+      # Fallback reads use the bounded pool; each worker closes its row client
+      # while ClientRegistry retains the request client until executor completion.
       read = lambda do
         hop_client = nil
         begin

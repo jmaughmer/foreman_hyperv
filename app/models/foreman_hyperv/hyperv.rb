@@ -178,10 +178,7 @@ module ForemanHyperv
     end
 
     def direct_new_vm(attr = {})
-      # Validate and gate the input before it reaches fog's mass-assign.
       ForemanHyperv::InputValidation.validate_hash!(attr, context: :vm)
-      # Work on our own copy: the caller's hash is never mutated, and string
-      # keys become the symbols fog's mass-assign expects.
       attr = attr.to_hash.deep_symbolize_keys if attr.respond_to?(:to_hash)
       normalize_memory_size_units!(attr)
       validate_placement!(attr)

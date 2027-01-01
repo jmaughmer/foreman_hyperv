@@ -2,7 +2,7 @@
 // bus/lun allocated in order. The DVD drive takes SCSI bus 0, LUN 1 by
 // default (Add-VMDvdDrive names no controller), so that slot is skipped:
 // the first disk is bus 0 lun 0, the next bus 0 lun 2, then lun 3 and up
-// to 63, then bus 1 lun 0 and on. ES5, because eslint runs with ecmaVersion 5.
+// to 63, then bus 1 lun 0 and on.
 
 // Pick the first free SCSI (bus, lun) slot not in occupied, skipping bus 0
 // lun 1 (reserved for the boot-disk DVD drive) and optionally bus 0 lun 0
@@ -93,14 +93,16 @@ function hypervEnsureAddVolumeButton() {
   var container = document.querySelector('#storage_volumes .children_fields');
   if (!container) { return; }
   if (!container.querySelector('.volumes_fields_template')) { return; }
-  if (container.querySelector('a.add_nested_fields[data-association="volumes"]')) { return; }
+  if (document.querySelector('#storage_volumes a.add_nested_fields[data-association="volumes"]') ||
+      container.querySelector('a.add_nested_fields[data-association="volumes"]')) { return; }
 
+  var t = typeof __ === 'function' ? __ : function (s) { return s; };
   var link = document.createElement('a');
   link.className = 'info add_nested_fields btn btn-primary';
   link.setAttribute('data-association', 'volumes');
-  link.setAttribute('title', 'add new storage volume');
+  link.setAttribute('title', t('add new storage volume'));
   link.setAttribute('href', '#');
-  link.textContent = '+ Add Volume';
+  link.textContent = '+ ' + t('Add Volume');
   link.addEventListener('click', function (event) {
     event.preventDefault();
     if (typeof window.add_child_node === 'function') {

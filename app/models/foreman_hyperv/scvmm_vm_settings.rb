@@ -108,6 +108,10 @@ module ForemanHyperv
       scvmm_refuse_tpm_generation!(vm.generation) if requested
       return if requested == Foreman::Cast.to_bool(vm.tpm_enabled)
 
+      if requested && vm.respond_to?(:computer_name) && vm.computer_name.present?
+        scvmm_validate_tpm_hosts!(vm_host: vm.computer_name)
+      end
+
       changes[:tpm_enabled] = requested
     end
 
@@ -140,27 +144,35 @@ module ForemanHyperv
     # or a short operator-facing reason when the host cannot host a vTPM.
     def scvmm_host_tpm_ineligible_reason(host)
       platform = host[:virtualization_platform].to_s.strip
-      return "virtualization platform #{platform} is not Hyper-V" if platform.present? && !platform.casecmp?('hyperv')
+      if platform.present? && !platform.casecmp?('hyperv')
+        return format(_('virtualization platform %{value} is not Hyper-V'),
+                      value: ForemanHyperv::Text.sanitize(platform))
+      end
 
       version = host[:hyper_v_version].to_s.strip
-      return "Hyper-V version #{version} is below 10.0" if version.present? && version.split('.').first.to_i < 10
+      major = Integer(version.split('.').first, 10, exception: false)
+      if major && major < 10
+        return format(_('Hyper-V version %{value} is below 10.0'),
+                      value: ForemanHyperv::Text.sanitize(version))
+      end
 
       status = host[:attestation_status].to_s.strip
-      return "host attestation status is #{status}" if status.casecmp?('failed')
+      if status.casecmp?('failed')
+        return format(_('host attestation status is %{value}'), value: ForemanHyperv::Text.sanitize(status))
+      end
 
       state = host[:attestation_state].to_s.strip
-      return "host attestation state is #{state}" if %w[notsupported invalid].include?(state.downcase)
+      if %w[notsupported invalid].include?(state.downcase)
+        return format(_('host attestation state is %{value}'), value: ForemanHyperv::Text.sanitize(state))
+      end
 
       nil
     end
 
-    # The whole-MB conversion the wire's own parameter names carry (the rows
-    # answer bytes).
     def scvmm_mb(value)
       value.to_i / 1.megabyte
     end
 
-    # The MB-or-nothing conversion the create intent's bound keys carry.
     def scvmm_bound_mb(value)
       value.present? ? scvmm_mb(value) : nil
     end
