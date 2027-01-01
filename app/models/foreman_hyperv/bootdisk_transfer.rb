@@ -8,9 +8,9 @@ require 'uri'
 
 module ForemanHyperv
   # Hands the ISO from the process that makes it to the one that serves it. The served folder
-  # holds only finished <32-hex-nonce>.iso files, readable by anyone who knows the name; the
-  # staging folder (0700) holds the rest. Files are copied, because the two may be on different
-  # file systems.
+  # holds only finished <32-hex-nonce>.iso files, readable by the serving group; the staging
+  # folder (0700) holds the rest. Files are copied, because the two may be on different file
+  # systems.
   module BootdiskTransfer
     Staged = Struct.new(:nonce, :url, :sha256, :bytes, keyword_init: true)
 
@@ -55,7 +55,7 @@ module ForemanHyperv
 
         begin
           FileUtils.cp(src, tmp)
-          File.chmod(0o644, tmp)
+          File.chmod(0o640, tmp)
           # Durability BEFORE visibility: fsync before the rename publishes.
           File.open(tmp, 'rb', &:fsync)
           FileUtils.mv(tmp, final)
@@ -93,7 +93,9 @@ module ForemanHyperv
         return nil unless name.to_s.match?(JANITOR_SERVED_NAME)
 
         path = File.join(served_root!, name.to_s)
-        File.file?(path) ? path : nil
+        File.lstat(path).file? ? path : nil
+      rescue Errno::ENOENT, Errno::EACCES
+        nil
       end
 
       # Age-only sweep: file MTIME decides. Dormant answers nil; absent roots answer zero counts.

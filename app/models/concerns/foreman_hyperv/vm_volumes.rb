@@ -8,6 +8,9 @@ module ForemanHyperv
   # over volumes_attributes, the deletion-attribution questions, and the
   # batched size read.
   module VMVolumes
+    MAX_SIZE_BYTES = 64.terabytes
+    DECIMAL_SIZE_SHAPE = /\A\d+(?:\.\d{1,6})?\z/
+
     protected
 
     # Core and this plugin read '1', the web form's removal flag. An API client sends
@@ -71,7 +74,8 @@ module ForemanHyperv
       vhd.destroy
       true
     rescue StandardError => e
-      logger.warn "Rollback could not delete the VHD #{sanitize_text(vhd.path)}: #{e.message}"
+      message = ForemanHyperv::Text.sanitize(e.message)
+      logger.warn "Rollback could not delete the VHD #{sanitize_text(vhd.path)}: #{message}"
       false
     end
 
@@ -219,15 +223,24 @@ module ForemanHyperv
       multiplier = FogExtensions::Hyperv::HardDrive::SIZE_UNIT_MULTIPLIERS[normalized_unit]
       return 0 unless multiplier
 
-      (BigDecimal(value.to_s) * multiplier).to_i
-    rescue ArgumentError
+      decimal_size_to_bytes(value, multiplier)
+    rescue ArgumentError, FloatDomainError
       0
     end
 
     def megabytes_to_bytes(value)
-      (BigDecimal(value.to_s) * 1.megabyte).to_i
-    rescue ArgumentError
+      decimal_size_to_bytes(value, 1.megabyte)
+    rescue ArgumentError, FloatDomainError
       0
+    end
+
+    def decimal_size_to_bytes(value, multiplier)
+      text = value.to_s.strip
+      return 0 unless DECIMAL_SIZE_SHAPE.match?(text)
+      return 0 if text.length > 64
+
+      bytes = (BigDecimal(text) * multiplier).to_i
+      bytes > MAX_SIZE_BYTES ? 0 : bytes
     end
 
     # The disk sizes in one round trip (lower-case path => bytes). A disk that cannot be read is

@@ -151,7 +151,7 @@ module ForemanHyperv
       attributes ? nil : format(_('%{url} did not return a Hyper-V host'), url: url)
     rescue StandardError => e
       cache.delete(hypervisor_cache_key) if fresh && cache.cache_enabled?
-      e.message
+      ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
     end
 
     def connection_valid?

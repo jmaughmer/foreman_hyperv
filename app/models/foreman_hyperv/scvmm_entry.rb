@@ -15,7 +15,7 @@ module ForemanHyperv
       info = client.get_scvmm_server_info
       info.blank? ? format(_(SCVMM_NO_SERVER_REFUSAL), url: url) : nil
     rescue StandardError => e
-      e.message
+      ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
     end
 
     def scvmm_vms(attrs = {})

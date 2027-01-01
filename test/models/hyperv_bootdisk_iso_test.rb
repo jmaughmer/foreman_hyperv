@@ -50,7 +50,7 @@ require 'fog/hyperv' if FOREMAN_BOOT || (defined?(Rails) && Rails.application)
 # enums, computer_name) and the ride refuses a machine that is not Off, not
 # UEFI, or hosted on a cluster node this endpoint cannot write — the same
 # fail-closed node rule every other cluster operation rides. (3) The staged
-# file is chmod 0644 + fsynced BEFORE the flip into the served root, and the
+# file is chmod 0640 + fsynced BEFORE the flip into the served root, and the
 # URL is computed BEFORE anything is written, so a blank unattended URL cannot
 # orphan a served ISO.
 #
@@ -151,9 +151,9 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     # SHA-256 thumbprint, and every pull in the suite would refuse. The
     # three pin tests stub the key themselves to drive the gate.
     Setting.stubs(:[]).with(:hyperv_bootdisk_pull_ca_thumbprint).returns('')
-    # The allow-HTTP key answers true (the shipped default) for the same
-    # reason: the catch-all would hand the fail-closed boolean gate a URL
-    # string, and every pull in the suite would refuse.
+    # The allow-HTTP key answers true for this suite's HTTP URL: the catch-all
+    # would otherwise hand the fail-closed boolean gate a URL string, and every
+    # pull in the suite would refuse.
     Setting.stubs(:[]).with(:hyperv_bootdisk_allow_http_pull).returns(true)
     # PR-3's stage() gate was the Apache drop-in check; PR 4 replaced it with
     # a TCP reachability probe of the pull URL (the controller serves the
@@ -355,16 +355,25 @@ class HypervBootdiskIsoTest < ActiveSupport::TestCase
     assert Dir.children(@staging).none? { |f| f.end_with?('.json') }, 'stage does not write the removed JSON receipt'
   end
 
-  test 'the served copy is world-readable 0644 and fsynced before the flip, whatever the source mode was' do
+  test 'the served copy is group-readable 0640 and fsynced before the flip, whatever the source mode was' do
     src = make_iso(@staging)
     File.chmod(0o600, src) # a PrivateTmp worker under a 077 umask generates exactly this
 
     staged = ForemanHyperv::BootdiskTransfer.stage(src)
     mode = File.stat(File.join(@served, "#{staged.nonce}.iso")).mode & 0o777
 
-    assert_equal 0o644, mode,
-                 'the pull endpoint (and any X-Sendfile front end) must read the shelf file ' \
-                 'whatever the worker umask was'
+    assert_equal 0o640, mode,
+                 'the pull endpoint and its group must read the shelf file whatever the worker umask was'
+  end
+
+  test 'staged_file refuses a symlink with a served ISO name' do
+    target = make_iso(@staging)
+    nonce = 'a' * 32
+    link = File.join(@served, "#{nonce}.iso")
+    File.symlink(target, link)
+
+    assert File.symlink?(link)
+    assert_nil ForemanHyperv::BootdiskTransfer.staged_file("#{nonce}.iso")
   end
 
   test 'a blank URL pair refuses BEFORE anything is staged — no orphan can enter the served root' do

@@ -16,6 +16,9 @@ module ForemanHyperv
     NODE_OVERRIDE_PORT = /\A[1-9][0-9]{0,4}\z/
     # The CA file (and a certificate transport's pair) read on the Foreman host: an absolute POSIX path.
     CA_TRUST_PATH_SHAPE = %r{\A/[A-Za-z0-9._\-/]+\z}
+    SENSITIVE_PATH_PREFIXES = %w[
+      /proc/ /sys/ /dev/ /etc/shadow /etc/gshadow /etc/foreman/encryption_key
+    ].freeze
 
     # The auth transports an endpoint may be pinned to; blank lets fog choose — fog's own names.
     TRANSPORT_CHOICES = ['', 'negotiate', 'kerberos', 'ssl'].freeze
@@ -230,7 +233,8 @@ module ForemanHyperv
     # One shape test and one wording for every absolute-path field, so the CA
     # file and a certificate transport's pair cannot drift apart.
     def refuse_unless_absolute_path(field, value)
-      return if CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
+      sensitive = SENSITIVE_PATH_PREFIXES.any? { |prefix| value.downcase.start_with?(prefix) }
+      return if !sensitive && CA_TRUST_PATH_SHAPE.match?(value) && value.split('/').exclude?('..')
 
       errors.add(field,
                  format(_('%{value} is not a plain absolute path (no spaces, no backticks, no ' \

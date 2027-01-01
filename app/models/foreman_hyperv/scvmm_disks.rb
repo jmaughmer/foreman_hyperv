@@ -18,6 +18,11 @@ module ForemanHyperv
          'disk for it to govern. Nothing was asked of the SCVMM server and nothing was created.')
     NEW_DISK_SIZE_REFUSAL =
       N_('A new SCVMM disk needs a size that is a whole number of MiB (asked: %{size}). Nothing was changed.')
+    NEW_DISK_NAME_REFUSAL =
+      N_('An SCVMM disk name must be a plain file name (asked: %{name}). Nothing was changed.')
+    NEW_DISK_PATH_REFUSAL =
+      N_('An SCVMM disk path must not contain .. segments, forward slashes, or control characters ' \
+         '(asked: %{path}). Nothing was changed.')
     NEW_DISK_CONTROLLER_REFUSAL =
       N_('The controller of a new SCVMM disk must be SCSI or IDE, not %{type}. Nothing was changed.')
     NEW_DISK_SLOT_REFUSAL =
@@ -54,12 +59,27 @@ module ForemanHyperv
       missing = %i[bus lun name].reject { |key| volume[key].present? }
       raise ForemanHyperv::OperationRefused, format(_(VOLUME_REFUSAL), keys: missing.join(', ')) unless missing.empty?
 
+      unless plain_filename?(volume[:name].to_s)
+        raise ForemanHyperv::OperationRefused,
+              format(_(NEW_DISK_NAME_REFUSAL), name: sanitize_text(volume[:name]))
+      end
+      scvmm_validate_disk_path!(volume[:path]) if volume[:path].present?
+
       size = scvmm_whole_number(volume[:size])
       unless size&.positive? && (size % 1.megabyte).zero?
         raise ForemanHyperv::OperationRefused,
               format(_(NEW_DISK_SIZE_REFUSAL), size: sanitize_text(volume[:size].presence || '-'))
       end
       scvmm_validate_disk_slot!(volume)
+    end
+
+    def scvmm_validate_disk_path!(path)
+      text = path.to_s
+      return unless text.include?('/') || text.match?(/[\x00-\x1f]/) ||
+                    text.split('\\').include?('..')
+
+      raise ForemanHyperv::OperationRefused,
+            format(_(NEW_DISK_PATH_REFUSAL), path: sanitize_text(path))
     end
 
     def scvmm_validate_disk_slot!(volume)

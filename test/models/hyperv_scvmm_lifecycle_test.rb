@@ -521,6 +521,38 @@ class HypervScvmmLifecycleTest < ActiveSupport::TestCase
     assert_equal 0, cr.client.call_count(:new_scvmm_vm)
   end
 
+  def test_a_new_disk_refuses_a_name_with_path_syntax
+    ['../evil', 'a\\b', 'a/b', "bad\nname"].each do |name|
+      cr = build_scvmm_cr
+      cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+      error = assert_raises(ForemanHyperv::OperationRefused, name.inspect) do
+        cr.create_vm(create_attrs(volumes_attributes: {
+                                    '0' => { bus: '0', lun: '1', name: name, size: GIB }
+                                  }))
+      end
+
+      assert_includes error.message, 'plain file name'
+      assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+    end
+  end
+
+  def test_a_new_disk_refuses_a_path_with_traversal_or_a_forward_slash
+    ['C:\\ClusterStorage\\..\\evil', 'C:/ClusterStorage/Volume1/disk', "C:\\bad\npath"].each do |path|
+      cr = build_scvmm_cr
+      cr.stubs(:scvmm_clouds).returns([cloud_row])
+
+      error = assert_raises(ForemanHyperv::OperationRefused, path.inspect) do
+        cr.create_vm(create_attrs(volumes_attributes: {
+                                    '0' => { bus: '0', lun: '1', name: 'data1', size: GIB, path: path }
+                                  }))
+      end
+
+      assert_includes error.message, 'disk path'
+      assert_equal 0, cr.client.call_count(:new_scvmm_vm)
+    end
+  end
+
   def test_a_disk_row_without_a_path_rides_the_machines_own_placement
     cr = build_scvmm_cr(new_scvmm_vm: completed_answer)
     cr.stubs(:scvmm_clouds).returns([cloud_row])

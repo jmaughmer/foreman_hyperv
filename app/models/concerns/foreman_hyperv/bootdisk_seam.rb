@@ -62,8 +62,9 @@ module ForemanHyperv
       logger.info "Powering on the boot disk machine #{uuid} for #{name} after the ISO attach"
       compute_resource.start_vm(uuid)
     rescue StandardError => e
+      detail = ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
       failure format(_('Failed to power on a compute %{compute_resource} instance %{name}: %{e}'),
-                     compute_resource: compute_resource, name: name, e: e), e
+                     compute_resource: compute_resource, name: name, e: detail), e
     end
 
     # Core's rollback calls the del… twin of a queued set… step. Without it, the machine this
@@ -82,8 +83,9 @@ module ForemanHyperv
 
       compute_resource.stop_vm(uuid)
     rescue StandardError => e
+      detail = ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
       failure format(_('Failed to roll back the boot disk power-on for %{compute_resource} instance %{name}: %{e}'),
-                     compute_resource: compute_resource, name: name, e: e), e
+                     compute_resource: compute_resource, name: name, e: detail), e
     end
   end
 end

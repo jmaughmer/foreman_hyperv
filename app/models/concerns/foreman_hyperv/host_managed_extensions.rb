@@ -32,8 +32,9 @@ module ForemanHyperv
       true
     rescue StandardError => e
       # failure answers false, so the orchestration rolls back.
+      detail = ForemanHyperv::Text.sanitize(e.message.to_s.lines.first.to_s)
       failure format(_('Failed to update a compute %{compute_resource} instance %{name}: %{e}'),
-                     compute_resource: compute_resource, name: name, e: e), e
+                     compute_resource: compute_resource, name: name, e: detail), e
     end
 
     # While the SCVMM create job runs, the job wait does the matching and the start.

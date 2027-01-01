@@ -97,12 +97,13 @@ module ForemanHyperv
                                       'digits refuses the transfer before the wire.'))
               setting(:hyperv_bootdisk_allow_http_pull,
                       type: :boolean,
-                      default: true,
+                      default: false,
                       full_name: N_('Allow boot disk pulls over HTTP'),
-                      description: N_('Let Hyper-V hosts fetch boot disks over unencrypted HTTP. ' \
-                                      'A boot disk can hold tokens and network settings. Set this to ' \
-                                      'No to accept only an https URL. With a CA thumbprint set, ' \
-                                      'HTTP is always refused.'))
+                      description: N_('HTTPS is enforced by default: Hyper-V hosts fetch boot disks ' \
+                                      'only over encrypted HTTPS. A boot disk can hold tokens and ' \
+                                      'network settings. Set this to Yes to explicitly opt in to ' \
+                                      'unencrypted HTTP pulls. With a CA thumbprint set, HTTP is ' \
+                                      'always refused.'))
               setting(:hyperv_keep_session,
                       type: :boolean,
                       default: false,
@@ -119,6 +120,10 @@ module ForemanHyperv
           end
         end
       end
+    end
+
+    initializer 'foreman_hyperv.filter_parameters' do |app|
+      app.config.filter_parameters << :hyperv_key_pass unless app.config.filter_parameters.include?(:hyperv_key_pass)
     end
 
     # Every fog client a request dials is tracked and closed at request end

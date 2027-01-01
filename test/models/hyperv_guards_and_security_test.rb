@@ -17,6 +17,20 @@ class HypervGuardsAndSecurityTest < ActiveSupport::TestCase
     )
   end
 
+  def test_hyperv_key_pass_is_filtered_from_rails_logs
+    assert_includes Rails.application.config.filter_parameters, :hyperv_key_pass
+  end
+
+  def test_direct_connection_error_sanitizes_newlines_and_control_characters
+    cr = build_cr(mode: 'direct')
+    cr.stubs(:hypervisor_attributes).raises(StandardError, "winrm\u0001 timeout\nsecret details")
+
+    message = cr.direct_connection_error
+
+    assert_equal 'winrm timeout', message
+    refute_match(/[\r\n]/, message)
+  end
+
   def test_input_validation_refuses_anything_but_rows_of_settings
     [
       { interfaces_attributes: { '0' => ['evil'] } },
@@ -104,7 +118,7 @@ class HypervGuardsAndSecurityTest < ActiveSupport::TestCase
     assert_equal 1, reads
   end
 
-  def test_bootdisk_transfer_allows_http_by_default_and_refuses_it_with_a_ca_pin_or_the_setting_off
+  def test_bootdisk_transfer_enforces_https_unless_http_is_explicitly_allowed
     url = 'http://foreman.example.com'
     Setting.stubs(:[]).returns('')
     Setting.stubs(:[]).with(:unattended_url).returns(url)

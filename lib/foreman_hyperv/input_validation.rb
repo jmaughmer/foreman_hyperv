@@ -115,7 +115,8 @@ module ForemanHyperv
         end
 
         if context == :vm
-          raise unsafe(key) if FORBIDDEN_VM_KEYS.include?(key) && value.present?
+          # Blank form strings remain valid; every other non-nil value is refused.
+          raise unsafe(key) if FORBIDDEN_VM_KEYS.include?(key) && value != ''
 
           return
         end

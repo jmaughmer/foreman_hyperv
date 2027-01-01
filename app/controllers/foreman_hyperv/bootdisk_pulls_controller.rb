@@ -13,7 +13,7 @@ module ForemanHyperv
 
     def show
       path = ForemanHyperv::BootdiskTransfer.staged_file(params[:nonce])
-      return head(:not_found) if path.nil?
+      return head(:not_found) if path.nil? || File.symlink?(path)
 
       offset = resume_offset
       return serve_partial(path, offset) if offset
@@ -25,7 +25,7 @@ module ForemanHyperv
                 status: :ok)
     rescue ForemanHyperv::BootdiskTransfer::ConfiguredRootError
       head :service_unavailable
-    rescue Errno::ENOENT, ActionController::MissingFile
+    rescue Errno::ENOENT, Errno::ELOOP, ActionController::MissingFile
       # The file can be deleted after the lookup. The transfer needs a 404 for it, not a 500.
       head :not_found
     end
@@ -43,6 +43,8 @@ module ForemanHyperv
 
     # 206 with the missing bytes; at/past EOF is 416.
     def serve_partial(path, offset)
+      return head(:not_found) if File.symlink?(path)
+
       size = File.size(path)
       if offset >= size
         response.headers['Content-Range'] = "bytes */#{size}"
@@ -56,7 +58,7 @@ module ForemanHyperv
       response.headers['Content-Disposition'] =
         ActionDispatch::Http::ContentDisposition.format(disposition: 'attachment', filename: File.basename(path))
       response.headers['Content-Transfer-Encoding'] = 'binary'
-      partial = File.new(path, 'rb')
+      partial = File.new(path, File::RDONLY | File::NOFOLLOW | File::BINARY)
       begin
         partial.seek(offset, IO::SEEK_SET)
       rescue StandardError

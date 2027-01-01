@@ -799,6 +799,47 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_equal [0, 0], sizes.call({ size_value: 'abc', size_unit: 'GB' })
   end
 
+  def test_non_decimal_disk_sizes_return_zero_without_bigdecimal_errors
+    cr, = build_cr
+    sizes = ->(row) { cr.send(:nested_attributes_for, :volumes, { '0' => row }).first.values_at(:size, :size_bytes) }
+
+    %w[1e99999999 Infinity NaN -1].each do |value|
+      assert_equal [0, 0], sizes.call({ size_value: value, size_unit: 'GB' }), value
+      assert_equal [0, 0], sizes.call({ size_mb: value }), value
+    end
+    assert_equal [0, 0], sizes.call({ size_value: '65', size_unit: 'TB' })
+  end
+
+  def test_a_non_decimal_memory_size_returns_zero_without_bigdecimal_errors
+    cr, = build_cr
+    attrs = { memory_startup_value: '1e99999999', memory_startup_unit: 'GB' }
+
+    normalized = cr.send(:normalize_memory_size_units!, attrs)
+
+    assert_equal 0, normalized[:memory_startup]
+  end
+
+  def test_a_false_service_value_is_refused_by_input_validation
+    assert_raises(ForemanHyperv::UnsafeIdentifier) do
+      ForemanHyperv::InputValidation.validate_hash!({ service: false })
+    end
+    assert_nothing_raised { ForemanHyperv::InputValidation.validate_hash!({ path: '', service: nil }) }
+  end
+
+  def test_sensitive_transport_paths_are_refused
+    cr, = build_cr
+    paths = %w[
+      /proc/self/environ /sys/kernel /dev/mem /etc/shadow /etc/gshadow
+      /etc/foreman/encryption_key /ETC/SHADOW
+    ]
+
+    paths.each do |path|
+      cr.send(:refuse_unless_absolute_path, :hyperv_ca_trust_path, path)
+      assert cr.errors[:hyperv_ca_trust_path].any?, path
+      cr.errors.clear
+    end
+  end
+
   def test_new_volume_uses_hyperv_default_volume_size_setting_in_direct_and_scvmm_modes
     Setting[:hyperv_default_volume_size] = 50
     Setting[:hyperv_default_volume_size_unit] = 'GB'
