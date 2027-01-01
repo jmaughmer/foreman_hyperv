@@ -86,7 +86,12 @@ module ForemanHyperv
     end
 
     def direct_available_storage_domains(cluster_id = nil)
-      return [] if cluster_id.blank?
+      if cluster_id.blank?
+        listed = clusters
+        return listed.flat_map { |c| placement_storage_domains(c).first }.uniq(&:id) if listed.any?
+
+        return placement_storage_domains(nil).first
+      end
 
       cluster = clusters.detect { |c| c.id == cluster_id || c.name == cluster_id }
       placement_storage_domains(cluster).first

@@ -98,8 +98,10 @@ module FogExtensions
       # The create's default boot rung: the new-machine preview answers it for
       # the form's boot-device select (select_f reads the object's value), and
       # the create defaults the same rung when the submitted key is absent.
+      attr_writer :boot_device
+
       def boot_device
-        :NetworkAdapter
+        @boot_device.presence || :NetworkAdapter
       end
 
       # Returns core VM attributes plus SCVMM identity attributes when present.
@@ -108,9 +110,11 @@ module FogExtensions
           .slice(
             :name, :computer_name, :generation,
             :memory_startup, :processor_count, :notes,
+            :automatic_start_action, :automatic_stop_action, :expose_virtualization_extensions,
             :scvmm_id, :cloud_id, :cloud_name, :host_group_id,
             :host_cluster_name, :scvmm_job_id, :scvmm_status
           )
+          .merge(boot_device: @boot_device.presence)
           .compact
       end
 

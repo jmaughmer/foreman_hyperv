@@ -44,7 +44,8 @@ module ForemanHyperv
         network_adapters: compound_adapter_rows(interfaces, macs, build_client),
         hard_drives: created_disk_rows,
         cluster_role: false,
-        start: start && !start_later
+        start: start && !start_later,
+        **compound_optional_attrs(attr)
       )
       # The teardown names PATHS: the rows compose them, the script's guards
       # decide which of the files ever existed.
@@ -69,6 +70,16 @@ module ForemanHyperv
     def assign_late_macs(machine)
       adapters = machine.network_adapters.all
       assign_static_macs(machine, adapters) if adapters.any?(&:dynamic_mac_address_enabled)
+    end
+
+    def compound_optional_attrs(attr)
+      rows = %i[automatic_start_action automatic_stop_action].each_with_object({}) do |key, acc|
+        acc[key] = attr[key] if attr[key].present?
+      end
+      if attr.key?(:expose_virtualization_extensions) && !attr[:expose_virtualization_extensions].nil?
+        rows[:expose_virtualization_extensions] = Foreman::Cast.to_bool(attr[:expose_virtualization_extensions])
+      end
+      rows
     end
 
     def compound_memory_bound(value)

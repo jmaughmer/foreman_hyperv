@@ -85,10 +85,12 @@ module ForemanHyperv
         :highly_available, :host_cluster_name,
         :memory_maximum, :memory_minimum, :memory_startup,
         :notes, :processor_count,
+        :automatic_start_action, :automatic_stop_action, :expose_virtualization_extensions,
         :volumes_attributes, :interfaces_attributes
       )
       attr[:foreman_firmware] = vm.foreman_firmware_type
       attr[:tpm_enabled] = vm.tpm_enabled
+      attr[:boot_device] = vm.boot_device if vm.instance_variable_get(:@boot_device).present?
       # nil means the role did not say; the SCVMM form has no failback field.
       registration = scvmm_management? ? nil : vm_registration(vm, with_owners: true)
       attr[:auto_failback] = registration.auto_failback if registration&.state == :clustered

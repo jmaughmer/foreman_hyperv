@@ -79,5 +79,13 @@
 <% checked = params[:host] && params[:host][:compute_attributes] && params[:host][:compute_attributes][:start] || '1' -%>
 <%= checkbox_f f, :start, { checked: (checked == '1'), help_inline: _("Power ON this machine"), label: _('Start'), label_size: "col-md-2"} if new_host && controller_name != "compute_attributes" %>
 
-<%= textarea_f f, :notes, rows: '3', label: _('Notes') %>
+<%= textarea_f f, :notes, label: _('Notes'), rows: 2 %>
+<%= select_f f, :automatic_start_action,
+             [[_('Default'), ''], [_('Nothing'), 'Nothing'], [_('Start if running'), 'StartIfRunning'],
+              [_('Always start'), 'Start']], :last, :first, {}, label: _('Automatic start action') %>
+<%= select_f f, :automatic_stop_action,
+             [[_('Default'), ''], [_('Turn off'), 'TurnOff'], [_('Save'), 'Save'], [_('Shut down'), 'ShutDown']],
+             :last, :first, {}, label: _('Automatic stop action') %>
+<%= checkbox_f f, :expose_virtualization_extensions, label: _('Nested virtualization'),
+             help_inline: _('Expose virtualization extensions to the guest CPU') %>
 <% end -%>

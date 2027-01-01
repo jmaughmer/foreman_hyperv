@@ -1567,4 +1567,32 @@ class HypervRawApiAttrsTest < ActiveSupport::TestCase
     assert_not cr.update_required?(old, new),
                'a re-spelled repeat of the machine\'s own answers is no edit'
   end
+
+  def test_hard_drive_and_server_round_trip_wave1_attributes
+    drive = Fog::Hyperv::Compute::HardDrive.new(
+      id: 'd1', controller_type: 'SCSI', controller_number: 0, controller_location: 1
+    )
+    attrs = drive.compute_attributes
+    assert_equal :SCSI, attrs[:controller_type]
+    assert_equal 0, attrs[:controller_number]
+    assert_equal 1, attrs[:controller_location]
+
+    server = Fog::Hyperv::Compute::Server.new(
+      name: 'vm1', automatic_start_action: 'StartIfRunning',
+      automatic_stop_action: 'ShutDown', expose_virtualization_extensions: true
+    )
+    assert_equal :NetworkAdapter, server.boot_device
+    server.boot_device = :VHD
+    assert_equal :VHD, server.boot_device
+    assert_equal :VHD, server.compute_attributes[:boot_device]
+    assert_equal 'StartIfRunning', server.compute_attributes[:automatic_start_action]
+    assert_equal 'ShutDown', server.compute_attributes[:automatic_stop_action]
+    assert_equal true, server.compute_attributes[:expose_virtualization_extensions]
+  end
+
+  def test_available_resource_pools_accepts_optional_cluster_id
+    cr, = build_cr
+    assert_equal [], cr.available_resource_pools
+    assert_equal [], cr.available_resource_pools('cluster-1')
+  end
 end

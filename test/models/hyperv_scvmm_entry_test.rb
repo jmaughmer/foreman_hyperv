@@ -411,6 +411,36 @@ class HypervScvmmEntryTest < ActiveSupport::TestCase
     end
   end
 
+  # ---- core's REST listing parity -----------------------------------------------
+
+  def test_available_resource_pools_answers_empty
+    cr = build_scvmm_cr
+
+    assert_equal [], cr.available_resource_pools('c1')
+  end
+
+  def test_unscoped_available_storage_domains_answers_storage_classifications
+    cr = build_scvmm_cr
+    cr.stubs(:scvmm_storage_classifications).returns(
+      [{ id: 'sc-1', name: 'Fast', capacity: 100, free_space: 50 }]
+    )
+
+    domains = cr.available_storage_domains(nil)
+
+    assert_equal ['Fast'], domains.map(&:name)
+    assert_equal ['sc-1'], domains.map(&:id)
+    assert_equal [100], domains.map(&:capacity)
+    assert_equal [50], domains.map(&:freespace)
+  end
+
+  def test_available_networks_forwards_the_cluster_id
+    cr = build_scvmm_cr
+    cr.expects(:scvmm_available_networks).with('c1').returns(:networks)
+    cr.expects(:direct_available_networks).never
+
+    assert_equal :networks, cr.available_networks('c1')
+  end
+
   # ---- the compute attributes: the owners read the machine's own row --------------
 
   def test_the_compute_attributes_read_the_scvmm_owners_from_the_machine_s_own_row

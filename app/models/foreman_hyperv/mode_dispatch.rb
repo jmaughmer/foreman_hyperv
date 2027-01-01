@@ -51,9 +51,13 @@ module ForemanHyperv
       scvmm_management? ? scvmm_available_clusters : direct_available_clusters
     end
 
+    def available_resource_pools(_cluster_id = nil)
+      []
+    end
+
     # SCVMM answers the VM networks of the whole fabric.
     def available_networks(cluster_id = nil)
-      scvmm_management? ? scvmm_available_networks : direct_available_networks(cluster_id)
+      scvmm_management? ? scvmm_available_networks(cluster_id) : direct_available_networks(cluster_id)
     end
 
     def available_storage_domains(cluster_id = nil)

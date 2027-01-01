@@ -325,8 +325,17 @@ module ForemanHyperv
       []
     end
 
-    def scvmm_available_networks
-      scvmm_vm_networks.map do |network|
+    def scvmm_available_networks(cluster_id = nil)
+      networks = scvmm_vm_networks
+      if cluster_id.present?
+        cluster = scvmm_find(scvmm_clusters, cluster_id)
+        if cluster
+          group_ids = scvmm_hosts.select { |host| host[:host_cluster_id].to_s == cluster[:id].to_s }
+                                 .map { |host| host[:host_group_id].to_s.downcase }
+          networks = networks.select { |network| scvmm_network_in_scope?(network, cluster, group_ids) }
+        end
+      end
+      networks.map do |network|
         SwitchListing::ApiNetwork.new(network[:name], network[:id], nil, nil, nil)
       end
     rescue StandardError => e
@@ -334,8 +343,22 @@ module ForemanHyperv
       []
     end
 
-    def scvmm_available_storage_domains(cluster_id)
-      return [] if cluster_id.blank?
+    def scvmm_network_in_scope?(network, cluster, group_ids)
+      ids = scvmm_ids([network[:cluster_id], network[:cluster_name], network[:host_group_id],
+                       *Array(network[:host_group_ids])]).reject(&:empty?)
+      return true if ids.empty?
+
+      scope = group_ids + [cluster[:id].to_s.downcase, cluster[:name].to_s.downcase]
+      (ids & scope).any?
+    end
+
+    def scvmm_available_storage_domains(cluster_id = nil)
+      if cluster_id.blank?
+        return scvmm_storage_classifications.map do |classification|
+          Hyperv::ApiStorageDomain.new(classification[:name], classification[:id],
+                                       classification[:capacity], classification[:free_space], nil)
+        end
+      end
 
       cluster = scvmm_clusters.find do |c|
         c[:id].to_s == cluster_id.to_s || c[:name].to_s == cluster_id.to_s

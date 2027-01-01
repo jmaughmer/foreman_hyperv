@@ -24,6 +24,7 @@ module ForemanHyperv
 
       vm.processor_count = merged[:processor_count].to_i if attr.key?(:processor_count)
       vm.notes = merged[:notes].presence if attr.key?(:notes)
+      assign_direct_vm_options(vm, attr, merged)
       vm.memory_startup = merged[:memory_startup].to_i if attr.key?(:memory_startup)
       if attr.key?(:dynamic_memory_enabled)
         vm.dynamic_memory_enabled = Foreman::Cast.to_bool(merged[:dynamic_memory_enabled])
@@ -61,6 +62,18 @@ module ForemanHyperv
     # silently skip the disable the caller explicitly asked for.
     def tpm_edit_asked?(vm, attr)
       vm.generation == :UEFI && attr.key?(:tpm_enabled) && !attr[:tpm_enabled].nil? && attr[:tpm_enabled] != ''
+    end
+
+    def assign_direct_vm_options(vm, attr, merged)
+      if attr.key?(:automatic_start_action) && vm.respond_to?(:automatic_start_action=)
+        vm.automatic_start_action = merged[:automatic_start_action].presence
+      end
+      if attr.key?(:automatic_stop_action) && vm.respond_to?(:automatic_stop_action=)
+        vm.automatic_stop_action = merged[:automatic_stop_action].presence
+      end
+      return unless attr.key?(:expose_virtualization_extensions) && vm.respond_to?(:expose_virtualization_extensions=)
+
+      vm.expose_virtualization_extensions = Foreman::Cast.to_bool(merged[:expose_virtualization_extensions])
     end
 
     # An unchanged ask writes nothing: the security save is its own wire call,

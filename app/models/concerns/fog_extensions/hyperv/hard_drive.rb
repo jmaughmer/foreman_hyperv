@@ -77,11 +77,12 @@ module FogExtensions
         return attributes.slice(:id, :size) if service&.scvmm?
 
         attributes
-          .slice(:id)
+          .slice(:id, :disk_type, :controller_type, :controller_number, :controller_location)
           .merge(
             {
               basename: basename,
-              size_bytes: size_bytes
+              size_bytes: size_bytes,
+              disk_type: respond_to?(:disk_type) ? disk_type : nil
             }.compact
           )
       end
