@@ -24,7 +24,7 @@ require FOREMAN_BOOT if FOREMAN_BOOT && !(defined?(Rails) && Rails.application)
 # with a live token. These are PINS — they hold on the tree that already
 # shipped, deliberately: red-first belongs to the new endpoint wiring (see
 # hyperv_bootdisk_endpoint_test.rb); the live end-to-end ride is the lab
-# wave's.
+# wave's. On release 22 (Foreman 3.14) BootdiskLegacySeam gives the same chain.
 class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
   UUID = '1c51c4ee-df90-4cee-a9f7-218888711248'
   ISOFILE = '/tmp/dynflow-private/bd3.example.com.iso'
@@ -95,6 +95,27 @@ class HypervBootdiskBuiltSeamTest < ActiveSupport::TestCase
     assert queued.none? { |entry| entry[:action][1].in?(%i[setDetachIsoImage setDeleteIsoImage]) },
            'detach/delete belong to the built transition ONLY — firing them here ejects a disc the ' \
            'installer has not even booted from'
+  end
+
+  # foreman_bootdisk 22 attaches after the power-on and has no delete step. Whatever release is
+  # installed, the layer for it must change Hyper-V hosts only.
+  test 'the layer for an old foreman_bootdisk answers the same queue and leaves other providers alone' do
+    host = bootdisk_host(build_was: false, build_now: true)
+    host.singleton_class.prepend(ForemanHyperv::BootdiskLegacySeam)
+    queued = []
+    host.stubs(:queue).returns(recording_queue(queued))
+
+    assert host.queue_bootdisk_compute
+    steps = queued.map { |step| [step[:priority], step[:action].last] }
+    assert_equal [[5, :setGenerateIsoImage], [6, :setIsoImage], [900, :setAttachIsoImage]], steps
+
+    other = Host::Managed.new(name: 'vm.example.com')
+    other.stubs(:provider).returns('VMware')
+    inner = Module.new { define_method(:queue_bootdisk_compute) { :the_release_itself } }
+    other.singleton_class.prepend(inner)
+    other.singleton_class.prepend(ForemanHyperv::BootdiskLegacySeam)
+
+    assert_equal :the_release_itself, other.queue_bootdisk_compute
   end
 
   test 'a machine that is not bootdisk answers the seam with nothing queued at all' do

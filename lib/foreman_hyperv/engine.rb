@@ -192,6 +192,7 @@ module ForemanHyperv
 
       Host::Managed.prepend ::ForemanHyperv::HostManagedExtensions
       Host::Managed.include ::ForemanHyperv::BootdiskSeam
+      Host::Managed.prepend ::ForemanHyperv::BootdiskLegacySeam if ::ForemanHyperv::BootdiskLegacySeam.needed?
 
       Foreman::Controller::ConsoleCommon.prepend ::ForemanHyperv::ConsoleRendering \
         if defined?(Foreman::Controller::ConsoleCommon)

@@ -237,17 +237,26 @@ class HypervBootdiskJanitorTest < ActiveSupport::TestCase
 
   test 'the plugin rake file defines foreman_hyperv:bootdisk_janitor and registers it HOURLY' do
     require 'rake'
-    require 'foreman/cron'
+    begin
+      require 'foreman/cron'
+    rescue LoadError
+      nil # Foreman 3.14 has no cron hook; the README names the cron entry to add.
+    end
     # The plugin file is written for foreman-rake: it declares an
     # :environment prerequisite and ends with Rake::Task[:test].enhance. The
     # test process supplies both tasks so the LOAD (the thing under test) can
     # run at all.
     Rake::Task.define_task(:environment)
     Rake::Task.define_task(:test)
-    load RAKE_FILE
+    _out, warning = capture_io { load RAKE_FILE }
 
     assert Rake::Task.task_defined?('foreman_hyperv:bootdisk_janitor'),
            'the janitor needs its rake entry point (the RPM cron file runs rake, not Ruby)'
+    unless defined?(Foreman::Cron)
+      assert_includes warning, 'bootdisk janitor not registered', 'the missing schedule names itself'
+      return
+    end
+
     hourly = Foreman::Cron.send(:tasks_for, :hourly)
     assert_includes hourly, 'foreman_hyperv:bootdisk_janitor',
                     'the janitor runs on the same cadence as the existing scheduled work: ' \
