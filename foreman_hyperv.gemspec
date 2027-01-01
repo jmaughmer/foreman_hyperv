@@ -33,7 +33,7 @@ Gem::Specification.new do |spec|
   # use requires — Foreman core pins neither (deployment-level gems), and the
   # seam suites pin foreman_bootdisk 24.1.0 as the verified surface.
   spec.add_dependency 'foreman_bootdisk', '>= 22.0'
-  spec.add_dependency 'foreman-tasks', '>= 11.0'
+  spec.add_dependency 'foreman-tasks', '>= 10.0'
 
   spec.add_development_dependency 'bundler'
   spec.add_development_dependency 'minitest'
